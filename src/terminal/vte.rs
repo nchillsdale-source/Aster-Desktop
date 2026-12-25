@@ -9,7 +9,7 @@ use glib::translate::{from_glib_none, ToGlibPtr};
 use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_long, c_void, CString};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::rc::Rc;
 
@@ -120,7 +120,23 @@ impl Shell {
         unsafe { vte_terminal_set_font(self.view.to_glib_none().0, font.to_glib_none().0) }
     }
 
-    pub(super) fn spawn(&self) {
+    pub(super) fn spawn(&self, directory: Option<&Path>) {
+        // VTE can fall back to the home directory if chdir fails. Catch a
+        // missing, invalid or inaccessible project before requesting a PTY.
+        // Never put an untrusted path or OS error into the terminal parser.
+        let Some(directory) = directory.and_then(working_directory) else {
+            self.status.set(Status::Failed);
+            let message = b"Cannot enter the starting folder. Check the path and permissions, then open a new tab.\r\n";
+            // SAFETY: This view is a live VTE, and feed copies the bytes.
+            unsafe {
+                vte_terminal_feed(
+                    self.view.to_glib_none().0,
+                    message.as_ptr().cast(),
+                    message.len() as isize,
+                );
+            }
+            return;
+        };
         // Pass a single executable as argv[0]. Never interpret environment
         // variables, paths or terminal output as shell command strings.
         let program = std::env::var_os("SHELL")
@@ -128,7 +144,6 @@ impl Shell {
             .filter(|path| path.is_absolute() && path.is_file())
             .unwrap_or_else(|| PathBuf::from("/bin/sh"));
         let program = CString::new(program.as_os_str().as_bytes()).unwrap();
-        let home = CString::new(glib::home_dir().as_os_str().as_bytes()).unwrap();
         let mut argv = [program.as_ptr().cast_mut(), null_mut()];
 
         // SAFETY: VTE copies the working directory and nul-terminated argv
@@ -139,7 +154,7 @@ impl Shell {
             vte_terminal_spawn_async(
                 self.view.to_glib_none().0,
                 0, // VTE_PTY_DEFAULT
-                home.as_ptr(),
+                directory.as_ptr(),
                 argv.as_mut_ptr(),
                 null_mut(), // Inherit the desktop environment.
                 0,          // G_SPAWN_DEFAULT
@@ -192,6 +207,18 @@ impl Shell {
     }
 }
 
+/// Keep arbitrary Unix filename bytes intact. VTE receives the directory
+/// separately from argv, so spaces, quotes and shell syntax remain literal.
+fn working_directory(path: &Path) -> Option<CString> {
+    if !path.is_absolute() || !path.is_dir() {
+        return None;
+    }
+    let directory = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: access borrows a valid NUL-terminated path synchronously. A
+    // directory needs search permission for the child to enter it.
+    (unsafe { libc::access(directory.as_ptr(), libc::X_OK) } == 0).then_some(directory)
+}
+
 /// VTE can pass NULL for a tab that the user closed while it was starting.
 /// In that case VTE also handles the orphaned child. Never use the callback
 /// as a reason to create or retain a second child watch.
@@ -210,7 +237,7 @@ unsafe extern "C" fn started(
         if !view.is_null() {
             // Only feed fixed text to the parser. Error messages can contain
             // control sequences from the executable path or environment.
-            let message = b"Unable to start a shell. Check $SHELL and your home directory.\r\n";
+            let message = b"Unable to start a shell. Check $SHELL and the starting folder.\r\n";
             // SAFETY: The live view is borrowed by VTE for this callback.
             unsafe { vte_terminal_feed(view, message.as_ptr().cast(), message.len() as isize) }
         }
@@ -221,6 +248,15 @@ unsafe extern "C" fn started(
 // These are only used by the opt-in test in tests.rs.
 #[cfg(test)]
 impl Shell {
+    /// Inspect only our private test child. A parked view can defer parsing
+    /// or painting output until it is mounted back in the notebook.
+    pub(super) fn test_directory(&self) -> Option<PathBuf> {
+        let Status::Running(pid) = self.status.get() else {
+            return None;
+        };
+        std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+    }
+
     pub(super) fn font(&self) -> pango::FontDescription {
         unsafe extern "C" {
             fn vte_terminal_get_font(view: View) -> *const pango::ffi::PangoFontDescription;
@@ -258,6 +294,36 @@ impl Shell {
                 self.view.to_glib_none().0,
                 1,
             ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn working_directories_are_literal_absolute_and_accessible() {
+        let parent = tempfile::tempdir().unwrap();
+        // Unix paths can contain bytes which are not valid UTF-8. Preserve
+        // them as bytes for VTE instead of building a display string.
+        let raw = std::ffi::OsString::from_vec(b"quoted 'folder' ; $() \xff".to_vec());
+        let project = parent.path().join(raw);
+        std::fs::create_dir(&project).unwrap();
+        assert_eq!(
+            working_directory(&project).unwrap().as_bytes(),
+            project.as_os_str().as_bytes()
+        );
+        let file = parent.path().join("file");
+        std::fs::write(&file, b"data").unwrap();
+        for invalid in [
+            Path::new("."),
+            &file,
+            &parent.path().join("missing"),
+            &parent.path().join("bad\0folder"),
+        ] {
+            assert!(working_directory(invalid).is_none());
         }
     }
 }
