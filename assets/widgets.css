@@ -1,3 +1,6 @@
+/* Style canvas cards and the widget editor together. Keep both tint
+ * selectors for each color. Cards put the color class on a parent, while
+ * the editor applies it directly to each template icon. */
 .canvas { background-color: transparent; }
 .widget {
     background: rgba(18,23,38,.82);
