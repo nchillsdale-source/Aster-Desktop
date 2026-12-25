@@ -1,4 +1,6 @@
 //! Real pointer resizing and long, formatted replies.
+//! This checks the Assistant's layout and saved geometry. The separate
+//! Wayland repaint fixture samples the wallpaper exposed by each drag.
 use super::*;
 
 #[test]
