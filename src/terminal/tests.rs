@@ -3,6 +3,8 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+mod workspaces;
+
 // The optional tour drives a real PTY on a disposable Wayland display.
 // Neither this hook nor the VTE input function is in the release binary.
 impl Terminal {
@@ -337,5 +339,6 @@ fn live_tabs() {
     assert_eq!(config::load::<Geometry>("terminal"), Geometry::default());
     third.shell.send_test_input("exit\n");
     wait_until(|| !terminal.is_visible());
+    workspaces::exercise(&terminal);
     window.hide();
 }
