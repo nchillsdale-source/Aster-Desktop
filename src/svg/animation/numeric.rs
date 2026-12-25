@@ -1,8 +1,11 @@
-//! Parse numeric geometry into a validated shape and a flat vector of
-//! components. The shape contains only known SVG commands and units.
-//! A marker represents an ordinary number (@) or an arc flag (!). Keeping
-//! separators in the shape avoids accidental joins when a sign disappears,
-//! e.g. the compact input "M10-5" interpolating through zero.
+//! Split numeric SVG geometry into a validated shape and a flat vector of
+//! components. Preserve separators in the shape so compact input like
+//! `M10-5` still has two coordinates when the second value becomes positive.
+//!
+//! Each marker consumes exactly one component. Ordinary numbers use `@`.
+//! Arc flags use `!` because the renderer must emit a Boolean for those
+//! positions even between keyframes.
+
 use super::{MAX_COMPONENTS, MAX_NUMBER};
 use std::fmt::Write;
 
