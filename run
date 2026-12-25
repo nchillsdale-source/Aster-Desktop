@@ -2,6 +2,9 @@
 # A normal window is the lightest path. --cosmic starts a private compositor
 # with the same Rust binary as its desktop, all inside an existing Wayland
 # session. Neither mode installs files or takes over Plasma's login session.
+# Run ./run for the windowed shell or ./run --cosmic to manage native
+# Wayland clients inside a private desktop. Arguments such as --terminal
+# are forwarded to the Rust shell after selecting the session.
 set -euo pipefail
 base=$(cd -- "$(dirname -- "$0")" && pwd -P)
 shell="$base/dist/aster-desktop"
