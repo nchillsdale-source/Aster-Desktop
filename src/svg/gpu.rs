@@ -1,7 +1,10 @@
-//! Optional wallpaper compositor. The controller owns time and fallback.
-//! [GtkGLArea](https://docs.gtk.org/gtk3/class.GLArea.html) owns the context
-//! and framebuffer. We upload each premultiplied Cairo surface once per
-//! context and send only transforms and opacity per frame.
+//! Composite cached wallpaper layers in GTK's OpenGL context. Upload each
+//! premultiplied Cairo surface once per context, then send only transforms
+//! and opacity on each frame. GTK owns the framebuffer.
+//!
+//! Keep the source surfaces available across unrealize and realize. A new
+//! context needs fresh textures, and the player can reuse the same pixels
+//! for Cairo if context creation fails before the first render signal.
 
 use gtk::prelude::*;
 use libloading::Library;
