@@ -1,9 +1,13 @@
 //! Run only with scripts/test-wayland. All configuration, cups, clipboard and
 //! screenshots belong to a disposable compositor, never to the host session.
 use super::*;
+mod agent_center;
 mod assistant;
+mod local_mcp;
 mod pacing;
 mod panel;
+mod project_tour;
+mod projects;
 mod tour;
 mod wallpaper;
 
@@ -111,7 +115,7 @@ fn all_widgets(shell: &Shell) -> Vec<gtk::Widget> {
     all
 }
 
-fn click(shell: &Shell, name: &str) {
+fn button(shell: &Shell, name: &str) -> gtk::Button {
     let buttons = all_widgets(shell)
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::Button>().ok());
@@ -121,12 +125,15 @@ fn click(shell: &Shell, name: &str) {
                 || button.widget_name() == name
                 || button.tooltip_text().as_deref() == Some(name))
         {
-            button.clicked();
-            pump(65);
-            return;
+            return button;
         }
     }
     panic!("missing button {name}");
+}
+
+fn click(shell: &Shell, name: &str) {
+    button(shell, name).clicked();
+    pump(65);
 }
 
 fn press(shell: &Rc<Shell>, modifiers: Mod, key: gdk::keys::Key) {
@@ -141,6 +148,59 @@ fn press(shell: &Rc<Shell>, modifiers: Mod, key: gdk::keys::Key) {
 
 fn opened(shell: &Shell) -> Option<Page> {
     shell.popup.borrow().as_ref().map(|p| p.page)
+}
+
+/// Each GTK test runs in a fresh process. Select a separate profile as
+/// well, since several tests can share the same disposable compositor.
+fn private_shell(profile: &str) -> Rc<Shell> {
+    assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+    assert_eq!(
+        env::var("ASTER_TEST_OUTPUT").as_deref(),
+        Ok("/case/results")
+    );
+    env::set_var("XDG_CONFIG_HOME", format!("/case/fixture/{profile}"));
+    let nested = env::var("ASTER_TEST_COMPOSITOR").as_deref() == Ok("cosmic");
+    gtk::init().unwrap();
+    crate::install_styles();
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_decorated(false);
+    window.set_default_size(1280, 800);
+    let shell = Shell::build(&window, nested);
+    assert_eq!(shell.nested, nested);
+    window.show_all();
+    pump(300);
+    shell
+}
+
+fn until(why: &str, mut ready: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(6);
+    while !ready() {
+        assert!(Instant::now() < end, "Timed out waiting for {why}");
+        pump(12);
+    }
+}
+
+fn named(shell: &Shell, name: &str) -> Option<gtk::Widget> {
+    all_widgets(shell)
+        .into_iter()
+        .find(|w| w.is_mapped() && w.widget_name() == name)
+}
+
+fn text_buffer(shell: &Shell, name: &str) -> gtk::TextBuffer {
+    named(shell, name)
+        .unwrap_or_else(|| panic!("Missing text view {name}"))
+        .downcast::<gtk::TextView>()
+        .unwrap()
+        .buffer()
+        .unwrap()
+}
+
+fn text_content(shell: &Shell, name: &str) -> String {
+    let buffer = text_buffer(shell, name);
+    buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), true)
+        .unwrap()
+        .to_string()
 }
 
 #[test]
