@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Private COSMIC supervisor. Called by ./run --cosmic on a fresh session bus.
-# Closing the outer window ends Aster, and quitting Aster ends the compositor.
+# Supervise COSMIC and Aster on the private bus created by ./run --cosmic.
+# Start the shell separately so COSMIC keeps its desktop shortcuts enabled.
+# The first process to exit triggers cleanup of the other.
 set -euo pipefail
 comp=$1
 shell=$2
