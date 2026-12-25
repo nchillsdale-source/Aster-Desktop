@@ -1,7 +1,10 @@
 //! Convert SVG transform lists into forward matrices for cached artwork.
-//! The sampler emits unitless SVG numbers. Original transforms may also use
-//! commas, exponents and compact signed coordinates. Parse on the stack so
-//! that evaluating a layer each frame does not allocate a list of arguments.
+//! Accept commas, exponents and compact signed coordinates in addition to
+//! the sampler's unitless numbers. A fixed argument buffer avoids a fresh
+//! allocation on every frame.
+//!
+//! An unsupported transform returns `None` so the player can fall back to
+//! vector rendering. A zero scale is a valid frame with no visible area.
 
 use cairo::Matrix;
 
