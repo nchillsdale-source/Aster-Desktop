@@ -1,5 +1,8 @@
-//! Static CSS colors expressed in sRGB. Resolve names, hex and function
-//! notation once so frames can freely mix them without consulting GTK.
+//! Convert named, hex, RGB and HSL colors to sRGB once when a track loads.
+//! Keep red, green, blue and alpha on the same 0–255 scale for interpolation.
+//! The renderer converts alpha back to a fraction when it writes `rgba()`,
+//! so the sampler can mix source formats without consulting GTK.
+
 use super::numeric::decimal;
 use std::fmt::Write;
 
