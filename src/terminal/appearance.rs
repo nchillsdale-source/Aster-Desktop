@@ -76,7 +76,12 @@ impl Inner {
         // changes apply to hidden tabs too, with no need to respawn a shell.
         if old.font_size != next.font_size || old.font_family != next.font_family {
             let font = next.font();
-            for tab in self.tabs.borrow().iter() {
+            let current = self.tabs.borrow();
+            let parked = self.parked.borrow();
+            for tab in current
+                .iter()
+                .chain(parked.values().flat_map(|session| &session.tabs))
+            {
                 tab.shell.set_font(&font);
             }
         }
