@@ -1,6 +1,9 @@
-//! The panel is a projection of two sources. Saved pins have stable order,
-//! then the compositor supplies the live windows. A launcher is never treated
-//! as running merely because Aster asked GIO to start it.
+//! Combine saved pins with windows reported by the compositor. A launch
+//! request alone cannot tell the panel whether an app is running.
+//!
+//! The first matching window occupies the app's pin even when grouping is
+//! off. Anonymous windows stay separate because an empty app ID provides
+//! no evidence that two windows belong to the same application.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Window {
