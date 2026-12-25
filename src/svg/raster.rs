@@ -1,6 +1,10 @@
-//! Render a validated, self-contained SVG frame into an owned Cairo buffer.
-//! No GTK objects cross threads. The UI can recover the original surface
-//! with ImageSurfaceDataOwned::into_inner(), without copying any pixels.
+//! Render validated SVG frames and transparent layers into Cairo buffers.
+//! Cache the librsvg library and its entry points. Each render owns its
+//! document handle and drawing context, so GTK objects stay on the UI thread.
+//!
+//! The worker returns owned pixel data. The receiver can recover the original
+//! surface through `ImageSurfaceDataOwned::into_inner` without copying pixels.
+
 use super::Fit;
 use cairo::{Context, Format, ImageSurface, ImageSurfaceDataOwned};
 use glib::translate::{from_glib_full, ToGlibPtr};
