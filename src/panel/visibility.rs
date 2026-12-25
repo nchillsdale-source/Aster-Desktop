@@ -1,5 +1,10 @@
-//! Event-driven edge behavior. A pointer crossing, an actual window change
-//! or a settings edit can schedule one transition. No pointer polling.
+//! Reevaluate panel visibility when the pointer crosses an edge, window
+//! coverage changes or the user edits preferences. Open menus need the bar
+//! immediately so their anchors stay in place.
+//!
+//! Keep a single pending transition. Repeated window events during a drag
+//! must leave the original deadline intact if the target hasn't changed.
+
 use super::{
     icons::flag,
     model::{Align, Cover, Rect, Visibility},
