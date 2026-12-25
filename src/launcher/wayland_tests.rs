@@ -5,7 +5,7 @@ use super::Launcher;
 use gdk::keys::constants as key;
 use gtk::prelude::*;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     env, fs,
     os::unix::fs::symlink,
     path::Path,
@@ -217,6 +217,86 @@ fn exercise(home: &Path) {
         }
     }
     window.close();
+    workspace_round_trip(&launcher);
+}
+
+fn workspace_round_trip(launcher: &Launcher) {
+    let old_menu = launcher.menu(Rc::new(|| {}));
+    let old_settings = launcher.settings(Rc::new(|| {}));
+    let home_pins = launcher.pins();
+    let apps = launcher.apps();
+    let updates = Rc::new(RefCell::new(Vec::new()));
+    let taskbar = launcher.clone();
+    let _watch = launcher.watch(glib::clone!(@strong taskbar, @strong updates => move || {
+        // A taskbar refresh reads the new preferences synchronously.
+        updates.borrow_mut().push(taskbar.pins());
+    }));
+    launcher.switch_workspace(73);
+    launcher.switch_workspace(73);
+    assert_eq!(
+        updates.borrow().len(),
+        1,
+        "switching to the current project is a no-op"
+    );
+    assert!(taskbar.pins().is_empty());
+    assert!(Rc::ptr_eq(&apps, &launcher.apps()));
+
+    // Simulate events queued just before an overlay was dismissed.
+    press(&old_menu, key::p, true);
+    press(&old_menu, key::d, true);
+    click(&old_settings, "Grid");
+    assert!(launcher.pins().is_empty());
+    assert!(launcher.prefs.borrow().favorites.is_empty());
+    assert!(!launcher.prefs.borrow().grid);
+
+    // A failed atomic replacement must leave the unsaved project intact
+    // until a successful preflight. This fixture is private to this test.
+    let blocked = crate::config::directory_for(73).join("launcher.json");
+    fs::create_dir_all(&blocked).unwrap();
+    assert!(!launcher.set_pin("fixture-3.desktop", true));
+    assert!(launcher.flush_for_switch().is_err());
+    launcher.switch_workspace(0);
+    assert_eq!(launcher.pins(), ["fixture-3.desktop"]);
+    fs::remove_dir(&blocked).unwrap();
+    launcher.flush_for_switch().unwrap();
+    let menu = launcher.menu(Rc::new(|| {}));
+    press(&menu, key::Down, false);
+    press(&menu, key::d, true);
+    click(&menu, "Customize Start menu");
+    click(&menu, "Grid");
+    click(&menu, "Done");
+    assert_eq!(count(&menu), 12);
+    launcher.switch_workspace(0);
+    press(&old_menu, key::p, true);
+    press(&old_menu, key::d, true);
+    assert_eq!(taskbar.pins(), home_pins);
+    assert_eq!(launcher.prefs.borrow().favorites.len(), 1);
+    assert!(launcher
+        .prefs
+        .borrow()
+        .favorites
+        .contains("fixture-0.desktop"));
+    assert!(!launcher.prefs.borrow().grid);
+    launcher.switch_workspace(73);
+    assert_eq!(taskbar.pins(), ["fixture-3.desktop"]);
+    assert_eq!(launcher.prefs.borrow().favorites.len(), 1);
+    assert!(launcher
+        .prefs
+        .borrow()
+        .favorites
+        .contains("fixture-1.desktop"));
+    assert!(launcher.prefs.borrow().grid);
+    let project_pins = vec!["fixture-3.desktop".to_owned()];
+    assert_eq!(
+        *updates.borrow(),
+        [
+            Vec::new(),
+            project_pins.clone(),
+            home_pins.clone(),
+            project_pins
+        ]
+    );
+    assert_eq!(Launcher::new().pins(), home_pins);
 }
 
 fn show(window: &gtk::OffscreenWindow, view: &gtk::Widget) {
