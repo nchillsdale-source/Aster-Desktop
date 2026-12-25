@@ -179,8 +179,10 @@ impl Panel {
         grid.set_row_spacing(8);
         grid.set_column_spacing(8);
         type Toggle = (&'static str, fn(&mut Settings) -> &mut bool);
-        let fields: [Toggle; 10] = [
+        let fields: [Toggle; 12] = [
             ("Search apps", |p| &mut p.search),
+            ("Projects", |p| &mut p.projects),
+            ("Agents", |p| &mut p.agents),
             ("Terminal", |p| &mut p.terminal),
             ("Assistant", |p| &mut p.assistant),
             ("Widgets", |p| &mut p.widgets),
