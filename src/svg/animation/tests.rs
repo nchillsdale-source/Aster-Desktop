@@ -1,5 +1,8 @@
-//! Sample real XML fragments at deterministic times. No display, renderer
-//! or sleeping is required, including for repeated and delayed timelines.
+//! Test the SMIL sampler directly with small XML fragments and explicit
+//! document times. A sample at an exact boundary distinguishes a repeating
+//! track from a frozen one. Check the emitted path tokens and color values
+//! before a renderer can round away differences. No display or timer is needed.
+
 use super::{sample, Track};
 use roxmltree::Document;
 
