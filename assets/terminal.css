@@ -1,5 +1,6 @@
-/* A local provider adds the chosen background opacity to the notebook only.
- * Keep the stack, scroller and text surface clear to avoid a second fill. */
+/* Style the terminal drawer, tabs and settings. src/terminal/appearance.rs
+ * applies the user's opacity to the notebook background. Keep its stack,
+ * scroller and VTE surface clear so the color is applied only once. */
 notebook.terminal-drawer {
     color: #f6f6f7;
     background: transparent;
