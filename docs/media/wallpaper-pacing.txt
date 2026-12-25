@@ -1,4 +1,7 @@
 Aster Desktop • Northlight • 2026-12-25 UTC
+Compare Sync, smoothed 12 fps and strict 12 fps on the same scene.
+Repeat the CPU checks with scripts/test-wayland wallpaper_pacing and
+scripts/test-wayland --cosmic wallpaper_pacing on a private display.
 Each probe observes distinct GTK draws on a private 60 Hz Wayland output.
 The GPU runs used an NVIDIA renderer at 3440 x 1440.
 Rates describe client drawing. Physical monitor scanout was not sampled.
