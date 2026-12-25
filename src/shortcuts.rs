@@ -1,8 +1,10 @@
-//! Opt-in, focused Wayland shortcut capture. Plasma normally handles Meta+A
-//! and Yakuake can own F12. The standard Wayland inhibitor lets a nested
-//! desktop ask for these keys without writing to Plasma's global shortcuts.
-//! It applies to all compositor shortcuts while this surface has keyboard
-//! focus. The keyboard button and Ctrl+Alt+K always release our request.
+//! Ask Wayland to deliver compositor shortcuts to Aster while its surface
+//! has keyboard focus. This can free Meta+A or F12 without changing Plasma's
+//! saved bindings. The keyboard button and Ctrl+Alt+K release the request.
+//!
+//! Keep the capture tied to the realized GTK surface. GDK owns the display
+//! connection and the compositor reports whether inhibition is active.
+
 use glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 use std::ffi::c_void;
