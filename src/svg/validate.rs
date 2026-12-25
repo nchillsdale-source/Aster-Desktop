@@ -1,10 +1,10 @@
-//! Restrict imported artwork to local, declarative SVG. Check the decoded XML
-//! tree before CSS expansion and again after it. XML entities, comments and
-//! namespace prefixes make substring checks of the source alone insufficient.
+//! Check decoded SVG elements, attributes and references before and after
+//! CSS expansion. Namespace prefixes, comments and XML entities can disguise
+//! the meaning of raw source text.
 //!
-//! Besides limiting the source tree we bound the tree a renderer would visit.
-//! A handful of nested, repeated <use> elements can represent millions of
-//! shapes even when the file itself is tiny.
+//! Collect IDs before following local links. Count both child elements and
+//! references in the same traversal to detect cycles and bound the expanded
+//! work a renderer would perform for repeated `<use>` elements.
 
 use roxmltree::{Document, Node};
 use std::collections::HashMap;
