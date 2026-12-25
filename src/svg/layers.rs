@@ -1,7 +1,11 @@
-//! A fast path for artwork built from moving or fading groups. Rasterize
-//! each group once, then sample the original SVG timelines at display time.
-//! This avoids both repeated gradient fills and ghost images between frames.
-//! A file outside this subset automatically uses the general vector player.
+//! Cache independent moving or fading SVG groups. Rasterize each group
+//! once and sample its original timelines at display time. The cache keeps
+//! the cropped texture's position in SVG coordinates so artwork can start
+//! outside the viewport and move into view.
+//!
+//! Keep the complete vector scene available for artwork whose groups depend
+//! on one another or exceed the texture budget.
+
 mod cpu;
 
 use super::{
