@@ -1,10 +1,10 @@
 [package]
 name = "aster-desktop"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 edition = "2021"
 description = "A lightweight Wayland desktop shell for AI-assisted development and agentic workflows"
 readme = "README.md"
-license-file = "LICENSE"
+license-file = "LICENSE.txt"
 publish = false
 
 [dependencies]
