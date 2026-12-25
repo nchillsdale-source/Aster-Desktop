@@ -1,6 +1,9 @@
-//! Convert CSS angles and pixel lengths to SVG user coordinates. A single
-//! function maps directly to animateTransform. Compound functions and pivots
-//! use a matching SVG transform list at every stop, never a matrix blend.
+//! Normalize CSS angles, lengths and pivots into SVG user coordinates.
+//! The first nonempty transform supplies the function order for every stop,
+//! including the identity functions needed to expand `none`.
+//!
+//! Use `animateTransform` for a compatible single function. Preserve a list
+//! for compound transforms so the sampler can interpolate each operation.
 
 use super::{rules::Style, syntax::number, Result};
 use roxmltree::Node;
