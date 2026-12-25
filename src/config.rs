@@ -12,8 +12,24 @@ pub fn directory() -> PathBuf {
     glib::user_config_dir().join("aster-desktop")
 }
 
+/// The original desktop is always Home (id 0). Only an opaque numeric key
+/// reaches the profile path, never a user-visible name or a checkout path.
+/// Passing this key explicitly also keeps a late callback from writing to a
+/// different workspace merely because the user switched desktops.
+pub fn directory_for(id: u64) -> PathBuf {
+    if id == 0 {
+        directory()
+    } else {
+        directory().join("projects").join(id.to_string())
+    }
+}
+
 pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
-    let path = directory().join(format!("{name}.json"));
+    load_for(0, name)
+}
+
+pub fn load_for<T: DeserializeOwned + Default>(id: u64, name: &str) -> T {
+    let path = directory_for(id).join(format!("{name}.json"));
     match read(&path) {
         Ok(value) => value,
         Err(err) if err.kind() == io::ErrorKind::NotFound => T::default(),
@@ -30,13 +46,17 @@ pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
     }
 }
 
-fn read<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     let file = fs::File::open(path)?;
     serde_json::from_reader(io::BufReader::new(file)).map_err(io::Error::other)
 }
 
 pub fn save<T: Serialize + ?Sized>(name: &str, value: &T) -> io::Result<()> {
-    write(&directory().join(format!("{name}.json")), value)
+    save_for(0, name, value)
+}
+
+pub fn save_for<T: Serialize + ?Sized>(id: u64, name: &str, value: &T) -> io::Result<()> {
+    write(&directory_for(id).join(format!("{name}.json")), value)
 }
 
 /// Serialize first, then replace by rename in the same directory. Readers
