@@ -1,9 +1,10 @@
-//! A small, self-contained SMIL sampler for the SVG wallpaper renderer.
+//! Compile SMIL attributes into tracks the wallpaper player can sample at
+//! any document time. A track owns its timing and parsed values. The scene
+//! owns the XML target that receives the sampled text.
 //!
-//! Parse once, then sample using elapsed document time. No callbacks, DOM
-//! mutation, scripting, network access or renderer-specific state live here.
-//! This lets the desktop skip frames while hidden and resume at the correct
-//! position without simulating the missed frames.
+//! Sampling needs no mutable DOM or previous frame. The desktop can skip
+//! hidden frames and resume at the current time without replaying them.
+
 mod color;
 mod numeric;
 mod timing;
