@@ -1,6 +1,8 @@
-//! CSS and SMIL both model repeating timelines, but only CSS has a direction.
-//! Reverse the sample order and mirror easing curves for a backward pass.
-//! An alternating animation uses one double-length SMIL cycle for two passes.
+//! Translate CSS playback direction into SMIL key times and values. Reverse
+//! both the sample order and the easing curves on a backward pass.
+//!
+//! One alternating cycle spans two CSS passes. Adjust duration and repeat
+//! count together so an odd number of passes stops at the correct endpoint.
 
 use super::{
     rules::{Props, Style},
