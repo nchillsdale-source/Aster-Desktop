@@ -8,7 +8,7 @@ use glib::{clone, Propagation};
 use gtk::{prelude::*, EntryIconPosition, Orientation::Horizontal, Orientation::Vertical};
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 #[derive(Copy, Clone)]
@@ -58,6 +58,7 @@ impl Layout {
 
 struct Browser {
     launcher: Launcher,
+    workspace: Weak<u64>,
     apps: Rc<Vec<catalog::App>>,
     matches: RefCell<Vec<usize>>,
     cursor: Cell<usize>,
@@ -104,13 +105,16 @@ pub(super) fn build(
 
     let browser = Rc::new_cyclic(|weak: &std::rc::Weak<Browser>| Browser {
         _pin_watch: (!quick).then(|| {
-            launcher.watch(clone!(@strong weak => move || {
-                if let Some(browser) = weak.upgrade() {
-                    browser.render();
-                }
-            }))
+            launcher.watch(
+                clone!(@weak prefs.workspace as _current, @strong weak => move || {
+                    if let Some(browser) = weak.upgrade() {
+                        browser.render();
+                    }
+                }),
+            )
         }),
         launcher: launcher.clone(),
+        workspace: Rc::downgrade(&prefs.workspace),
         apps: launcher.catalog.snapshot(),
         matches: RefCell::new(Vec::new()),
         cursor: Cell::new(0),
@@ -175,7 +179,11 @@ pub(super) fn build(
             move |_, event| browser.key(event)
         ),
     );
-    glib::idle_add_local_once(clone!(@weak entry => move || entry.grab_focus()));
+    glib::idle_add_local_once(clone!(@weak browser => move || {
+        if browser.workspace.upgrade().is_some() {
+            browser.entry.grab_focus();
+        }
+    }));
     browser.filter(0);
 
     // This root handler owns the view model. All handlers on children owned
@@ -519,6 +527,9 @@ impl Browser {
     }
 
     fn pin(&self, index: usize) {
+        if self.workspace.upgrade().is_none() {
+            return;
+        }
         let id = &self.apps[index].id;
         if !self.launcher.set_pin(id, !self.launcher.pinned(id)) {
             self.error("Couldn’t save pin");
@@ -527,6 +538,9 @@ impl Browser {
     }
 
     fn toggle(self: &Rc<Self>, index: usize) {
+        if self.workspace.upgrade().is_none() {
+            return;
+        }
         self.launcher.edit(|p| p.toggle(&self.apps[index].id));
         self.filter(self.cursor.get());
         self.entry.grab_focus();
@@ -536,6 +550,9 @@ impl Browser {
     }
 
     fn open(&self, index: usize) {
+        if self.workspace.upgrade().is_none() {
+            return;
+        }
         if let Err(error) = self.apps[index].launch(&self.entry.display()) {
             self.error(&format!("Couldn’t launch · {error}"));
             return;
