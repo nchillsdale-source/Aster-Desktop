@@ -1,9 +1,9 @@
-//! Turn a bounded subset of CSS animations into the same tracks as native SMIL.
-//! This runs once on import. The frame loop only sees numeric/color tracks,
-//! never CSS selectors, JavaScript, a browser engine or a second clock.
+//! Translate supported CSS keyframes into the same tracks as native SMIL.
+//! Collect all styles before matching targets so a stylesheet can follow
+//! the elements it animates. The frame loop never has to match selectors.
 //!
-//! The caller checks the SVG safety policy both before and after expansion.
-//! This module copies untouched XML verbatim and escapes replacement text.
+//! The caller checks the SVG safety policy before and after expansion.
+//! Copy untouched XML verbatim and escape replacement text.
 
 mod rules;
 mod syntax;
