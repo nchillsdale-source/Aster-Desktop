@@ -1,6 +1,10 @@
-//! Window sizes are temporary. A card's saved Spot is the user's long-term
-//! preference, and this module computes a separate set of display positions.
-//! Reflow has no GTK dependencies and never writes back to the document.
+//! Compute temporary card positions for the available canvas. The saved
+//! `Spot` records the user's preference. Resizing the window must leave it
+//! intact so a larger canvas can restore the original arrangement.
+//!
+//! Prefer nearby free space and allow edges to touch when a full gap would
+//! move a card much farther. On a crowded canvas, preserve a deliberate
+//! overlap when the user drops a card and no free position remains.
 
 use super::model::{Desktop, Recipe, Spot};
 
