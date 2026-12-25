@@ -1,5 +1,7 @@
 //! Measure the cadence actually painted in the real shell. This probe listens
 //! to existing draws. Installing its own tick loop would change the result.
+//! Compare animation steps with the GTK frame clock to distinguish a
+//! renderer that missed a frame from a deliberately held low-rate frame.
 use super::*;
 
 #[test]
