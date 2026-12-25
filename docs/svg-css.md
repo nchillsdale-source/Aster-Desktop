@@ -1,5 +1,7 @@
 # CSS animations in SVG wallpapers
 
+Open **Widgets → Change wallpaper → Choose SVG…** in the workspace you want to customize. The [wallpaper browser](wallpapers.md#bring-your-own-svg) shows the selected file before you import it.
+
 Choose the included [drift.svg](../examples/drift.svg) as a wallpaper. The peach disc moves across the canvas over six seconds, then reverses smoothly. To try a slower animation, change `6s` to `12s`, save a copy, and import that copy.
 
 ```xml
