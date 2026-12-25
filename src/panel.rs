@@ -22,6 +22,19 @@ use std::{
     time::Duration,
 };
 
+/// A closed set of reversible settings, shared by normal GTK controls
+/// and user-clicked suggestions. No model-provided values reach config.
+#[derive(Clone, Copy)]
+pub enum Adjustment {
+    Dock,
+    Taskbar,
+    AutoHide,
+    Covered,
+    Visible,
+    Top,
+    Bottom,
+}
+
 pub struct Panel {
     shell: Weak<Shell>,
     pub root: gtk::EventBox,
@@ -120,6 +133,12 @@ impl Panel {
         tools.extend([menu, search]);
         for tool in [
             Tool::new(
+                Glyph::Projects,
+                "Projects",
+                "Project workspaces · Ctrl+Alt+W",
+                open(Page::Workspaces),
+            ),
+            Tool::new(
                 Glyph::Terminal,
                 "Terminal",
                 "Drop-down terminal · F12 or Ctrl+`",
@@ -130,6 +149,12 @@ impl Panel {
                 "Assistant",
                 "Local assistant · Ctrl+Shift+I",
                 open(Page::Assistant),
+            ),
+            Tool::new(
+                Glyph::Agents,
+                "Agents",
+                "Agent Center · Ctrl+Alt+A",
+                open(Page::Agents),
             ),
             Tool::new(
                 Glyph::Widgets,
@@ -277,8 +302,8 @@ impl Panel {
         let narrow = width < 1000;
         let zoom = look.zoom && width >= 840;
         let size = look.size.min(if narrow { 25 } else { 40 });
-        let required = 950
-            + (size - 19).max(0) * 8
+        let required = 1170
+            + (size - 19).max(0) * 10
             + (look.spacing - 3).max(0) * 13
             + if zoom { 100 } else { 0 };
         let labels = look.labels && !narrow && width >= required;
@@ -337,6 +362,8 @@ impl Panel {
         for tool in &self.tools {
             let show = match tool.mark {
                 Glyph::Search => settings.search,
+                Glyph::Projects => settings.projects,
+                Glyph::Agents => settings.agents,
                 Glyph::Terminal => settings.terminal,
                 Glyph::Widgets => settings.widgets,
                 Glyph::Assistant => settings.assistant,
@@ -406,6 +433,63 @@ impl Panel {
             if let Some(shell) = self.shell.upgrade() {
                 shell.message("Couldn’t save taskbar settings. Check the configuration directory.");
             }
+        }
+    }
+
+    pub fn adjust(self: &Rc<Self>, action: Adjustment) {
+        self.edit(move |settings| match action {
+            Adjustment::Dock => settings.dock = true,
+            Adjustment::Taskbar => settings.dock = false,
+            Adjustment::AutoHide => settings.visibility = Visibility::Auto,
+            Adjustment::Covered => settings.visibility = Visibility::Dodge,
+            Adjustment::Visible => settings.visibility = Visibility::Always,
+            Adjustment::Top => settings.top = true,
+            Adjustment::Bottom => settings.top = false,
+        });
+    }
+
+    /// Narrow, explicit MCP projection. Never serialize preferences,
+    /// pin identifiers or window titles for local client status requests.
+    pub fn public_layout(&self) -> serde_json::Value {
+        let settings = self.settings.get();
+        serde_json::json!({
+            "layout":if settings.dock {"dock"} else {"taskbar"},
+            "edge":if settings.top {"top"} else {"bottom"},
+            "visibility":settings.visibility
+        })
+    }
+
+    pub fn dismiss_tasks(&self) {
+        self.tasks.dismiss_menu();
+    }
+
+    pub fn workspace(&self, id: u64, name: &str) {
+        if let Some(tool) = self.tools.iter().find(|t| t.mark == Glyph::Projects) {
+            let title = if id == 0 { "Projects" } else { name };
+            tool.label.set_ellipsize(pango::EllipsizeMode::End);
+            tool.label.set_max_width_chars(12);
+            tool.label.set_text(title);
+            tool.button
+                .set_tooltip_text(Some(&format!("Project workspaces · {name} · Ctrl+Alt+W")));
+            flag(&tool.button, "current-project", id != 0);
+            flag(&tool.image, "project-active", id != 0);
+            tool.image.queue_draw();
+            self.style();
+        }
+    }
+
+    pub fn agent_progress(&self, count: usize, waiting: bool) {
+        if let Some(tool) = self.tools.iter().find(|t| t.mark == Glyph::Agents) {
+            let hint = if waiting {
+                "Local MCP request · Ctrl+Alt+M".into()
+            } else if count > 0 {
+                format!("Agent Center · {count} active · Ctrl+Alt+A")
+            } else {
+                "Agent Center · Ctrl+Alt+A".into()
+            };
+            tool.button.set_tooltip_text(Some(&hint));
+            flag(&tool.image, "working", count > 0 || waiting);
+            tool.image.queue_draw();
         }
     }
 
