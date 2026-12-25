@@ -3,6 +3,7 @@ name = "aster-desktop"
 version = "0.1.0"
 edition = "2021"
 description = "A lightweight Wayland desktop shell for AI-assisted development and agentic workflows"
+readme = "README.md"
 license-file = "LICENSE"
 publish = false
 
@@ -32,6 +33,7 @@ tempfile = "3"
 [profile.dev]
 debug = 0
 
+# Favor a compact shell binary. Keep test and release builds separate.
 [profile.release]
 strip = true
 lto = "thin"
