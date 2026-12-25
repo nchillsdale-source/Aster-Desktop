@@ -3,6 +3,11 @@
 {
     (modifiers: [Super], key: "a"): Spawn("gapplication action io.asterdesktop.Shell launcher"),
     (modifiers: [], key: "F12"): Spawn("gapplication action io.asterdesktop.Shell terminal"),
+    (modifiers: [Ctrl, Alt], key: "w"): Spawn("gapplication action io.asterdesktop.Shell workspaces"),
+    (modifiers: [Ctrl, Alt], key: "a"): Spawn("gapplication action io.asterdesktop.Shell agents"),
+    (modifiers: [Ctrl, Alt], key: "m"): Spawn("gapplication action io.asterdesktop.Shell local-mcp"),
+    (modifiers: [Ctrl, Alt], key: "Left"): Spawn("gapplication action io.asterdesktop.Shell previous"),
+    (modifiers: [Ctrl, Alt], key: "Right"): Spawn("gapplication action io.asterdesktop.Shell next"),
     (modifiers: [Alt], key: "F4"): Close,
     (modifiers: [Super], key: "m"): Maximize,
 }
