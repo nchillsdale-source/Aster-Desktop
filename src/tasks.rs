@@ -139,6 +139,15 @@ impl Tasks {
         }
     }
 
+    /// A task popover may outlive its original button. Dismiss it before
+    /// replacing pins so no action is accidentally applied to another set.
+    pub fn dismiss_menu(&self) {
+        if let Some(menu) = self.menu.upgrade() {
+            menu.set_sensitive(false);
+            menu.popdown();
+        }
+    }
+
     pub fn menu_open(&self) -> bool {
         self.menu.upgrade().is_some()
     }
