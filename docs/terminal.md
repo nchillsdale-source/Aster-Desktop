@@ -32,9 +32,22 @@ Position is a percentage of the space left after sizing. Horizontal at 0% means 
 
 Keyboard handling stays inside Aster. **Escape**, **Ctrl+C** and **Ctrl+D** reach the active terminal program. The drawer occupies the workspace inside the prototype window. If Plasma or another program already owns **F12**, use Aster's terminal button or its optional shortcut capture while Aster has focus. Capture can temporarily intercept other desktop shortcuts too. It leaves the saved Plasma bindings unchanged.
 
+## Project workspaces
+
+Each workspace has its own set of terminal tabs. Switching workspaces hides the drawer. Press **F12** to reopen it in the selected workspace. Visiting a project starts no processes by itself.
+
+- In **Home**, each new shell starts in your home directory.
+- In a project, each new shell starts in the project's folder. If you use `cd` in one tab, the other tabs keep their own working directories.
+- On return, you get the same running programs, selected tab, tab order and scrollback. A job that finishes while another workspace is active updates its own tab. Exiting a hidden shell removes that tab.
+- Font, opacity, drawer size and position apply to all workspaces. Shell state lasts only for the current Aster session. Opening Aster again never replays commands or recreates running jobs.
+
+If the project folder has disappeared, become inaccessible or been replaced by a symlink, the drawer shows a diagnostic. Check the project folder and open a **new tab** once it is available again. Existing tabs keep their running processes. Aster checks the folder when opening each tab and passes its path directly to VTE.
+
+Before archiving a workspace, close the shell tabs in that workspace. Even a shell sitting at an idle prompt keeps that workspace busy. The quit prompt checks all workspaces, including the ones you cannot currently see.
+
 ## Sessions and data
 
-Each tab runs the executable named by `$SHELL` in the home directory. A missing or nonabsolute shell path falls back to `/bin/sh`. Terminal commands execute as your Linux user, including normal shell startup files and history settings. Shells have separate environments and independent scrollback limited to 5,000 lines each.
+Each tab runs the executable named by `$SHELL`. A missing or nonabsolute shell path falls back to `/bin/sh`. Terminal commands execute as your Linux user. Normal shell startup files and history settings still apply. Workspace separation organizes tabs and starting folders. It provides no filesystem sandbox. Shells have separate environments and independent scrollback limited to 5,000 lines each.
 
 Closing an individual tab checks the foreground process group on the PTY. If a foreground job is detected, Aster asks first. This cannot detect every process, including background tasks and a program launched with `exec` in place of the shell. Hide the drawer to preserve running work. Closing the last tab hides the terminal. A future **F12** opens a fresh shell.
 
@@ -66,6 +79,7 @@ Width ranges from 25 to 100 and height from 20 to 100. Position values range fro
 ## Maintenance
 
 - `src/terminal.rs` controls the notebook, keyboard routing, positioning, focus and lifetime of each page. A page widget identifies a tab, so reordering cannot redirect a close action to another shell.
+- `src/terminal/workspaces.rs` moves pages and tab labels between a single notebook and an in-memory map keyed by workspace ID. The map stores only nonempty inactive workspaces. A deferred exit identifies both its workspace and page, so it cannot remove a newer tab at the same index. The existing PTY keeps draining output while the page is detached.
 - `src/terminal/geometry.rs` validates percentages and computes the rectangle inside the current workspace.
 - `src/terminal/settings.rs` builds the popover on the stationary workspace. It queries Pango for installed fixed-width fonts only when the gear is opened. On dismissal, it writes each changed section once.
 - `src/terminal/appearance.rs` builds Pango font descriptions and updates existing VTE views. One local CSS provider paints the entire notebook background, including the margins. [VTE's background setting](https://gnome.pages.gitlab.gnome.org/vte/gtk3/method.Terminal.set_clear_background.html) lets that fill show through the text area. Changing opacity does not resize the PTY.
@@ -74,17 +88,19 @@ Width ranges from 25 to 100 and height from 20 to 100. Position values range fro
 
 ### Checks
 
-Run the geometry and appearance tests without opening a display.
+Run the geometry, appearance and working-directory tests without opening a display.
 
 ```sh
 ./dev cargo test --bin aster-desktop terminal::
 ```
 
-Run the PTY test with the project's [isolated Wayland harness](tray.md). It launches real `/bin/sh` processes in a temporary home. It checks shell output, tab isolation, shortcuts, hidden-session continuity, live layout, font changes, persistence, reset and safe tab cleanup. The test renders the drawer over clear and solid surfaces to verify background opacity and foreground contrast at 0%, 35% and 100%.
+Run the PTY test with the project's [isolated Wayland harness](tray.md). It launches real `/bin/sh` processes in a temporary home. It checks shell output, tab isolation, shortcuts, live layout, font changes, persistence, reset and safe tab cleanup. The test renders the drawer over clear and solid surfaces to verify background opacity and foreground contrast at 0%, 35% and 100%.
+
+The workspace checks switch projects during launch and a foreground job. They verify working directories, command state, stale close buttons, reordered tabs, missing and redirected folders, and 30,000 lines of output while hidden. The test reads the working directories of its own disposable child processes through Linux `/proc`.
 
 ```sh
-scripts/test-wayland live_tabs
-scripts/test-wayland --cosmic live_tabs
+scripts/test-wayland terminal
+scripts/test-wayland --cosmic terminal
 ```
 
 For a quick offscreen check in a graphical development session, GTK can also draw to a hidden window with a temporary home.
