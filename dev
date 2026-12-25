@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Keep developer tools scoped to this project. The installed desktop never
 # needs Cargo, this script, root privileges or development headers.
+# From the project root, use ./dev cargo test --locked to test or ./dev
+# with no arguments to compile and run a development build. This wrapper
+# only adjusts its own environment and writes any linker aliases under build/.
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 if ! pkg-config --exists 'gtk+-3.0 >= 3.24'; then
