@@ -1,5 +1,10 @@
-//! The document clock and the interpolation clock are independent.
-//! A repeated animation may freeze partway through its final iteration.
+//! Map elapsed document time to a SMIL keyframe interval in two steps.
+//! `Clock` applies the start, repeat and fill rules. `Segments` locates the
+//! surrounding values and applies the track's easing or discrete step.
+//!
+//! Keep these calculations separate so a track can freeze partway through a
+//! repeat without changing how its keyframes interpolate.
+
 use super::{checked, entries, Value, MAX_NUMBER};
 use roxmltree::Node;
 
