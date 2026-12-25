@@ -2,7 +2,9 @@
 # Verify the actual shell scripts and optimized binary from another working
 # directory, including a basename with spaces and an isolated dummy app.
 set -euo pipefail
-[[ $HOME == /case/fixture/home && $WAYLAND_DISPLAY == wayland-aster ]] || exit 2
+[[ $HOME == /case/fixture/home && $WAYLAND_DISPLAY == wayland-aster &&
+   $XDG_RUNTIME_DIR == /case/fixture/runtime ]] || exit 2
+display_socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 launch='/case/test app/run'
 out="$ASTER_TEST_OUTPUT/release-$ASTER_TEST_COMPOSITOR"
 mkdir -p "$XDG_DATA_HOME/applications"
@@ -14,10 +16,17 @@ Exec=/usr/bin/touch /tmp/launcher-passed
 Icon=utilities-terminal
 APP
 args=(--fullscreen)
+client_env=()
 profile="$XDG_CONFIG_HOME/aster-desktop"
 if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     args=(--cosmic)
     profile="$profile/nested/aster-desktop"
+else
+    # Reproduce a stdio host that strips XDG_RUNTIME_DIR. Our private
+    # namespace has a fresh /run so this never touches the user's login.
+    export XDG_RUNTIME_DIR="/run/user/$UID" WAYLAND_DISPLAY="$display_socket"
+    mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+    client_env=(env -u XDG_RUNTIME_DIR)
 fi
 
 # Use the KDE GTK theme, in addition to the Adwaita checks in the Rust tests.
@@ -158,7 +167,7 @@ if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
         [[ -S $socket ]] && break
     done
     [[ -S $socket ]]
-    # Validate both commands while a separate Wayland process holds keyboard
+    # Validate commands while a separate Wayland process holds keyboard
     # focus. The shell must not rely on GTK receiving these shortcut events.
     other_client() {
         rm -f /tmp/other-active
@@ -192,6 +201,183 @@ if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     if kill -0 "$pty" 2>/dev/null; then echo 'Shortcut failed to restore VTE focus' >&2; exit 1; fi
     kill "$other"
     echo 'COSMIC shortcuts from a focused independent Wayland client passed'
+    sleep 0.3
+    other_client
+    step G
+    sleep 0.35
+    step q
+    step Y
+    [[ $(XDG_RUNTIME_DIR="${socket%/*}" WAYLAND_DISPLAY="${socket##*/}" timeout 2 wl-paste --no-newline) == zxqw ]]
+    step e
+    kill "$other"
+    echo 'Agent Center shortcut from a focused independent Wayland client passed'
+    sleep 0.3
+    other_client
+fi
+
+# Use the public launcher on the outer desktop. Even the nested bridge
+# must require explicit activation and bind only its own private socket.
+bridge='/case/test app/aster-mcp'
+route=()
+endpoint="$XDG_RUNTIME_DIR/aster-desktop/desktop.sock"
+expected=window
+if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
+    route=(--nested)
+    expected=nested
+    endpoint="$XDG_RUNTIME_DIR/aster-desktop/nested.sock"
+fi
+[[ ! -e $endpoint ]]
+step Z
+sleep 0.35
+capture_output local-mcp
+step X
+step b
+step u
+if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
+    copied=$(XDG_RUNTIME_DIR="${socket%/*}" WAYLAND_DISPLAY="${socket##*/}" timeout 2 wl-paste --no-newline)
+    jq -e --arg dir "$XDG_RUNTIME_DIR" '.mcpServers.aster |
+        .args == ["--nested"] and .env == {"XDG_RUNTIME_DIR":$dir}' <<<"$copied" >/dev/null
+else
+    copied=$(timeout 2 wl-paste --no-newline)
+    jq -e '.mcpServers.aster | .args == [] and .env == null' <<<"$copied" >/dev/null
+fi
+jq -e --arg exe "$bridge" '.mcpServers.aster.command == $exe' <<<"$copied" >/dev/null
+echo 'Local MCP client command and runtime directory passed'
+step E
+step b
+step u
+for _ in {1..35}; do
+    [[ -S $endpoint ]] && break
+    sleep 0.05
+done
+if [[ ! -S $endpoint ]]; then
+    echo 'Local MCP switch did not create the expected socket' >&2
+    capture_output local-mcp-click
+    exit 1
+fi
+[[ $(stat -c %a "$endpoint") == 600 ]]
+read_status() {
+    timeout 5 "$@" "$bridge" "${route[@]}" <<'JSON'
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"release-test","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aster_status","arguments":{}}}
+JSON
+}
+status=$(read_status "${client_env[@]}")
+jq -es --arg mode "$expected" '.[1].result.content[0].text | fromjson | .mode == $mode and .workspace_names == false and .request_controls == false' <<<"$status" >/dev/null
+# An explicitly invalid directory must not fall back to the active desktop.
+invalid=$(read_status env XDG_RUNTIME_DIR=/tmp)
+jq -es '.[1].result.isError == true' <<<"$invalid" >/dev/null
+step b
+step u
+[[ ! -e $endpoint ]]
+step e
+step 0
+echo 'MCP keyboard shortcut, private route, read-only status and revocation passed'
+
+# Exercise actual stacking and hit testing. In COSMIC another client is
+# still mapped below the controls layer. A dialog behind the form cannot
+# receive this click sequence, even if it reports itself as mapped.
+mkdir "$HOME/Aster project"
+step W
+sleep 0.25
+for target in O w S; do
+    step "$target"
+    step b
+    step u
+    sleep 0.25
+done
+capture_output project-folders
+step y
+step b
+step u
+step Y
+if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
+    chosen=$(XDG_RUNTIME_DIR="${socket%/*}" WAYLAND_DISPLAY="${socket##*/}" timeout 2 wl-paste --no-newline)
+    kill "$other"
+else
+    chosen=$(timeout 2 wl-paste --no-newline)
+fi
+[[ $chosen == "$HOME/Aster project" ]] || { echo "Unexpected folder: $chosen" >&2; exit 1; }
+step e
+step 0
+echo 'Project browser, pointer selection and return to form passed'
+
+# The nested desktop has a different session bus. A second invocation on
+# the outer bus can only address an existing window in ordinary KWin mode.
+if [[ $ASTER_TEST_COMPOSITOR == kwin ]]; then
+    project='/tmp/Project with spaces'
+    registry="$profile/workspaces.json"
+    other_project='/tmp/Another project'
+    mkdir "$project" "$other_project"
+    "$launch" --project "$project"
+    [[ $(pgrep -x aster-desktop) == "$app" ]]
+    await_file "$registry" 'opening a project'
+    opened_id() {
+        jq -er --arg path "$1" '
+            .active as $id | .entries[] |
+            select(.id == $id and .id > 0 and .root == $path and .archived == false) | .id
+        ' "$registry"
+    }
+    project_id=$(opened_id "$project")
+    # Three choices distinguish backward movement from forward movement.
+    "$launch" --project "$other_project"
+    other_id=$(opened_id "$other_project")
+    "$launch" --project "$project"
+    [[ $(opened_id "$project") == "$project_id" ]]
+    if pgrep -P "$app" -x sh >/dev/null; then echo 'Project opened a shell eagerly' >&2; exit 1; fi
+    echo 'Project launch reused the running window and selected the requested folder'
+
+    # Observe the saved selection after real key events, allowing the private
+    # compositor and the application time to finish processing each switch.
+    await_active() {
+        for _ in {1..60}; do
+            if jq -e --argjson id "$1" '.active == $id' "$registry" >/dev/null; then return; fi
+            kill -0 "$app"
+            sleep 0.05
+        done
+        echo "Expected workspace $1 after $2" >&2
+        cat "$registry" >&2
+        exit 1
+    }
+    step t
+    sleep 0.35
+    pty=$(pgrep -P "$app" -x sh)
+    [[ $(readlink "/proc/$pty/cwd") == "$project" ]]
+    step P
+    await_active 0 'Ctrl+Alt+Left'
+    step P
+    await_active "$other_id" 'Ctrl+Alt+Left wrapping from Home'
+    step N
+    await_active 0 'Ctrl+Alt+Right wrapping to Home'
+    step N
+    await_active "$project_id" 'Ctrl+Alt+Right'
+    step t
+    [[ $(pgrep -P "$app" -x sh) == "$pty" ]]
+    step x
+    sleep 0.45
+    if kill -0 "$pty" 2>/dev/null; then echo 'Project shell failed to exit' >&2; exit 1; fi
+    echo 'Project cycling and terminal working directory, resume and EOF passed'
+
+    # The offline draft accepts text without a model. Read it back through
+    # the session clipboard without submitting a task or contacting a model.
+    step G
+    sleep 0.35
+    capture_output agents
+    step q
+    step H
+    step Y
+    [[ $(timeout 2 wl-paste --no-newline) == zxqwhome ]]
+    step e
+    echo 'Agent Center shortcut and draft input passed'
+
+    step W
+    sleep 0.2
+    capture_output workspaces
+    step H
+    step r
+    await_active 0 'Ctrl+Alt+W, home and Return'
+    echo 'Workspace chooser shortcut, filter and activation passed'
 fi
 kill -0 "$app"
 printf 'After feature tests\n' >> "$out-memory.txt"
@@ -214,7 +400,7 @@ done
 if kill -0 "$top" 2>/dev/null; then echo 'Shell did not close normally' >&2; exit 1; fi
 wait "$top"
 trap - EXIT
-[[ -S "$XDG_RUNTIME_DIR/wayland-aster" ]]
+[[ -S "$display_socket" ]]
 if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     [[ ! -e ${socket%/*} ]]
     if kill -0 "$compositor" 2>/dev/null; then echo 'Nested compositor survived quit' >&2; exit 1; fi
