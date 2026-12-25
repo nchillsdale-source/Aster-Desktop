@@ -1,6 +1,9 @@
-//! Start, the Dock and the taskbar share one ordered set of desktop IDs.
-//! A view owns its subscription. The publisher stores only weak references,
-//! so repeatedly opening Start cannot keep old menus or callbacks alive.
+//! Keep Start, the Dock and the taskbar in sync through an ordered list
+//! of desktop IDs. Retain pins for missing apps so a temporary uninstall
+//! doesn't erase the user's ordering.
+//!
+//! Each view owns its subscription. The publisher keeps weak references
+//! so reopening Start cannot keep earlier menus or callbacks alive.
 
 use super::{App, Launcher, Preferences};
 use std::{
