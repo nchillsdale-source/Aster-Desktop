@@ -1,6 +1,6 @@
 //! The widget canvas contains no desktop-file scanner or application icons.
-//! The JSON model outlives each GTK view. Rebuilds happen only on edits to a
-//! recipe, while live values update the existing labels and gauges in place.
+//! The board owns one persistent GTK canvas and refresh timer. Its workspace
+//! owns the cards, their saved state and the currently playing wallpaper.
 mod data;
 mod editor;
 mod layout;
@@ -30,15 +30,26 @@ struct Drag {
 pub struct Board {
     pub canvas: gtk::Overlay,
     layout: gtk::Layout,
+    active: RefCell<Rc<Workspace>>,
+    reflow_queued: Cell<bool>,
+}
+
+/// Only the board keeps this model alive. Every project-specific callback
+/// targets it weakly, including delayed text edits and SVG loads. Replacing it
+/// invalidates the previous visit even if we immediately return to the same ID.
+struct Workspace {
+    id: u64,
+    canvas: gtk::Overlay,
+    layout: gtk::Layout,
     desktop: RefCell<Desktop>,
     wall: wallpaper::State,
     drag: Cell<Option<Drag>>,
-    reflow_queued: Cell<bool>,
     views: RefCell<Vec<views::View>>,
     metrics: RefCell<Readings>,
-    open: Box<dyn Fn(Option<usize>)>,
+    open: Rc<dyn Fn(Option<usize>)>,
     pending_write: RefCell<Option<glib::SourceId>>,
-    report: Box<dyn Fn(&str)>,
+    dirty: Cell<bool>,
+    report: Rc<dyn Fn(&str)>,
 }
 
 impl Board {
@@ -46,20 +57,16 @@ impl Board {
         open: impl Fn(Option<usize>) + 'static,
         report: impl Fn(&str) + 'static,
     ) -> Rc<Self> {
+        let canvas = gtk::Overlay::new();
+        let layout = gtk::Layout::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+        let active = Workspace::load(0, &canvas, &layout, Rc::new(open), Rc::new(report));
         let board = Rc::new(Self {
-            canvas: gtk::Overlay::new(),
-            layout: gtk::Layout::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE),
-            desktop: RefCell::new(config::load("desktop")),
-            wall: wallpaper::State::default(),
-            drag: Cell::new(None),
+            canvas,
+            layout,
+            active: RefCell::new(active),
             reflow_queued: Cell::new(false),
-            views: RefCell::new(Vec::new()),
-            metrics: RefCell::new(Readings::default()),
-            open: Box::new(open),
-            report: Box::new(report),
-            pending_write: RefCell::new(None),
         });
-        board.restore_wallpaper();
+        board.active.borrow().restore_wallpaper();
         board.canvas.add_overlay(&board.layout);
         board.layout.style_context().add_class("canvas");
         board.layout.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
@@ -67,7 +74,8 @@ impl Board {
         board.layout.connect_button_press_event(move |_, event| {
             if event.button() == 3 {
                 if let Some(board) = weak.upgrade() {
-                    (board.open)(None);
+                    let open = board.active.borrow().open.clone();
+                    open(None);
                 }
                 return glib::Propagation::Stop;
             }
@@ -84,13 +92,13 @@ impl Board {
                     if !board.reflow_queued.replace(true) {
                         glib::idle_add_local_once(glib::clone!(@weak board => move || {
                             board.reflow_queued.set(false);
-                            board.reposition();
+                            board.active.borrow().reposition();
                         }));
                     }
                 }
             }
         });
-        board.rebuild();
+        board.active.borrow().rebuild();
 
         // One timer for the whole board, regardless of the number of widgets.
         // An invisible board never requests samples from /proc or redraws.
@@ -100,11 +108,59 @@ impl Board {
                 return glib::ControlFlow::Break;
             };
             if board.canvas.is_mapped() {
-                board.refresh();
+                board.active.borrow().refresh();
             }
             glib::ControlFlow::Continue
         });
         board
+    }
+
+    pub fn panel(&self, index: Option<usize>, close: Rc<dyn Fn()>) -> gtk::Widget {
+        let active = self.active.borrow().clone();
+        // A queued Cancel from an old editor must not close an unrelated
+        // shell overlay opened after the project changed.
+        let close = Rc::new(glib::clone!(@weak active as _current => move || close()));
+        active.panel(index, close)
+    }
+
+    /// The shell calls this before committing a switch. An I/O failure keeps
+    /// the current model dirty, allowing a retry without losing the last edit.
+    pub fn flush_for_switch(&self) -> std::io::Result<()> {
+        self.active.borrow().flush_for_switch()
+    }
+
+    pub fn flush(&self) {
+        self.active.borrow().flush();
+    }
+
+    /// Preserve the visible canvas and its shell bindings while replacing
+    /// the document beneath it. ID 0 always selects the original Home files.
+    pub fn switch_workspace(&self, id: u64) {
+        let next = {
+            let current = self.active.borrow();
+            if current.id == id {
+                return;
+            }
+            // Also protect direct callers. A successful preflight makes this
+            // check cheap and avoids writing a pristine default desktop.
+            if let Err(err) = current.flush_for_switch() {
+                (current.report)(&format!("Could not save this desktop. {err}"));
+                return;
+            }
+            current.drag.set(None);
+            Workspace::load(
+                id,
+                &self.canvas,
+                &self.layout,
+                current.open.clone(),
+                current.report.clone(),
+            )
+        };
+        // Drop the old player and its frame clock before swapping children.
+        // Reuse the overlay and layout so shell parenting and insets survive.
+        self.active.replace(next.clone());
+        next.restore_wallpaper();
+        next.rebuild();
     }
 
     /// Reserve panel space only in the interactive layer. The wallpaper
@@ -112,6 +168,31 @@ impl Board {
     pub fn set_insets(&self, top: i32, bottom: i32) {
         self.layout.set_margin_top(top.max(0));
         self.layout.set_margin_bottom(bottom.max(0));
+    }
+}
+
+impl Workspace {
+    fn load(
+        id: u64,
+        canvas: &gtk::Overlay,
+        layout: &gtk::Layout,
+        open: Rc<dyn Fn(Option<usize>)>,
+        report: Rc<dyn Fn(&str)>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            id,
+            canvas: canvas.clone(),
+            layout: layout.clone(),
+            desktop: RefCell::new(config::load_for(id, "desktop")),
+            wall: wallpaper::State::default(),
+            drag: Cell::new(None),
+            views: RefCell::new(Vec::new()),
+            metrics: RefCell::new(Readings::default()),
+            open,
+            report,
+            pending_write: RefCell::new(None),
+            dirty: Cell::new(false),
+        })
     }
 
     fn space(&self) -> (i32, i32) {
@@ -133,8 +214,11 @@ impl Board {
     fn rebuild(self: &Rc<Self>) {
         self.drag.set(None);
         let mut views = self.views.borrow_mut();
-        for view in views.drain(..) {
-            self.layout.remove(&view.widget);
+        views.clear();
+        // On a project switch the previous model has already been dropped.
+        // Its widgets are still parented to this persistent layout.
+        for child in self.layout.children() {
+            self.layout.remove(&child);
         }
         for (index, card) in self.desktop.borrow().widgets.iter().enumerate() {
             let view = views::build(self, index, &card.recipe);
@@ -248,6 +332,7 @@ impl Board {
     /// writes during typing, then flush immediately on any other edit or exit.
     fn note(self: &Rc<Self>, index: usize, value: String) {
         self.desktop.borrow_mut().widgets[index].recipe.text = value;
+        self.dirty.set(true);
         if let Some(previous) = self.pending_write.take() {
             previous.remove();
         }
@@ -255,32 +340,45 @@ impl Board {
         let id = glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
             if let Some(board) = weak.upgrade() {
                 board.pending_write.take();
-                board.save();
+                board.flush();
             }
         });
         self.pending_write.replace(Some(id));
     }
 
-    pub fn flush(&self) {
-        if self.pending_write.borrow().is_some() {
-            self.save();
+    fn flush(&self) {
+        if let Err(err) = self.flush_for_switch() {
+            (self.report)(&format!("Could not save this desktop. {err}"));
         }
     }
 
     fn save(&self) {
+        self.dirty.set(true);
+        self.flush();
+    }
+
+    fn flush_for_switch(&self) -> std::io::Result<()> {
         if let Some(id) = self.pending_write.take() {
             id.remove();
         }
-        if let Err(err) = config::save("desktop", &*self.desktop.borrow()) {
-            (self.report)(&format!("Could not save this desktop. {err}"));
+        // A failed scheduled write no longer has a timer. Track dirtiness
+        // separately, so a switch still retries it and can surface the error.
+        if self.dirty.get() {
+            config::save_for(self.id, "desktop", &*self.desktop.borrow())?;
+            self.dirty.set(false);
         }
+        self.flush_wallpaper()
     }
 }
 
 /// Only widget headers take the drag grab. Text editing, scrolling, and native
 /// context menus inside a note remain fully usable. The clock has no card
 /// background, so the entire face serves as its handle.
-fn drag_handle(board: &Rc<Board>, index: usize, content: &impl IsA<gtk::Widget>) -> gtk::EventBox {
+fn drag_handle(
+    board: &Rc<Workspace>,
+    index: usize,
+    content: &impl IsA<gtk::Widget>,
+) -> gtk::EventBox {
     let handle = gtk::EventBox::new();
     handle.set_visible_window(false);
     handle.add(content);
@@ -290,7 +388,7 @@ fn drag_handle(board: &Rc<Board>, index: usize, content: &impl IsA<gtk::Widget>)
             | gdk::EventMask::BUTTON1_MOTION_MASK,
     );
     handle.set_tooltip_text(Some("Drag to move · Right-click to edit"));
-    let weak: Weak<Board> = Rc::downgrade(board);
+    let weak: Weak<Workspace> = Rc::downgrade(board);
     handle.connect_button_press_event(glib::clone!(@strong weak => move |_,event| {
         if let Some(board) = weak.upgrade() {
             match event.button() {
@@ -329,7 +427,7 @@ pub fn clock_text() -> (String, String) {
 }
 
 #[cfg(test)]
-impl Board {
+impl Workspace {
     pub fn refresh_for_test(&self) {
         self.refresh();
         let positions = self.desktop.borrow().layout(self.space());
@@ -358,7 +456,11 @@ mod tests;
 
 #[cfg(test)]
 impl Board {
+    pub fn refresh_for_test(&self) {
+        self.active.borrow().refresh_for_test()
+    }
+
     pub fn animation_state(&self) -> Option<(f64, bool)> {
-        self.wall.playback_state()
+        self.active.borrow().wall.playback_state()
     }
 }
