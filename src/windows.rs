@@ -1,8 +1,11 @@
-//! A window list for Aster's own single-output, nested COSMIC session.
+//! Track windows on Aster's single nested COSMIC output. The Plasma preview
+//! never opens this connection. Check for the COSMIC interfaces before
+//! subscribing to Wayland's list of top-level windows.
 //!
-//! The regular Plasma preview never opens this connection. Even in nested
-//! mode we require the COSMIC globals before subscribing to the standard
-//! foreign toplevel list. We never query the host's window manager or D-Bus.
+//! Drive the connection from GLib socket events. Watch for writability only
+//! while outgoing data needs to drain, and remove the watch on disconnect
+//! so a dead socket cannot keep the GTK loop busy.
+
 mod model;
 mod protocols;
 
