@@ -3,7 +3,7 @@
 //! A failed import changes neither the canvas nor the last usable profile.
 use super::{
     editor::{choices, clear},
-    Board,
+    Workspace,
 };
 use crate::{
     config,
@@ -43,12 +43,20 @@ struct Preferences {
 pub(super) struct State {
     prefs: RefCell<Preferences>,
     player: RefCell<Option<Rc<Player>>>,
-    loading: Cell<bool>,
+    loading: RefCell<Option<glib::JoinHandle<()>>>,
+    dirty: Cell<bool>,
     error: RefCell<Option<String>>,
 }
 
-fn saved_file() -> PathBuf {
-    config::directory().join("wallpaper.svg")
+impl Drop for State {
+    fn drop(&mut self) {
+        // Stop the completion task immediately. A blocking rasterization
+        // already in progress may finish, but its result cannot reach GTK
+        // or replace a project's stored SVG after the switch.
+        if let Some(task) = self.loading.take() {
+            task.abort();
+        }
+    }
 }
 
 fn note(message: &str, class: &str) -> gtk::Label {
@@ -95,12 +103,12 @@ fn motion_label(player: &Rc<Player>) -> gtk::Label {
     label
 }
 
-impl Board {
+impl Workspace {
     /// Draw the old, cached wallpaper immediately during startup. Read and
     /// render an opted-in SVG on a worker after GTK has measured the canvas.
     pub(super) fn restore_wallpaper(self: &Rc<Self>) {
         self.background();
-        let mut prefs: Preferences = config::load("wallpaper");
+        let mut prefs: Preferences = config::load_for(self.id, "wallpaper");
         prefs.playback = prefs.playback.normalized();
         prefs.imported = prefs
             .imported
@@ -112,7 +120,9 @@ impl Board {
         self.wall.prefs.replace(prefs);
         if source != Source::Still {
             glib::idle_add_local_once(glib::clone!(@weak self as board => move || {
-                board.load_svg(source,None,||{});
+                if board.wall.prefs.borrow().source == source {
+                    board.load_svg(source, None, || {});
+                }
             }));
         }
     }
@@ -131,9 +141,18 @@ impl Board {
     }
 
     fn save_wallpaper(&self) {
-        if let Err(err) = config::save("wallpaper", &*self.wall.prefs.borrow()) {
+        self.wall.dirty.set(true);
+        if let Err(err) = self.flush_wallpaper() {
             (self.report)(&format!("Couldn’t save the wallpaper choice. {err}"));
         }
+    }
+
+    pub(super) fn flush_wallpaper(&self) -> std::io::Result<()> {
+        if self.wall.dirty.get() {
+            config::save_for(self.id, "wallpaper", &*self.wall.prefs.borrow())?;
+            self.wall.dirty.set(false);
+        }
+        Ok(())
     }
 
     fn change_playback(&self, change: impl FnOnce(&mut Playback)) {
@@ -150,15 +169,20 @@ impl Board {
         import: Option<PathBuf>,
         done: impl FnOnce() + 'static,
     ) {
-        if self.wall.loading.replace(true) {
+        if self.wall.loading.borrow().is_some() {
             return;
         }
         self.wall.error.take();
         let size = svg::canvas_size(&self.canvas);
         let settings = self.wall.prefs.borrow().playback;
-        let file = (source == Source::Imported).then(|| import.clone().unwrap_or_else(saved_file));
+        // Loading an existing choice is read-only. Rewriting unchanged
+        // settings could block a later switch on a read-only filesystem.
+        let changed = import.is_some() || self.wall.prefs.borrow().source != source;
+        let saved = config::directory_for(self.id).join("wallpaper.svg");
+        let file =
+            (source == Source::Imported).then(|| import.clone().unwrap_or_else(|| saved.clone()));
         let weak = Rc::downgrade(self);
-        glib::MainContext::default().spawn_local(async move {
+        let task = glib::MainContext::default().spawn_local(async move {
             let prepared = svg::prepare(file, size, settings.fit).await;
             let Some(board) = weak.upgrade() else {
                 return;
@@ -171,7 +195,7 @@ impl Board {
                         .ok_or("Missing wallpaper source")?;
                     // Store only user-chosen, validated artwork. No file
                     // watching or dependency on an external mount at login.
-                    config::write_bytes(&saved_file(), xml.as_bytes())
+                    config::write_bytes(&saved, xml.as_bytes())
                         .map_err(|e| format!("Could not store this wallpaper. {e}"))?;
                     board.wall.prefs.borrow_mut().imported = path
                         .file_name()
@@ -196,10 +220,12 @@ impl Board {
                 player.view.show();
                 board.wall.player.replace(Some(player));
                 board.wall.prefs.borrow_mut().source = source;
-                board.save_wallpaper();
+                if changed {
+                    board.save_wallpaper();
+                }
                 Ok::<_, String>(())
             });
-            board.wall.loading.set(false);
+            board.wall.loading.take();
             if let Err(message) = result {
                 if board.wall.player.borrow().is_none() {
                     board.wall.prefs.borrow_mut().source = Source::Still;
@@ -209,6 +235,7 @@ impl Board {
             }
             done();
         });
+        self.wall.loading.replace(Some(task));
     }
 
     pub(super) fn wallpaper_row(self: &Rc<Self>, page: &gtk::Box, close: Close) {
@@ -219,7 +246,7 @@ impl Board {
         active.set_ellipsize(pango::EllipsizeMode::Middle);
         line.pack_start(&active, true, true, 0);
         let button = ui::button("Change wallpaper", "secondary");
-        button.connect_clicked(glib::clone!(@strong self as board,@weak page => move |_| board.wallpaper_settings(&page,close.clone())));
+        button.connect_clicked(glib::clone!(@weak self as board,@weak page => move |_| board.wallpaper_settings(&page,close.clone())));
         line.add(&button);
         page.add(&line);
     }
@@ -231,7 +258,7 @@ impl Board {
         source: Source,
         path: Option<PathBuf>,
     ) {
-        if self.wall.loading.get() {
+        if self.wall.loading.borrow().is_some() {
             return;
         }
         clear(page);
@@ -256,7 +283,7 @@ impl Board {
         let prefs = self.wall.prefs.borrow();
         let head = ui::hbox(8);
         let back = ui::icon_button("go-previous-symbolic", "Back to widgets");
-        back.connect_clicked(glib::clone!(@strong self as board,@weak page,@strong close => move |_|board.library(&page,close.clone())));
+        back.connect_clicked(glib::clone!(@weak self as board,@weak page,@strong close => move |_|board.library(&page,close.clone())));
         head.add(&back);
         head.pack_start(&ui::label("Wallpaper", "title"), true, true, 0);
         let done = ui::button("Done", "primary");
@@ -274,8 +301,8 @@ impl Board {
             let active = prefs.source == Source::Still && self.desktop.borrow().wallpaper == style;
             let button = ui::button(title, if active { "primary" } else { "preset" });
             button.connect_clicked(
-                glib::clone!(@strong self as board,@weak page,@strong close => move |_| {
-                    if board.wall.loading.get() {return;}
+                glib::clone!(@weak self as board,@weak page,@strong close => move |_| {
+                    if board.wall.loading.borrow().is_some() {return;}
                     board.wall.player.take();
                     board.wall.error.take();
                     board.wall.prefs.borrow_mut().source=Source::Still;
@@ -305,13 +332,13 @@ impl Board {
         );
         bundled.set_tooltip_text(Some("Play the built-in northern lights"));
         bundled.connect_clicked(
-            glib::clone!(@strong self as board,@weak page,@strong close => move |_| {
+            glib::clone!(@weak self as board,@weak page,@strong close => move |_| {
                 board.select_svg(&page,close.clone(),Source::Northlight,None);
             }),
         );
         sources.add(&bundled);
         let choose = ui::button("Choose SVG…", "preset");
-        choose.connect_clicked(glib::clone!(@strong self as board,@weak page,@strong close => move |_|board.choose_svg(&page,close.clone())));
+        choose.connect_clicked(glib::clone!(@weak self as board,@weak page,@strong close => move |_|board.choose_svg(&page,close.clone())));
         sources.add(&choose);
         page.add(&sources);
         if !prefs.imported.is_empty() {
@@ -330,7 +357,7 @@ impl Board {
             );
             apply.set_sensitive(prefs.source != Source::Imported);
             apply.connect_clicked(
-                glib::clone!(@strong self as board,@weak page,@strong close =>move |_| {
+                glib::clone!(@weak self as board,@weak page,@strong close =>move |_| {
                     board.select_svg(&page,close.clone(),Source::Imported,None);
                 }),
             );
@@ -341,20 +368,28 @@ impl Board {
             page.add(&note(message, "warning"));
         }
         if prefs.source != Source::Still {
-            page.add(&choices("Fit",&[("Cover",Fit::Cover),("Contain",Fit::Contain),("Stretch",Fit::Stretch)],prefs.playback.fit,
-                glib::clone!(@strong self as board => move |fit|board.change_playback(|p|p.fit=fit))));
+            page.add(&choices(
+                "Fit",
+                &[
+                    ("Cover", Fit::Cover),
+                    ("Contain", Fit::Contain),
+                    ("Stretch", Fit::Stretch),
+                ],
+                prefs.playback.fit,
+                glib::clone!(@weak self as board => move |fit|board.change_playback(|p|p.fit=fit)),
+            ));
             if let Some(player) = self.wall.player.borrow().as_ref().filter(|p| p.animated()) {
                 animated.add(&motion_label(player));
                 page.add(&choices(
                     "Frame rate",
                     &[("Sync",0), ("60 fps",60), ("30 fps",30), ("20 fps",20), ("12 fps",12)],
                     prefs.playback.fps,
-                    glib::clone!(@strong self as board => move |fps| board.change_playback(|p| p.fps = fps))
+                    glib::clone!(@weak self as board => move |fps| board.change_playback(|p| p.fps = fps))
                 ));
                 let smooth = gtk::CheckButton::with_label("Smooth motion between frames");
                 smooth.set_active(prefs.playback.smooth);
                 smooth.set_tooltip_text(Some("Fill gaps between slower frames at display speed. Turn off to keep a strict frame cap."));
-                smooth.connect_toggled(glib::clone!(@strong self as board => move |button| {
+                smooth.connect_toggled(glib::clone!(@weak self as board => move |button| {
                     board.change_playback(|p| p.smooth = button.is_active());
                 }));
                 page.add(&smooth);
@@ -366,7 +401,7 @@ impl Board {
                     },
                     "secondary",
                 );
-                pause.connect_clicked(glib::clone!(@strong self as board => move |button|{
+                pause.connect_clicked(glib::clone!(@weak self as board => move |button|{
                     board.change_playback(|p| p.paused = !p.paused);
                     button.set_label(if board.wall.prefs.borrow().playback.paused {"Resume animation"} else {"Pause animation"});
                 }));
@@ -377,53 +412,24 @@ impl Board {
         page.show_all();
     }
 
-    /// An embedded chooser stays on the same Wayland layer as the settings.
-    /// A separate file dialog could otherwise open behind the overlay.
     fn choose_svg(self: &Rc<Self>, page: &gtk::Box, close: Close) {
         clear(page);
-        let top = ui::hbox(8);
-        let cancel = ui::button("Cancel", "secondary");
-        cancel.connect_clicked(glib::clone!(@strong self as board,@weak page,@strong close => move |_|board.wallpaper_settings(&page,close.clone())));
-        top.add(&cancel);
-        top.pack_start(
-            &ui::label("Choose an SVG wallpaper", "title"),
-            true,
-            true,
-            0,
-        );
-        let apply = ui::button("Use wallpaper", "primary");
-        apply.set_sensitive(false);
-        top.add(&apply);
-        page.add(&top);
-        let picker = gtk::FileChooserWidget::new(gtk::FileChooserAction::Open);
-        picker.set_local_only(true);
-        picker.set_create_folders(false);
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("SVG images"));
-        filter.add_pattern("*.[sS][vV][gG]");
-        filter.add_mime_type("image/svg+xml");
-        picker.add_filter(filter);
-        picker.set_current_folder(
-            glib::user_special_dir(glib::UserDirectory::Pictures).unwrap_or_else(glib::home_dir),
-        );
-        picker.connect_selection_changed(glib::clone!(@weak apply => move |picker| {
-            apply.set_sensitive(picker.filename().is_some_and(|path|path.is_file()));
-        }));
-        picker.connect_file_activated(glib::clone!(@weak apply => move |_| apply.clicked()));
-        apply.connect_clicked(
-            glib::clone!(@strong self as board,@weak page,@weak picker => move |_| {
-                if let Some(path) = picker.filename() {
-                    board.select_svg(&page,close.clone(),Source::Imported,Some(path));
-                }
+        let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
+            .filter(|path| path.is_dir())
+            .unwrap_or_else(glib::home_dir);
+        let kind = ui::picker::Kind::Wallpaper {
+            width: (self.canvas.allocated_width() - 96).clamp(436, 780),
+            height: (self.canvas.allocated_height() - 264).clamp(220, 440),
+        };
+        let browser = ui::picker::browser(
+            kind,
+            pictures,
+            glib::clone!(@weak self as board, @weak page => move |choice| match choice {
+                Some(path) => board.select_svg(&page, close.clone(), Source::Imported, Some(path)),
+                None => board.wallpaper_settings(&page, close.clone()),
             }),
         );
-        let fit = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
-        fit.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-        let w = (self.canvas.allocated_width() - 96).clamp(436, 780);
-        let h = (self.canvas.allocated_height() - 244).clamp(240, 440);
-        fit.set_size_request(w, h);
-        fit.add(&picker);
-        page.add(&fit);
+        page.add(&browser);
         page.show_all();
     }
 }
@@ -434,3 +440,6 @@ impl State {
         self.player.borrow().as_ref().map(|p| p.state())
     }
 }
+
+#[cfg(test)]
+mod tests;
