@@ -339,7 +339,7 @@ fn table(columns: &[Alignment], cells: &[Text]) -> gtk::Widget {
     grid.upcast()
 }
 
-pub(super) fn reply(text: &str) -> gtk::Widget {
+pub(crate) fn reply(text: &str) -> gtk::Widget {
     // GLib strings cross a NUL-terminated C boundary. A model can send an
     // escaped NUL in otherwise valid JSON, so make that byte visible.
     let clean = if text.contains('\0') {
