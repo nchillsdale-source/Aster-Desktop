@@ -1,3 +1,6 @@
+//! Standalone example compiled by the desktop tour. The three cases
+//! cover mixed values, a filter with no matches and an empty input.
+
 fn sum_even(numbers: &[i32]) -> i32 {
     numbers.iter().filter(|n| *n % 2 == 0).sum()
 }
