@@ -1,0 +1,109 @@
+# Start and Quick Launch
+
+With Aster focused, press **Super+A** (the Start or Windows key plus A). A small centered panel opens with the search field ready for typing. Every edit updates the matches immediately. **Enter** opens the highlighted app. **Escape** dismisses the panel.
+
+If Plasma handles **Super+A** before Aster receives it, use **Ctrl+Space** or click **Search apps**. The keyboard button in the panel controls focused shortcut capture.
+
+Click the **Aster** button at the left of the panel to open Start and browse installed applications. Click the star on an app to add it to **Favorites**. Click the pin beside the star to add a shortcut to the taskbar or Dock. Both choices keep the widget board free of icons.
+
+## Personalize Start
+
+Right-click the **Aster** button, or use the settings button next to the Start search field. Each choice applies with a single click. Choose **Done** to see the updated menu.
+
+| Control | Choices |
+| --- | --- |
+| Layout | A single list or a grid of tiles |
+| Spacing | Roomy gives six rows or twelve tiles per page. Compact gives eight rows or twenty tiles. |
+| Search field | Place it at the top or near the panel at the bottom. |
+| Open to | Start in All apps or Favorites. |
+| After launch | Dismiss Start or keep it open to choose more applications. |
+| Accent | Apricot, Sky, Mint or Lilac. The accent also applies to Quick Launch. |
+
+For a compact favorites menu, star a few apps, then choose **Grid**, **Compact**, and **Favorites**. **Reset defaults** keeps your stars and pins. Settings save as you change them, including when you leave with Escape. A write error appears in the panel if settings can only be kept for the current session.
+
+Quick Launch always searches all apps, shows up to five results per page, and closes after a successful launch. In Start, the search follows your selected tab. Switch to **All apps** to broaden a search from Favorites.
+
+## Taskbar and Dock
+
+Right-click any app in Start to see **Pin to taskbar** and **Add to favorites**. You can also use the pin and star buttons directly. Pinning works independently of Favorites. Switching between the horizontal taskbar and floating Dock preserves the same shortcuts and order.
+
+- Click a pinned app to launch it. Middle-click to ask the application to launch again. A single-instance application can choose to reuse a window.
+- Drag a pin onto another pin to move it there. The highlighted target shows the destination. You can also right-click a pin and choose **Move left**, **Move right**, or **Unpin from taskbar**.
+- Scroll over the strip with a wheel or touchpad to reach additional tasks. Arrow buttons appear when the bar has room for them.
+- If a pinned app becomes unavailable, its shortcut stays in place. Right-click to remove it, or reinstall the app to restore the shortcut.
+
+The normal Plasma preview shows launch shortcuts. Inside the nested COSMIC session the strip also shows real applications on the current workspace. A short line marks an open app, an apricot line marks the active app, and a dim mark indicates minimized windows. Click a single running app to activate it, minimize it when active, or restore it. Right-click to manage it. The **×** beside a window requests that it close.
+
+With grouping enabled, multiple windows for one app share a button with a count. Click the button to choose a window by title. Each title has its own close action. With grouping disabled, the first window occupies its pin and the remaining windows have separate buttons. Apps without an identifiable desktop entry still support window controls. Adding a pin requires a matching installed app.
+
+## Search and keyboard controls
+
+An app can match by its localized name, generic description, desktop ID suffix, or supplied keywords. A search for `terminal` can find Konsole when its desktop entry lists that description. Every term must match. Exact names come first, followed by prefixes, other name matches and keyword matches.
+
+With the search field focused, use the following controls.
+
+| Control | Action |
+| --- | --- |
+| **↑** or **↓** | Move one row |
+| **←** or **→** | Move between grid tiles when the field is empty |
+| **Alt+←** or **Alt+→** | Move between grid tiles while editing a query |
+| **Page Up** or **Page Down** | Move to the previous or next page |
+| **Ctrl+1** or **Ctrl+2** | Switch between All apps and Favorites in Start |
+| **Ctrl+D** | Add or remove the highlighted app from Favorites in Start |
+| **Ctrl+P** | Pin or unpin the highlighted app in Start |
+
+You can also page with the mouse wheel or the arrow buttons. Search text stays in the open panel. The launcher stores no search history or usage log.
+
+## Maintenance
+
+Aster writes the following defaults to `$XDG_CONFIG_HOME/aster-desktop/launcher.json` (usually `~/.config/aster-desktop/launcher.json`) when settings are reset with no stars or pins.
+
+```json
+{
+  "grid": false,
+  "compact": false,
+  "accent": "apricot",
+  "search_bottom": false,
+  "open_favorites": false,
+  "keep_open": false,
+  "favorites": [],
+  "pins": []
+}
+```
+
+- `src/launcher.rs` owns the shared settings and switches between Start and its preferences. Stable desktop IDs identify favorites across locale changes and reinstalls.
+- `src/launcher/catalog.rs` asks GIO for applications visible in the current session. It caches one sorted index on first use. A change notification invalidates that index for the next opening, leaving any open menu stable under the pointer. The selected app launches through GIO with a display context. Search input never runs as a shell command.
+- `src/launcher/browser.rs` renders just one page of buttons and icons. Its cursor indexes the filtered results. The page stays the same height while typing so the centered search field stays still.
+- `src/launcher/pins.rs` stores the order of desktop IDs and sends changes to open views. Weak subscriptions allow closed menus to be freed. `src/launcher/actions.rs` provides contextual menus for Start and running tasks.
+- `src/tasks/model.rs` matches compositor app IDs against desktop entries and groups windows. Only an unambiguous match permits launching or pinning an installed app. `src/tasks.rs` manages sizing, scroll controls, and menu visibility. It preserves buttons across focus, title and minimize updates, including changes while the pointer is down. `src/tasks/button.rs` owns window actions and the in-process drag gesture. It uses the same local gesture in both compositor modes.
+- `src/launcher/settings.rs` builds the preference controls. `assets/launcher.css` provides the accent styles. Changes to the list of accents should update both files and the `Accent` enum.
+
+## Verification
+
+Run the model tests without a display.
+
+```sh
+./dev cargo test --bin aster-desktop launcher::
+./dev cargo test --bin aster-desktop tasks::
+```
+
+With a Wayland compositor and session bus available, run the opt-in GTK test.
+
+```sh
+./dev cargo test --bin aster-desktop launcher_on_wayland -- --ignored --nocapture
+```
+
+The test creates a private home and XDG app database in a temporary directory. It uses an offscreen GTK window, injects keys into its own search fields, checks settings and favorites after reopening, and verifies real GIO launches through harmless marker files. It exercises the panel after opening. Check the **Super+A** binding separately in the full shell.
+
+The project's private Wayland harness can also run this test in a virtual KWin session.
+
+```sh
+scripts/test-wayland launcher_on_wayland
+```
+
+Verify pin controls and the task strip inside disposable compositor sessions. These tests create a private application database, use a virtual pointer to hover, launch, drag and right-click, and check popup placement on both edges. They also assert that dragging never executes the launcher. The COSMIC test adds two real GTK windows and checks grouping, activation, minimization, restoration and closing. It changes an application title during a click to verify the button remains usable.
+
+```sh
+scripts/test-wayland task_strip
+scripts/test-wayland --cosmic task_strip
+```

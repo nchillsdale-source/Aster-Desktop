@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <title>Drift</title>
+  <style>
+    @keyframes drift {
+      from { transform: translateX(0);     opacity: 0.55 }
+      50%  {                               opacity: 1 }
+      to   { transform: translateX(320px); opacity: 0.55 }
+    }
+    .sun { animation: drift 6s ease-in-out infinite alternate }
+  </style>
+  <rect width="640" height="360" fill="#101c34"/>
+  <circle class="sun" cx="160" cy="180" r="56" fill="#ffb38b"/>
+</svg>

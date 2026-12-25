@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Private COSMIC supervisor. Called by ./run --cosmic on a fresh session bus.
+# Closing the outer window ends Aster, and quitting Aster ends the compositor.
+set -euo pipefail
+comp=$1
+shell=$2
+profile=$3
+prefix=$4
+shift 4
+
+# With winit the compositor is always a client of the outer Wayland display.
+# Never run directly on a tty or fall back to owning the host's video device.
+[[ ${COSMIC_BACKEND:-} == winit && ${WAYLAND_DISPLAY:-} == /* && -S $WAYLAND_DISPLAY ]] || exit 2
+[[ $XDG_CONFIG_HOME == "$XDG_RUNTIME_DIR/config" && $XDG_RUNTIME_DIR == */aster.???????? ]] || exit 2
+"$comp" --no-xwayland &
+compositor=$!
+client=
+cleanup_children() {
+    if [[ -n $client ]]; then kill "$client" 2>/dev/null || :; fi
+    kill "$compositor" 2>/dev/null || :
+    wait "$compositor" 2>/dev/null || :
+    if [[ -n $client ]]; then wait "$client" 2>/dev/null || :; fi
+}
+trap cleanup_children EXIT
+
+# Only inspect the fresh private directory made by ./run. A .lock file is
+# not a Wayland socket, and an error must never open layers on the host.
+for _ in {1..200}; do
+    kill -0 "$compositor" 2>/dev/null || break
+    for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+        [[ -S $socket ]] && break 2
+    done
+    sleep 0.05
+done
+if [[ -z ${socket:-} || ! -S $socket ]]; then
+    echo 'The nested compositor did not open a Wayland socket.' >&2
+    exit 1
+fi
+export WAYLAND_DISPLAY="${socket##*/}" XDG_CONFIG_HOME="$profile"
+# D-Bus services started for the nested desktop must also see the inner
+# display. Update only this invocation's private bus, never systemd's bus.
+dbus-update-activation-environment WAYLAND_DISPLAY XDG_CONFIG_HOME
+GDK_BACKEND=wayland ASTER_NESTED=1 LD_LIBRARY_PATH="$prefix/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$shell" "$@" &
+client=$!
+wait -n "$compositor" "$client"

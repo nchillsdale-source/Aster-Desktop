@@ -1,0 +1,9 @@
+/target/
+/build/
+/results/
+*.log
+*.part
+/dist/
+/io.asterdesktop.*.desktop
+# Keep the local development journal and workstation paths private.
+/MEMORY.md

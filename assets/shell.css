@@ -1,0 +1,33 @@
+.toast {
+    background: #202433;
+    border: 1px solid rgba(255,255,255,.2);
+    border-radius: 13px;
+    padding: 12px 16px;
+    color: #fff3ec;
+    font-size: 13px;
+}
+.dim { background: rgba(8,10,20,.23); }
+.keycap {
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgba(255,255,255,.08);
+    color: #dee0ea;
+    font-size: 12px;
+}
+calendar { background: transparent; color: #f6f6f7; border: none; padding: 8px; }
+calendar:selected { color: #1d202b; background: #ffb38b; }
+calendar:indeterminate { color: #8c93a7; }
+.assistant combobox button { background: rgba(255,255,255,.075); padding: 9px 12px; border-radius: 9px; }
+.assistant combobox button:hover { background: rgba(255,255,255,.13); }
+.chat-heading { font-weight: 600; font-size: 16px; }
+.chat-text { color: #e3e6ed; padding-bottom: 8px; }
+.panel-hint {
+    background: #272d3c;
+    border: 1px solid rgba(214,224,255,.26);
+    border-radius: 8px;
+    padding: 7px 11px;
+    color: #f9faff;
+    font-size: 13px;
+    font-weight: 500;
+}
+.resize-grip { background: transparent; }

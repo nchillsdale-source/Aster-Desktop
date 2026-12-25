@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'">
+<title>Aster Desktop · Wayland preview</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.45 Inter, "Noto Sans", sans-serif; background: #10131c; color: #f5f5fc; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 1650px; padding: 22px clamp(12px,4vw,54px); }
+  header { display: flex; align-items: center; gap: 12px; }
+  header img { width: 35px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 600; }
+  header span { color: #b4bacb; margin-left: auto; font-size: 14px; }
+  a { color: #ffc5a2; text-underline-offset: 3px; }
+  nav { display: flex; margin: 20px 0 15px; flex-wrap: wrap; gap: 6px; }
+  nav a { background: #1f2330; border-radius: 9px; padding: 8px 13px; font-size: 14px; text-decoration: none; color: #d1d6e6; }
+  nav a:hover { background: #323848; }
+  a:focus-visible { outline: 3px solid #ffb38b; outline-offset: 3px; }
+  main { display: flex; flex-direction: column; }
+  figure { margin: 0; display: none; }
+  figure:target, main:not(:has(:target)) figure:first-child { display: block; }
+  figure > a { display: grid; justify-items: center; background: #0b0e15; border-radius: 13px; overflow: hidden; }
+  figure img, figure video { display: block; width: 100%; height: auto; max-height: 67vh; object-fit: contain; }
+  figcaption { padding: 14px 0 4px; color: #c5cede; }
+  b { color: #ffbb92; padding-right: 9px; font-weight: 600; }
+  footer { border-top: 1px solid #2d3343; padding-top: 15px; margin-top: 16px; color: #a5aec4; font-size: 14px; }
+  code { color: #eeeef8; background: #222736; padding: 2px 6px; border-radius: 4px; }
+  figure video { border-radius: 13px; background: #080a10; }
+  #tray img { max-width: 880px; }
+  :target { scroll-margin-top: 175px; }
+  body:not(:has(figure:target)) a[href="#workspace"], body:has(#workspace:target) a[href="#workspace"] { background: #463833; color: #ffbb92; }
+  body:has(#desktop:target) a[href="#desktop"] { background: #463833; color: #ffbb92; }
+  body:has(#tour:target) a[href="#tour"] { background: #463833; color: #ffbb92; }
+  body:has(#dock:target) a[href="#dock"] { background: #463833; color: #ffbb92; }
+  body:has(#appearance:target) a[href="#appearance"] { background: #463833; color: #ffbb92; }
+  body:has(#behavior:target) a[href="#behavior"] { background: #463833; color: #ffbb92; }
+  body:has(#items:target) a[href="#items"] { background: #463833; color: #ffbb92; }
+  body:has(#start:target) a[href="#start"] { background: #463833; color: #ffbb92; }
+  body:has(#settings:target) a[href="#settings"] { background: #463833; color: #ffbb92; }
+  body:has(#search:target) a[href="#search"] { background: #463833; color: #ffbb92; }
+  body:has(#terminal:target) a[href="#terminal"] { background: #463833; color: #ffbb92; }
+  body:has(#widgets:target) a[href="#widgets"] { background: #463833; color: #ffbb92; }
+  body:has(#tray:target) a[href="#tray"] { background: #463833; color: #ffbb92; }
+  body:has(#assistant:target) a[href="#assistant"] { background: #463833; color: #ffbb92; }
+  body:has(#wide:target) a[href="#wide"] { background: #463833; color: #ffbb92; }
+  body:has(#terminal-options:target) a[href="#terminal-options"] { background: #463833; color: #ffbb92; }
+  body:has(#wallpaper:target) a[href="#wallpaper"] { background: #463833; color: #ffbb92; }
+  body:has(#motion:target) a[href="#motion"] { background: #463833; color: #ffbb92; }
+  body:has(#calendar:target) a[href="#calendar"] { background: #463833; color: #ffbb92; }
+  body:has(#hint:target) a[href="#hint"] { background: #463833; color: #ffbb92; }
+  @supports not selector(:has(*)) { figure { display: block; margin-bottom: 25px; } }
+  @media (max-width: 760px) { header span { display: none; } nav a { padding: 6px 9px; } :target { scroll-margin-top: 20px; } }
+</style>
+<header>
+  <img src="assets/aster.svg" alt="">
+  <h1>Aster Desktop</h1>
+  <span>Rust · Wayland · Phase 1</span>
+</header>
+<nav aria-label="Choose a demo or screenshot">
+  <a href="#workspace">Workspace</a>
+  <a href="#tour">Play tour</a>
+  <a href="#desktop">Taskbar</a>
+  <a href="#dock">Dock</a>
+  <a href="#appearance">Appearance</a>
+  <a href="#behavior">Behavior</a>
+  <a href="#items">Tray items</a>
+  <a href="#start">Start</a>
+  <a href="#settings">Start settings</a>
+  <a href="#search">Quick Launch</a>
+  <a href="#terminal">Terminal</a>
+  <a href="#widgets">Widget editor</a>
+  <a href="#tray">Clipboard and bin</a>
+  <a href="#assistant">Local AI</a>
+  <a href="#wide">Resize chat</a>
+  <a href="#terminal-options">Terminal settings</a>
+  <a href="#wallpaper">Wallpaper</a>
+  <a href="#motion">Motion</a>
+  <a href="#calendar">Calendar</a>
+  <a href="#hint">Hover labels</a>
+</nav>
+<main>
+  <figure id="workspace">
+    <a href="docs/media/workspace.png" aria-label="Open the full workspace screenshot"><img src="docs/media/workspace.png" alt="Aster showing three passing Rust tests in the terminal next to a sample assistant response."></a>
+    <figcaption><b>Working with AI</b>Keep a conversation beside the terminal. The developer runs the test command. <a href="#tour">Play the tour</a></figcaption>
+  </figure>
+  <figure id="desktop">
+    <a href="docs/media/taskbar.png" aria-label="Open the full Taskbar screenshot"><img src="docs/media/taskbar.png" alt="The widget canvas opens with a clock, live system readings and a quick note. Right-click the bar for settings."></a>
+    <figcaption><b>Taskbar</b>The widget canvas opens with a clock, live system readings and a quick note. Right-click the bar for settings.</figcaption>
+  </figure>
+  <figure id="tour">
+    <video controls playsinline preload="metadata" poster="docs/media/workspace.png" aria-label="Silent 26-second recording of Aster running on a private test display">
+      <source src="docs/media/aster-tour.mp4" type="video/mp4">
+    </video>
+    <figcaption><b>26 seconds in Aster</b>Follow a sample Rust question from the assistant to three passing tests in a terminal tab. <a href="docs/media/aster-tour.mp4">Play the MP4 separately</a></figcaption>
+  </figure>
+  <figure id="dock">
+    <a href="docs/media/dock.png" aria-label="Open the full Dock screenshot"><img src="docs/media/dock.png" alt="Switch to a floating icon row. The bar and Dock remember separate appearance choices."></a>
+    <figcaption><b>Dock</b>Switch to a floating icon row. The bar and Dock remember separate appearance choices.</figcaption>
+  </figure>
+  <figure id="appearance">
+    <a href="docs/media/appearance.png" aria-label="Open the full Appearance screenshot"><img src="docs/media/appearance.png" alt="Choose the edge, alignment, icon size, spacing, opacity, screen gap and hover effect."></a>
+    <figcaption><b>Appearance</b>Choose the edge, alignment, icon size, spacing, opacity, screen gap and hover effect.</figcaption>
+  </figure>
+  <figure id="behavior">
+    <a href="docs/media/behavior.png" aria-label="Open the full Behavior screenshot"><img src="docs/media/behavior.png" alt="Select auto-hide or have the bar move out of the way when covered by an application."></a>
+    <figcaption><b>Behavior</b>Select auto-hide or have the bar move out of the way when covered by an application.</figcaption>
+  </figure>
+  <figure id="items">
+    <a href="docs/media/items.png" aria-label="Open the full Tray items screenshot"><img src="docs/media/items.png" alt="Decide which shortcuts and clock details belong on the bar."></a>
+    <figcaption><b>Tray items</b>Decide which shortcuts and clock details belong on the bar.</figcaption>
+  </figure>
+  <figure id="start">
+    <a href="docs/media/start.png" aria-label="Open the full Start screenshot"><img src="docs/media/start.png" alt="Pin apps, mark favorites and launch installed applications."></a>
+    <figcaption><b>Start</b>Pin apps, mark favorites and launch installed applications.</figcaption>
+  </figure>
+  <figure id="settings">
+    <a href="docs/media/start-settings.png" aria-label="Open the full Start settings screenshot"><img src="docs/media/start-settings.png" alt="Right-click the Aster symbol to customize the menu in place."></a>
+    <figcaption><b>Start settings</b>Right-click the Aster symbol to customize the menu in place.</figcaption>
+  </figure>
+  <figure id="search">
+    <a href="docs/media/quick-launch.png" aria-label="Open the full Super+A screenshot"><img src="docs/media/quick-launch.png" alt="Type part of an app name to narrow the list. Here, “kon” brings up matching apps in the center of the workspace."></a>
+    <figcaption><b>Super+A</b>Type part of an app name to narrow the list. Here, “kon” brings up matching apps in the center of the workspace.</figcaption>
+  </figure>
+  <figure id="terminal">
+    <a href="docs/media/terminal.png" aria-label="Open the full F12 screenshot"><img src="docs/media/terminal.png" alt="Two live terminal tabs. The gear adjusts size and position. Hiding the drawer keeps sessions running."></a>
+    <figcaption><b>F12</b>Two live terminal tabs. The gear adjusts size and position. Hiding the drawer keeps sessions running.</figcaption>
+  </figure>
+  <figure id="widgets">
+    <a href="docs/media/widget-editor.png" aria-label="Open the full Create a widget screenshot"><img src="docs/media/widget-editor.png" alt="Insert live fields and save a reusable template. No code is required."></a>
+    <figcaption><b>Create a widget</b>Insert live fields and save a reusable template. No code is required.</figcaption>
+  </figure>
+  <figure id="tray">
+    <a href="docs/media/tray.png" aria-label="Open the full Tray screenshot"><img src="docs/media/tray.png" alt="The clipboard and recycle bin shown side by side with disposable test data. In Aster, open one at a time."></a>
+    <figcaption><b>Tray</b>The clipboard and recycle bin shown side by side with disposable test data. In Aster, open one at a time.</figcaption>
+  </figure>
+  <figure id="assistant">
+    <a href="docs/media/assistant.png" aria-label="Open the full Local assistant screenshot"><img src="docs/media/assistant.png" alt="Local assistant. Read a sample reply with selectable code, lists and a table. Copy the code block or the full Markdown reply."></a>
+    <figcaption><b>Local assistant</b>Read a sample reply with selectable code, lists and a table. Copy the code block or the full Markdown reply.</figcaption>
+  </figure>
+  <figure id="wide">
+    <a href="docs/media/assistant-resized.png" aria-label="Open the full Resize chat screenshot"><img src="docs/media/assistant-resized.png" alt="Resize chat. Drag the lower-left corner or either handle. The sidebar remembers its size. Use the square button to expand and restore."></a>
+    <figcaption><b>Resize chat</b>Drag the lower-left corner or either handle. The sidebar remembers its size. Use the square button to expand and restore.</figcaption>
+  </figure>
+  <figure id="terminal-options">
+    <a href="docs/media/terminal-settings.png" aria-label="Open the full Terminal settings screenshot"><img src="docs/media/terminal-settings.png" alt="Terminal settings. Adjust the font, size and opacity while the terminal is running. This test used Adwaita Mono at 13 pt and 80% opacity."></a>
+    <figcaption><b>Terminal settings</b>Adjust the font, size and opacity while the terminal is running. This test used Adwaita Mono at 13 pt and 80% opacity.</figcaption>
+  </figure>
+  <figure id="wallpaper">
+    <a href="docs/media/canvas.png" aria-label="Open the full Northlight screenshot"><img src="docs/media/canvas.png" alt="Northlight. Open Widgets and choose Change wallpaper. Play Northlight or import an animated SVG."></a>
+    <figcaption><b>Northlight</b>Open Widgets and choose Change wallpaper. Play Northlight or import an animated SVG.</figcaption>
+  </figure>
+  <figure id="motion">
+    <a href="docs/media/motion.png" aria-label="Open the full Motion screenshot"><img src="docs/media/motion.png" alt="Motion. The live counter shows how many frames Aster draws. Smooth motion fills the gaps at low frame rates. Turn it off for a strict cap."></a>
+    <figcaption><b>Motion</b>The live counter shows how many frames Aster draws. Smooth motion fills the gaps at low frame rates. Turn it off for a strict cap.</figcaption>
+  </figure>
+  <figure id="calendar">
+    <a href="docs/media/calendar.png" aria-label="Open the full Calendar screenshot"><img src="docs/media/calendar.png" alt="Calendar. The calendar follows the clock and opens toward the workspace on either edge."></a>
+    <figcaption><b>Calendar</b>The calendar follows the clock and opens toward the workspace on either edge.</figcaption>
+  </figure>
+  <figure id="hint">
+    <a href="docs/media/hover.png" aria-label="Open the full Hover labels screenshot"><img src="docs/media/hover.png" alt="Hover labels. The clipboard shortcut stays in front of the calendar without stealing focus."></a>
+    <figcaption><b>Hover labels</b>The clipboard shortcut stays in front of the calendar without stealing focus.</figcaption>
+  </figure>
+</main>
+<footer>
+  This tour is local. Click an image for full resolution.
+  To try the controls, run <code>./run --cosmic</code> in the project folder or <code>./run</code> for a lighter window.
+  <a href="README.md">Open the project overview</a>
+</footer>
+</html>

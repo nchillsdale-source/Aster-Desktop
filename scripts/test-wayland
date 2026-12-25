@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Compile on the host. Run only the test executable and a test-only keyboard
+# fixture on a private Wayland display, with a fresh home, D-Bus and network.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    echo 'Usage: scripts/test-wayland [--cosmic] [release | tour | test-filter]'
+    echo 'See docs/tray.md for dependencies and isolation details.'
+    exit
+fi
+
+mode=kwin
+mounts=()
+if [[ ${1:-} == --cosmic ]]; then
+    shift
+    mode=cosmic
+    cosmic="$PWD/build/cosmic/usr/bin/cosmic-comp"
+    if [[ ! -x "$cosmic" ]]; then
+        cosmic="$(command -v cosmic-comp || true)"
+    fi
+    if [[ ! -x "$cosmic" ]]; then
+        echo 'The COSMIC test requires build/cosmic/usr/bin/cosmic-comp or cosmic-comp in PATH.' >&2
+        exit 1
+    fi
+    mounts+=(--ro-bind "$cosmic" /case/bin/cosmic-comp)
+    layer="$PWD/build/cosmic/usr/lib64/libgtk-layer-shell.so.0"
+    [[ -e "$layer" ]] || layer=/usr/lib64/libgtk-layer-shell.so.0
+    if [[ ! -e "$layer" ]]; then
+        echo 'The nested surface test requires GTK Layer Shell in the COSMIC build or /usr/lib64.' >&2
+        exit 1
+    fi
+    mounts+=(--ro-bind "$(realpath "$layer")" /case/lib/libgtk-layer-shell.so.0)
+fi
+tour=0
+if [[ ${1:-} == tour ]]; then
+    command -v ffmpeg >/dev/null || { echo "Install FFmpeg with libopenh264 to export the optional tour." >&2; exit 1; }
+    tour=1
+    set -- integrated_shell
+fi
+if [[ ${1:-} == release ]]; then
+    scripts/build
+    mounts+=(--ro-bind "$PWD/run" "/case/test app/run"
+        --ro-bind "$PWD/assets/shortcuts.ron" "/case/test app/assets/shortcuts.ron"
+        --ro-bind "$PWD/scripts/nested-session" "/case/test app/scripts/nested-session"
+        --ro-bind "$PWD/tests/wayland/other.py" "/case/bin/other.py"
+        --ro-bind "$PWD/dist/aster-desktop" "/case/test app/dist/aster-desktop"
+        --ro-bind "$PWD/tests/wayland/release.sh" /case/bin/release.sh)
+    if [[ $mode == cosmic ]]; then
+        if [[ -x "$PWD/build/cosmic/usr/bin/cosmic-comp" ]]; then
+            mounts+=(--ro-bind "$PWD/build/cosmic/usr" "/case/test app/build/cosmic/usr")
+        fi
+    fi
+fi
+if (( $# > 1 )) || [[ ${1:-} == -* ]]; then
+    echo 'Usage: scripts/test-wayland [--cosmic] [release | tour | test-filter]' >&2
+    exit 2
+fi
+for tool in bwrap kwin_wayland dbus-run-session cc pkg-config wayland-scanner jq wl-copy ktrash6; do
+    command -v "$tool" >/dev/null || { echo "Missing test dependency: $tool" >&2; exit 1; }
+done
+if [[ -r /dev/udmabuf && -w /dev/udmabuf ]]; then
+    # KWin can allocate Mesa software framebuffers from anonymous memory.
+    # This does not require access to the host's graphics card or input.
+    mounts+=(--dev-bind /dev/udmabuf /dev/udmabuf)
+fi
+
+work="$(mktemp -d -t aster-wayland.XXXXXXXX)"
+trap 'rm -rf -- "$work"' EXIT
+mkdir -p results/wayland
+if ! ./dev cargo test --locked --bin aster-desktop --no-run --message-format=json > "$work/build.json"; then
+    jq -r 'select(.reason == "compiler-message") | .message.rendered' "$work/build.json" >&2
+    exit 1
+fi
+# Query Cargo directly. Fedora and upstream Cargo can use different paths
+# for hashed test executables, and a glob can silently pick an old binary.
+tests="$(jq -er 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "aster-desktop") | .executable' "$work/build.json")"
+[[ -x "$tests" ]] || { echo 'Missing Cargo test binary' >&2; exit 1; }
+
+xml=tests/wayland/vendor/fake-input.xml
+wayland-scanner client-header "$xml" "$work/fake-input.h"
+wayland-scanner private-code "$xml" "$work/fake-input.c"
+read -r -a flags <<< "$(pkg-config --cflags --libs wayland-client)"
+cc -std=c11 -Wall -Wextra -I"$work" tests/wayland/pulse.c "$work/fake-input.c" "${flags[@]}" -o "$work/pulse"
+
+# Never inherit a user's socket, activation token, shell profile or HOME.
+# Only the dedicated results subdirectory is writable outside the sandbox.
+# The tests run as the invoking user and need no global installation.
+env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 SHELL=/bin/sh \
+    XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE NO_AT_BRIDGE=1 \
+    GDK_BACKEND=wayland GTK_THEME=Adwaita:dark LIBGL_ALWAYS_SOFTWARE=1 \
+    HOME=/case/fixture/home XDG_CONFIG_HOME=/case/fixture/config \
+    XDG_CACHE_HOME=/case/fixture/cache XDG_DATA_HOME=/case/fixture/data \
+    XDG_RUNTIME_DIR=/case/fixture/runtime ASTER_TEST_OUTPUT=/case/results \
+    ASTER_PRIVATE_TRAY_TEST=1 ASTER_TERMINAL_TEST_NATIVE=1 ASTER_EXPORT_TOUR="$tour" \
+    ASTER_TEST_PULSE=/case/fixture/runtime/shift ASTER_TEST_COMPOSITOR="$mode" \
+    bwrap --unshare-all --die-with-parent --new-session \
+    --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin \
+    --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    --proc /proc --dev /dev --tmpfs /home --tmpfs /tmp --tmpfs /run \
+    --tmpfs /case/fixture --dir /case/fixture/home --dir /case/fixture/data \
+    --dir /case/fixture/cache --dir /case/fixture/config \
+    --perms 0700 --dir /case/fixture/runtime \
+    --ro-bind "$tests" /case/bin/tests --ro-bind "$work/pulse" /case/bin/pulse \
+    --ro-bind "$PWD/tests/wayland/session.sh" /case/bin/session.sh \
+    --bind "$PWD/results/wayland" /case/results "${mounts[@]}" \
+    --chdir /case/fixture -- dbus-run-session -- bash /case/bin/session.sh "$@"

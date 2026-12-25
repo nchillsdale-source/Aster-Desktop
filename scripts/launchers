@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Regenerate the clickable project-local launcher after moving the folder.
+# This intentionally never copies shortcuts to the desktop or KDE application menu.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+root=$(pwd -P)
+# Escape the characters recognized by both Desktop Entry and Exec parsers.
+escaped=$(printf '%s' "$root/run" | sed 's/["`$\\]/\\\\&/g; s/%/%%/g')
+cat > io.asterdesktop.Shell.desktop <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Aster Desktop
+Comment=Open the widget desktop prototype in a Wayland window
+Exec="$escaped"
+Icon=$root/assets/aster.svg
+Terminal=false
+Categories=Utility;
+Actions=Launcher;Terminal;Taskbar;Nested;
+
+[Desktop Action Launcher]
+Name=Quick launcher
+Exec="$escaped" --launcher
+
+[Desktop Action Terminal]
+Name=Drop-down terminal
+Exec="$escaped" --terminal
+
+[Desktop Action Taskbar]
+Name=Taskbar and Dock settings
+Exec="$escaped" --taskbar
+
+[Desktop Action Nested]
+Name=Nested COSMIC desktop
+Exec="$escaped" --cosmic
+DESKTOP
+chmod +x io.asterdesktop.Shell.desktop
+cat > io.asterdesktop.Nested.desktop <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Aster Desktop (COSMIC)
+Comment=Run Aster and its apps inside a private Wayland compositor
+Exec="$escaped" --cosmic
+Icon=$root/assets/aster.svg
+Terminal=false
+Categories=Utility;
+DESKTOP
+chmod +x io.asterdesktop.Nested.desktop

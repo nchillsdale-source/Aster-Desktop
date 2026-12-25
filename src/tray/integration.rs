@@ -1,0 +1,278 @@
+//! Real clipboard and KDE trash test. Only run via scripts/test-wayland,
+//! which gives us a private filesystem, D-Bus, Wayland socket and home.
+
+use super::Tray;
+use gtk::prelude::*;
+use std::{
+    cell::{Cell, RefCell},
+    env, fs,
+    io::Write,
+    path::Path,
+    process::Command,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+#[track_caller]
+fn until(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready() {
+        assert!(Instant::now() < deadline, "Wayland fixture timed out");
+        glib::MainContext::default().iteration(false);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn settle() {
+    let start = Instant::now();
+    until(|| start.elapsed() >= Duration::from_millis(100));
+}
+
+/// A programmatic GTK activation supplies no Wayland input serial. This
+/// fixed Shift tap in the test compositor gives GTK a recent serial for copy.
+fn pulse() {
+    let fifo = env::var("ASTER_TEST_PULSE").unwrap();
+    assert_eq!(fifo, "/case/fixture/runtime/shift");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(fifo)
+        .unwrap()
+        .write_all(b"\n")
+        .unwrap();
+    settle();
+}
+
+fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {
+    let mut all = vec![root.clone()];
+    if let Some(container) = root.downcast_ref::<gtk::Container>() {
+        for child in container.children() {
+            all.extend(widgets(&child));
+        }
+    }
+    all
+}
+
+fn shows(root: &gtk::Widget, text: &str) -> bool {
+    widgets(root).iter().any(|w| {
+        w.downcast_ref::<gtk::Label>()
+            .is_some_and(|l| l.text() == text)
+    })
+}
+
+#[track_caller]
+fn click(root: &gtk::Widget, title: &str) {
+    let button = widgets(root)
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Button>().ok())
+        .find(|b| b.tooltip_text().as_deref() == Some(title) || b.label().as_deref() == Some(title))
+        .unwrap_or_else(|| panic!("Missing button {title}"));
+    assert!(button.is_sensitive());
+    button.emit_clicked();
+    settle();
+}
+
+fn copy_text(text: &str) {
+    assert!(Command::new("wl-copy")
+        .args(["--type", "text/plain;charset=utf-8", text])
+        .status()
+        .unwrap()
+        .success());
+    settle();
+}
+
+/// Exercise a real mixed selection and verify the sensitive hint wins, then
+/// offer a file list and an encoded image through the same GTK API.
+fn check_targets(board: &gtk::Clipboard, popup: &gtk::Widget, search: &gtk::SearchEntry) {
+    let entry = |name| gtk::TargetEntry::new(name, gtk::TargetFlags::empty(), 0);
+    pulse();
+    let protected = [
+        entry("application/x-kde-passwordManagerHint"),
+        entry("UTF8_STRING"),
+    ];
+    assert!(board.set_with_data(&protected, |_, data, _| {
+        data.set_text("private fixture");
+    }));
+    settle();
+    assert!(!shows(popup, "private fixture"));
+
+    pulse();
+    assert!(
+        board.set_with_data(&[entry("text/uri-list")], |_, data, _| {
+            data.set_uris(&["file:///case/fixture/home/sample%20file"]);
+        })
+    );
+    until(|| shows(popup, "sample file"));
+    let mut png = Vec::new();
+    cairo::ImageSurface::create(cairo::Format::ARgb32, 2, 2)
+        .unwrap()
+        .write_to_png(&mut png)
+        .unwrap();
+    let expected = png.clone();
+    pulse();
+    assert!(
+        board.set_with_data(&[entry("image/png")], move |_, data, _| {
+            data.set(&data.target(), 8, &png);
+        })
+    );
+    until(|| shows(popup, "PNG image"));
+
+    // Recall each payload after another selection took its place. These
+    // assertions check the MIME data received by a paste target, not a label.
+    search.set_text("sample file");
+    pulse();
+    click(popup, "Copy to clipboard");
+    let files = Rc::new(RefCell::new(Vec::new()));
+    board.request_uris(glib::clone!(@strong files => move |_, uris| {
+        *files.borrow_mut() = uris.iter().map(ToString::to_string).collect();
+    }));
+    until(|| !files.borrow().is_empty());
+    assert_eq!(
+        files.borrow().as_slice(),
+        ["file:///case/fixture/home/sample%20file"]
+    );
+
+    search.set_text("PNG");
+    pulse();
+    click(popup, "Copy to clipboard");
+    let image = Rc::new(RefCell::new(Vec::new()));
+    board.request_contents(
+        &gdk::Atom::intern("image/png"),
+        glib::clone!(@strong image => move |_, data| {
+            if data.length() > 0 { *image.borrow_mut() = data.data(); }
+        }),
+    );
+    until(|| !image.borrow().is_empty());
+    assert_eq!(*image.borrow(), expected);
+    search.set_text("");
+}
+
+fn capture(window: &gtk::Window) {
+    // Only synthetic contents are present in this private test process.
+    let mode = env::var("ASTER_TEST_COMPOSITOR").unwrap();
+    let output = format!("/case/results/tray-{mode}.png");
+    settle();
+    window.check_resize();
+    let surface = cairo::ImageSurface::create(
+        cairo::Format::ARgb32,
+        window.allocated_width(),
+        window.allocated_height(),
+    )
+    .unwrap();
+    window.draw(&cairo::Context::new(&surface).unwrap());
+    surface
+        .write_to_png(&mut fs::File::create(output).unwrap())
+        .unwrap();
+}
+
+#[test]
+#[ignore = "use scripts/test-wayland tray for the isolated compositor, clipboard and trash"]
+fn private_wayland_roundtrip() {
+    // Refuse an accidental 'cargo test -- --ignored' on the user's desktop.
+    for (key, value) in [
+        ("ASTER_PRIVATE_TRAY_TEST", "1"),
+        ("HOME", "/case/fixture/home"),
+        ("XDG_RUNTIME_DIR", "/case/fixture/runtime"),
+        ("XDG_CONFIG_HOME", "/case/fixture/config"),
+        ("XDG_DATA_HOME", "/case/fixture/data"),
+        ("ASTER_TEST_OUTPUT", "/case/results"),
+        ("GDK_BACKEND", "wayland"),
+    ] {
+        assert_eq!(
+            env::var(key).as_deref(),
+            Ok(value),
+            "use scripts/test-wayland"
+        );
+    }
+    assert!(env::var_os("ASTER_TEST_MODE").is_none());
+    assert!(matches!(
+        env::var("ASTER_TEST_COMPOSITOR").as_deref(),
+        Ok("kwin" | "cosmic")
+    ));
+
+    let root = Path::new("/case/fixture/data/Trash");
+    let destination = Path::new("/case/fixture/home/prompt.md");
+    let trashed = root.join("files/idea #2?.md");
+    fs::create_dir_all(root.join("files")).unwrap();
+    fs::create_dir_all(root.join("info")).unwrap();
+    assert_eq!(fs::read_dir(root.join("files")).unwrap().count(), 0);
+    assert!(!destination.exists());
+
+    gtk::init().unwrap();
+    crate::install_styles();
+    let tray = Tray::new();
+    let full = Rc::new(Cell::new(true));
+    tray.connect_trash_changed(glib::clone!(@strong full => move |state| full.set(state)));
+    assert!(!full.get());
+    let recalled = Rc::new(Cell::new(false));
+    let popup = tray.clipboard(Rc::new(
+        glib::clone!(@strong recalled => move || recalled.set(true)),
+    ));
+    let bin = tray.trash(Rc::new(|| {}));
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_decorated(false);
+    let panels = crate::ui::hbox(28);
+    panels.set_border_width(28);
+    for widget in [&popup, &bin] {
+        let frame = crate::ui::vbox(0);
+        frame.style_context().add_class("surface");
+        frame.set_valign(gtk::Align::Start);
+        frame.add(widget);
+        panels.add(&frame);
+    }
+    window.add(&panels);
+    window.show_all();
+    until(|| window.is_active() && shows(&bin, "Home bin is empty"));
+
+    fs::write(
+        root.join("info/idea #2?.md.trashinfo"),
+        "[Trash Info]\nPath=/case/fixture/home/prompt.md\nDeletionDate=2026-12-25T12:34:56\n",
+    )
+    .unwrap();
+    fs::write(&trashed, "fixture").unwrap();
+    until(|| full.get() && shows(&bin, "prompt.md"));
+    copy_text("first line\n  indented\n");
+    copy_text("cargo check --locked");
+    until(|| shows(&popup, "cargo check --locked"));
+    let search = widgets(&popup)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::SearchEntry>().ok())
+        .unwrap();
+    search.set_text("INDENTED");
+    assert!(!shows(&popup, "cargo check --locked"));
+    pulse();
+    search.emit_activate();
+    until(|| recalled.get());
+    settle();
+    let board = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
+    let actual = Rc::new(RefCell::new(None));
+    board.request_text(glib::clone!(@strong actual => move |_, text| { *actual.borrow_mut() = text.map(str::to_owned); }));
+    until(|| actual.borrow().is_some());
+    assert_eq!(actual.borrow().as_deref(), Some("first line\n  indented\n"));
+
+    search.set_text("");
+    check_targets(&board, &popup, &search);
+    capture(&window);
+    click(&popup, "Remove from Aster history");
+    assert!(!shows(&popup, "PNG image"));
+    click(&popup, "Clear Aster history only");
+    click(&popup, "Pause clipboard history");
+    pulse();
+    board.set_text("paused");
+    settle();
+    click(&popup, "Resume clipboard history");
+    assert!(shows(&popup, "Clipboard history is empty"));
+    assert_eq!(
+        crate::config::load::<serde_json::Value>("tray"),
+        serde_json::json!({"paused": false})
+    );
+
+    click(&bin, "Restore to original folder…");
+    click(&bin, "Cancel");
+    until(|| shows(&bin, "prompt.md"));
+    assert!(trashed.is_file() && !destination.exists());
+    click(&bin, "Restore to original folder…");
+    click(&bin, "Restore");
+    until(|| !full.get() && shows(&bin, "Item restored"));
+    assert_eq!(fs::read_to_string(destination).unwrap(), "fixture");
+    assert!(!trashed.exists());
+}

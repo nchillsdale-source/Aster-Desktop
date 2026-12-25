@@ -1,0 +1,39 @@
+.canvas { background-color: transparent; }
+.widget {
+    background: rgba(18,23,38,.82);
+    border: 1px solid rgba(225,231,255,.19);
+    border-radius: 20px;
+    box-shadow: 0 5px 16px rgba(10,12,33,.12);
+    padding: 13px 16px 17px;
+}
+.widget-title { font-size: 14px; font-weight: 600; }
+button.widget-edit { padding: 4px; color: #ced2dc; }
+.peach .tint, .peach.tint { color: #ffb38b; }
+.sky .tint, .sky.tint { color: #a1caff; }
+.mint .tint, .mint.tint { color: #90dec8; }
+.lilac .tint, .lilac.tint { color: #d4b5ff; }
+.clock-time {
+    font-size: 84px;
+    letter-spacing: -4px;
+    font-weight: 300;
+    color: white;
+    text-shadow: 0 3px 16px rgba(7,13,34,.16);
+}
+.clock-small .clock-time { font-size: 67px; }
+.clock-large .clock-time { font-size: 104px; }
+.clock-period { color: #f2f3ff; font-size: 19px; font-weight: 500; padding-bottom: 16px; }
+.clock-date { font-size: 19px; font-weight: 500; padding-left: 4px; color: #f1f3fe; }
+.clock-small .clock-date, .clock-small .clock-period { font-size: 16px; }
+.clock-large .clock-date { font-size: 22px; }
+.reading { font-size: 13px; font-weight: 600; }
+.gauge-label { font-size: 12px; color: #d0d5e2; }
+.note-placeholder { font-size: 14px; color: #aab0c1; }
+.note-text, .note-text text { color: #f5f6fb; background: transparent; caret-color: #ffb38b; }
+.custom-text { font-size: 16px; color: #f3f5fc; }
+button.preset { background: rgba(255,255,255,.055); padding: 12px 5px; font-size: 13px; border-radius: 10px; }
+button.preset:hover { background: rgba(255,255,255,.10); }
+button.token { color: #ffbd98; font-size: 12px; padding: 6px; background: rgba(255,185,128,.085); }
+button.token:hover { background: rgba(255,185,128,.17); }
+.widget-options { background: rgba(255,255,255,.05); padding: 3px; border-radius: 10px; }
+.widget-options button { font-size: 13px; padding: 6px 5px; }
+.widget-options button:checked { background: #46404a; color: #ffbf99; font-weight: 600; }

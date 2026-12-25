@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Keep developer tools scoped to this project. The installed desktop never
+# needs Cargo, this script, root privileges or development headers.
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+if ! pkg-config --exists 'gtk+-3.0 >= 3.24'; then
+    # gtk-rs ships pregenerated bindings, so the linker only needs the exact
+    # runtime libraries and versions. Fedora KDE ships these without -devel.
+    # Prefer the normal upstream .pc files whenever they are installed.
+    if [[ ! -f /etc/fedora-release ]]; then
+        echo 'Install GTK 3 development files and the VTE 2.91 GTK 3 runtime.' >&2
+        exit 1
+    fi
+    pc="$PWD/build/pkgconfig"
+    mkdir -p "$pc"
+    if [[ ! -e "$pc/gtk+-3.0.pc" || "$0" -nt "$pc/gtk+-3.0.pc" || /usr/lib64/libgtk-3.so.0 -nt "$pc/gtk+-3.0.pc" ]]; then
+        # The linker resolves each local .so alias to an existing SONAME.
+        # Do not install our minimal, Rust-only metadata on the system.
+        while read -r name lib abi; do
+            so="/usr/lib64/lib$lib.so.$abi"
+            version="$(rpm -qf --queryformat '%{VERSION}' "$so")"
+            ln -sfn "$so" "$pc/lib$lib.so"
+            printf 'targets=wayland x11\nName: %s\nDescription: Fedora runtime for gtk-rs\nVersion: %s\nLibs: -l%s\n' "$name" "$version" "$lib" > "$pc/$name.pc"
+        done <<'LIBS'
+glib-2.0 glib-2.0 0
+gobject-2.0 gobject-2.0 0
+gio-2.0 gio-2.0 0
+gdk-pixbuf-2.0 gdk_pixbuf-2.0 0
+atk atk-1.0 0
+cairo cairo 2
+cairo-gobject cairo-gobject 2
+pango pango-1.0 0
+gdk-3.0 gdk-3 0
+gtk+-3.0 gtk-3 0
+LIBS
+    fi
+    export LIBRARY_PATH="$pc${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    export PKG_CONFIG_PATH="$pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+if (( $# == 0 )); then
+    set -- cargo run --locked
+fi
+exec "$@"

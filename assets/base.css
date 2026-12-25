@@ -1,0 +1,77 @@
+/* All styles are process-local. Start with plain surfaces so KDE's GTK theme
+ * can supply its icon set without also painting a second set of bevels. */
+window, .aster {
+    background-color: #161b28;
+    color: #f6f6f7;
+    font-family: Inter, "Noto Sans", sans-serif;
+    font-size: 14px;
+}
+* { -gtk-icon-shadow: none; text-shadow: none; }
+label { color: inherit; }
+button, entry, textview, textview text, frame > border, scrolledwindow,
+notebook, notebook > header, notebook > stack, list, row, viewport {
+    background-image: none;
+    background-color: transparent;
+    color: inherit;
+    box-shadow: none;
+    border: none;
+    min-height: 0;
+    min-width: 0;
+}
+button {
+    padding: 6px 10px;
+    border-radius: 7px;
+    outline: 0;
+    transition: background-color 100ms ease-out;
+}
+button:hover { background-color: rgba(255,255,255,.085); }
+button:active, button:checked { background-color: rgba(255,255,255,.14); }
+button:disabled { color: rgba(215,220,235,.39); }
+button:focus { box-shadow: inset 0 0 0 1px rgba(255,179,139,.78); }
+button.icon-button { padding: 8px; }
+button.primary {
+    background: #ffb38b;
+    color: #30201c;
+    font-weight: 600;
+    padding: 9px 16px;
+    border-radius: 9px;
+}
+button.primary:hover { background: #ffcaac; }
+button.primary:disabled { background: #665248; color: #bbb0ac; }
+button.secondary { background: rgba(255,255,255,.07); padding: 9px 13px; }
+button.secondary:hover { background: rgba(255,255,255,.115); }
+button.danger { color: #ffa29c; }
+entry, .field {
+    background: rgba(255,255,255,.055);
+    padding: 9px 12px;
+    border-radius: 9px;
+    border: 1px solid rgba(255,255,255,.105);
+    caret-color: #ffb38b;
+}
+entry:focus, .field:focus { border-color: rgba(255,179,139,.8); }
+entry selection, textview selection { color: white; background: #775543; }
+separator { background: rgba(235,240,255,.12); min-width: 1px; min-height: 1px; }
+scrollbar { background: transparent; border: 0; }
+scrollbar slider { background: rgba(220,225,240,.32); border: none; min-width: 4px; }
+tooltip, tooltip.background { background: #242832; color: #fafafe; border-radius: 7px; }
+tooltip * { color: #fafafe; padding: 2px; font-size: 13px; }
+popover, menu, .background.popup {
+    color: #f6f6f7;
+    background: #20232e;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,.13);
+}
+menuitem { padding: 7px 12px; border-radius: 6px; color: #f6f6f7; }
+menuitem:hover { background: rgba(255,255,255,.1); }
+.title { font-size: 19px; font-weight: 600; }
+.caption { font-size: 12px; color: #abb1bf; }
+.muted { color: #a5acb9; }
+.accent { color: #ffb38b; }
+.warning { color: #ffb099; font-size: 13px; }
+.surface {
+    background: #191c24;
+    border-radius: 18px;
+    border: 1px solid rgba(225,231,250,.18);
+    box-shadow: 0 12px 36px rgba(5,6,16,.32), 0 2px 8px rgba(4,6,16,.2);
+    padding: 18px;
+}

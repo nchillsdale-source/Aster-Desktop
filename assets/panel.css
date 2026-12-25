@@ -1,0 +1,64 @@
+.desktop-panel {
+    background: #141722;
+    color: #f1f2fa;
+    padding: 7px 12px;
+    border-top: 1px solid rgba(218,227,254,.12);
+}
+.desktop-panel button { padding: 6px 10px; min-height: 30px; border-radius: 10px; }
+.desktop-panel .tool-text { font-size: 13px; font-weight: 500; }
+.desktop-panel .start { padding: 6px 15px 6px 8px; }
+.desktop-panel .start .tool-text { font-size: 16px; font-weight: 600; }
+.desktop-panel .app-search {
+    background: rgba(242,245,255,.065);
+    color: #d1d4e0;
+    padding: 5px 17px 5px 13px;
+    border: 1px solid rgba(223,230,255,.055);
+}
+.desktop-panel .app-search:hover { background: rgba(242,245,255,.12); }
+.desktop-panel .panel-clock { padding: 3px 10px; }
+.panel-hours { font-size: 13px; font-weight: 600; }
+.panel-date { font-size: 11px; color: #c1c5d4; }
+.desktop-panel button.capturing { background: #624535; }
+window.layer-window, .layer-stage, .panel-hit, .panel-hit > revealer { background: transparent; }
+.desktop-panel.at-top {
+    border-top: none;
+    border-bottom: 1px solid rgba(218,227,254,.14);
+}
+.desktop-panel.icon-only button, .desktop-panel.narrow button {
+    padding: 5px 7px;
+}
+.desktop-panel.icon-only button.app-search { border: none; background: transparent; }
+.desktop-panel.icon-only button.app-search:hover { background: rgba(255,255,255,.085); }
+.desktop-panel.dock {
+    background: #1d202d;
+    border-radius: 21px;
+    border: 1px solid rgba(243,245,254,.20);
+    padding: 6px 10px;
+}
+.desktop-panel.dock button { border-radius: 13px; }
+.desktop-panel.narrow { padding-left: 6px; padding-right: 6px; }
+.desktop-panel.narrow button { padding-left: 4px; padding-right: 4px; }
+.panel-hit.hidden-edge { background-color: rgba(255,192,161,.54); border-radius: 4px; }
+.panel-preferences .choice-row { font-size: 13px; }
+.panel-preferences .choice-row label { font-weight: 500; }
+.panel-preferences .choices { background-color: rgba(255,255,255,.06); padding: 3px; border-radius: 10px; }
+.panel-preferences .choices button {
+    font-size: 13px; color: #c8ccda; font-weight: 500;
+    padding: 6px 10px; border-radius: 8px;
+}
+.panel-preferences .choices button:checked { background-color: #ffb38b; color: #291d19; }
+.panel-preferences .choices button:focus { box-shadow: inset 0 0 0 1px #edf2ff; }
+.panel-preferences scale { padding: 10px 5px; }
+.panel-preferences scale trough { margin: 0 2px; border-radius: 4px; min-height: 4px; border: none; background: #404554; }
+.panel-preferences scale highlight { background: #eaa580; border-radius: 4px; }
+.panel-preferences scale slider {
+    min-height: 14px; min-width: 14px; margin: -5px;
+    border: none; border-radius: 50%; background: #ffbe97;
+}
+.panel-preferences .value { font-size: 12px; color: #f5c8af; }
+.panel-preferences .item { padding: 9px 11px; border-radius: 9px; background: rgba(255,255,255,.05); color: #afb6c5; }
+.panel-preferences .item:checked { background: rgba(255,179,139,.14); color: #ffbf99; }
+.panel-preferences .item:hover { background: rgba(255,255,255,.11); }
+.panel-preferences .footnote { color: #b0b7c7; font-size: 12px; }
+.panel-preferences combobox button { background: rgba(255,255,255,.085); padding: 9px 12px; }
+.panel-preferences combobox button:hover { background: rgba(255,255,255,.13); }

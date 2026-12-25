@@ -1,0 +1,95 @@
+# Terminal drawer
+
+With Aster focused, press **F12** to slide the drawer into view. Press **F12** again or use the minus button to hide it. Programs keep running in hidden tabs. Aster starts the first shell only when you open the drawer.
+
+## Everyday controls
+
+| Action | Control |
+| --- | --- |
+| New tab | **+** or **Ctrl+Shift+T** |
+| Close the selected tab | **×**, **Ctrl+Shift+W**, or exit the shell |
+| Next tab | **Ctrl+Tab** or **Ctrl+Page Down** |
+| Previous tab | **Ctrl+Shift+Tab** or **Ctrl+Page Up** |
+| Jump to a tab | **Alt+1** through **Alt+9** in current display order |
+| Reorder | Drag a tab in the tab strip |
+| Copy selected text | **Ctrl+Shift+C** |
+| Paste the clipboard | **Ctrl+Shift+V** |
+| Change font, size, opacity or layout | Gear button in the upper right |
+
+Open **Terminal settings** with the gear. Changes preview immediately across all tabs, including tabs you open later. Choose **Done** or click outside the panel to save. **Reset** restores the original appearance and centered, top-docked layout.
+
+| Setting | What it changes | Default |
+| --- | --- | --- |
+| Font | Choose an installed fixed-width family. Monospace uses the system default. | Monospace |
+| Font size | Set the text size from 6 to 36 points. Larger text leaves fewer columns and rows. | 11 pt |
+| Opacity | Change the background from transparent at 0% to solid at 100%. Text, tabs and buttons stay opaque. | 100% |
+| Width and Height | Set the fraction of the available workspace covered by the drawer. | 78% × 50% |
+| Horizontal and Vertical | Position the drawer inside the workspace. | 50% and 0% |
+
+Try **85% opacity** for a hint of the workspace behind the text. Programs that explicitly color their own cells, such as some terminal editors, can still paint a solid background. If a saved font is missing, the picker marks it as a fallback until you choose another.
+
+Position is a percentage of the space left after sizing. Horizontal at 0% means left, 50% centers the drawer, and 100% puts it against the right edge. Vertical follows the same rule from top to bottom. A full-width drawer has no horizontal travel. For a bottom-right terminal, try width 50%, height 40%, horizontal 100% and vertical 100%.
+
+Keyboard handling stays inside Aster. **Escape**, **Ctrl+C** and **Ctrl+D** reach the active terminal program. The drawer occupies the workspace inside the prototype window. If Plasma or another program already owns **F12**, use Aster's terminal button or its optional shortcut capture while Aster has focus. Capture can temporarily intercept other desktop shortcuts too. It leaves the saved Plasma bindings unchanged.
+
+## Sessions and data
+
+Each tab runs the executable named by `$SHELL` in the home directory. A missing or nonabsolute shell path falls back to `/bin/sh`. Terminal commands execute as your Linux user, including normal shell startup files and history settings. Shells have separate environments and independent scrollback limited to 5,000 lines each.
+
+Closing an individual tab checks the foreground process group on the PTY. If a foreground job is detected, Aster asks first. This cannot detect every process, including background tasks and a program launched with `exec` in place of the shell. Hide the drawer to preserve running work. Closing the last tab hides the terminal. A future **F12** opens a fresh shell.
+
+Aster keeps two independent files in `$XDG_CONFIG_HOME/aster-desktop/`, normally `~/.config/aster-desktop/`. Existing layouts continue to work without conversion. Neither file records terminal text, commands or shell sessions.
+
+**`terminal-appearance.json`** stores the font family, point size and background opacity percentage. A missing file uses these defaults.
+
+```json
+{
+  "font_family": "Monospace",
+  "font_size": 11,
+  "opacity": 100
+}
+```
+
+**`terminal.json`** keeps the four layout percentages. A missing file uses these defaults.
+
+```json
+{
+  "width": 78,
+  "height": 50,
+  "horizontal": 50,
+  "vertical": 0
+}
+```
+
+Width ranges from 25 to 100 and height from 20 to 100. Position values range from 0 to 100. The drawer reserves at least 360 × 160 logical pixels where available and stays inside its host on smaller displays.
+
+## Maintenance
+
+- `src/terminal.rs` controls the notebook, keyboard routing, positioning, focus and lifetime of each page. A page widget identifies a tab, so reordering cannot redirect a close action to another shell.
+- `src/terminal/geometry.rs` validates percentages and computes the rectangle inside the current workspace.
+- `src/terminal/settings.rs` builds the popover on the stationary workspace. It queries Pango for installed fixed-width fonts only when the gear is opened. On dismissal, it writes each changed section once.
+- `src/terminal/appearance.rs` builds Pango font descriptions and updates existing VTE views. One local CSS provider paints the entire notebook background, including the margins. [VTE's background setting](https://gnome.pages.gitlab.gnome.org/vte/gtk3/method.Terminal.set_clear_background.html) lets that fill show through the text area. Changing opacity does not resize the PTY.
+- `src/terminal/vte.rs` is the native boundary. It uses GTK 3 VTE from `libvte-2.91.so.0`, packaged as `vte291` on Fedora. The [VTE asynchronous spawn API](https://gnome.pages.gitlab.gnome.org/vte/gtk3/method.Terminal.spawn_async.html) handles PTY creation, shell launch and child monitoring. The adapter must run on GTK's main thread.
+- `assets/terminal.css` scopes the appearance of the drawer and popovers. Keep the terminal background consistent with the VTE palette if changing colors.
+
+### Checks
+
+Run the geometry and appearance tests without opening a display.
+
+```sh
+./dev cargo test --bin aster-desktop terminal::
+```
+
+Run the PTY test with the project's [isolated Wayland harness](tray.md). It launches real `/bin/sh` processes in a temporary home. It checks shell output, tab isolation, shortcuts, hidden-session continuity, live layout, font changes, persistence, reset and safe tab cleanup. The test renders the drawer over clear and solid surfaces to verify background opacity and foreground contrast at 0%, 35% and 100%.
+
+```sh
+scripts/test-wayland live_tabs
+scripts/test-wayland --cosmic live_tabs
+```
+
+For a quick offscreen check in a graphical development session, GTK can also draw to a hidden window with a temporary home.
+
+```sh
+./dev cargo test --bin aster-desktop terminal::tests::live_tabs -- --ignored --test-threads=1
+```
+

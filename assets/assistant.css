@@ -1,0 +1,41 @@
+/* The renderer only assigns fixed classes. Model text goes to plain labels. */
+.assistant-markdown { color: #e3e6ed; padding-bottom: 8px; }
+.assistant-markdown .md-h1,
+.assistant-markdown .md-h2,
+.assistant-markdown .md-h3 { color: #f6f6f7; font-weight: 600; padding-top: 3px; }
+.assistant-markdown .md-h1 { font-size: 19px; }
+.assistant-markdown .md-h2 { font-size: 17px; }
+.assistant-markdown .md-h3 { font-size: 15px; }
+.assistant-markdown .md-marker { color: #ffb38b; font-weight: 600; min-width: 13px; }
+.assistant-markdown .md-quote {
+    color: #c3c9d6;
+    border-left: 3px solid #b48674;
+    padding: 3px 0 3px 10px;
+}
+.assistant-markdown .md-code {
+    background: #12151d;
+    border-radius: 10px;
+    border: 1px solid rgba(230,237,255,.11);
+    padding: 9px 11px 11px;
+}
+.assistant-markdown .md-source { font-family: Monospace; font-size: 13px; color: #edf0f8; }
+.assistant-markdown .md-copy {
+    color: #ffc5a5;
+    background: rgba(255,179,139,.09);
+    font-size: 12px;
+    min-width: 66px;
+    padding: 5px 8px;
+}
+.assistant-markdown .md-copy:hover { background: rgba(255,179,139,.17); }
+.assistant-markdown .md-table { border: 1px solid rgba(230,237,255,.1); }
+.assistant-markdown .md-heading-cell, .assistant-markdown .md-cell {
+    padding: 6px;
+    font-size: 13px;
+    background: rgba(223,231,255,.04);
+}
+.assistant-markdown .md-heading-cell {
+    color: #f6f6f7;
+    background: rgba(223,231,255,.095);
+    font-weight: 600;
+}
+.assistant-markdown label selection { background: #775543; color: white; }

@@ -1,0 +1,8 @@
+// Loaded by the nested compositor only. The private session bus selects the
+// Aster process that owns this desktop, even if a host preview also exists.
+{
+    (modifiers: [Super], key: "a"): Spawn("gapplication action io.asterdesktop.Shell launcher"),
+    (modifiers: [], key: "F12"): Spawn("gapplication action io.asterdesktop.Shell terminal"),
+    (modifiers: [Alt], key: "F4"): Close,
+    (modifiers: [Super], key: "m"): Maximize,
+}

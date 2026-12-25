@@ -1,0 +1,75 @@
+/* A local provider adds the chosen background opacity to the notebook only.
+ * Keep the stack, scroller and text surface clear to avoid a second fill. */
+notebook.terminal-drawer {
+    color: #f6f6f7;
+    background: transparent;
+    border: 1px solid rgba(224,232,255,.19);
+    border-radius: 14px;
+    box-shadow: 0 10px 24px rgba(6,8,18,.33);
+}
+notebook.terminal-drawer > stack,
+.terminal-drawer .terminal-screen,
+.terminal-drawer vte-terminal { background: transparent; }
+notebook.terminal-drawer > header {
+    padding: 6px 9px 6px 7px;
+    background: #20242e;
+    border-radius: 13px 13px 0 0;
+    border-bottom: 1px solid rgba(224,232,255,.09);
+}
+notebook.terminal-drawer > header tabs {
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    border: none;
+}
+notebook.terminal-drawer > header tab {
+    margin: 0 2px;
+    padding: 4px 5px 4px 11px;
+    min-height: 25px;
+    min-width: 0;
+    border: none;
+    border-radius: 8px;
+    box-shadow: none;
+    background: transparent;
+    color: #adb5c6;
+    font-size: 13px;
+    font-weight: 500;
+}
+notebook.terminal-drawer > header tab:hover {
+    background: rgba(255,255,255,.065);
+    color: #f6f6f7;
+}
+notebook.terminal-drawer > header tab:checked {
+    background: rgba(255,179,139,.14);
+    color: #ffc5a5;
+}
+.terminal-drawer .terminal-controls { margin-left: 7px; }
+.terminal-drawer button.terminal-tab-close { padding: 4px; }
+.terminal-drawer .terminal-tab-close image { opacity: .78; }
+.terminal-drawer .terminal-screen { margin: 10px 9px 10px 13px; }
+.terminal-layout .layout-heading { font-weight: 600; font-size: 16px; }
+.terminal-layout .layout-done { background: rgba(255,179,139,.12); color: #ffbea0; }
+.terminal-layout .layout-done:hover { background: rgba(255,179,139,.2); }
+.terminal-layout .destructive-action { background: rgba(255,123,120,.12); color: #ffa29c; }
+.terminal-layout .destructive-action:hover { background: rgba(255,123,120,.2); }
+.terminal-layout .slider-value { font-size: 13px; color: #bbbfcf; }
+.terminal-layout combobox button { background: rgba(255,255,255,.075); }
+.terminal-layout combobox button:hover { background: rgba(255,255,255,.13); }
+.terminal-layout separator { margin: 6px 0; }
+.terminal-layout scale { padding: 13px 9px; }
+.terminal-layout scale trough {
+    min-height: 4px;
+    background: #474c59;
+    border: none;
+    box-shadow: none;
+}
+.terminal-layout scale highlight { background: #ffb38b; border: none; }
+.terminal-layout scale slider {
+    min-width: 14px;
+    min-height: 14px;
+    margin: -5px;
+    background: #ffd3bb;
+    border: none;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px rgba(0,0,0,.3);
+}

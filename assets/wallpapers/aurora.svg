@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 1600 940" width="1600" height="940">
+  <title>Northlight</title>
+  <desc>Two moving curtains of light over a still, glacial inlet.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#090e2e"/>
+      <stop offset=".35" stop-color="#162d5a"/>
+      <stop offset=".73" stop-color="#27617c"/>
+      <stop offset=".9" stop-color="#739ba8"/>
+      <stop offset="1" stop-color="#efb9a6"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#81ebd3" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#58aaec" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fffde4" stop-opacity=".7"/>
+      <stop offset=".24" stop-color="#b7ffe9" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#b9f8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="curtain" x1=".44" y1="0" x2=".52" y2=".96">
+      <stop stop-color="#566acf" stop-opacity="0"/>
+      <stop offset=".32" stop-color="#7585eb" stop-opacity=".12"/>
+      <stop offset=".59" stop-color="#349eae" stop-opacity=".35"/>
+      <stop offset=".84" stop-color="#37eabd" stop-opacity=".69"/>
+      <stop offset="1" stop-color="#adffcc" stop-opacity=".92"/>
+    </linearGradient>
+    <linearGradient id="veil" x1=".15" y1="0" x2=".2" y2="1">
+      <stop stop-color="#706bcb" stop-opacity="0"/>
+      <stop offset=".62" stop-color="#756fef" stop-opacity=".18"/>
+      <stop offset=".96" stop-color="#5debf2" stop-opacity=".68"/>
+      <stop offset="1" stop-color="#c9ffea" stop-opacity=".15"/>
+    </linearGradient>
+    <linearGradient id="ridge" x1=".18" y1="0" x2=".7" y2=".86">
+      <stop stop-color="#243961"/>
+      <stop offset="1" stop-color="#405779"/>
+    </linearGradient>
+    <linearGradient id="snow" x2="0" y2="1">
+      <stop stop-color="#a4d7eb"/>
+      <stop offset="1" stop-color="#57709a"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#7097ac"/>
+      <stop offset=".4" stop-color="#2e577a"/>
+      <stop offset="1" stop-color="#0d2240"/>
+    </linearGradient>
+    <linearGradient id="shine" x2="0" y2="1">
+      <stop stop-color="#baf7ea" stop-opacity=".02"/>
+      <stop offset=".6" stop-color="#6fefdd" stop-opacity=".4"/>
+      <stop offset="1" stop-color="#80c4f4" stop-opacity=".04"/>
+    </linearGradient>
+    <path id="pine" d="M0 0l-2 -16 -10 2 6 -10 -9 3 8 -14 -5 1 7 -13 -4 2 6 -13 -2 1 5 -21 5 21 -2 -1 5 13 -3 -2 7 13 -5 -1 8 14 -9 -3 6 10 -10 -2 -2 16Z"/>
+    <g id="grove">
+      <use xlink:href="#pine" transform="translate(10 0) scale(.8)"/>
+      <use xlink:href="#pine" transform="translate(25 2) scale(1.25)"/>
+      <use xlink:href="#pine" transform="translate(43 2) scale(.92)"/>
+      <use xlink:href="#pine" transform="translate(54 3) scale(.72)"/>
+      <use xlink:href="#pine" transform="translate(68 3) scale(1.05)"/>
+      <use xlink:href="#pine" transform="translate(81 4) scale(.73)"/>
+    </g>
+  </defs>
+  <rect width="1600" height="640" fill="url(#sky)"/>
+  <ellipse cx="900" cy="377" rx="850" ry="386" fill="url(#light)" opacity=".87"/>
+  <!-- A single path can contain many stars and still use just one track. -->
+  <g stroke="#c8e9f2" stroke-linecap="round" fill="none">
+    <path stroke-width="1.7" opacity=".65" d="M57 86h.1 M112 51h.1 M218 87h.1 M386 92h.1 M308 16h.1 M400 122h.1 M418 289h.1 M199 325h.1 M254 310h.1 M361 210h.1 M572 53h.1 M541 200h.1 M607 162h.1 M715 182h.1 M728 65h.1 M778 121h.1 M817 227h.1 M899 53h.1 M867 149h.1 M889 223h.1 M923 128h.1 M967 97h.1 M960 34h.1 M1108 84h.1 M1181 46h.1 M1269 116h.1 M1337 16h.1 M1430 238h.1 M1517 203h.1 M1539 72h.1 M1250 324h.1 M1336 381h.1 M555 312h.1 M861 396h.1 M388 313h.1 M100 345h.1 M630 405h.1 M642 109h.1 M974 460h.1 M544 268h.1"/>
+  </g>
+  <path stroke="#c8e9f2" stroke-linecap="round" fill="none" stroke-width="2.6" d="M171 150h.2 M1105 310h.2 M292 228h.2 M451 66h.2 M900 189h.2 M1260 50h.2 M1189 242h.2 M702 269h.2 M779 38h.2 M417 188h.2 M1300 183h.2 M1483 87h.2 M527 115h.2 M702 362h.2">
+      <animate attributeName="opacity" dur="7s" values=".55;1;.55" repeatCount="indefinite"/>
+  </path>
+  <!-- Top-level layers let Aster cache the gradients and move them at
+       display rate. Independent eased cycles keep the light drifting. -->
+  <g>
+    <animateTransform attributeName="transform" type="translate" dur="39s"
+      values="-74 -24;82 0;-74 -24" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" repeatCount="indefinite"/>
+    <path fill="url(#veil)" d="M-185 -60H1800V70C1520 75 1430 331 1160 314S730 80 500 192S-20 452 -185 324Z"/>
+    <path fill="url(#curtain)" d="M-200 -85H1800V208C1486 130 1194 491 899 402S382 121 195 235S-100 326 -200 285Z"/>
+    <animate attributeName="opacity" values=".92;.76;.92" dur="23s" repeatCount="indefinite"/> 
+    <path fill="url(#veil)" opacity=".75" d="M-200 35H1800V178C1470 185 1290 395 1032 402S592 219 417 258S111 458 -200 412Z"/>
+  </g>
+  <g opacity=".74">
+    <animateTransform attributeName="transform" type="translate" values="70 0;-81 -35;70 0" dur="26s"
+      calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" repeatCount="indefinite"/>
+    <path fill="url(#curtain)" d="M-150 0H1770V88C1390 50 1113 457 808 389S397 195 304 269S138 423 -150 423Z"/>
+    <path fill="url(#veil)" d="M-150 5H1780V52C1443 81 1165 359 941 393S516 292 375 307S137 469 -150 430Z"/>
+  </g>
+  <circle cx="1057" cy="466" r="120" fill="url(#glow)"/>
+  <circle cx="1057" cy="466" r="36" fill="#e1faed"/>
+  <!-- Cold distant granite, broken into lit and shadowed planes. -->
+  <path fill="#5b7d96" d="M0 638V470L380 407 568 541 625 515 692 558 738 535 782 547 852 507 899 533 970 489 1008 515 1059 492 1083 501 1100 482 1142 497 1220 427 1600 522V638Z"/>
+  <path fill="url(#ridge)" d="M0 635V395L65 412 106 378 152 396 199 365 254 398 307 373 369 418 425 443 458 422 530 468 556 457 629 509 658 523 694 507 738 551 795 563 870 545 927 578 987 546 1036 554 1100 508 1134 515 1190 460 1230 471 1298 385 1328 393 1376 359 1454 429 1501 395 1600 447V635Z"/>
+  <path fill="url(#snow)" d="M106 378l46 18 47 -31 55 33 -55 -14 -34 34 -25 -15 -17 4ZM307 373l62 45 56 25 -26 2 -44 -10 -33 -29 -9 8 -16 -17 -35 18ZM458 422l72 46 -57 -15 -2 14 -13 -22 -22 2ZM556 457l73 52 -43 -18 -17 5 -16 -25 -23 12ZM694 507l44 44 -40 -20 -33 6ZM1190 460l40 11 -35 5 -30 18ZM1298 385l30 8 48 -34 78 70 -57 -29 -18 18 -5 -38 -44 35 -7 -9 -19 30 -3 -31 -43 48ZM1501 395l35 18 -27 3 -22 13 -3 -9 -15 3Z"/>
+  <path fill="#22395a" d="M0 641V462L131 403 234 484 275 479 350 536 444 512 541 559 625 553 701 586 752 575 831 603 889 594 955 606 1069 587 1119 563 1184 559 1286 487 1345 495 1435 448 1516 481 1600 438V641Z"/>
+  <path fill="#152a48" d="M0 640V431L130 477 197 525 265 541 390 535 481 572 520 575 592 597 682 613 753 610 849 632 947 625 1021 630 1124 601 1190 595 1344 526 1420 518 1522 479 1600 490V640Z"/>
+  <rect y="635" width="1600" height="305" fill="url(#lake)"/>
+  <path fill="url(#shine)" d="M147 635H1230L1553 940H803L652 817 339 881Z">
+    <animate attributeName="opacity" values=".44;.97;.44" dur="24s" repeatCount="indefinite"/>
+  </path>
+  <path stroke="#b8eee8" stroke-width="2" opacity=".42" d="M1007 640h91M1010 646h91M1008 652h50M1066 651h52M990 661h87M1013 669h102M973 680h48M1036 677h75M972 694h66M1049 694h31M1035 711h109M955 725h112M1019 744h55M1101 740h71M973 772h84M1024 804h91">
+    <animateTransform attributeName="transform" type="translate" dur="9s" values="-6 0;6 0;-6 0" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" repeatCount="indefinite"/>
+  </path>
+  <path stroke="#a1d7df" stroke-width="1.5" opacity=".28" d="M500 643h266M780 649h101M304 666h278M477 692h125M591 681h192M632 706h112M701 725h71M457 777h260M872 753h87M798 801h137M860 841h300M949 881h87M1302 662h192M1210 697h87M1111 836h214M472 846h61M520 829h212M605 795h61M1044 895h222M991 919h172"/>
+  <!-- Sparse trees give a sense of scale while keeping the widget area calm. -->
+  <g fill="#10223e">
+    <path d="M0 509Q213 576 369 628L544 671 631 694 545 701 352 716 0 870ZM1600 490L1462 564 1315 611 1229 644 1125 657 1176 664 1344 665 1600 719Z"/>
+    <use xlink:href="#grove" transform="translate(150 598) scale(1.2 1)"/>
+    <use xlink:href="#grove" transform="translate(248 629) scale(1.2 .86)"/>
+    <use xlink:href="#grove" transform="translate(343 647) scale(.97 .62)"/>
+    <use xlink:href="#grove" transform="translate(425 668) scale(.82 .5)"/>
+    <use xlink:href="#grove" transform="translate(493 679) scale(.6 .38)"/>
+    <use xlink:href="#grove" transform="translate(1260 642) scale(1 .6)"/>
+    <use xlink:href="#grove" transform="translate(1340 625) scale(1 .9)"/>
+    <use xlink:href="#grove" transform="translate(1420 611) scale(1.7 1.5)"/>
+  </g>
+  <g fill="#09162e">
+    <path d="M0 516L96 588 178 640 255 710 343 758 462 800 552 856 669 948H0ZM1600 578L1518 658 1487 718 1427 755 1318 812 1221 857 1064 940H1600Z"/>
+    <use xlink:href="#grove" transform="translate(-32 744) scale(3.3 3.9)"/>
+    <use xlink:href="#grove" transform="translate(205 773) scale(1.95 2)"/>
+    <use xlink:href="#grove" transform="translate(357 816) scale(1.5 1.2)"/>
+    <use xlink:href="#grove" transform="translate(469 875) scale(1.25 .9)"/>
+    <use xlink:href="#grove" transform="translate(1135 935) scale(2 1.6)"/>
+    <use xlink:href="#grove" transform="translate(1280 871) scale(2.5 2.5)"/>
+    <use xlink:href="#grove" transform="translate(1450 796) scale(2.9 4)"/>
+  </g>
+</svg>

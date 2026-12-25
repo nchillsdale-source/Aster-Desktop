@@ -1,0 +1,30 @@
+[
+  {
+    "kind": "custom",
+    "title": "Local resources",
+    "text": "CPU {cpu}  ·  RAM {ram}\nRoot disk {disk} used",
+    "tint": "mint",
+    "size": "medium"
+  },
+  {
+    "kind": "custom",
+    "title": "Session clock",
+    "text": "{day}, {date}\nLocal time {time}",
+    "tint": "sky",
+    "size": "small"
+  },
+  {
+    "kind": "custom",
+    "title": "Experiment checklist",
+    "text": "1. Record model and revision\n2. Pin seed and dataset split\n3. Measure the baseline\n4. Compare latency and accuracy\n5. Save results for {date}",
+    "tint": "peach",
+    "size": "large"
+  },
+  {
+    "kind": "note",
+    "title": "Run log",
+    "text": "Model\nDataset\nLearning rate\nObservations",
+    "tint": "lilac",
+    "size": "large"
+  }
+]

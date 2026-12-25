@@ -1,0 +1,76 @@
+/* The shell owns the outer background, padding, shape and drop shadow. */
+.tray-popup .tray-title {
+    font-size: 17px;
+    font-weight: 600;
+    color: #f6f6f7;
+}
+
+.tray-popup .tray-accent {
+    color: #ffb38b;
+}
+
+.tray-popup .tray-muted,
+.tray-popup .tray-detail,
+.tray-popup .tray-empty image {
+    color: #a5acb9;
+}
+
+.tray-popup .tray-detail,
+.tray-popup .tray-footer,
+.tray-popup .tray-action {
+    font-size: 12px;
+}
+
+.tray-popup .tray-row-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: #f6f6f7;
+}
+
+.tray-popup .tray-empty image {
+    margin-bottom: 5px;
+}
+
+.tray-popup scrolledwindow,
+.tray-popup viewport {
+    background-color: transparent;
+    border: none;
+}
+
+.tray-popup .tray-row {
+    padding: 8px 9px;
+    border-radius: 9px;
+}
+
+.tray-popup .tray-footer {
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+    padding-top: 9px;
+}
+
+.tray-popup .tray-footer button,
+.tray-popup .tray-action {
+    color: #ffb38b;
+    background: rgba(255, 179, 139, 0.09);
+    padding: 7px 10px;
+}
+
+.tray-popup .tray-footer button:hover,
+.tray-popup .tray-action:hover,
+.tray-popup .tray-footer button:focus,
+.tray-popup .tray-action:focus {
+    background-color: rgba(255, 179, 139, 0.18);
+}
+
+.tray-popup .tray-row:focus,
+.tray-popup .icon-button:focus {
+    box-shadow: inset 0 0 0 1px rgba(255, 179, 139, 0.7);
+}
+
+.tray-popup .tray-count {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 7px;
+    border-radius: 9px;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #ccd0da;
+}

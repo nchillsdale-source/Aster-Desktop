@@ -1,0 +1,411 @@
+//! Observe GTK's CLIPBOARD selection only. On Wayland the compositor may
+//! withhold changes while another window has focus. The Plasma history button
+//! asks Klipper to display its own UI. We never import its private database.
+
+mod history;
+
+use super::{empty, icon, label, list_in, panel, row, Axis, Row};
+use crate::{config, ui::icon_button};
+use gtk::prelude::*;
+use history::{Clip, History, PNG_LIMIT, TEXT_LIMIT};
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
+
+/// Only this boolean ever goes to disk, never a clip or search string.
+#[derive(Default, Serialize, Deserialize)]
+struct Preferences {
+    paused: bool,
+}
+
+pub(super) struct Session {
+    board: Option<gtk::Clipboard>,
+    listener: Cell<Option<glib::SignalHandlerId>>,
+    history: RefCell<History>,
+    paused: Cell<bool>,
+    generation: Cell<u64>,
+    view: RefCell<Weak<View>>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // GTK's clipboard singleton can outlive a shell window. Disconnect
+        // its listener on teardown if a second shell is opened in-process.
+        if let (Some(board), Some(id)) = (&self.board, self.listener.take()) {
+            board.disconnect(id);
+        }
+    }
+}
+
+impl Session {
+    pub fn new(live: bool) -> Rc<Self> {
+        let session = Rc::new(Self {
+            board: live.then(|| gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)),
+            listener: Cell::default(),
+            history: RefCell::default(),
+            paused: Cell::new(live && config::load::<Preferences>("tray").paused),
+            generation: Cell::new(0),
+            view: RefCell::default(),
+        });
+        if let Some(board) = &session.board {
+            // gtk-rs 0.18 omits the typed binding for GdkEventOwnerChange.
+            // connect_local keeps the callback on GTK's main thread and
+            // avoids polling or creating a privileged Wayland data device.
+            let weak = Rc::downgrade(&session);
+            let listener = board.connect_local("owner-change", false, move |_| {
+                if let Some(session) = weak.upgrade() {
+                    session.capture();
+                }
+                None
+            });
+            session.listener.set(Some(listener));
+        }
+        session
+    }
+
+    /// A clipboard provider may reply after a later copy, pause or clear.
+    /// Invalidate pending replies without blocking the UI on IPC.
+    fn invalidate(&self) -> u64 {
+        let generation = self.generation.get().wrapping_add(1);
+        self.generation.set(generation);
+        generation
+    }
+
+    fn capture(self: &Rc<Self>) {
+        let Some(board) = &self.board else { return };
+        if self.paused.get() {
+            return;
+        }
+        let generation = self.invalidate();
+        let weak = Rc::downgrade(self);
+        board.request_contents(&gdk::Atom::intern("TARGETS"), move |board, offer| {
+            let Some(session) = weak.upgrade() else {
+                return;
+            };
+            if generation != session.generation.get() {
+                return;
+            }
+            // Inspect *all* offered formats before requesting any payload.
+            // Password managers often offer ordinary UTF-8 plus a private hint.
+            let names: Vec<_> = offer
+                .targets()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|atom| atom.name().to_string())
+                .collect();
+            let Some(target) = preferred_target(&names) else {
+                return;
+            };
+            let atom = gdk::Atom::intern(target);
+            board.request_contents(&atom, move |_, data| {
+                let Some(session) = weak.upgrade() else {
+                    return;
+                };
+                if generation != session.generation.get() {
+                    return;
+                }
+                if let Some(item) = decode(data) {
+                    let changed = session.history.borrow_mut().remember(Rc::new(item));
+                    if changed {
+                        if let Some(view) = session.view.borrow().upgrade() {
+                            view.render();
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    pub fn popup(self: &Rc<Self>, close: Rc<dyn Fn()>) -> gtk::Widget {
+        let (root, head) = panel("Clipboard", "edit-paste-symbolic");
+        let count = label("0", "tray-count");
+        let pause = gtk::Button::new();
+        pause.style_context().add_class("icon-button");
+        pause.set_always_show_image(true);
+        let clear = icon_button("edit-clear-all-symbolic", "Clear Aster history only");
+        head.add(&count);
+        head.add(&pause);
+        head.add(&clear);
+        let search = gtk::SearchEntry::new();
+        search.set_placeholder_text(Some("Search clipboard"));
+        root.add(&search);
+        let rows = list_in(&root, 240);
+        let footer = Row::new(Axis::Horizontal, 8);
+        footer.style_context().add_class("tray-footer");
+        let status = label("", "tray-detail");
+        footer.pack_start(&status, true, true, 0);
+        if self.board.is_some() && is_plasma() {
+            let plasma = gtk::Button::with_label("Plasma history");
+            plasma.set_tooltip_text(Some("Show KDE’s clipboard history in Klipper"));
+            footer.add(&plasma);
+            plasma.connect_clicked(glib::clone!(@strong close, @weak status => move |_| {
+                glib::spawn_future_local(glib::clone!(@strong close, @weak status => async move {
+                    let opened = show_klipper().await.is_ok();
+                    // A delayed D-Bus reply belongs only to the popup that
+                    // requested it. Leave any newer overlay alone.
+                    if !status.is_mapped() {
+                        return;
+                    }
+                    if opened {
+                        close();
+                    } else {
+                        status.set_text("Klipper is unavailable");
+                    }
+                }));
+            }));
+        }
+        root.add(&footer);
+
+        let view = Rc::new(View {
+            session: self.clone(),
+            count,
+            search,
+            rows,
+            status,
+            clear,
+            pause,
+            close,
+        });
+        self.view.replace(Rc::downgrade(&view));
+        view.bind();
+        // This is the sole strong owner of the view. Widgets inside the view
+        // hold weak references so dismissal drops rows, previews and handlers.
+        root.connect_map(move |_| {
+            view.render();
+            if view.session.generation.get() == 0 {
+                view.session.capture();
+            }
+            glib::idle_add_local_once(glib::clone!(@weak view => move || {
+                view.search.grab_focus();
+            }));
+        });
+        root.upcast()
+    }
+}
+
+fn preferred_target(names: &[String]) -> Option<&str> {
+    if names.iter().any(|name| {
+        let lower = name.to_ascii_lowercase();
+        ["password", "keepass", "sensitive", "secret"]
+            .iter()
+            .any(|hint| lower.contains(hint))
+    }) {
+        return None;
+    }
+    [
+        "text/uri-list",
+        "UTF8_STRING",
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "TEXT",
+        "STRING",
+        "image/png",
+    ]
+    .into_iter()
+    .find_map(|target| {
+        names
+            .iter()
+            .find(|n| n.eq_ignore_ascii_case(target))
+            .map(String::as_str)
+    })
+}
+
+fn decode(data: &gtk::SelectionData) -> Option<Clip> {
+    // GTK reports failed transfers with a negative length. Never call data()
+    // for those. Also avoid copying an oversized GTK buffer into history.
+    let length = usize::try_from(data.length()).ok()?;
+    let name = data.target().name().to_ascii_lowercase();
+    match name.as_str() {
+        "image/png" if length <= PNG_LIMIT => Some(Clip::Png(data.data())),
+        "text/uri-list" if length <= TEXT_LIMIT => {
+            Some(Clip::Uris(String::from_utf8(data.data()).ok()?))
+        }
+        _ if length <= TEXT_LIMIT => data.text().map(|s| Clip::Text(s.to_string())),
+        _ => None,
+    }
+}
+
+impl Clip {
+    /// Expose the exact MIME type, rather than silently converting file
+    /// selections into plain text. Clipboard recall never restores a "cut"
+    /// hint, so pasting recalled files does not request deletion of originals.
+    fn offer(self: &Rc<Self>, board: &gtk::Clipboard) -> bool {
+        let target = match self.as_ref() {
+            Clip::Text(text) => {
+                board.set_text(text);
+                return true;
+            }
+            Clip::Uris(_) => "text/uri-list",
+            Clip::Png(_) => "image/png",
+        };
+        let targets = [gtk::TargetEntry::new(target, gtk::TargetFlags::empty(), 0)];
+        let item = self.clone();
+        board.set_with_data(&targets, move |_, data, _| {
+            let bytes = match item.as_ref() {
+                Clip::Uris(s) => s.as_bytes(),
+                Clip::Png(png) => png.as_slice(),
+                Clip::Text(_) => return,
+            };
+            data.set(&data.target(), 8, bytes);
+        })
+    }
+}
+
+struct View {
+    session: Rc<Session>,
+    search: gtk::SearchEntry,
+    count: gtk::Label,
+    rows: Row,
+    pause: gtk::Button,
+    clear: gtk::Button,
+    status: gtk::Label,
+    close: Rc<dyn Fn()>,
+}
+
+impl View {
+    fn bind(self: &Rc<Self>) {
+        self.search
+            .connect_changed(glib::clone!(@weak self as view => move |_| view.render()));
+        self.search.connect_activate(glib::clone!(@weak self as view => move |_| {
+            let query = view.query();
+            let first = view.session.history.borrow().items.iter().find(|item| item.matches(&query)).cloned();
+            if let Some(item) = first {
+                view.recall(&item);
+            }
+        }));
+        self.pause.connect_clicked(glib::clone!(@weak self as view => move |_| {
+            let paused = !view.session.paused.get();
+            view.session.invalidate();
+            view.session.paused.set(paused);
+            view.render();
+            if view.session.board.is_some() && config::save("tray", &Preferences { paused }).is_err() {
+                view.status.set_text("Setting applies until exit");
+            }
+        }));
+        self.clear
+            .connect_clicked(glib::clone!(@weak self as view => move |_| {
+                view.session.invalidate();
+                view.session.history.borrow_mut().items.clear();
+                view.search.set_text("");
+                view.render();
+            }));
+    }
+
+    fn query(&self) -> String {
+        self.search.text().trim().to_lowercase()
+    }
+
+    fn recall(&self, item: &Rc<Clip>) {
+        let Some(board) = &self.session.board else {
+            return;
+        };
+        if item.offer(board) {
+            self.session.history.borrow_mut().remember(item.clone());
+            (self.close)();
+        } else {
+            self.status.set_text("Copy failed. Try again.");
+        }
+    }
+
+    fn render(self: &Rc<Self>) {
+        for child in self.rows.children() {
+            self.rows.remove(&child);
+        }
+        let paused = self.session.paused.get();
+        let (glyph, tip, status) = if paused {
+            (
+                "media-playback-start-symbolic",
+                "Resume clipboard history",
+                "History paused",
+            )
+        } else {
+            (
+                "media-playback-pause-symbolic",
+                "Pause clipboard history",
+                "In memory this session",
+            )
+        };
+        self.pause.set_image(Some(&icon(glyph, 16)));
+        self.pause.set_tooltip_text(Some(tip));
+        self.status.set_text(status);
+        let history = self.session.history.borrow();
+        self.clear.set_sensitive(!history.items.is_empty());
+        self.count.set_text(&history.items.len().to_string());
+        let query = self.query();
+        for item in history.items.iter().filter(|item| item.matches(&query)) {
+            let line = Row::new(Axis::Horizontal, 3);
+            let recall = gtk::Button::new();
+            recall.style_context().add_class("tray-row");
+            recall.set_tooltip_text(Some("Copy to clipboard"));
+            let (symbol, title, subtitle) = item.description();
+            recall.add(&row(symbol, &title, &subtitle));
+            recall.connect_clicked(
+                glib::clone!(@weak self as view, @strong item => move |_| view.recall(&item)),
+            );
+            line.pack_start(&recall, true, true, 0);
+            let remove = icon_button("window-close-symbolic", "Remove from Aster history");
+            remove.set_valign(gtk::Align::Center);
+            remove.connect_clicked(glib::clone!(@weak self as view, @strong item => move |_| {
+                view.session.history.borrow_mut().items.retain(|other| other != &item);
+                view.render();
+            }));
+            line.add(&remove);
+            self.rows.add(&line);
+        }
+        if self.rows.children().is_empty() {
+            let (title, detail) = if !query.is_empty() {
+                (
+                    "No matching items",
+                    "Try another word or clear your search.",
+                )
+            } else if paused {
+                ("History paused", "Resume to collect new copies.")
+            } else {
+                (
+                    "Clipboard history is empty",
+                    "Copy text, files or a PNG to see them here.",
+                )
+            };
+            empty(&self.rows, "edit-copy-symbolic", title, detail);
+        }
+        self.rows.show_all();
+    }
+}
+
+fn is_plasma() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .split(':')
+        .any(|name| name.eq_ignore_ascii_case("KDE"))
+}
+
+async fn show_klipper() -> Result<glib::Variant, glib::Error> {
+    let bus = gio::bus_get_future(gio::BusType::Session).await?;
+    bus.call_future(
+        Some("org.kde.klipper"),
+        "/klipper",
+        "org.kde.klipper.klipper",
+        "showKlipperPopupMenu",
+        None,
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        1500,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preferred_target;
+
+    #[test]
+    fn sensitive_target_beats_even_a_preferred_file_or_text_offer() {
+        let mut names = vec!["UTF8_STRING".to_string(), "text/uri-list".to_string()];
+        assert_eq!(preferred_target(&names), Some("text/uri-list"));
+        names.push("application/x-kde-passwordManagerHint".to_string());
+        assert_eq!(preferred_target(&names), None);
+        assert_eq!(preferred_target(&["application/unknown".into()]), None);
+    }
+}

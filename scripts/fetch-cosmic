@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Optional development dependencies. Download for this Fedora release and
+# architecture, verify the Fedora package signatures, then extract only under
+# the project directory. No package installation, login entry or system unit.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+mkdir -p build
+stage=$(mktemp -d "$PWD/build/nested.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+mkdir "$stage/tree"
+dnf5 --repo=fedora --repo=updates download --arch="$(uname -m)" \
+    --destdir="$stage" cosmic-comp gtk-layer-shell
+for archive in "$stage"/*.rpm; do
+    rpmkeys --checksig "$archive"
+    rpm2cpio "$archive" | (cd "$stage/tree" && cpio --quiet -idmu)
+done
+[[ -x "$stage/tree/usr/bin/cosmic-comp" && -e "$stage/tree/usr/lib64/libgtk-layer-shell.so.0" ]]
+mkdir -p build/cosmic
+cp -a "$stage/tree/usr" build/cosmic/
+build/cosmic/usr/bin/cosmic-comp --version

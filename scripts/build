@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Build once, then atomically switch the launcher to the new executable. A
+# shell already running from the old binary is unaffected by the replacement.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+./dev cargo build --release --bin aster-desktop --locked
+mkdir -p dist
+install -m 0755 target/release/aster-desktop "dist/.aster-desktop.$$"
+mv -f "dist/.aster-desktop.$$" dist/aster-desktop
+dist/aster-desktop --version
