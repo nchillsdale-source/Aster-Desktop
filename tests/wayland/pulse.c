@@ -37,6 +37,17 @@ static void tap(unsigned key)
     org_kde_kwin_fake_input_keyboard_key(input, key, 0);
 }
 
+/* A chord remains one fixed scenario, so every modifier is released
+ * before the next fixture step can arrive. */
+static void project_shortcut(unsigned key)
+{
+    org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, 1);
+    org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTALT, 1);
+    tap(key);
+    org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTALT, 0);
+    org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, 0);
+}
+
 static void point(int x, int y)
 {
     org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x), wl_fixed_from_int(y));
@@ -44,7 +55,7 @@ static void point(int x, int y)
 
 /* Exercise the packaged launcher on the 1600 x 1000 virtual output. There
  * is no programmable keyboard or pointer interface and the fixture only
- * runs in the private namespace. The sole typed word names a marker app. */
+ * runs in the private namespace. Typed words are fixed fixture labels. */
 static void scenario(int test)
 {
     switch (test) {
@@ -62,6 +73,24 @@ static void scenario(int test)
     case 'e': tap(KEY_ESC); break;
     case 'q': tap(KEY_Z); tap(KEY_X); tap(KEY_Q); tap(KEY_W); break;
     case 'r': tap(KEY_ENTER); break;
+    case 'W': project_shortcut(KEY_W); break; /* Workspace chooser */
+    case 'O': point(992, 251); break; /* Open folder */
+    case 'w': point(1052, 326); break; /* Browse */
+    case 'S': point(716, 349); break; /* First folder in the private home */
+    case 'y': point(1123, 218); break; /* Choose folder */
+    case 'G': project_shortcut(KEY_A); break; /* Agent Center */
+    case 'Z': project_shortcut(KEY_M); break; /* Local MCP */
+    case 'E': point(1080, 315); break; /* Local MCP on/off switch */
+    case 'X': point(1054, 378); break; /* Local MCP Copy JSON */
+    case 'P': project_shortcut(KEY_LEFT); break;
+    case 'N': project_shortcut(KEY_RIGHT); break;
+    case 'H': tap(KEY_H); tap(KEY_O); tap(KEY_M); tap(KEY_E); break;
+    case 'Y': /* Read back a draft from the private session clipboard. */
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, 1);
+        tap(KEY_A);
+        tap(KEY_C);
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, 0);
+        break;
     /* Panel, Dock and native input pass-through on the virtual output. */
     case '0': point(800, 500); break;
     case '1': point(800, 999); break;
@@ -80,6 +109,34 @@ static void scenario(int test)
     case 'A': point(1079, 920); break;
     case 'B': point(775, 798); break;
     case 'C': point(790, 782); break;
+    /* Sweep the assistant across the desktop, then expose progressively
+     * wider strips of wallpaper. Separate pulses allow a frame per move. */
+    case 'D': point(1074, 460); break;
+    case 'F': point(194, 460); break;
+    case 'R': {
+        static int x = 194;
+        x += 22;
+        if (x > 1074) x = 216;
+        point(x, 460);
+        break;
+    }
+    /* Expose the area below the window in short, vertical steps too. */
+    case 'V': point(1328, 905); break;
+    case 'U': {
+        static int y = 905;
+        y -= 12;
+        if (y < 485) y = 893;
+        point(1328, y);
+        break;
+    }
+    /* An independent client requests a native bottom-right resize. */
+    case 'I': point(1110, 600); break;
+    case 'T': {
+        static int n = 0;
+        n = n % 20 + 1;
+        point(1110 - 32 * n, 600 - 12 * n);
+        break;
+    }
     /* The drawer's native GTK settings popover extends below its PTY. */
     case 'o': point(1363, 23); break;
     case 'f': point(850, 373); break;
