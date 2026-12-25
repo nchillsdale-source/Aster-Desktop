@@ -23,7 +23,7 @@
   {
     "kind": "note",
     "title": "Run log",
-    "text": "Model\nDataset\nLearning rate\nObservations",
+    "text": "Project and revision\nModel\nDataset split\nLearning rate\nObservations",
     "tint": "lilac",
     "size": "large"
   }
