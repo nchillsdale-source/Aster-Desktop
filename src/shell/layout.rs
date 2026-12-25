@@ -16,6 +16,7 @@ impl Shell {
             base.style_context().add_class("layer-stage");
             self.stage.add(&base);
             layers.controls.add(&self.stage);
+            layers.track_shadow(&self.stage, &self.terminal.widget());
             let holder = ui::vbox(0);
             holder.pack_start(&panel.root, true, true, 0);
             layers.panel.add(&holder);
@@ -100,7 +101,15 @@ impl Shell {
                         glib::clone!(@weak popup.layer as layer => move || layer.queue_resize()),
                     );
                 }
-            } else if popup.page != Page::Assistant {
+            } else if !matches!(
+                popup.page,
+                Page::Assistant
+                    | Page::Workspaces
+                    | Page::WorkspaceSettings(..)
+                    | Page::Agents
+                    | Page::LocalMcp
+                    | Page::Guide(_)
+            ) {
                 self.place_popup(&popup.surface, popup.page);
             }
         }
@@ -198,6 +207,45 @@ impl Shell {
                 (h - inset - height).max(GAP)
             };
             Some(gdk::Rectangle::new(x, y, width, height))
+        });
+    }
+
+    /// Workspace tools use internal scrolling areas with fixed headers and
+    /// footers. Allocate them against the live usable area, never a screen
+    /// coordinate, so resizing a nested host cannot lose the bottom buttons.
+    pub(super) fn fit_workspace(&self, layer: &gtk::Overlay, page: Page) {
+        let panel = Rc::downgrade(self.taskbar());
+        let (w, h) = match page {
+            Page::Agents => (900, 602),
+            Page::Guide(_) => (760, 650),
+            Page::LocalMcp => (650, 568),
+            _ => (658, 510),
+        };
+        layer.connect_get_child_position(move |host, _| {
+            let bar = panel.upgrade()?;
+            let width = host.allocated_width();
+            let height = host.allocated_height() - bar.height();
+            // The first layer-shell configure can be a 1×1 placeholder.
+            // Leave the child at its natural size until the real allocation.
+            if width < 100 || height < 100 {
+                return None;
+            }
+            // The project browser replaces the form on the same layer.
+            // Give the locations sidebar and file columns room on larger
+            // displays without forcing a horizontal minimum on small ones.
+            let (w, h) = if page == Page::Workspaces
+                && host
+                    .toplevel()
+                    .is_some_and(|win| win.action_group("aster-picker").is_some())
+            {
+                (840, 580)
+            } else {
+                (w, h)
+            };
+            let w = w.min((width - 24).max(1));
+            let h = h.min((height - 24).max(1));
+            let y = (height - h) / 2 + if bar.top() { bar.height() } else { 0 };
+            Some(gdk::Rectangle::new((width - w) / 2, y, w, h))
         });
     }
 
