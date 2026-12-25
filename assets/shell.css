@@ -1,3 +1,6 @@
+/* Style the shell's overlays, including panel hints and notifications.
+ * src/shell/hints.rs measures each hint after applying these rules to keep
+ * the bubble centered on its button and inside the visible screen. */
 .toast {
     background: #202433;
     border: 1px solid rgba(255,255,255,.2);
