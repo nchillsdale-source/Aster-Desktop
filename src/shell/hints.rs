@@ -1,6 +1,10 @@
-//! A GTK tooltip created by a TOP-layer panel can end up under *every*
-//! OVERLAY-layer popup. Draw hints on the popup stage instead. A hint is
-//! decoration only. It must never acquire focus or block a click underneath.
+//! Draw tooltips on the popup stage so panel hints can appear above a menu
+//! on Wayland's overlay layer. A hint must leave keyboard focus and pointer
+//! events with the controls beneath it.
+//!
+//! Track which button owns the delay. A late leave event from the previous
+//! button must not dismiss the next button's hint.
+
 use super::*;
 
 #[derive(Default)]
