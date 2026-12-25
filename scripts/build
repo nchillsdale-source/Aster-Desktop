@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build once, then atomically switch the launcher to the new executable. A
-# shell already running from the old binary is unaffected by the replacement.
+# Build the locked release and publish it at the path used by run and
+# aster-mcp. Stage the executable inside dist so the final rename is atomic
+# and existing sessions can keep using the previous binary.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 ./dev cargo build --release --bin aster-desktop --locked
