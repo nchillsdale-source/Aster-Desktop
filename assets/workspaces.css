@@ -1,0 +1,57 @@
+/* Workspace forms share an overlay with the browser styled in picker.css. */
+.workspace-picker .workspace-row {
+    padding: 9px 8px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+}
+.workspace-picker .workspace-row.workspace-current {
+    background-color: rgba(255,179,139,.072);
+    border-color: rgba(255,179,139,.18);
+}
+.workspace-picker .workspace-icon {
+    color: #c0cadc;
+    background-color: rgba(173,195,231,.09);
+    border-radius: 9px;
+    padding: 9px;
+}
+.workspace-picker .workspace-current .workspace-icon {
+    color: #ffb38b;
+    background-color: rgba(255,179,139,.12);
+}
+.workspace-picker .workspace-name,
+.workspace-picker checkbutton.workspace-option { font-weight: 600; }
+.workspace-picker .workspace-busy { color: #9cdac6; }
+.workspace-picker checkbutton check {
+    background: #222731;
+    border: 1px solid #626979;
+    border-radius: 4px;
+    box-shadow: none;
+}
+.workspace-picker checkbutton check:checked {
+    color: #30201c;
+    background: #ffb38b;
+    border-color: #ffb38b;
+}
+.workspace-picker checkbutton:disabled { color: #858c9b; }
+.workspace-picker checkbutton check:disabled { border-color: #424855; }
+.workspace-picker button.workspace-select {
+    font-weight: 600;
+    padding: 7px 10px;
+    min-width: 60px;
+    background-color: rgba(255,255,255,.06);
+}
+.workspace-picker button.workspace-select:hover { background-color: rgba(255,255,255,.13); }
+.workspace-picker .workspace-current button.workspace-select {
+    background-color: transparent;
+    color: #ffb38b;
+}
+.workspace-picker .workspace-row button.icon-button { color: #a5acb9; }
+.workspace-picker .workspace-row button.icon-button:hover { color: #f6f6f7; }
+.workspace-picker .workspace-row button.icon-button:disabled { color: #696e7a; }
+.workspace-picker button.workspace-confirm {
+    color: #ffafa3;
+    background-color: rgba(255,138,127,.13);
+    font-weight: 600;
+    padding: 9px 14px;
+}
+.workspace-picker button.workspace-confirm:hover { background-color: rgba(255,138,127,.21); }
