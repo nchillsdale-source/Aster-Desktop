@@ -1,6 +1,9 @@
-//! A single, lazily loaded desktop-app index shared by Start and Quick Launch.
-//! Use GIO's desktop database for both discovery and launch. It understands
-//! desktop-specific visibility, XDG search paths, field codes and D-Bus apps.
+//! Give Start and Quick Launch a shared index of installed applications.
+//! A desktop database change invalidates the cache. Existing menus keep
+//! their snapshot until they ask for a new one.
+//!
+//! Use GIO for both discovery and launch so visibility rules, XDG search
+//! paths, desktop entry field codes and D-Bus activation stay consistent.
 
 use gio::prelude::*;
 use std::{cell::RefCell, rc::Rc};
