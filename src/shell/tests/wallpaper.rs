@@ -75,6 +75,11 @@ fn svg_wallpaper() {
     std::fs::write(&invalid, "<svg><script>window.close()</script></svg>").unwrap();
     click(&shell, "Widgets");
     click(&shell, "Change wallpaper");
+    click(&shell, "Choose SVG…");
+    assert!(named(&shell, "aster-file-picker").is_some());
+    press(&shell, Mod::empty(), key::Escape);
+    assert!(named(&shell, "aster-file-picker").is_none());
+    assert!(shell.controls().action_group("aster-picker").is_none());
     let choose = |path: &Path, inspect: bool| {
         click(&shell, "Choose SVG…");
         pump(240);
@@ -82,6 +87,7 @@ fn svg_wallpaper() {
             .into_iter()
             .find_map(|w| w.downcast::<gtk::FileChooserWidget>().ok())
             .expect("embedded picker");
+        assert_eq!(picker.toplevel(), Some(shell.controls().clone().upcast()));
         assert!(picker.set_filename(path));
         pump(320);
         assert_eq!(picker.filename().as_deref(), Some(path));
