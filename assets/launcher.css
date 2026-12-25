@@ -1,5 +1,6 @@
-/* Start and Quick Launch live in the shell's shared .surface. Use the same
- * accent for the selection, Favorites, and the connected preferences controls. */
+/* Start and Quick Launch share search and selection styles. In each
+ * accent palette, .launch-pinned colors both favorite stars and taskbar
+ * pins. The launcher tracks those choices independently. */
 .launch-title { font-size: 19px; font-weight: 600; }
 .launch-note { font-size: 12px; color: #a5acb9; }
 .launch-error { color: #ffaaa0; }
