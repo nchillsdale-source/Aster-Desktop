@@ -1,5 +1,10 @@
-//! Pure layout and serialization logic. Keeping these types free of GTK
-//! handles makes a widget shareable as one small, human-readable JSON file.
+//! Separate a widget's portable recipe from its placement on the desktop.
+//! A template can share the recipe as plain JSON. Each placed card adds
+//! its own `Spot` so two copies can occupy different parts of the canvas.
+//!
+//! Store free positions as fractions of the distance the card can travel
+//! after subtracting its size. Convert to pixels only for the current layout.
+
 use crate::landscape::Wallpaper;
 use serde::{Deserialize, Serialize};
 
