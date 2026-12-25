@@ -1,5 +1,10 @@
-//! Values shared by every copy of a live widget. Sample the kernel once per
-//! interval, even if several user templates mention the same metric.
+//! Share one set of system readings across the live widgets. CPU usage needs
+//! the difference between consecutive samples. Disk capacity changes slowly
+//! enough to refresh once a minute.
+//!
+//! Expand known template fields from these readings so adding a second
+//! monitor card doesn't trigger another pass over the same kernel counters.
+
 use gio::prelude::*;
 use std::fs;
 
