@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::ffi::OsStr;
 
 #[derive(Serialize, Clone)]
-pub(super) struct Message {
+pub(crate) struct Message {
     pub role: &'static str,
     pub content: String,
 }
@@ -30,7 +30,7 @@ impl Message {
 /// The service at localhost can itself offer cloud models. Hide recognized
 /// remote records and conventional cloud tags. Aster never pulls a model or
 /// attempts to configure any service. Local server routing remains its own.
-pub(super) fn models(tags: &Value) -> Result<Vec<String>, String> {
+pub(crate) fn models(tags: &Value) -> Result<Vec<String>, String> {
     let array = tags["models"].as_array().ok_or("Unexpected model list")?;
     let mut names = Vec::new();
     for record in array {
@@ -54,8 +54,16 @@ pub(super) fn models(tags: &Value) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-pub(super) fn question(model: &str, history: &[Message], prompt: &str) -> Value {
-    let mut messages = history.to_vec();
+pub(crate) fn question(guide: String, model: &str, history: &[Message], prompt: &str) -> Value {
+    // The guide lives outside the rolling conversation. It is regenerated
+    // for every call, including fresh tasks and chats after Clear, and is
+    // never accumulated in history or stored alongside user messages.
+    let mut messages = Vec::with_capacity(history.len() + 2);
+    messages.push(Message {
+        role: "system",
+        content: guide,
+    });
+    messages.extend_from_slice(history);
     messages.push(Message::user(prompt));
     json!({
         "model":model,
@@ -66,7 +74,7 @@ pub(super) fn question(model: &str, history: &[Message], prompt: &str) -> Value 
     })
 }
 
-pub(super) fn answer(response: &Value) -> Result<String, String> {
+pub(crate) fn answer(response: &Value) -> Result<String, String> {
     let text = response["message"]["content"]
         .as_str()
         .unwrap_or_default()
@@ -82,7 +90,7 @@ pub(super) fn answer(response: &Value) -> Result<String, String> {
 /// One bounded subprocess per request. -q must come first to bypass personal
 /// curl configuration. Neither proxy settings nor redirects may move a request
 /// off the loopback endpoint. The server controls its own model configuration.
-pub(super) fn request(
+pub(crate) fn request(
     body: Option<Value>,
     finished: impl FnOnce(Result<Value, String>) + 'static,
 ) -> Result<gio::Subprocess, String> {
