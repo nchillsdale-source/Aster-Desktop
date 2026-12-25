@@ -1,5 +1,10 @@
-//! One settings panel for every tab. Its anchor stays on the workspace, so
-//! resizing the terminal cannot move a slider out from under the pointer.
+//! Preview font, opacity and drawer layout changes for all terminal tabs.
+//! Anchor the popover to the workspace so resizing the drawer cannot pull
+//! a slider away from the pointer.
+//!
+//! Treat dismissal as the save point. Compare appearance and geometry with
+//! their opening values separately to avoid rewriting an unchanged section
+//! on every slider movement.
 
 use super::appearance::{DEFAULT_FAMILY, FONT_SIZES};
 use super::{Appearance, Geometry, Inner};
