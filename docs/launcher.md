@@ -6,6 +6,12 @@ If Plasma handles **Super+A** before Aster receives it, use **Ctrl+Space** or cl
 
 Click the **Aster** button at the left of the panel to open Start and browse installed applications. Click the star on an app to add it to **Favorites**. Click the pin beside the star to add a shortcut to the taskbar or Dock. Both choices keep the widget board free of icons.
 
+## Project workspaces
+
+Each project has its own favorites, ordered pins and Start preferences. For example, you can pin a notebook and profiler in a training project and keep a browser and editor in a web project. **Home** keeps your existing Phase 1 choices. A new project starts with the default menu and empty favorites and pins.
+
+Switching projects immediately updates the taskbar or Dock. Installed applications remain searchable in every project, and switching leaves running applications open. **Reset defaults** affects only the current project’s menu settings.
+
 ## Personalize Start
 
 Right-click the **Aster** button, or use the settings button next to the Start search field. Each choice applies with a single click. Choose **Done** to see the updated menu.
@@ -19,7 +25,7 @@ Right-click the **Aster** button, or use the settings button next to the Start s
 | After launch | Dismiss Start or keep it open to choose more applications. |
 | Accent | Apricot, Sky, Mint or Lilac. The accent also applies to Quick Launch. |
 
-For a compact favorites menu, star a few apps, then choose **Grid**, **Compact**, and **Favorites**. **Reset defaults** keeps your stars and pins. Settings save as you change them, including when you leave with Escape. A write error appears in the panel if settings can only be kept for the current session.
+For a compact favorites menu, star a few apps, then choose **Grid**, **Compact**, and **Favorites**. **Reset defaults** keeps your stars and pins. Settings save as you change them, including when you leave with Escape. If a write fails, Aster shows an error and retries on the next edit or project switch.
 
 Quick Launch always searches all apps, shows up to five results per page, and closes after a successful launch. In Start, the search follows your selected tab. Switch to **All apps** to broaden a search from Favorites.
 
@@ -56,7 +62,7 @@ You can also page with the mouse wheel or the arrow buttons. Search text stays i
 
 ## Maintenance
 
-Aster writes the following defaults to `$XDG_CONFIG_HOME/aster-desktop/launcher.json` (usually `~/.config/aster-desktop/launcher.json`) when settings are reset with no stars or pins.
+Home uses `launcher.json` in the [Aster configuration directory](widgets.md#reuse-and-share), usually `~/.config/aster-desktop/`. Each other project uses `projects/<id>/launcher.json` within that directory. The numeric ID comes from `workspaces.json`. Resetting a menu with no stars or pins writes these defaults.
 
 ```json
 {
@@ -93,7 +99,7 @@ With a Wayland compositor and session bus available, run the opt-in GTK test.
 ./dev cargo test --bin aster-desktop launcher_on_wayland -- --ignored --nocapture
 ```
 
-The test creates a private home and XDG app database in a temporary directory. It uses an offscreen GTK window, injects keys into its own search fields, checks settings and favorites after reopening, and verifies real GIO launches through harmless marker files. It exercises the panel after opening. Check the **Super+A** binding separately in the full shell.
+The test creates a private home and XDG app database in a temporary directory. It uses an offscreen GTK window, injects keys into its own search fields and verifies real GIO launches through harmless marker files. It checks pin notifications, favorites and settings across project switches, including failed writes and late button presses from old menus. Check the **Super+A** binding separately in the full shell.
 
 The project's private Wayland harness can also run this test in a virtual KWin session.
 
