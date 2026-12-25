@@ -1,5 +1,9 @@
-//! Per-item interaction. Menus remember stable window and desktop IDs. They
-//! never dispatch by title or by an index that another window might reuse.
+//! Turn one taskbar item into a button with launch, window and pin actions.
+//! Menus remember stable window and desktop IDs so a title change or a
+//! reordered strip cannot redirect an action to another application.
+//!
+//! Only the pinned prefix participates in drag reordering. Defer rebuilding
+//! buttons until GTK finishes dispatching the gesture that requested it.
 
 use super::{
     model::{Item, Window},
