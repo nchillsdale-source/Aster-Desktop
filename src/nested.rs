@@ -133,6 +133,44 @@ impl Layers {
         }
     }
 
+    /// GtkOverlay moves each child in its own GDK window. When a child
+    /// shrinks, GTK damages its old allocation, but its CSS shadow can
+    /// extend past that rectangle. On a retained transparent layer this
+    /// leaves a strip of the previous shadow after every drag event.
+    ///
+    /// Observe the parent after layout so that position-only moves count
+    /// too. Use GTK's actual paint clip, including theme and scale changes,
+    /// and ask the layer to repaint just the old overflow. The compositor
+    /// can reuse the wallpaper and all other unaffected parts of the frame.
+    pub fn track_shadow(&self, host: &gtk::Overlay, widget: &impl IsA<gtk::Widget>) {
+        let previous = std::rc::Rc::new(Cell::new(None::<cairo::Region>));
+        let controls = &self.controls;
+        let child = widget.as_ref();
+        host.connect_size_allocate(
+            glib::clone!(@weak controls, @weak child, @strong previous => move |_, _| {
+                if !child.get_visible() { return; }
+                let Some((x, y)) = child.translate_coordinates(&controls, 0, 0) else { return; };
+                let bounds = child.allocation();
+                let clip = child.clip();
+                // The allocation and clip share a local coordinate space. The
+                // layer needs window coordinates, even for margins and insets.
+                let shadow = cairo::Region::create_rectangle(&cairo::RectangleInt::new(
+                    x + clip.x() - bounds.x(), y + clip.y() - bounds.y(),
+                    clip.width(), clip.height(),
+                ));
+                let _ = shadow.subtract_rectangle(&cairo::RectangleInt::new(
+                    x, y, bounds.width(), bounds.height(),
+                ));
+                if let Some(old) = previous.replace(Some(shadow.clone())) {
+                    if old != shadow && !old.is_empty() { controls.queue_draw_region(&old); }
+                }
+            }),
+        );
+        child.connect_unmap(glib::clone!(@weak controls => move |_| {
+            if let Some(old) = previous.take() { controls.queue_draw_region(&old); }
+        }));
+    }
+
     /// The bar's transparent shoulders and the space beside an open terminal
     /// must not absorb pointer events destined for the user's applications.
     pub fn input(window: &gtk::Window, rect: (i32, i32, i32, i32)) {
