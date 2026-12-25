@@ -2,6 +2,8 @@
 
 These controls appear in Aster’s own tray. They leave the Plasma panel and its settings alone.
 
+Clipboard history and the recycle bin are shared across [project workspaces](workspaces.md). Switching projects leaves the tray intact. [Agent Center](agents.md) and [Local MCP](mcp-clients.md) cannot browse clipboard history.
+
 ## Clipboard
 
 Click the clipboard icon or press **Ctrl+Shift+V** while Aster has focus. In the terminal drawer that shortcut pastes into the terminal. Use the tray icon there to browse history.
