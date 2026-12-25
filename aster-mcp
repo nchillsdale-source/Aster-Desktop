@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Local MCP clients launch this program with pipes. Keep all setup messages
+# off stdout, including build logs. The desktop must opt in separately.
+set -euo pipefail
+base=$(cd -- "$(dirname -- "$0")" && pwd -P)
+if [[ ! -x "$base/dist/aster-desktop" ]]; then
+    echo 'Build Aster first with scripts/build in the project folder.' >&2
+    exit 1
+fi
+if (( $# > 1 )) || [[ $# == 1 && $1 != --nested ]]; then
+    echo 'Usage: aster-mcp [--nested]' >&2
+    exit 2
+fi
+exec "$base/dist/aster-desktop" --mcp "$@"
