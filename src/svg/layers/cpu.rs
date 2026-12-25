@@ -1,6 +1,7 @@
-//! Software fallback for displays without hardware GL. On large displays,
-//! scaling each translucent layer separately can exceed a frame interval.
-//! Blend at the textures' native density, then scale one opaque image.
+//! Composite cached SVG layers with Cairo when hardware GL is unavailable.
+//! Draw directly for near-native sizes and downsampling. On large displays,
+//! blend at the textures' native density and scale one opaque image when
+//! that saves work. Both paths consume the same layer poses as OpenGL.
 
 use super::{Cache, Fit};
 use cairo::{Context, Error, Extend, Filter, Format, ImageSurface, Matrix, Operator};
