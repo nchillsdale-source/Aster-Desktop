@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Optional development dependencies. Download for this Fedora release and
-# architecture, verify the Fedora package signatures, then extract only under
-# the project directory. No package installation, login entry or system unit.
+# Fetch Fedora's COSMIC compositor and GTK Layer Shell for ./run --cosmic.
+# Verify each RPM signature before extraction and check both runtime paths
+# in staging before copying the tree into build/cosmic.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 mkdir -p build
