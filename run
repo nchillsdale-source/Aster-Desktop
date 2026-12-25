@@ -10,7 +10,7 @@ base=$(cd -- "$(dirname -- "$0")" && pwd -P)
 shell="$base/dist/aster-desktop"
 [[ -x "$shell" ]] || "$base/scripts/build"
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    echo 'Usage: ./run [--cosmic] [--launcher | --terminal | --widgets | --assistant | --taskbar | --fullscreen]'
+    echo 'Usage: ./run [--cosmic] [--launcher | --terminal | --widgets | --assistant | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide]'
     echo 'Default: a Wayland window. --cosmic: a separate nested COSMIC desktop.'
     exit
 fi
@@ -58,7 +58,7 @@ shortcuts="$runtime/config/cosmic/com.system76.CosmicSettings.Shortcuts/v1"
 mkdir -p "$shortcuts"
 cp "$base/assets/shortcuts.ron" "$shortcuts/custom"
 printf '{}\n' > "$shortcuts/defaults"
-env -u DISPLAY -u WAYLAND_SOCKET COSMIC_BACKEND=winit \
+env -u DISPLAY -u WAYLAND_SOCKET ASTER_HOST_RUNTIME_DIR="$XDG_RUNTIME_DIR" COSMIC_BACKEND=winit \
     XDG_CONFIG_HOME="$runtime/config" XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$outer" \
     XDG_DATA_DIRS="$prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
     dbus-run-session -- "$base/scripts/nested-session" "$comp" "$shell" "$profile" "$prefix" "$@"
