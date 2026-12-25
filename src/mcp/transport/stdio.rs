@@ -1,0 +1,257 @@
+//! One stdio client, at most one outstanding desktop operation. Waiting for
+//! the human decision must leave cancellation, pings and discovery responsive.
+//! This loop is the only owner of stdout. No reader or writer thread survives
+//! a cancelled call, and no GTK/Wayland process is needed on this side.
+
+use super::*;
+use crate::mcp::{
+    instructions,
+    protocol::{Invocation, Protocol},
+    tools,
+};
+use std::os::fd::RawFd;
+
+struct Pending {
+    job: Invocation,
+    stream: UnixStream,
+    frame: Frame,
+    deadline: Instant,
+}
+
+impl Pending {
+    /// Only these two operations can finish after a one-shot caller closes
+    /// stdin. Any future operation defaults to requiring a live caller.
+    fn needs_approval(&self) -> bool {
+        !matches!(self.job.name.as_str(), "aster_status" | "aster_workspaces")
+    }
+
+    fn open(nested: bool, job: &mut Invocation) -> Result<UnixStream, String> {
+        let path = client_endpoint(nested).map_err(|_| DISABLED.to_string())?;
+        private_dir(path.parent().unwrap()).map_err(|_| DISABLED.to_string())?;
+        metadata(&path).map_err(|_| DISABLED.to_string())?;
+        let mut stream = connect(&path).map_err(|_| DISABLED.to_string())?;
+        peer(&stream).map_err(|_| "Could not verify the local desktop user.".to_string())?;
+        // One short, bounded frame on a fresh nonblocking local socket.
+        // Drop the connection on a partial write rather than blocking stdin.
+        let call = Call {
+            name: job.name.clone(),
+            args: job.args.take(),
+        };
+        send(&mut stream, &call)
+            .map_err(|_| "Could not send a bounded local request.".to_string())?;
+        Ok(stream)
+    }
+}
+
+struct Session<W> {
+    protocol: Protocol,
+    pending: Option<Pending>,
+    output: W,
+    nested: bool,
+}
+
+impl<W: Write> Session<W> {
+    fn consume(&mut self, bytes: &[u8], line: &mut Vec<u8>) -> io::Result<()> {
+        for piece in bytes.split_inclusive(|b| *b == b'\n') {
+            if let Some(end) = piece.strip_suffix(b"\n") {
+                append(line, end);
+                self.message(line)?;
+                line.clear();
+            } else {
+                append(line, piece);
+            }
+        }
+        Ok(())
+    }
+
+    fn emit(&mut self, reply: Option<Value>) -> io::Result<()> {
+        if let Some(reply) = reply {
+            serde_json::to_writer(&mut self.output, &reply).map_err(io::Error::other)?;
+            self.output.write_all(b"\n")?;
+            self.output.flush()?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, answer: Option<Result<String, String>>) -> io::Result<()> {
+        if let Some(pending) = self.pending.take() {
+            // Closing this single-use stream revokes the desktop's prompt
+            // even if writing the answer to stdout subsequently fails.
+            drop(pending.stream);
+            self.emit(pending.job.finish(answer))?;
+        }
+        Ok(())
+    }
+
+    fn message(&mut self, line: &[u8]) -> io::Result<()> {
+        if line.len() > MAX_LINE {
+            return self.emit(Some(serde_json::json!({
+                "jsonrpc":"2.0","id":null,
+                "error":{"code":-32600,"message":"Request exceeds 1 MiB"}
+            })));
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return Ok(());
+        }
+        let incoming = self.protocol.decode(line);
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| incoming.cancelled.contains(&p.job.id))
+        {
+            self.finish(None)?;
+        }
+        let Some(mut job) = incoming.tool else {
+            return self.emit(incoming.reply);
+        };
+        // A March 2025 batch can already contain its own cancellation.
+        // Do not create a desktop prompt for a withdrawn action.
+        if incoming.cancelled.contains(&job.id) {
+            return self.emit(job.finish(None));
+        }
+        if self.pending.is_some() {
+            return self.emit(job.finish(Some(Err("Another desktop request is pending.".into()))));
+        }
+        match Pending::open(self.nested, &mut job) {
+            Err(err) => self.emit(job.finish(Some(Err(err)))),
+            Ok(stream) => {
+                self.pending = Some(Pending {
+                    stream,
+                    job,
+                    frame: Frame::new(),
+                    deadline: Instant::now() + Duration::from_secs(45),
+                });
+                Ok(())
+            }
+        }
+    }
+
+    fn desktop_reply(&mut self) -> io::Result<()> {
+        let Some(pending) = &mut self.pending else {
+            return Ok(());
+        };
+        match pending.frame.read(&mut pending.stream) {
+            Ok(Some(reply)) => self.finish(Some(reply)),
+            Ok(None) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(()),
+            Err(_) => self.finish(Some(Err("Aster closed the local connection.".into()))),
+        }
+    }
+}
+
+/// Accumulate one bounded line. Discard excess bytes through the newline so
+/// the tail of an oversized request cannot become a second request.
+fn append(line: &mut Vec<u8>, bytes: &[u8]) {
+    let keep = bytes.len().min(MAX_LINE + 1 - line.len());
+    line.extend_from_slice(&bytes[..keep]);
+}
+
+fn fd(raw: RawFd, events: libc::c_short) -> libc::pollfd {
+    libc::pollfd {
+        fd: raw,
+        events,
+        revents: 0,
+    }
+}
+
+pub(in crate::mcp) fn serve(
+    mut input: impl BufRead + AsRawFd,
+    output: impl Write + AsRawFd,
+    nested: bool,
+) -> io::Result<()> {
+    let mut session = Session {
+        protocol: Protocol::new(instructions(), tools::catalog()),
+        pending: None,
+        output,
+        nested,
+    };
+    let mut line = Vec::new();
+    let mut eof = false;
+    loop {
+        let mut desktop = -1;
+        let mut timeout = -1;
+        if let Some(pending) = &session.pending {
+            if eof && pending.needs_approval() {
+                return Ok(()); // Drop the channel and withdraw the proposal.
+            }
+            let left = pending.deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                session.finish(Some(Err("The local request timed out.".into())))?;
+                continue;
+            }
+            desktop = pending.stream.as_raw_fd();
+            timeout = left.as_millis().max(1) as i32;
+        } else if eof {
+            return Ok(());
+        }
+        // poll reports pipe errors even with events=0. A dead stdout reader
+        // means the client has left. A negative fd disables an unused slot.
+        let mut fds = [
+            fd(if eof { -1 } else { input.as_raw_fd() }, libc::POLLIN),
+            fd(session.output.as_raw_fd(), 0),
+            fd(desktop, libc::POLLIN),
+        ];
+        // SAFETY: every fd belongs to a live owner above or is the ignored
+        // value -1. poll writes only to these three initialized entries.
+        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout) } < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        if fds[1].revents != 0 || fds[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+            return Ok(());
+        }
+        if fds[0].revents != 0 {
+            // Consume *all* bytes returned by fill_buf. A partial line must
+            // never block the next poll, and a prefetched cancellation must
+            // not wait in the buffer until further bytes arrive.
+            let bytes = input.fill_buf()?;
+            let n = bytes.len();
+            if n == 0 {
+                eof = true;
+                if !line.is_empty() {
+                    session.message(&line)?;
+                }
+                continue;
+            }
+            session.consume(bytes, &mut line)?;
+            input.consume(n);
+        }
+        if fds[2].revents != 0 {
+            session.desktop_reply()?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversize_input_does_not_inject_a_second_line() {
+        let mut session = Session {
+            protocol: Protocol::new(String::new(), vec![]),
+            pending: None,
+            output: Vec::new(),
+            nested: false,
+        };
+        let ping = b"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}\n";
+        let mut line = vec![b' '; MAX_LINE];
+        for piece in ping.chunks(7) {
+            session.consume(piece, &mut line).unwrap();
+            assert!(line.len() <= MAX_LINE + 1);
+        }
+        assert!(line.is_empty());
+        session.consume(ping, &mut line).unwrap();
+        let replies = serde_json::Deserializer::from_slice(&session.output)
+            .into_iter::<Value>()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0]["error"]["code"], -32600);
+        assert_eq!(replies[1]["id"], 1);
+        assert!(replies[1]["result"].is_object());
+    }
+}
