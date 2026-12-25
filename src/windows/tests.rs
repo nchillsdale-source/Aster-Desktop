@@ -1,3 +1,8 @@
+//! Check the boundary between the Plasma preview and nested window control.
+//! A regular preview must leave window tracking disconnected. In the private
+//! COSMIC session, use fixture windows to check discovery, workspace changes
+//! and actions while a wallpaper surface stays mapped.
+
 use super::Windows;
 use gtk::prelude::*;
 use std::{
