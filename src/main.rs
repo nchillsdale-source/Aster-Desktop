@@ -1,9 +1,12 @@
 //! One GTK application serves both the Plasma preview and the nested shell.
 //! Commands sent to an existing instance reuse its widgets and terminal tabs.
+mod agents;
 mod assistant;
 mod config;
+mod guidance;
 mod landscape;
 mod launcher;
+mod mcp;
 mod nested;
 mod panel;
 mod shell;
@@ -15,6 +18,7 @@ mod tray;
 mod ui;
 mod widgets;
 mod windows;
+mod workspaces;
 
 use gtk::prelude::*;
 use shell::{Page, Shell};
@@ -37,7 +41,13 @@ const STYLE: &str = concat!(
     "\n",
     include_str!("../assets/tray.css"),
     "\n",
-    include_str!("../assets/assistant.css")
+    include_str!("../assets/assistant.css"),
+    "\n",
+    include_str!("../assets/workspaces.css"),
+    "\n",
+    include_str!("../assets/picker.css"),
+    "\n",
+    include_str!("../assets/agents.css")
 );
 
 fn install_styles() {
@@ -65,16 +75,29 @@ fn create_shell(app: &gtk::Application) -> Rc<Shell> {
 
 fn main() -> glib::ExitCode {
     let arg = std::env::args().nth(1).unwrap_or_default();
+    if arg == "--mcp" {
+        // Do not initialize GTK, connect to Wayland or start a desktop
+        // simply because a local AI client is discovering the MCP tools.
+        return match std::env::args().skip(2).collect::<Vec<_>>().as_slice() {
+            [] => mcp::stdio(false),
+            [flag] if flag == "--nested" => mcp::stdio(true),
+            _ => {
+                eprintln!("Usage: aster-mcp [--nested]");
+                glib::ExitCode::FAILURE
+            }
+        };
+    }
     let action = match arg.as_str() {
         "" => "desktop",
         "--terminal" | "--launcher" | "--widgets" | "--assistant" | "--taskbar"
-        | "--fullscreen" => &arg[2..],
+        | "--fullscreen" | "--agents" | "--workspaces" | "--project" | "--local-mcp"
+        | "--guide" => &arg[2..],
         "--version" | "-V" => {
             println!("Aster Desktop {}", env!("CARGO_PKG_VERSION"));
             return glib::ExitCode::SUCCESS;
         }
         _ => {
-            eprintln!("Usage: aster-desktop [--launcher | --terminal | --widgets | --assistant | --taskbar | --fullscreen | --version]");
+            eprintln!("Usage: aster-desktop [--launcher | --terminal | --widgets | --assistant | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --version]");
             return if arg == "--help" || arg == "-h" {
                 glib::ExitCode::SUCCESS
             } else {
@@ -82,25 +105,53 @@ fn main() -> glib::ExitCode {
             };
         }
     };
+    let mut arguments = vec!["aster-desktop".to_string(), action.to_string()];
+    if action == "project" {
+        let Some(folder) = std::env::args().nth(2).filter(|p| !p.is_empty()) else {
+            eprintln!("Usage: ./run --project PATH");
+            return glib::ExitCode::FAILURE;
+        };
+        // Resolve on the calling side, since a second invocation may run
+        // from a different working directory than the existing instance.
+        match crate::workspaces::folder(std::path::Path::new(&folder)) {
+            Ok(folder) => arguments.push(folder.display().to_string()),
+            Err(e) => {
+                eprintln!("{e}");
+                return glib::ExitCode::FAILURE;
+            }
+        }
+    }
     glib::set_application_name("Aster Desktop");
     let app = gtk::Application::new(
         Some("io.asterdesktop.Shell"),
         gio::ApplicationFlags::HANDLES_COMMAND_LINE,
     );
     let desktop: Rc<RefCell<Option<Rc<Shell>>>> = Rc::new(RefCell::new(None));
-    // A private COSMIC session dispatches these two actions on its private
+    // A private COSMIC session dispatches fixed actions on its private
     // bus. No executable path, text from a user or display name needs to be
     // interpolated into compositor shortcut commands.
     if std::env::var_os("ASTER_NESTED").is_some() {
-        for name in ["launcher", "terminal"] {
+        for name in [
+            "launcher",
+            "terminal",
+            "workspaces",
+            "agents",
+            "local-mcp",
+            "previous",
+            "next",
+        ] {
             let signal = gio::SimpleAction::new(name, None);
             let owner = desktop.clone();
             signal.connect_activate(move |_, _| {
                 if let Some(shell) = owner.borrow().as_ref() {
-                    if name == "terminal" {
-                        shell.terminal();
-                    } else {
-                        shell.toggle(Page::Quick);
+                    match name {
+                        "launcher" => shell.toggle(Page::Quick),
+                        "terminal" => shell.terminal(),
+                        "workspaces" => shell.toggle(Page::Workspaces),
+                        "agents" => shell.toggle(Page::Agents),
+                        "local-mcp" => shell.toggle(Page::LocalMcp),
+                        "previous" | "next" => shell.cycle(name == "next"),
+                        _ => unreachable!("registered actions have a fixed name"),
                     }
                 }
             });
@@ -115,10 +166,18 @@ fn main() -> glib::ExitCode {
             .get_or_insert_with(|| create_shell(app))
             .clone();
         shell.present(action.to_str().unwrap_or_default());
+        if action == "project" {
+            let args = cmd.arguments();
+            let Some(path) = args.get(2) else { return 1 };
+            if let Err(e) = shell.open_project(std::path::Path::new(path), "") {
+                shell.message(&e);
+                return 1;
+            }
+        }
         0
     });
     app.connect_shutdown(move |_| {
         desktop.take();
     });
-    app.run_with_args(&["aster-desktop", action])
+    app.run_with_args(&arguments)
 }
