@@ -2,13 +2,13 @@
 
 Right-click empty space or open **Widgets**. Choose **Change wallpaper**, then **Northlight**. Select **Done** to see the full scene. This is an original [animated SVG](../assets/wallpapers/aurora.svg) bundled into Aster. Choose **Dusk**, **Night** or **Plain** for a still background.
 
-![Northlight on the private Wayland desktop](media/canvas.png)
+![Northlight on the private Wayland desktop](media/phase-1/canvas.png)
 
 ## Tuning motion
 
 Open the wallpaper panel while the animation plays. After about a second, the number beside **Animated SVG** shows how many distinct frames Aster drew per second. **GPU** indicates accelerated drawing and **CPU** indicates software drawing. The counter runs only while this panel is visible. It measures the app's output, which can differ from the physical monitor's refresh rate.
 
-![Wallpaper controls and frame rate](media/motion.png)
+![Wallpaper controls and frame rate](media/phase-1/motion.png)
 
 | Control | Effect |
 | --- | --- |
@@ -26,9 +26,11 @@ Aster follows the frame callbacks delivered to its window. To compare against yo
 
 ## Bring your own SVG
 
-1. Choose **Choose SVG…** and select a local UTF-8 SVG up to 2 MiB. Try [Drift](../examples/drift.svg) for a small CSS example.
+1. Select **Choose SVG…** to open the browser inside Aster. Pick a local UTF-8 SVG up to 2 MiB. Try [Drift](../examples/drift.svg) for a small CSS example. **Cancel** or **Escape** returns to wallpaper settings.
 2. Select **Use wallpaper**. Aster checks the file and renders a first frame before replacing the current background. An unsuccessful import keeps the previous picture.
 3. Adjust fit and motion. Colors and placement update immediately. The widgets stay above the wallpaper.
+
+![The wallpaper browser with Drift.svg selected and its path visible](media/svg-picker.png)
 
 Aster saves one private copy named `wallpaper.svg` beside `wallpaper.json` in the [active profile](usage.md#files-and-limitations). Moving or editing the original has no effect. Reimport to pick up edits. **Use saved SVG** restores the last import after switching backgrounds. A subsequent successful import replaces that copy.
 
