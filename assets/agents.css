@@ -1,0 +1,35 @@
+/* Neutral charcoal, peach for commands, mint for completed local work. */
+.agent-rail { background-color: #141720; border-radius: 12px; padding: 10px; }
+.agent-center .project-chip { background-color: rgba(255,179,139,.1); color: #ffd0b4; border-radius: 8px; padding: 8px 12px; }
+.agent-center .project-chip:hover { background-color: rgba(255,179,139,.18); }
+.agent-center .workspace-title { font-weight: 600; font-size: 14px; }
+.agent-center .eyebrow { color: #a5adc0; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+.agent-center .agent-nav, .agent-center .agent-role { background-color: rgba(222,230,252,.055); border-radius: 8px; padding: 9px; font-weight: 600; }
+.agent-center .agent-nav:hover, .agent-center .agent-role:hover, .agent-center .agent-job:hover {background-color: rgba(222,230,252,.10);}
+.agent-center .chosen, .agent-center .chosen:hover { background-color: rgba(255,179,139,.14); color: #ffc09e; }
+.agent-center .agent-small { color: #c7cddc; font-size: 12px; padding: 3px 6px; }
+.agent-center .agent-privacy { font-size: 12px; color: #c1c9d9; padding: 8px 4px; }
+.agent-center .agent-job { padding: 9px 8px; }
+.agent-center .task-running { color: #ffba93; font-size: 12px; }
+.agent-center .task-done, .local-mcp .task-done { color: #96ddc4; font-size: 12px; }
+.agent-center .context-tag { background-color: #292f3e; border-radius: 8px; padding: 6px; }
+.agent-center .context-tag:hover { background-color: #383e4b; }
+.agent-center .job-question { color:#e8e8f0; background-color:#252a37; padding: 11px; border-radius: 9px; }
+.agent-center .review-text { background-color: #12151d; color: #e3e7ef; padding: 12px; border-radius: 10px; }
+.agent-center .review-text textview { font-size: 13px; }
+.agent-center combobox button { background-color: rgba(255,255,255,.06); padding: 8px 10px; }
+.agent-center combobox button:hover { background-color: rgba(255,255,255,.1); }
+.desktop-panel button.current-project { background-color: rgba(255,179,139,.11); color: #ffc6a8; }
+.desktop-panel button.current-project:hover { background-color: rgba(255,179,139,.18); }
+.local-mcp .mcp-review {
+    background-color: #141821;
+    border: 1px solid #343a49;
+    border-radius: 12px;
+    padding: 18px;
+}
+.local-mcp .mcp-review image { color: #ffb38b; }
+.local-mcp switch:checked {
+    background-color: #ffb38b;
+    border-color: #ffb38b;
+}
+.local-mcp switch:checked slider { background-color: #41291d; }
