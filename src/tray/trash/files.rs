@@ -1,6 +1,9 @@
-//! Read the freedesktop home trash to provide a small preview without a
-//! permanent helper process. KIO remains responsible for restoring items and
-//! for the full multi-volume view, including external and removable disks.
+//! Build a small preview from the home trash directory and its metadata.
+//! A deleted item's trash ID may differ from its original filename and can
+//! be reused. Recheck its identity and destination before handing it to KIO.
+//!
+//! KIO performs the restore and provides the full view across volumes.
+//! Previewing a directory never requires walking its deleted contents.
 
 use std::{
     cmp::Reverse,
