@@ -2,6 +2,14 @@
 
 The canvas is reserved for widgets. Right-click open space or choose **Widgets** on the panel. **Ctrl+Shift+W** opens the library when a terminal tab does not have focus.
 
+## Project workspaces
+
+**Home** keeps the desktop you used in Phase 1. Each new project starts with a clock, a system monitor and a blank quick note. You can arrange cards, lock their positions and choose a different wallpaper in each project. For example, keep a training checklist in one project and a release checklist in another.
+
+Switching projects saves pending note text and cancels an unfinished drag. If a save fails, fix the reported storage problem and switch again. Aster keeps the edited desktop in memory for the retry.
+
+Each project remembers its imported SVG, fit, pause state and playback settings. Switching stops the previous animation. An SVG starts from the beginning when you return. If you leave during an import, Aster discards the unfinished import.
+
 ## Make a monitor in a few clicks
 
 1. Choose **Create widget** and name it **Local resources**.
@@ -40,7 +48,7 @@ Fields are case-sensitive and may be repeated. They expand only in the body of a
 
 ## Reuse and share
 
-A saved template is a separate copy. Select **Add** next to a saved template in the library to create another instance. Later edits to that instance do not change the saved copy. Removing a saved template leaves existing widgets in place.
+The template library is shared across Home and all projects in the same Aster profile. Select **Add** next to a saved template to create an independent copy on the current desktop. Later edits to that instance do not change the saved template. Removing a template leaves installed copies in place. Text you include in a reusable template is visible in every project’s library.
 
 The template library is a JSON array in `templates.json`. [The example library](../examples/templates.json) contains a resource display, a clock, an experiment checklist and a prefilled note. A single-widget library looks like this.
 
@@ -62,6 +70,8 @@ The template library is a JSON array in `templates.json`. [The example library](
 | Nested COSMIC via `./run --cosmic` | `~/.config/aster-desktop/nested/aster-desktop/` |
 
 If `XDG_CONFIG_HOME` is set, it replaces `~/.config`. Creating a reusable template through the interface creates the appropriate directory and library. To share one recipe, copy just its JSON object into a new array. Check the text for private material first. Your separate `desktop.json` file includes live notes and personal layout settings.
+
+Home keeps `desktop.json`, `wallpaper.json` and the imported `wallpaper.svg` directly in the configuration directory. Other projects use the same filenames under `projects/<id>/`, where `<id>` is the numeric key from `workspaces.json`. These files stay in Aster’s configuration directory when you rename a project. The project’s source folder stays untouched.
 
 To import a library, close the widget picker. If `templates.json` is absent, copy the example file there. If you already have templates, back up your file, then append the desired objects inside its existing array with commas between objects. Reopen **Widgets** and choose **Add** beside the new template. Validate edited JSON with `jq empty templates.json` from the configuration directory.
 
@@ -86,4 +96,4 @@ Custom widgets show up to two, three or five lines respectively, including wrapp
 
 `src/widgets/data.rs` owns the shared samples and the field list. `src/widgets/views.rs` draws the widgets. `src/widgets/editor.rs` builds the library and editor. When adding a field, update its expansion and sampling requirements, add a test and include an example here.
 
-Run the model and layout checks with `./dev cargo test --bin aster-desktop widgets::`. The isolated GTK check runs with `scripts/test-wayland widget_drag_and_layout` or `scripts/test-wayland --cosmic widget_drag_and_layout`.
+Run the model and layout checks with `./dev cargo test --bin aster-desktop widgets::`. Run `scripts/test-wayland widgets::` or `scripts/test-wayland --cosmic widgets::` to check native layout and project switching. The isolated tests retain old editor controls, force a write failure, import two SVGs and return to each project after deleting the original source files.
