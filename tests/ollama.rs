@@ -28,18 +28,24 @@ fn local_chat() {
     let names = ollama::models(&perform(None)).unwrap();
     assert!(names.contains(&model));
     let mut body = ollama::question(
+        include_str!("../docs/aster-guide.md").into(),
         &model,
         &[],
-        "Reply with only the name of the programming language Rust.",
+        "Which keyboard shortcut opens Agent Center in Aster? Reply with only the shortcut.",
     );
     body["keep_alive"] = 0.into();
-    body["options"]["num_predict"] = 32.into();
-    body["options"]["num_ctx"] = 1024.into();
+    body["options"]["num_predict"] = 96.into();
+    body["options"]["temperature"] = 0.into();
+    body["options"]["num_ctx"] = 4096.into();
     let answer = ollama::answer(&perform(Some(body))).unwrap();
     let reply = ollama::Message::reply(&answer);
     assert_eq!(reply.role, "assistant");
     assert!(
-        reply.content.to_lowercase().contains("rust"),
-        "Model replied but did not answer the question"
+        reply
+            .content
+            .to_lowercase()
+            .replace(' ', "")
+            .contains("ctrl+alt+a"),
+        "The local model did not recall the Agent Center shortcut"
     );
 }
