@@ -1,5 +1,6 @@
-/* All styles are process-local. Start with plain surfaces so KDE's GTK theme
- * can supply its icon set without also painting a second set of bevels. */
+/* src/main.rs loads these defaults before the feature stylesheets. Reset
+ * GTK theme backgrounds here so the shell paints each surface once while
+ * still using the desktop's icon theme. Keep shared focus styles here too. */
 window, .aster {
     background-color: #161b28;
     color: #f6f6f7;
