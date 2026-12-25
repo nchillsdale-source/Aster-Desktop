@@ -1,6 +1,11 @@
-//! One display clock drives all motion. A tick is the compositor's invitation
-//! to draw, never a timer that competes with it. Hidden, paused and settled
-//! backgrounds have no active callbacks. There is at most one worker job.
+//! Drive wallpaper playback from the display's frame clock. Hidden, paused
+//! and settled backgrounds need no active tick callbacks. Allow at most
+//! one render job at a time.
+//!
+//! Track the time actually presented separately from work in progress.
+//! Pausing should preserve the visible frame even when the renderer has
+//! already prepared a later sample.
+
 use super::{
     frames::{sample_time, Frames},
     gpu,
