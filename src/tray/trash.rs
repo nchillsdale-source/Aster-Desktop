@@ -1,6 +1,9 @@
-//! Home-volume preview and safe handoff to the host's recycle bin.
-//! The icon listens for directory events. No helper or polling loop runs
-//! in the background. Enumeration happens on a worker only while open.
+//! Watch the home trash directory to keep the tray icon current. Coalesce
+//! bursts of filesystem events and enumerate entries on a worker only
+//! while the preview is open.
+//!
+//! A scan can finish after the user closes or refreshes the popup. Apply
+//! only the current snapshot so a late result cannot replace newer rows.
 
 mod files;
 
