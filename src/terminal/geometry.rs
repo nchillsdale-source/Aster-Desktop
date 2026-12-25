@@ -1,6 +1,10 @@
-//! The drawer always fits inside its host. Coordinates describe fractions of
-//! the *remaining* space, so 100% still means "flush right/bottom" after a
-//! window resize. This also keeps a saved layout portable between displays.
+//! Fit the drawer to the available host area before positioning it.
+//! Width and height are percentages of that area. Each position is a
+//! percentage of the space left on its axis, so 100% keeps the drawer
+//! flush with the right or bottom edge after a resize.
+//!
+//! The host dimensions take precedence over the usual minimum size to
+//! keep the drawer controls reachable in a small window.
 
 use serde::{Deserialize, Serialize};
 
