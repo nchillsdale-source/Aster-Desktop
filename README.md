@@ -108,6 +108,27 @@ If Plasma intercepts a shortcut, use **Ctrl+Space** for Quick Launch or **Ctrl +
 
 The shell uses Rust, GTK, VTE and Wayland. The [developer guide](docs/development.md) maps the source tree and explains how to run the isolated Wayland tests. The [usage guide](docs/usage.md) covers profiles, keyboard shortcuts and the local assistant.
 
+## Repository guide
+
+Each folder opens with a guide to the files inside it. Start with [the Rust source map](src/README.md) to find the code behind a desktop feature.
+
+| Path | What it contains |
+| --- | --- |
+| [`assets/`](assets/README.md) | Visual styles, desktop artwork, keyboard bindings and bundled wallpapers. |
+| [`docs/`](docs/README.md) | Setup and development guides, feature walkthroughs, screenshots and recordings. |
+| [`examples/`](examples/README.md) | Editable widget templates and a sample animated SVG. |
+| [`scripts/`](scripts/README.md) | Build tools, optional compositor setup, desktop launchers and test commands. |
+| [`src/`](src/README.md) | Rust code for the Wayland shell, widgets, taskbar, assistant and terminal. |
+| [`tests/`](tests/README.md) | Private Wayland fixtures and an optional local Ollama integration check. |
+| [`.gitignore`](.gitignore) | Exclusions for local builds, generated launchers, logs and development notes. |
+| [`Cargo.lock`](Cargo.lock) | Exact dependency versions and package checksums used by locked builds. |
+| [`Cargo.toml`](Cargo.toml) | Rust package metadata, library dependencies and release build options. |
+| [`LICENSE`](LICENSE) | GNU General Public License version 3 for Aster Desktop. |
+| [`Preview.html`](Preview.html) | Offline gallery with a video player. Open the downloaded file in a browser. |
+| [`README.md`](README.md) | Project goals, current status, installation and first steps. |
+| [`dev`](dev) | Developer wrapper that resolves the GTK libraries for Cargo. |
+| [`run`](run) | Start Aster in a Plasma window or in the nested COSMIC session. |
+
 ## License
 
 Aster Desktop uses the [GNU General Public License v3.0](LICENSE). The [COSMIC protocol definitions](src/windows/protocols/README.md) and [KWin test protocol](tests/wayland/vendor/README.md) retain their upstream notices.
