@@ -1,9 +1,12 @@
 //! Optional assistant sidebar. The shell has no background model process and
 //! the client never receives a reference to a file, terminal, note or clip.
-//! The conversation, selected model and draft live only for this app session.
-mod markdown;
-mod ollama;
+//! Drafts stay in memory. Saved conversations are an explicit per-workspace
+//! preference. Only the display formatter and local transport are shared with
+//! the Agent Center, never the sidebar's context or conversation.
+pub(crate) mod markdown;
+pub(crate) mod ollama;
 mod resize;
+mod workspace;
 
 use crate::ui;
 use gtk::prelude::*;
@@ -14,10 +17,18 @@ use std::{
 };
 
 #[derive(Default)]
-pub struct Assistant(Rc<Chat>);
+pub struct Assistant {
+    shell: std::rc::Weak<crate::shell::Shell>,
+    current: Cell<u64>,
+    remember: Cell<bool>,
+    chats: RefCell<std::collections::BTreeMap<u64, Rc<Chat>>>,
+}
 
 #[derive(Default)]
 struct Chat {
+    shell: std::rc::Weak<crate::shell::Shell>,
+    workspace: u64,
+    remember: Cell<bool>,
     size: Cell<resize::Size>,
     expand: glib::WeakRef<gtk::Button>,
     models: RefCell<Vec<String>>,
@@ -32,18 +43,19 @@ struct Chat {
 }
 
 impl Assistant {
-    pub fn new() -> Self {
-        let chat = Self::default();
-        chat.0.size.set(crate::config::load("assistant-window"));
-        chat
+    pub fn new(shell: std::rc::Weak<crate::shell::Shell>) -> Self {
+        Self {
+            shell,
+            ..Self::default()
+        }
     }
 
     #[cfg(test)]
     pub fn sample(&self, prompt: &str, answer: &str) {
-        self.0.models.replace(vec!["Local example".to_string()]);
-        self.0.selected.replace("Local example".to_string());
-        self.0
-            .messages
+        let chat = self.chat();
+        chat.models.replace(vec!["Local example".to_string()]);
+        chat.selected.replace("Local example".to_string());
+        chat.messages
             .replace(vec![Message::user(prompt), Message::reply(answer)]);
     }
 
@@ -51,12 +63,13 @@ impl Assistant {
         let root = ui::vbox(13);
         root.set_width_request(356);
         root.style_context().add_class("assistant");
-        self.0.view.set(Some(&root));
-        self.0.close.replace(Some(close));
-        if self.0.request.borrow().is_none() && self.0.models.borrow().is_empty() {
-            self.0.discover();
+        let chat = self.chat();
+        chat.view.set(Some(&root));
+        chat.close.replace(Some(close));
+        if chat.request.borrow().is_none() && chat.models.borrow().is_empty() {
+            chat.discover();
         } else {
-            self.0.render();
+            chat.render();
         }
         root.upcast()
     }
@@ -118,7 +131,20 @@ impl Chat {
             return;
         }
         self.warning.take();
-        let body = ollama::question(&self.selected.borrow(), &self.messages.borrow(), &prompt);
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let project = shell.project();
+        if project.id != self.workspace || !project.access.local_ai {
+            return;
+        }
+        let guide = crate::guidance::Guide::new(&project, shell.nested);
+        let body = ollama::question(
+            guide.system(),
+            &self.selected.borrow(),
+            &self.messages.borrow(),
+            &prompt,
+        );
         let weak = Rc::downgrade(self);
         let seq = self.sequence.get();
         let task = ollama::request(Some(body), move |result| {
@@ -136,6 +162,8 @@ impl Chat {
                     if history.len() > 16 {
                         history.drain(..2);
                     }
+                    drop(history);
+                    chat.save_history();
                 }
                 Err(error) => {
                     chat.warning.replace(Some(error));
@@ -187,8 +215,12 @@ impl Chat {
             chat.draft.take();
             chat.messages.borrow_mut().clear();
             chat.warning.take();
+            chat.save_history();
             chat.render();
         }));
+        let guide = ui::icon_button("help-browser-symbolic", "Aster guide · F1");
+        guide.connect_clicked(glib::clone!(@weak self as chat=>move |_| if let Some(shell)=chat.shell.upgrade(){shell.show(crate::shell::Page::Guide(false))}));
+        head.add(&guide);
         head.add(&clear);
         head.add(&self.expand_button());
         let close = ui::icon_button("window-close-symbolic", "Close assistant");
@@ -222,7 +254,12 @@ impl Chat {
         }
         selector.set_sensitive(!busy && available);
         selector.connect_changed(glib::clone!(@weak self as chat=>move |list| {
-            if let Some(name)=list.active_id(){ chat.selected.replace(name.to_string()); }
+            if let Some(name)=list.active_id(){
+                chat.selected.replace(name.to_string());
+                if crate::config::save_for(chat.workspace,"assistant-model",name.as_str()).is_err() {
+                    chat.warning.replace(Some("Could not remember this model.".into()));
+                }
+            }
         }));
         controls.pack_start(&selector, true, true, 0);
         let refresh = ui::icon_button("view-refresh-symbolic", "Refresh local models");
@@ -243,7 +280,7 @@ impl Chat {
         if self.messages.borrow().is_empty() {
             log.set_valign(gtk::Align::Center);
             log.add(&ui::label("Ask a development question", "chat-heading"));
-            log.add(&wrapped("Only your messages and the replies in this chat go to Ollama. Aster does not attach desktop content or execute suggestions.","muted"));
+            log.add(&wrapped("The built-in Aster guide and this chat go to local Ollama. Private files, notes and terminal output stay out. You choose whether to use a suggested control.","muted"));
         }
         for row in self.messages.borrow().iter() {
             let human = row.role == "user";
@@ -264,7 +301,7 @@ impl Chat {
                 log.add(&message);
             } else {
                 let copy = ui::icon_button("edit-copy-symbolic", "Copy reply as Markdown");
-                let source = row.content.clone();
+                let source = crate::guidance::visible_text(&row.content).to_owned();
                 copy.connect_clicked(move |button| {
                     button.clipboard(&gdk::SELECTION_CLIPBOARD).set_text(&source);
                     button.set_tooltip_text(Some("Copied"));
@@ -274,7 +311,10 @@ impl Chat {
                 heading.add(&copy);
                 heading.set_widget_name("assistant-reply-heading");
                 newest = Some(heading);
-                log.add(&markdown::reply(&row.content));
+                log.add(&crate::guidance::reply(
+                    &row.content,
+                    self.shell.upgrade().as_ref(),
+                ));
             }
         }
         scroll.add(&log);
@@ -377,12 +417,18 @@ mod tests {
     #[test]
     fn conversation_uses_only_explicit_text_and_renders_as_text() {
         let q = question(
+            crate::guidance::Guide::default().system(),
             "local",
             &[Message::user("first"), Message::reply("second")],
             "a \"line\"\n{title}",
         );
-        assert_eq!(q["messages"][2]["content"], "a \"line\"\n{title}");
-        assert_eq!(q["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(q["messages"][3]["content"], "a \"line\"\n{title}");
+        assert_eq!(q["messages"].as_array().unwrap().len(), 4);
+        assert_eq!(q["messages"][0]["role"], "system");
+        assert!(q["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains(include_str!("../docs/aster-guide.md")));
         assert!(!q["stream"].as_bool().unwrap());
         assert_eq!(
             answer(&json!({"message":{"content":"<b>plain text</b>"}})).unwrap(),
