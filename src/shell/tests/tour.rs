@@ -38,6 +38,53 @@ pub(super) fn prepare() {
     .unwrap();
 }
 
+/// Both walkthroughs stream the shell's own Cairo frames to FFmpeg.
+/// The sandbox exposes only the test results directory for video output.
+pub(super) fn encoder(shell: &Shell, name: &str, fps: u32) -> std::process::Child {
+    let (width, height) = (
+        shell.window.allocated_width(),
+        shell.window.allocated_height(),
+    );
+    let output = format!(
+        "/case/results/{}-{name}.mp4",
+        env::var("ASTER_TEST_COMPOSITOR").unwrap()
+    );
+    Command::new("ffmpeg")
+        .args([
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pixel_format",
+            "bgr0",
+            "-video_size",
+            &format!("{width}x{height}"),
+            "-framerate",
+            &fps.to_string(),
+            "-i",
+            "pipe:0",
+            "-an",
+            "-c:v",
+            "libopenh264",
+            "-b:v",
+            "4500k",
+            "-g",
+            &fps.to_string(),
+            "-pix_fmt",
+            "yuv420p",
+            "-threads",
+            "3",
+            "-movflags",
+            "+faststart",
+            &output,
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
 pub(super) fn record(shell: &Rc<Shell>) {
     assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
     assert_eq!(
@@ -51,48 +98,7 @@ pub(super) fn record(shell: &Rc<Shell>) {
     note.buffer()
         .unwrap()
         .set_text("Rust practice\nSum even numbers in a slice.\nCheck empty and odd inputs.");
-    let (width, height) = (
-        shell.window.allocated_width(),
-        shell.window.allocated_height(),
-    );
-    let output = format!(
-        "/case/results/{}-tour.mp4",
-        env::var("ASTER_TEST_COMPOSITOR").unwrap()
-    );
-    let mut encoder = Command::new("ffmpeg")
-        .args([
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pixel_format",
-            "bgr0",
-            "-video_size",
-            &format!("{width}x{height}"),
-            "-framerate",
-            "60",
-            "-i",
-            "pipe:0",
-            "-an",
-            "-c:v",
-            "libopenh264",
-            "-b:v",
-            "4500k",
-            "-g",
-            "60",
-            "-pix_fmt",
-            "yuv420p",
-            "-threads",
-            "3",
-            "-movflags",
-            "+faststart",
-            &output,
-        ])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut encoder = encoder(shell, "tour", 60);
     let mut stream = encoder.stdin.take().unwrap();
     let mut capture = |seconds: f64| {
         let start = Instant::now();
