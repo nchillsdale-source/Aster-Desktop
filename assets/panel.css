@@ -1,3 +1,6 @@
+/* Taskbar and Dock share .desktop-panel. Keep the background colors in
+ * sync with src/panel.rs, which applies the chosen opacity to the panel
+ * background so labels and icons stay legible over the wallpaper. */
 .desktop-panel {
     background: #141722;
     color: #f1f2fa;
