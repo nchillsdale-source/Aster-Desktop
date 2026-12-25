@@ -255,7 +255,10 @@ if [[ ! -S $endpoint ]]; then
     capture_output local-mcp-click
     exit 1
 fi
-[[ $(stat -c %a "$endpoint") == 600 ]]
+if [[ $(stat -c %a "$endpoint") != 600 ]]; then
+    echo 'Local MCP socket must have owner-only permissions (0600)' >&2
+    exit 1
+fi
 read_status() {
     timeout 5 "$@" "$bridge" "${route[@]}" <<'JSON'
 {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"release-test","version":"1"}}}
@@ -264,13 +267,39 @@ read_status() {
 JSON
 }
 status=$(read_status "${client_env[@]}")
-jq -es --arg mode "$expected" '.[1].result.content[0].text | fromjson | .mode == $mode and .workspace_names == false and .request_controls == false' <<<"$status" >/dev/null
+if ! jq -es --arg mode "$expected" '.[1].result.content[0].text | fromjson |
+    .mode == $mode and .workspace_names == false and .request_controls == false' <<<"$status" >/dev/null; then
+    echo "Expected read-only MCP status from the $expected desktop" >&2
+    exit 1
+fi
 # An explicitly invalid directory must not fall back to the active desktop.
 invalid=$(read_status env XDG_RUNTIME_DIR=/tmp)
-jq -es '.[1].result.isError == true' <<<"$invalid" >/dev/null
+if ! jq -es '.[1].result.isError == true' <<<"$invalid" >/dev/null; then
+    echo 'An invalid runtime directory must not reach a desktop' >&2
+    exit 1
+fi
 step b
 step u
-[[ ! -e $endpoint ]]
+# The virtual seat queues the click. GTK may still be drawing the switch,
+# so wait for the same bounded interval used on activation. Never click a
+# second time to retry, as that could re-enable a just-disabled bridge.
+for _ in {1..35}; do
+    [[ ! -e $endpoint ]] && break
+    kill -0 "$app"
+    sleep 0.05
+done
+if [[ -e $endpoint ]]; then
+    echo 'Local MCP socket still exists after disabling access' >&2
+    capture_output local-mcp-disable
+    exit 1
+fi
+# Exercise the same real client route that just worked. Check its reply
+# as well as the socket, so a fallback to a different desktop fails here.
+revoked=$(read_status "${client_env[@]}")
+if ! jq -es '.[1].result.isError == true' <<<"$revoked" >/dev/null; then
+    echo 'The MCP client must lose access when the bridge is disabled' >&2
+    exit 1
+fi
 step e
 step 0
 echo 'MCP keyboard shortcut, private route, read-only status and revocation passed'
