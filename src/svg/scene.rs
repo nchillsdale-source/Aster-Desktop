@@ -1,6 +1,11 @@
-//! Compile a declarative SVG once. Each sampled frame contains only ordinary
-//! SVG, suitable for the system's static librsvg renderer. Keep XML byte ranges
-//! rather than retaining a DOM on the GTK thread or evaluating scripts.
+//! Compile a declarative SVG into XML byte ranges and animation tracks.
+//! Each sample rewrites the affected ranges to produce a static document
+//! that librsvg can render. Preserve inline style precedence when a track
+//! changes a presentation attribute.
+//!
+//! Compute the final active time during compilation so the player can stop
+//! a finite animation without scanning every track on each tick.
+
 use super::{
     animation::{self, Track},
     css, raster, validate, Fit,
