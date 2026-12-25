@@ -1,6 +1,7 @@
-//! Token boundaries for the small CSS subset accepted by the wallpaper player.
-//! Delimiters inside a function, string or attribute selector are not separators.
-//! Nesting is bounded and scanned iteratively so bad input cannot exhaust the stack.
+//! Find token boundaries for the wallpaper player's CSS subset. Split only
+//! at the requested nesting level so a comma inside a color function stays
+//! part of that value. Strings and attribute selectors can also contain
+//! delimiters. Scan iteratively with a depth limit to bound stack use.
 
 use super::Result;
 use std::borrow::Cow;
