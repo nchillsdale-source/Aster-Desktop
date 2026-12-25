@@ -8,6 +8,8 @@ use std::f64::consts::TAU;
 pub(super) enum Glyph {
     Logo,
     Search,
+    Projects,
+    Agents,
     Terminal,
     Assistant,
     Widgets,
@@ -82,6 +84,36 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
                 c.arc(10.4, 10.4, 7., 0., TAU);
                 let _ = c.stroke();
                 line(&[(15.6, 15.6), (21., 21.)]);
+            }
+            Glyph::Projects => {
+                if area.style_context().has_class("project-active") {
+                    c.set_source_rgb(1., 0.73, 0.55);
+                }
+                line(&[
+                    (2., 8.),
+                    (2., 4.),
+                    (8., 4.),
+                    (10.5, 6.5),
+                    (21., 6.5),
+                    (21., 9.),
+                ]);
+                rect(2., 9., 20., 11., 2.);
+                line(&[(6., 13.), (12., 13.)]);
+            }
+            Glyph::Agents => {
+                for (x, y) in [(6., 16.5), (18., 16.5), (12., 5.5)] {
+                    c.new_sub_path();
+                    c.arc(x, y, 3., 0., TAU);
+                    let _ = c.stroke();
+                }
+                line(&[(7.5, 13.9), (10.5, 8.2)]);
+                line(&[(16.5, 13.9), (13.5, 8.2)]);
+                line(&[(9., 16.5), (15., 16.5)]);
+                if area.style_context().has_class("working") {
+                    c.arc(20., 4., 3.5, 0., TAU);
+                    c.set_source_rgb(0.45, 0.93, 0.72);
+                    let _ = c.fill();
+                }
             }
             Glyph::Terminal => {
                 rect(1.8, 3.9, 20.4, 16.2, 3.);
@@ -185,7 +217,7 @@ pub(super) struct Tool {
     pub mark: Glyph,
     pub button: gtk::Button,
     pub image: gtk::DrawingArea,
-    label: gtk::Label,
+    pub(super) label: gtk::Label,
 }
 
 pub(super) fn flag(widget: &impl IsA<gtk::Widget>, name: &str, value: bool) {
