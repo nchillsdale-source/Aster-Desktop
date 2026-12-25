@@ -1,6 +1,7 @@
-//! Panel services live across open/close cycles. Each popup, in contrast,
-//! belongs to the shell's overlay and is dropped as soon as it is dismissed.
-//! Keep the two lifetimes separate so no dismissed popup retains private data.
+//! Keep clipboard and trash services alive across popup openings. The shell
+//! owns each temporary overlay, including its search field, rows and preview
+//! labels. Dismissing a popup should release those widgets while leaving the
+//! underlying service ready for the next opening.
 
 mod clipboard;
 #[cfg(test)]
