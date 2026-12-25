@@ -1,9 +1,15 @@
+# Cargo outputs, extracted dependencies and local release packages
 /target/
 /build/
+/dist/
+
+# Disposable Wayland test output, logs and partial downloads
 /results/
 *.log
 *.part
-/dist/
+
+# Generated Dolphin shortcuts contain this machine's checkout path.
 /io.asterdesktop.*.desktop
+
 # Keep the local development journal and workstation paths private.
 /MEMORY.md
