@@ -62,6 +62,11 @@ if [[ ${1:-} == release ]]; then
     timeout -k 3 50 bash /case/bin/release.sh
     exit
 fi
+if [[ ${1:-} == repaint || ${1:-} == repaint-motion ]]; then
+    attach_private_seat
+    timeout -k 3 70 python3 -B /case/bin/repaint.py "$1"
+    exit
+fi
 # GTK owns process-global state. Invoke each ignored test in a fresh process
 # while sharing the private compositor and the screenshot output directory.
 mapfile -t names < <(/case/bin/tests --list --ignored --format terse "$@" | sed -n 's/: test$//p')
@@ -79,6 +84,23 @@ for name in "${names[@]}"; do
         attach_private_seat
     fi
     printf '\n%s  %s\n' "$ASTER_TEST_COMPOSITOR" "$name"
+    # The namespace has its own loopback interface. Only this one test can
+    # reach the deterministic model fixture. Other tests cover offline mode.
+    if [[ $name == shell::tests::agent_center::workflow ]]; then
+        python3 /case/bin/model.py &
+        model=$!
+        for _ in {1..100}; do
+            [[ -f /case/fixture/model/ready ]] && break
+            kill -0 "$model"
+            sleep 0.02
+        done
+        [[ -f /case/fixture/model/ready ]]
+    fi
     timeout --kill-after=3s 90s "${prefix[@]}" /case/bin/tests \
         --exact "$name" --ignored --test-threads=1 --nocapture
+    if [[ -n ${model:-} ]]; then
+        kill "$model"
+        wait "$model" || true
+        unset model
+    fi
 done
