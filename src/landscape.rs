@@ -1,7 +1,10 @@
-//! A single cached, resolution-independent wallpaper. Drawing the mountain
-//! ranges once avoids decoded assets, a web renderer and an animation loop.
-//! Everything is expressed in a 1600 x 940 design space, stretched to fit so
-//! the sun stays between the default widget groups on wide and small displays.
+//! Draw Aster's built-in backgrounds in a 1600 × 940 design space. Scaling
+//! each axis to the drawing area keeps the sun between the default cards.
+//!
+//! Each area owns one Cairo surface sized in physical pixels. A widget repaint
+//! can reuse it, while a resize or a change in display scale can require a new
+//! surface even when the wallpaper choice stays the same.
+
 use cairo::{Context, Format, ImageSurface, LinearGradient, RadialGradient};
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
