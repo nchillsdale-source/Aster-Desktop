@@ -1,0 +1,172 @@
+"""Check the *presented* Wayland pixels after dragging the assistant.
+
+Drawing a fresh snapshot of GTK widgets omits artifacts in a previously
+submitted Wayland buffer. Capture the private virtual screen instead. An
+empty widget layout and a paused SVG give the comparison a stable reference.
+The motion variant checks the stationary ridges underneath the moving sky.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from PIL import Image
+
+assert os.environ["HOME"] == "/case/fixture/home"
+assert os.environ["XDG_RUNTIME_DIR"] == "/case/fixture/runtime"
+assert os.environ["WAYLAND_DISPLAY"] == "wayland-aster"
+assert os.environ["ASTER_TEST_OUTPUT"] == "/case/results"
+MODE = os.environ["ASTER_TEST_COMPOSITOR"]
+CHECK = sys.argv[1]
+MOVING = CHECK == "repaint-motion"
+NESTED = MODE == "cosmic"
+RUN = "/case/test app/run"
+PROFILE = Path(os.environ["XDG_CONFIG_HOME"]) / "aster-desktop"
+if NESTED:
+    PROFILE /= "nested/aster-desktop"
+PROFILE.mkdir(parents=True, exist_ok=True)
+OUT = Path(os.environ["ASTER_TEST_OUTPUT"])
+KEYS = Path(os.environ["ASTER_TEST_PULSE"])
+
+
+def step(key, duration=0.10):
+    KEYS.write_bytes(key.encode())
+    time.sleep(duration)
+
+
+def capture(name):
+    path = OUT / f"{MODE}-{CHECK}-{name}.png"
+    path.unlink(missing_ok=True)
+    subprocess.run(["spectacle", "-b", "-f", "-n", "-o", path],
+                   timeout=5, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    image = Image.open(path)
+    assert image.size == (1600, 1000), image.size
+    image.load()
+    return image
+
+
+def measure(first, second, area):
+    left, top, right, bottom = area
+    a, b = first.load(), second.load()
+    peak = changed = 0
+    for y in range(top, bottom, 3):
+        for x in range(left, right):
+            if a[x, y] == b[x, y]:
+                continue
+            delta = max(abs(c - d) for c, d in zip(a[x, y][:3], b[x, y][:3]))
+            changed += delta > 1
+            peak = max(peak, delta)
+    print(area, "changed samples", changed, "largest channel difference", peak, flush=True)
+    return changed
+
+
+def client_bounds(image):
+    # Sample the solid test surface. COSMIC is free to move the window
+    # between frames, so never assume that a given corner stays anchored.
+    pixels = image.load()
+    points = [(x, y) for y in range(0, 920, 10) for x in range(0, 1600, 10)
+              if pixels[x, y][:3] == (0, 255, 0)]
+    assert points, "independent client not visible"
+    xs, ys = zip(*points)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def check_client(clear):
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    socket = next(s for s in runtime.glob("aster.*/wayland-*") if s.is_socket())
+    env = {**os.environ, "XDG_RUNTIME_DIR": str(socket.parent), "WAYLAND_DISPLAY": socket.name}
+    client = subprocess.Popen(["python3", "-B", "/case/bin/other.py", "--resize"], env=env)
+
+    def wait_for(marker):
+        deadline = time.monotonic() + 6
+        while not Path(marker).exists():
+            assert client.poll() is None and time.monotonic() < deadline, marker
+            time.sleep(0.05)
+        time.sleep(0.45)
+
+    try:
+        wait_for("/tmp/other-active")
+        left, top, right, bottom = client_bounds(capture("client-large"))
+        step("I")
+        step("b")
+        wait_for("/tmp/resize-started")
+        for _ in range(20):
+            step("T", 0.05)
+        step("u", 0.45)
+        step("0", 0.30)
+        small = capture("client-small")
+        x1, y1, x2, y2 = client_bounds(small)
+        print("Client bounds", (left, top, right, bottom), "to", (x1, y1, x2, y2), flush=True)
+        assert right - left > 1000 and bottom - top > 525
+        assert x2 - x1 < 525 and y2 - y1 < 400
+        # Check the wider of the two exposed strips. Leave the current
+        # window's own shadow alone and keep clear of its rounded corners.
+        a, b = max([(left, x1 - 120), (x2 + 120, right)], key=lambda pair: pair[1] - pair[0])
+        assert b - a > 200
+        assert measure(clear, small, (a, top + 30, b, bottom - 30)) == 0, "client resize trail"
+    finally:
+        client.terminate()
+        client.wait(5)
+
+
+# Only the isolated app sees these settings. No host window or profile is
+# accessible in this namespace. Reproduce the left-edge drag with the Dock.
+(PROFILE / "desktop.json").write_text('{"widgets":[]}')
+(PROFILE / "wallpaper.json").write_text(json.dumps({
+    "source": "northlight",
+    "playback": {"paused": not MOVING, "fps": 12, "smooth": True},
+}))
+(PROFILE / "taskbar.json").write_text('{"dock":true}')
+args = ["--cosmic", "--assistant"] if NESTED else ["--fullscreen"]
+app = subprocess.Popen([RUN, *args], env={**os.environ, "GTK_THEME": "Breeze-Dark"})
+try:
+    time.sleep(2.1)
+    if not NESTED:
+        subprocess.run([RUN, "--assistant"], check=True)
+    step("0", 0.9)
+    first = capture("initial")
+    step("D")
+    step("b")
+    step("F", 0.16)
+    step("R", 0.45)
+    wide = capture("wide")
+    for _ in range(21):
+        step("R", 0.045)
+    time.sleep(0.20)
+    during = capture("during")
+    for _ in range(18):
+        step("R", 0.045)
+    step("u", 0.45)
+    step("0", 0.35)
+    final = capture("restored")
+    step("V")
+    step("b")
+    for _ in range(32):
+        step("U", 0.045)
+    step("u", 0.45)
+    step("0", 0.35)
+    shorter = capture("shorter")
+    step("e", 0.35)
+    clear = capture("closed")
+    size = json.loads((PROFILE / "assistant-window.json").read_text())
+    print("Final size", size, flush=True)
+    assert 495 <= size["width"] <= 550 and 440 <= size["height"] <= 560, "bottom drag missed"
+    # The band over the mountains never animates, even when the aurora
+    # and reflections do. Check the full exposed area in the paused run.
+    top, bottom = (595, 666) if MOVING else (110, 850)
+    left = (65, top, 950, bottom)
+    below = (1110, 650, 1530, 668) if MOVING else (1110, 660, 1530, 885)
+    assert measure(first, wide, (340, 595, 990, 666)) > 12000, "left drag missed"
+    assert measure(first, during, (65, top, 530, bottom)) == 0, "trail during resize"
+    assert measure(first, final, left) == 0, "left-edge resize left a trail"
+    assert measure(shorter, clear, below) == 0, "bottom-edge resize left a trail"
+    assert measure(first, clear, left) == 0, "overlay still visible after closing"
+    if MOVING:
+        assert measure(first, final, (100, 110, 950, 400)) > 5000, "animation did not play"
+    elif NESTED:
+        check_client(clear)
+finally:
+    if app.poll() is None:
+        app.terminate()
+        app.wait(5)
