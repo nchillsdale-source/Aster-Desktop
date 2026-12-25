@@ -1,5 +1,6 @@
-/* Reserve the complete hover size in Rust. Magnifying a Dock icon keeps the
- * active pointer target, labels and neighboring windows in place. */
+/* Style pinned apps, running windows and drag targets in the task strip.
+ * Rust reserves room for the largest hover icon. Keep padding constant
+ * across states so magnification leaves neighboring buttons in place. */
 .task-strip button.task-item {
     min-width: 0;
     min-height: 0;
