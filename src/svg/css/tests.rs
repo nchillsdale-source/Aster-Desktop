@@ -1,3 +1,8 @@
+//! Check CSS animation import at three levels. Inspect the generated XML
+//! for cascade and timing decisions, sample the resulting SMIL tracks, then
+//! compare pixels from the documented example. The pixel check catches a
+//! static style that masks an otherwise correct animation.
+
 use super::*;
 
 fn inspect(svg: &str, check: impl FnOnce(Document<'_>)) {
