@@ -1,4 +1,6 @@
-/* The shell owns the outer background, padding, shape and drop shadow. */
+/* Clipboard history and the recycle bin share these row and action styles.
+ * Keep their scrolling areas transparent so the shell's outer surface
+ * supplies one continuous background from the heading to the footer. */
 .tray-popup .tray-title {
     font-size: 17px;
     font-weight: 600;
