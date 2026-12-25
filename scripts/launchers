@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Regenerate the clickable project-local launcher after moving the folder.
-# This intentionally never copies shortcuts to the desktop or KDE application menu.
+# Generate the Plasma and nested COSMIC shortcuts for Dolphin in this
+# checkout. Both entries use absolute icon and executable paths, so rerun
+# this script after moving the project. KDE's application menu is unchanged.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 root=$(pwd -P)
