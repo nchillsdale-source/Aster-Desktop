@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      viewBox="0 0 1600 940" width="1600" height="940">
   <title>Northlight</title>
-  <desc>Two moving curtains of light over a still, glacial inlet.</desc>
+  <desc>Two moving curtains of light cross a night sky above snow-capped ridges. Moonlight ripples across the inlet below.</desc>
   <defs>
     <linearGradient id="sky" x2="0" y2="1">
       <stop stop-color="#090e2e"/>
