@@ -1,6 +1,9 @@
-//! Small contextual menus shared by Start and the task strip. Anchor the
-//! popover to the stable container while pointing at the selected button.
-//! A pin change can replace that button during the dismissal animation.
+//! Build app action menus for Start and the taskbar. The selected button
+//! supplies the pointing rectangle, while its stable container owns the
+//! popover. A pin change can replace the button during dismissal.
+//!
+//! Start closing the menu before running the action. Detach it on the next
+//! idle turn after GTK emits hide so the anchor survives the transition.
 
 use crate::ui;
 use gtk::prelude::*;
