@@ -1,4 +1,6 @@
-/* The renderer only assigns fixed classes. Model text goes to plain labels. */
+/* Assistant, Agent Center and the built-in guide share the Markdown
+ * renderer in src/assistant/markdown.rs. Scope its fixed classes to
+ * .assistant-markdown so code and table styles stay inside each reply. */
 .assistant-markdown { color: #e3e6ed; padding-bottom: 8px; }
 .assistant-markdown .md-h1,
 .assistant-markdown .md-h2,
