@@ -4,7 +4,7 @@ use super::{
     data::{self, Readings},
     drag_handle,
     model::{Kind, Recipe, Size},
-    Board,
+    Workspace,
 };
 use crate::ui;
 use gtk::prelude::*;
@@ -20,7 +20,7 @@ pub(super) struct View {
     pub refresh: Box<dyn Fn(&Readings)>,
 }
 
-pub(super) fn build(board: &Rc<Board>, index: usize, recipe: &Recipe) -> View {
+pub(super) fn build(board: &Rc<Workspace>, index: usize, recipe: &Recipe) -> View {
     let outer = ui::vbox(9);
     outer.set_size_request(recipe.width(), recipe.height());
     outer.style_context().add_class(recipe.tint.class());
@@ -190,7 +190,7 @@ fn monitor(recipe: &Recipe) -> Live {
     )
 }
 
-fn note(parent: &gtk::Box, recipe: &Recipe, board: &Rc<Board>, index: usize) {
+fn note(parent: &gtk::Box, recipe: &Recipe, board: &Rc<Workspace>, index: usize) {
     let area = gtk::Overlay::new();
     let text = gtk::TextView::new();
     text.set_wrap_mode(gtk::WrapMode::WordChar);
@@ -208,15 +208,17 @@ fn note(parent: &gtk::Box, recipe: &Recipe, board: &Rc<Board>, index: usize) {
     hint.set_visible(recipe.text.is_empty());
     area.add_overlay(&hint);
     area.set_overlay_pass_through(&hint, true);
-    let weak = Rc::downgrade(board);
-    buffer.connect_changed(move |buffer| {
-        hint.set_visible(buffer.char_count() == 0);
-        if let Some(board) = weak.upgrade() {
-            let text = buffer
-                .text(&buffer.start_iter(), &buffer.end_iter(), true)
-                .unwrap_or_default();
-            board.note(index, text.to_string());
+    // A pending GTK paste can outlive the view. Ignore it after the card
+    // was removed or rebuilt, when this index could belong to another note.
+    buffer.connect_changed(glib::clone!(@weak board, @weak parent => move |buffer| {
+        if parent.parent().is_none() {
+            return;
         }
-    });
+        hint.set_visible(buffer.char_count() == 0);
+        let text = buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), true)
+            .unwrap_or_default();
+        board.note(index, text.to_string());
+    }));
     parent.pack_start(&area, true, true, 0);
 }
