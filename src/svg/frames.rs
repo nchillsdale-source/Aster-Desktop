@@ -1,6 +1,10 @@
-//! General SVG fallback for artwork that changes paths, colors, or nested
-//! shapes. Keep a short window of complete frames. Render the next one
-//! early, then let the display clock choose when it is actually shown.
+//! Buffer complete frames for SVG effects that change paths, colors or
+//! nested shapes. The display clock chooses which image to show. The cost
+//! of recent renders and the selected frame rate limit how far to sample
+//! ahead, with room for at most three images.
+//!
+//! After a long pause, schedule the next sample at the current time if the
+//! renderer has fallen behind. Replaying missed frames would delay recovery.
 
 use super::Playback;
 use std::collections::VecDeque;
