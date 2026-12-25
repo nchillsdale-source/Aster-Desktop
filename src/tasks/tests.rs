@@ -1,5 +1,10 @@
-//! Private Wayland checks for pins and real nested windows. This test must
-//! never enumerate or change the user's own applications or settings.
+//! Exercise taskbar pins, context menus and window groups on the private
+//! Wayland display. The same strip sits in a regular window under KWin and
+//! on a narrow layer surface under COSMIC. Testing both catches popovers
+//! that fail when they must extend beyond the panel.
+//!
+//! Use only the disposable application catalog and virtual input device
+//! provided by the Wayland test harness.
 
 use super::*;
 use std::{
