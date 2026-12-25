@@ -1,5 +1,9 @@
-//! Real clipboard and KDE trash test. Only run via scripts/test-wayland,
-//! which gives us a private filesystem, D-Bus, Wayland socket and home.
+//! Check clipboard transfers and KDE trash operations in the disposable
+//! home, D-Bus session and compositor created by `scripts/test-wayland`.
+//!
+//! Use the private input device to give KWin a fresh event serial. After
+//! recalling a clip, inspect the data a paste target actually receives so a
+//! correct row label cannot hide a broken MIME transfer.
 
 use super::Tray;
 use gtk::prelude::*;
