@@ -1,6 +1,11 @@
-//! Declarative SVG wallpapers. Native SMIL and common CSS keyframes compile
-//! to a small timeline. The GTK thread only paints the latest complete frame.
-//! No web engine, script interpreter or resident background service is needed.
+//! Prepare bundled and imported SVG wallpapers for the desktop canvas.
+//! Native SMIL and supported CSS keyframes share a timeline. A worker loads
+//! the scene and renders its first frame before the canvas changes.
+//!
+//! Every prepared wallpaper includes that frame. An optional layer cache
+//! lets the player animate suitable artwork without rebuilding the SVG on
+//! each display tick.
+
 mod affine;
 mod animation;
 mod css;
