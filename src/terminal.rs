@@ -1,13 +1,14 @@
 //! A Yakuake-style terminal drawer hosted by the desktop's GtkOverlay.
 //!
 //! The notebook is idle until the first invocation. Each tab then owns a
-//! native VTE terminal with its own PTY. Hiding the drawer **never** detaches
-//! the shell, so jobs and terminal state survive F12 and tab switches.
+//! native VTE terminal with its own PTY. Hiding the drawer and switching
+//! workspaces keep the same shells, jobs and terminal state alive.
 
 mod appearance;
 mod geometry;
 mod settings;
 mod vte;
+mod workspaces;
 
 use crate::{config, ui};
 use appearance::Appearance;
@@ -15,8 +16,11 @@ use gdk::{keys::constants as key, ModifierType};
 use geometry::Geometry;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use vte::Shell;
+use workspaces::Parked;
 
 const OPEN_MICROS: i64 = 135_000;
 
@@ -25,7 +29,11 @@ pub struct Terminal(Rc<Inner>);
 
 struct Inner {
     notebook: gtk::Notebook,
+    workspace: Cell<u64>,
+    root: RefCell<Option<PathBuf>>,
+    // Only this workspace's tabs are attached to the one visible notebook.
     tabs: RefCell<Vec<Tab>>,
+    parked: RefCell<BTreeMap<u64, Parked>>,
     next_number: Cell<u64>,
     geometry: Cell<Geometry>,
     appearance: RefCell<Appearance>,
@@ -41,6 +49,7 @@ struct Inner {
 #[derive(Clone)]
 struct Tab {
     page: gtk::Widget,
+    label: gtk::Box,
     shell: Shell,
 }
 
@@ -60,7 +69,10 @@ impl Terminal {
             .add_provider(&background, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         let inner = Rc::new(Inner {
             notebook,
+            workspace: Cell::new(0),
+            root: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
+            parked: RefCell::new(BTreeMap::new()),
             next_number: Cell::new(1),
             insets: Cell::new((0, 0)),
             geometry: Cell::new(config::load::<Geometry>("terminal").normalized()),
@@ -118,15 +130,6 @@ impl Terminal {
 
     pub fn is_visible(&self) -> bool {
         self.0.notebook.is_visible()
-    }
-
-    /// The desktop should confirm quitting even when the drawer is hidden.
-    pub fn has_running_sessions(&self) -> bool {
-        self.0
-            .tabs
-            .borrow()
-            .iter()
-            .any(|tab| tab.shell.has_process())
     }
 
     /// Called from the host window before GTK dispatches the key to VTE.
@@ -318,7 +321,7 @@ impl Inner {
     }
 
     fn hide(&self) {
-        if !self.notebook.is_visible() {
+        if !self.notebook.get_visible() {
             return;
         }
         if let Some(popup) = self.popup.upgrade() {
@@ -365,9 +368,14 @@ impl Inner {
     }
 
     fn new_tab(self: &Rc<Self>) {
+        let workspace = self.workspace.get();
         let shell = Shell::new(&self.appearance.borrow().font());
         let screen = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
         screen.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        // A parked PTY may stream output while its page has no GDK window.
+        // A normal scrollbar keeps tracking that adjustment without asking
+        // GTK to animate a transient overlay on an unrealized widget.
+        screen.set_overlay_scrolling(false);
         screen.style_context().add_class("terminal-screen");
         screen.add(shell.widget());
         screen.show_all();
@@ -384,10 +392,11 @@ impl Inner {
         tab.add(&close);
         tab.show_all();
 
-        self.tabs.borrow_mut().push(Tab {
+        let session = Tab {
             page: page.clone(),
+            label: tab,
             shell: shell.clone(),
-        });
+        };
         // A cached button (for example in accessibility tooling) must never
         // extend the PTY lifetime after its tab has closed.
         let weak = Rc::downgrade(self);
@@ -411,20 +420,31 @@ impl Inner {
                 let page = weak_page.clone();
                 glib::idle_add_local_once(move || {
                     if let (Some(inner), Some(page)) = (weak.upgrade(), page.upgrade()) {
-                        inner.remove_tab(&page);
+                        inner.remove_tab(workspace, &page);
                     }
                 });
                 None
             });
 
-        let index = self.notebook.append_page(&page, Some(&tab));
-        self.notebook.set_tab_reorderable(&page, true);
+        // Page-added observers may already need to count this pending spawn.
+        self.tabs.borrow_mut().push(session.clone());
+        let index = self.attach(&session);
         self.notebook.set_current_page(Some(index));
-        shell.spawn();
+        shell.spawn(self.starting_directory().as_deref());
         self.focus_current();
     }
 
-    fn remove_tab(&self, page: &gtk::Widget) {
+    fn attach(&self, tab: &Tab) -> u32 {
+        let index = self.notebook.append_page(&tab.page, Some(&tab.label));
+        self.notebook.set_tab_reorderable(&tab.page, true);
+        index
+    }
+
+    fn remove_tab(&self, workspace: u64, page: &gtk::Widget) {
+        if workspace != self.workspace.get() {
+            self.remove_parked(workspace, page);
+            return;
+        }
         // A child can finish while a confirmation is on screen. Its obsolete
         // button cannot affect a different tab, even if the index was reused.
         if let Some(index) = self.notebook.page_num(page) {
@@ -440,7 +460,7 @@ impl Inner {
 
     fn request_close(self: &Rc<Self>, tab: &Tab) {
         if !tab.shell.confirm_close() {
-            self.remove_tab(&tab.page);
+            self.remove_tab(self.workspace.get(), &tab.page);
             return;
         }
         let popup = self.popover(60);
@@ -460,9 +480,13 @@ impl Inner {
         let weak = Rc::downgrade(self);
         let page = tab.page.downgrade();
         close.connect_clicked(glib::clone!(@weak popup => move |_| {
-            popup.popdown();
             if let (Some(inner), Some(page)) = (weak.upgrade(), page.upgrade()) {
-                inner.remove_tab(&page);
+                // A dismissal animation can outlive a workspace switch. A
+                // stale button must be inert even if the tab has returned.
+                if inner.popup.upgrade().as_ref() == Some(&popup) && inner.tab_for(&page).is_some() {
+                    popup.popdown();
+                    inner.remove_tab(inner.workspace.get(), &page);
+                }
             }
         }));
         self.open_popup(&popup, &body);
