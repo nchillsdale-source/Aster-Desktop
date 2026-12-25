@@ -1,5 +1,9 @@
-//! CSS collection and matching. Rules are ordered by specificity then source
-//! order. Unsupported selectors on purely decorative rules stay with librsvg.
+//! Collect CSS keyframes and match animation declarations to SVG elements.
+//! Sort by specificity, preserving document order for ties. Leave decorative
+//! rules with unsupported selectors for librsvg to render.
+//!
+//! Keep selector work bounded across the whole document. A rule that is
+//! cheap to match once can still be expensive across thousands of nodes.
 
 use super::{
     syntax::{self, block, identifier, number, split},
