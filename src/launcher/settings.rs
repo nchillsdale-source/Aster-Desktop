@@ -64,7 +64,7 @@ pub(super) fn build(launcher: &Launcher, switch: SwitchPanel) -> gtk::Widget {
             &labels,
             usize::from(active),
             glib::clone!(
-                @strong launcher, @weak note => move |selected| {
+                @weak prefs.workspace as _current, @strong launcher, @weak note => move |selected| {
                     launcher.edit(|p| set(p, selected == 1));
                     save_status(&note, &launcher.prefs.borrow());
                 }
@@ -79,7 +79,7 @@ pub(super) fn build(launcher: &Launcher, switch: SwitchPanel) -> gtk::Widget {
         &["Apricot", "Sky", "Mint", "Lilac"],
         current,
         glib::clone!(
-            @strong launcher, @weak root, @weak note => move |selected| {
+            @weak prefs.workspace as _current, @strong launcher, @weak root, @weak note => move |selected| {
                 let accent = TONES[selected];
                 let style = root.style_context();
                 style.remove_class(launcher.prefs.borrow().accent.class());
@@ -95,13 +95,17 @@ pub(super) fn build(launcher: &Launcher, switch: SwitchPanel) -> gtk::Widget {
     footer.pack_start(&note, false, false, 0);
     let reset = gtk::Button::with_label("Reset defaults");
     reset.set_tooltip_text(Some("Restore the menu settings and keep your favorites"));
-    reset.connect_clicked(glib::clone!(@strong launcher => move |_| {
-        launcher.edit(Preferences::reset);
-        switch(Panel::Settings);
-    }));
+    reset.connect_clicked(
+        glib::clone!(@weak prefs.workspace as _current, @strong launcher => move |_| {
+            launcher.edit(Preferences::reset);
+            switch(Panel::Settings);
+        }),
+    );
     footer.pack_end(&reset, false, false, 0);
     root.add(&footer);
-    glib::idle_add_local_once(glib::clone!(@weak done => move || done.grab_focus()));
+    glib::idle_add_local_once(
+        glib::clone!(@weak prefs.workspace as _current, @weak done => move || done.grab_focus()),
+    );
     root.upcast()
 }
 
