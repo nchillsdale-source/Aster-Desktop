@@ -1,5 +1,7 @@
 # Animated SVG wallpapers
 
+For a first import, open **Widgets → Change wallpaper → Choose SVG…**. Check the selected path beneath the list and choose **Use wallpaper**. Each [project workspace](workspaces.md) keeps its own copy.
+
 Aster reads a self-contained SVG, samples its animations using elapsed time, and renders each resulting static frame with librsvg. The animation runs without a browser or JavaScript. The same sampler handles keyframes produced by Aster’s CSS importer.
 
 ## Try a small example
