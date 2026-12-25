@@ -1,5 +1,9 @@
-//! Clipboard data has no persistence format. These values are retained only
-//! while the process runs, independently of any history maintained by Plasma.
+//! Keep a bounded history of distinct clipboard payloads in memory for this
+//! session. Aster's history is independent of any history Plasma maintains.
+//!
+//! Search and preview may use a shortened label or decoded filename. Keep
+//! the original data intact for paste, including URI list comments, text
+//! whitespace and compressed PNG bytes.
 
 use std::{collections::VecDeque, rc::Rc};
 
