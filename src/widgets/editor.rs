@@ -4,7 +4,7 @@
 use super::{
     data,
     model::{Kind, Recipe, Size, Tint},
-    Board,
+    Workspace,
 };
 use crate::{config, ui};
 use gtk::prelude::*;
@@ -12,7 +12,7 @@ use std::{cell::Cell, rc::Rc};
 
 type Close = Rc<dyn Fn()>;
 
-impl Board {
+impl Workspace {
     pub fn panel(self: &Rc<Self>, index: Option<usize>, close: Close) -> gtk::Widget {
         let page = ui::vbox(12);
         page.set_width_request(436);
@@ -31,7 +31,7 @@ impl Board {
         head.pack_start(&ui::label("Widgets", "title"), true, true, 0);
         let create = ui::button("Create widget", "primary");
         create.connect_clicked(
-            glib::clone!(@weak page, @strong self as board, @strong close => move |_| {
+            glib::clone!(@weak page, @weak self as board, @strong close => move |_| {
                 board.edit(&page,None,Recipe::default(),close.clone());
             }),
         );
@@ -50,7 +50,7 @@ impl Board {
             column.add(&gtk::Label::new(Some(kind.name())));
             add.add(&column);
             add.connect_clicked(
-                glib::clone!(@strong self as board, @strong close => move |_| {
+                glib::clone!(@weak self as board, @strong close => move |_| {
                     board.apply(None,Recipe::new(kind));
                     close();
                 }),
@@ -63,7 +63,7 @@ impl Board {
         status.pack_start(&ui::label("On this desktop", "widget-title"), true, true, 0);
         let lock = gtk::CheckButton::with_label("Lock positions");
         lock.set_active(deck.locked);
-        lock.connect_toggled(glib::clone!(@strong self as board => move |item| {
+        lock.connect_toggled(glib::clone!(@weak self as board => move |item| {
             board.desktop.borrow_mut().locked=item.is_active();
             board.save();
         }));
@@ -80,7 +80,7 @@ impl Board {
         for (index, card) in deck.widgets.iter().enumerate() {
             let item = row(&card.recipe, "Edit");
             item.connect_clicked(
-                glib::clone!(@strong self as board, @weak page,@strong close => move |_| {
+                glib::clone!(@weak self as board, @weak page,@strong close => move |_| {
                     let draft=board.desktop.borrow().widgets[index].recipe.clone();
                     board.edit(&page,Some(index),draft,close.clone());
                 }),
@@ -96,22 +96,20 @@ impl Board {
         for (index, recipe) in templates.into_iter().enumerate() {
             let controls = ui::hbox(4);
             let add = row(&recipe, "Add");
-            add.connect_clicked(
-                glib::clone!(@strong self as board,@strong close => move |_| {
-                    board.apply(None,recipe.clone());
-                    close();
-                }),
-            );
+            add.connect_clicked(glib::clone!(@weak self as board,@strong close => move |_| {
+                board.apply(None,recipe.clone());
+                close();
+            }));
             controls.pack_start(&add, true, true, 0);
             let forget = ui::icon_button("edit-delete-symbolic", "Remove template");
-            forget.connect_clicked(glib::clone!(@strong self as board, @weak page, @strong close => move |_| {
+            forget.connect_clicked(glib::clone!(@weak self as board, @weak page, @strong close => move |_| {
                 confirm(&page,"Remove this saved template?", "Existing widgets on the desktop will stay in place.",
-                  glib::clone!(@strong board, @weak page, @strong close => move || {
+                  glib::clone!(@weak board, @weak page, @strong close => move || {
                     let mut saved:Vec<Recipe>=config::load("templates");
                     if index<saved.len() { saved.remove(index); }
                     if let Err(err)=config::save("templates",&saved) { (board.report)(&format!("Could not remove template. {err}")); }
                     board.library(&page,close.clone());
-                  }), glib::clone!(@strong board, @weak page, @strong close => move || board.library(&page,close.clone())));
+                  }), glib::clone!(@weak board, @weak page, @strong close => move || board.library(&page,close.clone())));
             }));
             controls.add(&forget);
             list.add(&controls);
@@ -131,7 +129,7 @@ impl Board {
         clear(page);
         let head = ui::hbox(8);
         let back = ui::icon_button("go-previous-symbolic", "Back to widgets");
-        back.connect_clicked(glib::clone!(@strong self as board, @weak page, @strong close => move |_| board.library(&page,close.clone())));
+        back.connect_clicked(glib::clone!(@weak self as board, @weak page, @strong close => move |_| board.library(&page,close.clone())));
         head.add(&back);
         head.add(&ui::label(
             if index.is_some() {
@@ -179,7 +177,7 @@ impl Board {
             let preview = ui::label("", "caption");
             preview.set_max_width_chars(52);
             preview.set_ellipsize(pango::EllipsizeMode::End);
-            let display = glib::clone!(@weak preview, @strong self as board => move |body:&gtk::TextBuffer| {
+            let display = glib::clone!(@weak preview, @weak self as board => move |body:&gtk::TextBuffer| {
                 let expanded=data::expand(&contents(body),&board.metrics.borrow());
                 preview.set_text(&format!("Preview  ·  {}",expanded.replace('\n',"   ")));
             });
@@ -227,14 +225,14 @@ impl Board {
         let foot = ui::hbox(9);
         if let Some(i) = index {
             let remove = ui::button("Remove", "danger");
-            remove.connect_clicked(glib::clone!(@strong self as board,@weak page,@strong close => move |_| {
+            remove.connect_clicked(glib::clone!(@weak self as board,@weak page,@strong close => move |_| {
                 confirm(&page,"Remove this widget?", "This also removes any text stored in this widget.",
-                  glib::clone!(@strong board,@strong close => move || {
+                  glib::clone!(@weak board,@strong close => move || {
                       board.desktop.borrow_mut().widgets.remove(i);
                       board.rebuild();
                       board.save();
                       close();
-                  }), glib::clone!(@strong board, @weak page, @strong close => move || {
+                  }), glib::clone!(@weak board, @weak page, @strong close => move || {
                       let current = board.desktop.borrow().widgets[i].recipe.clone();
                       board.edit(&page,Some(i),current,close.clone());
                   }));
@@ -251,7 +249,7 @@ impl Board {
         );
         let cancel = ui::button("Cancel", "secondary");
         cancel.connect_clicked(glib::clone!(@strong close => move |_| close()));
-        save.connect_clicked(glib::clone!(@strong self as board, @strong title => move |_| {
+        save.connect_clicked(glib::clone!(@weak self as board, @strong title => move |_| {
             let mut draft=recipe.clone();
             let name=title.text();
             draft.title=if name.trim().is_empty() {recipe.kind.name().into()} else {name.trim().into()};
@@ -279,10 +277,12 @@ impl Board {
         page.add(&foot);
         page.show_all();
         if !clock {
-            glib::idle_add_local_once(glib::clone!(@weak title => move || {
-                title.grab_focus();
-                title.select_region(0,-1);
-            }));
+            glib::idle_add_local_once(
+                glib::clone!(@weak self as _current, @weak title => move || {
+                    title.grab_focus();
+                    title.select_region(0,-1);
+                }),
+            );
         }
     }
 }
