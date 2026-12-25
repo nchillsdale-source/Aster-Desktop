@@ -1,5 +1,11 @@
-//! Combine the standard foreign-toplevel names with COSMIC geometry and
-//! state. Handles stay on this connection. The UI gets stable local IDs.
+//! Combine standard Wayland window names with COSMIC geometry, workspace
+//! membership and state. Protocol handles stay on this connection. The
+//! desktop sees stable local IDs.
+//!
+//! Use workspace membership to decide which tasks to show. A minimized
+//! window can lose its output, and a window being dragged can temporarily
+//! lose both its rectangle and its workspace.
+
 use super::{
     protocols::{
         zcosmic_toplevel_handle_v1::{self as detail, ZcosmicToplevelHandleV1 as Detail},
