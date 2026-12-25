@@ -6,7 +6,9 @@ use wayland_protocols::ext::{foreign_toplevel_list::v1::client::*, workspace::v1
 
 mod workspace_interfaces {
     use wayland_client::protocol::__interfaces::*;
-    wayland_scanner::generate_interfaces!("src/windows/protocols/cosmic-workspace-unstable-v1.xml");
+    wayland_scanner::generate_interfaces!(
+        "src/windows/protocols/cosmic-0.2.0/cosmic-workspace-unstable-v1.xml"
+    );
 }
 
 mod info_interfaces {
@@ -16,7 +18,7 @@ mod info_interfaces {
         foreign_toplevel_list::v1::client::__interfaces::*, workspace::v1::client::__interfaces::*,
     };
     wayland_scanner::generate_interfaces!(
-        "src/windows/protocols/cosmic-toplevel-info-unstable-v1.xml"
+        "src/windows/protocols/cosmic-0.2.0/cosmic-toplevel-info-unstable-v1.xml"
     );
 }
 
@@ -25,15 +27,17 @@ mod management_interfaces {
     use wayland_client::protocol::__interfaces::*;
     use wayland_protocols::ext::workspace::v1::client::__interfaces::*;
     wayland_scanner::generate_interfaces!(
-        "src/windows/protocols/cosmic-toplevel-management-unstable-v1.xml"
+        "src/windows/protocols/cosmic-0.2.0/cosmic-toplevel-management-unstable-v1.xml"
     );
 }
 
 use self::{info_interfaces::*, management_interfaces::*, workspace_interfaces::*};
-wayland_scanner::generate_client_code!("src/windows/protocols/cosmic-workspace-unstable-v1.xml");
 wayland_scanner::generate_client_code!(
-    "src/windows/protocols/cosmic-toplevel-info-unstable-v1.xml"
+    "src/windows/protocols/cosmic-0.2.0/cosmic-workspace-unstable-v1.xml"
 );
 wayland_scanner::generate_client_code!(
-    "src/windows/protocols/cosmic-toplevel-management-unstable-v1.xml"
+    "src/windows/protocols/cosmic-0.2.0/cosmic-toplevel-info-unstable-v1.xml"
+);
+wayland_scanner::generate_client_code!(
+    "src/windows/protocols/cosmic-0.2.0/cosmic-toplevel-management-unstable-v1.xml"
 );
