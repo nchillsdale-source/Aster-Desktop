@@ -1,4 +1,6 @@
 //! Appearance, edge input, window coverage and tooltip stacking.
+//! Run in both display modes. Only nested COSMIC places real client
+//! windows between the wallpaper and the shell's controls layer.
 use super::*;
 
 fn visibility(shell: &Shell, index: u32) {
