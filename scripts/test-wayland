@@ -4,8 +4,8 @@
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    echo 'Usage: scripts/test-wayland [--cosmic] [release | tour | test-filter]'
-    echo 'See docs/tray.md for dependencies and isolation details.'
+    echo 'Usage: scripts/test-wayland [--cosmic] [release | repaint | repaint-motion | tour | project-tour | test-filter]'
+    echo 'See docs/development.md and docs/tray.md for dependencies and isolation details.'
     exit
 fi
 
@@ -32,17 +32,32 @@ if [[ ${1:-} == --cosmic ]]; then
     mounts+=(--ro-bind "$(realpath "$layer")" /case/lib/libgtk-layer-shell.so.0)
 fi
 tour=0
-if [[ ${1:-} == tour ]]; then
+if [[ ${1:-} == tour || ${1:-} == project-tour ]]; then
     command -v ffmpeg >/dev/null || { echo "Install FFmpeg with libopenh264 to export the optional tour." >&2; exit 1; }
-    tour=1
-    set -- integrated_shell
+    if [[ $1 == project-tour ]]; then
+        # Reuse the Agent Center test's private projects and model server.
+        # The project walkthrough also exercises a real stdio MCP client.
+        tour=2
+        set -- shell::tests::agent_center::workflow
+    else
+        tour=1
+        set -- integrated_shell
+    fi
 fi
-if [[ ${1:-} == release ]]; then
+if [[ ${1:-} == repaint || ${1:-} == repaint-motion ]]; then
+    command -v spectacle >/dev/null && python3 -c 'import PIL.Image' || {
+        echo 'The repaint checks require Spectacle and Python Pillow.' >&2
+        exit 1
+    }
+fi
+if [[ ${1:-} == release || ${1:-} == repaint || ${1:-} == repaint-motion ]]; then
     scripts/build
     mounts+=(--ro-bind "$PWD/run" "/case/test app/run"
+        --ro-bind "$PWD/aster-mcp" "/case/test app/aster-mcp"
         --ro-bind "$PWD/assets/shortcuts.ron" "/case/test app/assets/shortcuts.ron"
         --ro-bind "$PWD/scripts/nested-session" "/case/test app/scripts/nested-session"
         --ro-bind "$PWD/tests/wayland/other.py" "/case/bin/other.py"
+        --ro-bind "$PWD/tests/wayland/repaint.py" "/case/bin/repaint.py"
         --ro-bind "$PWD/dist/aster-desktop" "/case/test app/dist/aster-desktop"
         --ro-bind "$PWD/tests/wayland/release.sh" /case/bin/release.sh)
     if [[ $mode == cosmic ]]; then
@@ -52,7 +67,7 @@ if [[ ${1:-} == release ]]; then
     fi
 fi
 if (( $# > 1 )) || [[ ${1:-} == -* ]]; then
-    echo 'Usage: scripts/test-wayland [--cosmic] [release | tour | test-filter]' >&2
+    echo 'Usage: scripts/test-wayland [--cosmic] [release | repaint | repaint-motion | tour | project-tour | test-filter]' >&2
     exit 2
 fi
 for tool in bwrap kwin_wayland dbus-run-session cc pkg-config wayland-scanner jq wl-copy ktrash6; do
@@ -76,7 +91,20 @@ fi
 tests="$(jq -er 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "aster-desktop") | .executable' "$work/build.json")"
 [[ -x "$tests" ]] || { echo 'Missing Cargo test binary' >&2; exit 1; }
 
-xml=tests/wayland/vendor/fake-input.xml
+# Exercise the real stdio server against the live GTK test shell. A Cargo
+# test executable has a different main function and cannot serve as the
+# client side of the bridge. Only build the extra binary when needed.
+if [[ $tour == 2 || shell::tests::local_mcp::approvals == *"${1:-}"* ]]; then
+    ./dev cargo build --locked --bin aster-desktop --message-format=json > "$work/mcp.json" || {
+        jq -r 'select(.reason == "compiler-message") | .message.rendered' "$work/mcp.json" >&2
+        exit 1
+    }
+    bin="$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "aster-desktop") | .executable' "$work/mcp.json")"
+    mounts+=(--ro-bind "$bin" "/case/test app/dist/aster-desktop"
+        --ro-bind "$PWD/aster-mcp" "/case/test app/aster-mcp")
+fi
+
+xml=tests/wayland/vendor/kde/fake-input.xml
 wayland-scanner client-header "$xml" "$work/fake-input.h"
 wayland-scanner private-code "$xml" "$work/fake-input.c"
 read -r -a flags <<< "$(pkg-config --cflags --libs wayland-client)"
@@ -102,5 +130,6 @@ env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 SHELL=/bin/sh \
     --perms 0700 --dir /case/fixture/runtime \
     --ro-bind "$tests" /case/bin/tests --ro-bind "$work/pulse" /case/bin/pulse \
     --ro-bind "$PWD/tests/wayland/session.sh" /case/bin/session.sh \
+    --ro-bind "$PWD/tests/wayland/model.py" /case/bin/model.py \
     --bind "$PWD/results/wayland" /case/results "${mounts[@]}" \
     --chdir /case/fixture -- dbus-run-session -- bash /case/bin/session.sh "$@"
