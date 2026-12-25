@@ -82,7 +82,7 @@ impl Grip {
 
 impl Assistant {
     pub fn frame(&self, layer: &gtk::Overlay, surface: &gtk::Box, panel: &Rc<Panel>) {
-        let chat = &self.0;
+        let chat = self.chat();
         let bar = Rc::downgrade(panel);
         // The surface, its edge targets and its corner use the same measured
         // rectangle. Even a tall taskbar at the top stays completely usable.
@@ -111,7 +111,7 @@ impl Assistant {
     }
 
     fn grip(&self, layer: &gtk::Overlay, surface: &gtk::Box, grip: Grip) {
-        let chat = &self.0;
+        let chat = self.chat();
         let handle = gtk::EventBox::new();
         handle.set_widget_name(grip.name());
         handle.style_context().add_class("resize-grip");
