@@ -1,6 +1,10 @@
-//! Observe GTK's CLIPBOARD selection only. On Wayland the compositor may
-//! withhold changes while another window has focus. The Plasma history button
-//! asks Klipper to display its own UI. We never import its private database.
+//! Observe GTK's CLIPBOARD selection and check the offered formats before
+//! reading a payload. A private clipboard hint takes precedence even when
+//! the same selection offers ordinary text.
+//!
+//! Wayland can withhold selection changes while another window has focus.
+//! The Plasma history button opens Klipper's own interface. Aster never
+//! imports its private database.
 
 mod history;
 
