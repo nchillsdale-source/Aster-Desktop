@@ -34,7 +34,7 @@ pub(super) struct Role {
 pub(super) const ROLES: &[Role] = &[
     Role {
         id: "browser",
-        name: "Web browser",
+        name: "Web Browser",
         icon: "aster-network",
         group: "Links",
         types: &[
@@ -47,32 +47,32 @@ pub(super) const ROLES: &[Role] = &[
         name: "Email",
         icon: "mail-send-symbolic",
         group: "Links",
-        types: &[("Email links", "x-scheme-handler/mailto")],
+        types: &[("Email Links", "x-scheme-handler/mailto")],
     },
     Role {
         id: "files",
-        name: "File manager",
+        name: "File Manager",
         icon: "aster-files",
-        group: "Files and folders",
+        group: "Files and Folders",
         types: &[("Folders", "inode/directory")],
     },
     Role {
         id: "text",
-        name: "Text editor",
+        name: "Text Editor",
         icon: "accessories-text-editor-symbolic",
-        group: "Files and folders",
-        types: &[("Plain text", "text/plain")],
+        group: "Files and Folders",
+        types: &[("Plain Text", "text/plain")],
     },
     Role {
         id: "pdf",
-        name: "PDF viewer",
+        name: "PDF Viewer",
         icon: "x-office-document-symbolic",
-        group: "Files and folders",
-        types: &[("PDF documents", "application/pdf")],
+        group: "Files and Folders",
+        types: &[("PDF Documents", "application/pdf")],
     },
     Role {
         id: "images",
-        name: "Image viewer",
+        name: "Image Viewer",
         icon: "image-x-generic-symbolic",
         group: "Media",
         types: &[
@@ -83,7 +83,7 @@ pub(super) const ROLES: &[Role] = &[
     },
     Role {
         id: "audio",
-        name: "Audio player",
+        name: "Audio Player",
         icon: "aster-headphones",
         group: "Media",
         types: &[
@@ -94,7 +94,7 @@ pub(super) const ROLES: &[Role] = &[
     },
     Role {
         id: "video",
-        name: "Video player",
+        name: "Video Player",
         icon: "video-x-generic-symbolic",
         group: "Media",
         types: &[
