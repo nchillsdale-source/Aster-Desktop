@@ -2,8 +2,10 @@
 //! visiting a page creates its controls, starts observations or asks a
 //! system service for data. The palette uses the very same catalog.
 mod catalog;
+mod effects;
 mod navigation;
 mod startup;
+mod tools;
 mod verify;
 pub(super) mod windows;
 
@@ -51,10 +53,12 @@ impl Shell {
     /// would lose any permissions draft when coming from the palette.
     pub(crate) fn show_setting(self: &Rc<Self>, id: &'static str) {
         let target = ENTRIES.iter().find(|entry| entry.id == id);
-        if self
-            .settings_search
-            .upgrade()
-            .is_some_and(|s| s.is_mapped())
+        if self.has_popup()
+            && self.active_page() == Some(Page::Settings)
+            && self
+                .settings_search
+                .upgrade()
+                .is_some_and(|s| s.is_mapped())
         {
             if let Some(browser) = self.settings_browser.borrow().upgrade() {
                 browser.go(target);
@@ -72,7 +76,7 @@ impl Shell {
         );
         let back = ui::icon_button("go-previous-symbolic", tr("Back · Alt+Left"));
         let forward = ui::icon_button("go-next-symbolic", tr("Forward · Alt+Right"));
-        let home = ui::icon_button("aster-home", tr("All settings · Alt+Home"));
+        let home = ui::icon_button("aster-home", tr("All Settings · Alt+Home"));
         for (button, id) in [(&back, "back"), (&forward, "forward"), (&home, "home")] {
             button.set_widget_name(&format!("settings-{id}"));
             title.add(button);
@@ -100,7 +104,13 @@ impl Shell {
         let navigation = ui::vbox(3);
         navigation.style_context().add_class("settings-nav");
         let sidebar = ui::scroll(&navigation);
-        sidebar.set_width_request(crate::accessibility::sidebar_width());
+        // The sidebar must not raise the toplevel's minimum width. The
+        // compositor needs to be able to restore a compact width *before*
+        // the next allocation tells us to hide the sidebar. Let the viewport
+        // advertise the preferred width of the links without requiring it.
+        sidebar.set_policy(gtk::PolicyType::External, gtk::PolicyType::Automatic);
+        sidebar.set_propagate_natural_width(true);
+        sidebar.set_max_content_width(crate::accessibility::sidebar_width());
         sidebar.set_no_show_all(true);
         main.add(&sidebar);
         let work = ui::vbox(12);
@@ -136,8 +146,9 @@ impl Shell {
             back,
             forward,
             expanded: Cell::new(0),
-            columns: Cell::new(3),
-            compact: Cell::new(false),
+            // Add columns and the sidebar only once we know they fit.
+            columns: Cell::new(1),
+            compact: Cell::new(true),
             selected: Cell::new(None),
             history: RefCell::default(),
             workspace: OnceCell::new(),
@@ -170,7 +181,7 @@ impl Browser {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
-        if let Some(picker) = shell.controls().action_group("aster-picker") {
+        if let Some(picker) = ui::picker::actions(&self.detail) {
             picker.activate_action("cancel", None);
         }
         if self
@@ -206,6 +217,7 @@ impl Browser {
             Accessibility => crate::accessibility::panel(&shell.board, shell.taskbar()),
             Language => crate::locale::panel(),
             DefaultApps => crate::default_apps::panel(),
+            Lumen => crate::lumen::thumbnail_settings::panel(),
             Terminal => shell.terminal.preferences().upcast(),
             Keyboard => shell.keyboard_menu(false),
             Clipboard => clipboard(&shell),
@@ -216,19 +228,22 @@ impl Browser {
             Session => shell.lock_preferences(),
             Backups => crate::backups::panel(),
             Layouts => crate::layouts::panel(shell.nested).upcast(),
-            Network => crate::devices::network(&shell),
-            Bluetooth => crate::devices::bluetooth(&shell),
-            Audio => crate::devices::audio(&shell),
-            Power => crate::devices::power(&shell),
+            Network => crate::devices::network(),
+            Bluetooth => crate::devices::bluetooth(),
+            Audio => crate::devices::audio(),
+            Power => crate::devices::power(),
             Workspace => self
                 .workspace
                 .get_or_init(|| shell.workspace_preferences())
                 .clone(),
             Mcp => shell.bridge.preferences(),
             Windows => windows::panel(),
+            Effects => effects::panel(&shell),
             Compatibility => startup::compatibility(shell.nested),
             Updates => startup::updates(),
             Activity => shell.agents.activity_settings(&shell.project()),
+            AiTools => tools::ai(&shell),
+            Help => tools::help(&shell),
         };
         // These pages already scroll their dynamic bodies and keep their
         // action rows fixed. The others must also fit a 760 × 560 desktop.
@@ -250,36 +265,39 @@ impl Browser {
 fn clipboard(shell: &Rc<Shell>) -> gtk::Widget {
     let page = ui::vbox(12);
     page.add(&shell.tray.clipboard_preferences());
-    let tools = ui::preferences::group("Manage items");
-    for (label, hint, icon, target) in [
+    let tools = ui::preferences::group(tr("Manage Items"));
+    // Reuse the live tray review, even if its icon has been hidden. A
+    // Settings search or opening this page must never authorize a purge.
+    for (label, hint, icon, action, name, target) in [
         (
-            "Clipboard history",
+            "Clipboard History",
             "Review, paste or clear recent copies.",
             "aster-clipboard",
+            "Open",
+            "Open Clipboard History",
             Page::Clipboard,
         ),
         (
-            "Recycle bin",
-            "Restore deleted items or empty the bin.",
+            "Recycle Bin",
+            "Restore items or review the count before emptying the bin on your home drive.",
             "aster-bin",
+            "Manage Bin",
+            "Manage Recycle Bin",
             Page::Trash,
         ),
     ] {
         let row = ui::hbox(12);
         row.add(&ui::icon(icon, 20));
         let text = ui::vbox(4);
-        text.add(&ui::label(label, "pref-title"));
-        text.add(&ui::paragraph(hint, "pref-help"));
+        text.add(&ui::label(tr(label), "pref-title"));
+        text.add(&ui::paragraph(tr(hint), "pref-help"));
         row.pack_start(&text, true, true, 0);
-        let button = ui::button("Open", "secondary");
+        let button = ui::button(tr(action), "secondary");
         button.set_valign(gtk::Align::Center);
-        button.set_tooltip_text(Some(label));
-        if let Some(a) = button.accessible() {
-            a.set_name(&format!("Open {label}"));
-        }
+        button.set_tooltip_text(Some(tr(label)));
+        ui::accessible_name(&button, tr(name));
         button.connect_clicked(glib::clone!(@weak shell => move |b| {
             if b.is_mapped() {
-                shell.minimize();
                 shell.show(target);
             }
         }));
