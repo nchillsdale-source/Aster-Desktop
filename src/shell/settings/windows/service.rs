@@ -144,6 +144,10 @@ impl Endpoint {
         self.send(Request::Configure(options.clone())).is_ok()
     }
 
+    pub(super) fn effects(&self, value: crate::effects::Effects) -> bool {
+        self.send(Request::Effects(value)).is_ok()
+    }
+
     /// Only called for an explicit interaction or opening this page.
     /// Reading is bounded and off the GTK thread in case a compositor stalls.
     pub(super) fn request(&self, request: Request, done: impl FnOnce(Reply) + 'static) {
