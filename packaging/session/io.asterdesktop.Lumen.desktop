@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Lumen
+GenericName=File Manager
+Comment=Browse files, folders and local previews
+Exec=/usr/libexec/aster-desktop/dist/aster-desktop --files %f
+TryExec=/usr/libexec/aster-desktop/dist/aster-desktop
+Icon=io.asterdesktop.Lumen
+StartupWMClass=aster-lumen
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupNotify=true
