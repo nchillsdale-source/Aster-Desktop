@@ -1,0 +1,75 @@
+#!/usr/bin/bash
+# Release-maintainer tool. Sign a separate copy of a trusted, freshly built
+# Aster RPM. Never generate a release identity or accept a passphrase here.
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+unset CDPATH
+umask 077
+
+usage() {
+    printf '%s\n' 'Usage: scripts/sign-session FINGERPRINT BUILT_RPM NEW_OUTPUT_DIRECTORY' \
+        'Use an existing GnuPG signing identity and the full primary fingerprint.' \
+        'Publishes a verified RPM and public certificate together. Never overwrites an existing release.'
+}
+fail() { printf 'sign-session: %s\n' "$*" >&2; exit 1; }
+case ${1:-} in
+    -h|--help) usage; exit 0 ;;
+esac
+if (( $# != 3 )) || [[ -z $3 ]]; then usage >&2; exit 2; fi
+(( EUID != 0 )) || fail 'Sign as the release maintainer, without administrator privileges.'
+fingerprint=${1,,}
+[[ $fingerprint =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || fail 'Provide the full primary key fingerprint without spaces.'
+[[ -s $2 && -f $2 && ! -L $2 ]] || fail 'Select a regular, unsigned Aster RPM.'
+[[ ! -e $3 && ! -L $3 ]] || fail 'Choose a new output directory for each signed release.'
+for command in rpmsign rpmkeys rpm gpg; do
+    type -P "$command" >/dev/null || fail "Missing $command. Install rpm-sign and gnupg2."
+done
+keys=${GNUPGHOME:-$HOME/.gnupg}
+[[ $keys == /* && -d $keys ]] || fail 'Select an existing GnuPG home with an absolute path.'
+base=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
+parent=$(cd -P -- "$(dirname -- "$3")" && pwd -P)
+output=$parent/$(basename -- "$3")
+work=$(mktemp -d /tmp/aster-sign.XXXXXXXX)
+publish=
+cleanup() {
+    [[ -z $publish ]] || rm -rf -- "$publish"
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$work"/{home,db}
+package=$work/unsigned.rpm
+cp --no-dereference -- "$2" "$package"
+[[ -f $package && ! -L $package ]] || fail 'The input changed during the copy.'
+chmod 0600 "$package"
+
+# The private RPM database is deliberately empty at this point. Digests
+# alone only check a local build for corruption. They establish no trust.
+clean=(/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C HOME="$work/home" TMPDIR="$work")
+query() { "${clean[@]}" rpm --dbpath "$work/db" --nomanifest -qp "$@" "$package"; }
+identity=$(query --qf '%{NAME}.%{ARCH} %{OS} %{VERSION}-%{RELEASE}%|SIGPGP?{ signed}:{}|%|SIGGPG?{ signed}:{}|%|RSAHEADER?{ signed}:{}|%|DSAHEADER?{ signed}:{}|%|OPENPGP?{ signed}:{}|%|SOURCEPACKAGE?{ source}:{}|%|OBSOLETENAME?{ obsoletes}:{}|')
+expected='^aster-desktop\.x86_64 linux ([A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\.fc45)$'
+[[ $identity =~ $expected ]] || fail 'Expected an unsigned Fedora 45 x86_64 Aster Desktop package.'
+filename=aster-desktop-${BASH_REMATCH[1]}.x86_64.rpm
+scripts=$(query --scripts --triggers --filetriggers)
+[[ -z $scripts ]] || fail 'Unexpected package scriptlets or triggers.'
+"${clean[@]}" rpmkeys --dbpath "$work/db" --checksig --nosignature "$package"
+
+# Supply only the chosen keyring and a terminal for GnuPG's own pinentry.
+# Do not load the caller's RPM macros, agent tokens or desktop configuration.
+signer=("${clean[@]}" GNUPGHOME="$keys")
+if [[ -t 0 ]]; then signer+=(GPG_TTY="$(tty)"); fi
+"${signer[@]}" gpg --no-options --batch --armor --export "$fingerprint" > "$work/aster.asc"
+[[ -s $work/aster.asc ]] || fail 'GnuPG could not export that public certificate.'
+"${signer[@]}" rpmsign --dbpath "$work/db" --define '_openpgp_sign gpg' \
+    --addsign --key-id "$fingerprint" "$package"
+"$base/update-session" verify "$fingerprint" "$work/aster.asc" "$package"
+
+# A second build must never silently replace the artifact someone kept for
+# rollback. Publish both files by one same-filesystem, no-replacement rename.
+publish=$(mktemp -d "$parent/.aster-release.XXXXXXXX")
+install -m 0644 -- "$work/aster.asc" "$publish/aster.asc"
+install -m 0644 -- "$package" "$publish/$filename"
+mv -T --no-copy --update=none-fail -- "$publish" "$output"
+publish=
+printf 'Signed %s/%s\nPublic certificate %s/aster.asc\n' "$output" "$filename" "$output"
