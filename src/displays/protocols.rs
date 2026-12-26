@@ -1,0 +1,24 @@
+//! Generate clients only. The two upstream XML files are unmodified, with
+//! their copyright notices intact. Sources and versions are in displays.md.
+use wayland_client::{self, protocol::*};
+
+mod wlr_interfaces {
+    wayland_scanner::generate_interfaces!(
+        "src/displays/protocols/wlr-output-management-unstable-v1.xml"
+    );
+}
+
+mod cosmic_interfaces {
+    use super::wlr_interfaces::*;
+    wayland_scanner::generate_interfaces!(
+        "src/displays/protocols/cosmic-output-management-unstable-v1.xml"
+    );
+}
+
+use self::{cosmic_interfaces::*, wlr_interfaces::*};
+wayland_scanner::generate_client_code!(
+    "src/displays/protocols/wlr-output-management-unstable-v1.xml"
+);
+wayland_scanner::generate_client_code!(
+    "src/displays/protocols/cosmic-output-management-unstable-v1.xml"
+);
