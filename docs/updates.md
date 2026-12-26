@@ -1,15 +1,15 @@
 # Signed updates and rollback
 
-Aster Desktop 1.0 Alpha for Fedora 45 x86-64 updates the shell, Lumen and `aster-comp` together in one local `aster-desktop` RPM. There is no background service, update feed or built-in release key. You choose the package and the signer you trust. Keep another working desktop available while testing the Aster login.
+Aster Desktop 1.0 Alpha 2 for Fedora 45 x86-64 updates the shell, Lumen and `aster-comp` together in one local `aster-desktop` RPM. There is no background service, update feed or built-in release key. You choose the package and the signer you trust. Keep another working desktop available while testing the Aster login.
 
-The [1.0 Alpha trial RPM](packaging.md#release-files) is unsigned. The verifier will refuse that download. Use the steps below for a signed package whose signer you trust. The [local build procedure](packaging.md#build-and-inspect-the-package) and [signing instructions](#sign-a-local-build) describe how to prepare one.
+The [1.0 Alpha 2 trial RPM](packaging.md#release-files) is unsigned. The verifier will refuse that download. Use the steps below for a signed package whose signer you trust. The [local build procedure](packaging.md#build-and-inspect-the-package) and [signing instructions](#sign-a-local-build) describe how to prepare one.
 
 ## Check a release in Settings
 
 1. Obtain the signed RPM and the signer’s **public** key. Confirm the full primary OpenPGP fingerprint through a separate trusted channel. A fingerprint supplied only alongside the download cannot establish who sent it. Confirm that the signer still controls that key and that it has not been revoked.
-2. In **Aster Settings → System → Updates & recovery**, open **Verify a local package**. Choose the RPM and public key, then enter the fingerprint. Settings accepts groups separated by spaces.
-3. Select **Verify package**. Check the exact version and release against the one you intended to use. If verification fails, stop and check all three inputs with the maintainer.
-4. Choose **Upgrade**, **Roll back** or **First install** and select **Copy preview**. Paste the command into a terminal, review it and run it as an ordinary user. The command contains local file paths and the public fingerprint. Clipboard history may retain that text.
+2. In **Aster Settings → System → Updates & Recovery**, open **Verify a Local Package**. Choose the RPM and public key, then enter the fingerprint. Settings accepts groups separated by spaces.
+3. Select **Verify Package**. Check the exact version and release against the one you intended to use. If verification fails, stop and check all three inputs with the maintainer.
+4. Choose **Upgrade**, **Roll Back** or **First Install** and select **Copy Preview**. Paste the command into a terminal, review it and run it as an ordinary user. The command contains local file paths and the public fingerprint. Clipboard history may retain that text.
 
 Settings performs the check locally. It never requests an administrator password or installs software. A check times out after 30 seconds. For slow removable storage, copy both files to a local folder before retrying.
 
@@ -60,7 +60,7 @@ The helper verifies the current copies again, previews the transaction and asks 
 
 ## Safe mode
 
-Use **System → Updates & recovery → Use safe mode once** to try a fresh profile at the next launch. Reopening Settings in the current window leaves that choice armed. You can also choose **Aster (Safe Mode)** at the greeter, or start a temporary preview with `./run --safe` or `./run --nested --safe`.
+Use **System → Updates & Recovery → Use Safe Mode Once** to try a fresh profile at the next launch. Reopening Settings in the current window leaves that choice armed. You can also choose **Aster (Safe Mode)** at the greeter, or start a temporary preview with `./run --safe` or `./run --nested --safe`.
 
 Aster uses a temporary settings directory, a still background, software wallpaper rendering and native Wayland. The normal profile is available at the following launch. A separate application bus also isolates `./run --safe --files` from an existing Lumen window. Safe mode does **not** isolate your files, installed apps or computer settings. File operations, commands, sound and network changes can still affect the computer.
 
