@@ -1,0 +1,452 @@
+//! Every test operates on a temporary profile. A "private" field below is a
+//! sentinel for data that must never appear in portable files or journals.
+use super::*;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    os::unix::fs::{symlink, PermissionsExt},
+    path::Path,
+};
+
+fn write(root: &Path, name: &str, value: Value) {
+    fs::write(
+        root.join(format!("{name}.json")),
+        serde_json::to_vec_pretty(&value).unwrap(),
+    )
+    .unwrap();
+}
+fn read(root: &Path, name: &str) -> Value {
+    files::preferences(root, name).unwrap()
+}
+
+#[test]
+fn exported_projection_excludes_data_and_roundtrips_selected_groups() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("source");
+    fs::create_dir(&profile).unwrap();
+    write(
+        &profile,
+        "taskbar",
+        json!({"dock":true,"bar_style":{"align":"center","private":"private"}}),
+    );
+    write(
+        &profile,
+        "launcher",
+        json!({"compact":true,"accent":"mint","favorites":["private"],"pins":["private"]}),
+    );
+    write(
+        &profile,
+        "terminal-appearance",
+        json!({"font_family":"private","font_size":19,"opacity":65,"command":"private"}),
+    );
+    write(
+        &profile,
+        "wallpaper",
+        json!({"source":"imported","imported":"private","playback":{"fit":"contain","fps":60,"custom":"private"}}),
+    );
+    write(
+        &profile,
+        "assistant-window",
+        json!({"position":[22,33],"snapped":"Right","private":"private"}),
+    );
+    for name in [
+        "desktop",
+        "agent-history",
+        "workspaces",
+        "calendar",
+        "tray",
+        "templates",
+        "assistant-model",
+    ] {
+        write(&profile, name, json!({"data":"private"}));
+    }
+    let source = recovery::collect(&profile, &GROUPS).unwrap();
+    let file = dir.path().join("backup.json");
+    files::export(&profile, &file, &source).unwrap();
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let bytes = fs::read_to_string(&file).unwrap();
+    assert!(!bytes.contains("private"));
+    assert!(!bytes.contains("imported"));
+    assert!(!bytes.contains("agent-history"));
+    let restored = files::import(&file).unwrap();
+    assert_eq!(source, restored);
+    assert_eq!(restored.groups(), GROUPS);
+    assert!(restored.exported_at > 0);
+    assert!(files::export(&profile, &file, &source).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), bytes);
+    assert!(files::export(&profile, &profile.join("launcher.json"), &source).is_err());
+    assert!(files::export(&profile, &dir.path().join("wrong.desktop"), &source).is_err());
+
+    let destination = dir.path().join("target");
+    fs::create_dir(&destination).unwrap();
+    write(
+        &destination,
+        "launcher",
+        json!({"grid":true,"pins":["private"],"shortcuts":[{"app":"private"}]}),
+    );
+    write(
+        &destination,
+        "terminal-appearance",
+        json!({"font_family":"private","font_size":12}),
+    );
+    write(
+        &destination,
+        "wallpaper",
+        json!({"source":"imported","imported":"private","playback":{"fps":12,"local":true}}),
+    );
+    let selected = restored
+        .selected(&[Group::Menu, Group::Terminal, Group::Wallpaper])
+        .unwrap();
+    Plan::queue(&destination, selected).unwrap();
+    // Changing a portable file after review cannot change the pending values.
+    fs::write(&file, "{}").unwrap();
+    assert_eq!(read(&destination, "launcher")["grid"], true);
+    assert!(!fs::read_to_string(destination.join("restore-plan.json"))
+        .unwrap()
+        .contains("private"));
+    // A user edit between scheduling and restart must be in the undo point.
+    write(
+        &destination,
+        "terminal-appearance",
+        json!({"font_family":"private","font_size":14}),
+    );
+    recovery::start(&destination).unwrap();
+    let menu = read(&destination, "launcher");
+    assert_eq!(
+        menu,
+        json!({"compact":true,"accent":"mint","pins":["private"],"shortcuts":[{"app":"private"}]})
+    );
+    assert_eq!(
+        read(&destination, "terminal-appearance"),
+        json!({"font_family":"private","font_size":19,"opacity":65})
+    );
+    assert_eq!(
+        read(&destination, "wallpaper"),
+        json!({"source":"imported","imported":"private","playback":{"fit":"contain","fps":60,"local":true}})
+    );
+    assert!(!destination.join("taskbar.json").exists());
+    let undo = Plan::load(&destination).unwrap().undo.unwrap();
+    assert_eq!(undo.settings["terminal-appearance"]["font_size"], 14);
+    assert!(!fs::read_to_string(destination.join("restore-plan.json"))
+        .unwrap()
+        .contains("private"));
+    assert!(recovery::start(&destination).unwrap().is_none());
+    Plan::queue(&destination, undo).unwrap();
+    recovery::start(&destination).unwrap();
+    assert_eq!(
+        read(&destination, "terminal-appearance"),
+        json!({"font_family":"private","font_size":14})
+    );
+    assert_eq!(
+        read(&destination, "launcher"),
+        json!({"grid":true,"pins":["private"],"shortcuts":[{"app":"private"}]})
+    );
+}
+
+#[test]
+fn export_resolves_folder_aliases_without_replacing_links_or_entering_the_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let profile = root.join("settings");
+    let out = root.join("external");
+    let alias = root.join("alias");
+    fs::create_dir(&profile).unwrap();
+    fs::create_dir(&out).unwrap();
+    symlink(&out, &alias).unwrap();
+    let snapshot = recovery::collect(&profile, &[Group::Menu]).unwrap();
+    files::export(&profile, &alias.join("saved.json"), &snapshot).unwrap();
+    assert_eq!(files::import(&out.join("saved.json")).unwrap(), snapshot);
+    symlink(profile.join("workspaces.json"), out.join("alias.json")).unwrap();
+    assert!(files::export(&profile, &alias.join("alias.json"), &snapshot).is_err());
+    assert!(out.join("alias.json").is_symlink());
+    assert!(files::export(&profile, &alias.join("folder.json/"), &snapshot).is_err());
+    fs::remove_file(&alias).unwrap();
+    symlink(&profile, &alias).unwrap();
+    assert!(files::export(&profile, &alias.join("workspaces.json"), &snapshot).is_err());
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 2);
+}
+
+#[test]
+fn restoring_absent_styles_returns_the_dock_to_its_own_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let defaults = recovery::collect(root, &[Group::Taskbar]).unwrap();
+    let customized = json!({
+        "dock": true,
+        "dock_style": {"align": "right", "size": 38},
+        "bar_style": {"labels": false, "private": "untouched"}
+    });
+    write(root, "taskbar", customized.clone());
+    Plan::queue(root, defaults).unwrap();
+    recovery::start(root).unwrap();
+    // Settings::default() supplies a dedicated centered Dock. A lingering
+    // empty dock_style instead deserializes as the left-aligned taskbar.
+    assert_eq!(
+        read(root, "taskbar"),
+        json!({"bar_style":{"private":"untouched"}})
+    );
+    Plan::queue(root, Plan::load(root).unwrap().undo.unwrap()).unwrap();
+    recovery::start(root).unwrap();
+    assert_eq!(read(root, "taskbar"), customized);
+}
+
+#[test]
+fn unknown_incomplete_malformed_or_executable_values_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = recovery::collect(dir.path(), &GROUPS).unwrap();
+    let raw = serde_json::to_value(&snapshot).unwrap();
+    let file = dir.path().join("sample.json");
+    for (section, property, invalid) in [
+        ("taskbar", "bar_style.gap", json!(31)),
+        ("taskbar", "top", json!(1)),
+        ("terminal", "height", json!(19)),
+        ("terminal", "width", json!(-20)),
+        ("terminal-appearance", "font_family", json!("private")),
+        ("launcher", "accent", json!("private")),
+        ("launcher", "command", json!("private")),
+        ("wallpaper", "playback.fps", json!(80)),
+        ("settings-window", "position", json!([4, -1])),
+        ("settings-window", "position", json!([1, 2, 3])),
+        ("settings-window", "position", json!("private")),
+        ("settings-window", "snapped", json!("/private")),
+    ] {
+        let mut value = raw.clone();
+        value["settings"][section][property] = invalid;
+        fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(files::import(&file).is_err(), "{section} {property}");
+    }
+    for (pointer, name) in [("/settings", "terminal"), ("/settings/launcher", "grid")] {
+        let mut incomplete = raw.clone();
+        incomplete
+            .pointer_mut(pointer)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(name);
+        fs::write(&file, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+        assert!(files::import(&file).is_err());
+    }
+    let mut extra = raw.clone();
+    extra["settings"]["../../private"] = json!({});
+    assert!(serde_json::from_value::<Snapshot>(extra)
+        .unwrap()
+        .validate()
+        .is_err());
+    let mut wrong = raw.clone();
+    wrong["version"] = json!(99);
+    assert!(serde_json::from_value::<Snapshot>(wrong)
+        .unwrap()
+        .validate()
+        .is_err());
+    let mut extra = raw.clone();
+    extra["token"] = json!("private");
+    assert!(serde_json::from_value::<Snapshot>(extra).is_err());
+    assert!(snapshot.selected(&[]).is_err());
+    let duplicate = serde_json::to_string(&raw).unwrap().replacen(
+        "\"version\":1",
+        "\"version\":2,\"version\":1",
+        1,
+    );
+    fs::write(&file, duplicate).unwrap();
+    assert!(files::import(&file).is_err());
+    fs::write(&file, vec![b' '; 65537]).unwrap();
+    assert!(files::import(&file).is_err());
+    fs::write(&file, "[]").unwrap();
+    assert!(files::import(&file).is_err());
+    let link = dir.path().join("alias.json");
+    symlink(&file, &link).unwrap();
+    assert!(files::import(&link).is_err());
+    assert!(files::import(dir.path()).is_err());
+}
+
+#[test]
+fn cancellation_and_preflight_leave_live_files_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let snapshot = recovery::collect(root, &[Group::Taskbar, Group::Menu]).unwrap();
+    write(root, "taskbar", json!({"dock":true}));
+    Plan::queue(root, snapshot.clone()).unwrap();
+    assert!(Plan::queue(root, snapshot.clone()).is_err());
+    Plan::cancel(root).unwrap();
+    assert!(recovery::start(root).unwrap().is_none());
+    Plan::queue(root, snapshot).unwrap();
+    for invalid in [
+        "{",
+        "[]",
+        r#"{"grid":false,"grid":true}"#,
+        r#"{"grid":"private"}"#,
+    ] {
+        fs::write(root.join("launcher.json"), invalid).unwrap();
+        assert!(recovery::start(root).is_err());
+        assert_eq!(read(root, "taskbar")["dock"], true);
+        assert_eq!(
+            fs::read_to_string(root.join("launcher.json")).unwrap(),
+            invalid
+        );
+    }
+    fs::remove_file(root.join("launcher.json")).unwrap();
+    symlink(root.join("taskbar.json"), root.join("launcher.json")).unwrap();
+    assert!(recovery::start(root).is_err());
+    assert_eq!(read(root, "taskbar")["dock"], true);
+    assert!(Plan::load(root).unwrap().recovery.is_none());
+}
+
+#[test]
+fn failed_second_write_reverts_the_first_and_preserves_previous_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let snapshot = recovery::collect(root, &[Group::Taskbar, Group::Menu]).unwrap();
+    write(root, "taskbar", json!({"dock":true}));
+    write(root, "launcher", json!({"grid":true}));
+    let original = recovery::collect(root, &[Group::Taskbar, Group::Menu]).unwrap();
+    Plan::queue(root, snapshot.clone()).unwrap();
+    recovery::start(root).unwrap();
+    let old_undo = Plan::load(root).unwrap().undo;
+    // Prevent atomic creation for the second document only. This is
+    // deterministic even when a test runs with elevated privileges.
+    Plan::queue(root, original).unwrap();
+    let collision = root.join(format!("launcher.{}.tmp", std::process::id()));
+    fs::write(&collision, "unrelated").unwrap();
+    assert!(recovery::start(root).is_err());
+    assert_eq!(fs::read_to_string(collision).unwrap(), "unrelated");
+    assert_eq!(read(root, "taskbar"), json!({}));
+    assert_eq!(read(root, "launcher"), json!({}));
+    let plan = Plan::load(root).unwrap();
+    assert!(plan.pending.is_none() && plan.recovery.is_none());
+    assert_eq!(plan.undo, old_undo);
+}
+
+#[test]
+fn interrupted_partial_transaction_recovers_before_next_ui_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let groups = [Group::Taskbar, Group::Menu];
+    let pending = recovery::collect(root, &groups).unwrap();
+    write(root, "taskbar", json!({"dock":true}));
+    write(root, "launcher", json!({"grid":true,"pins":["private"]}));
+    let recovery = recovery::collect(root, &groups).unwrap();
+    let plan = Plan {
+        pending: Some(pending),
+        recovery: Some(recovery),
+        undo: None,
+    };
+    files::replace(root, "restore-plan.json", &plan).unwrap();
+    // Simulate a crash after the first document reached disk.
+    write(root, "taskbar", json!({}));
+    assert!(Plan::cancel(root).is_err());
+    assert!(recovery::start(root)
+        .unwrap()
+        .unwrap()
+        .contains("recovered"));
+    assert_eq!(read(root, "taskbar"), json!({"dock":true}));
+    assert_eq!(
+        read(root, "launcher"),
+        json!({"grid":true,"pins":["private"]})
+    );
+    assert!(recovery::start(root).unwrap().is_none());
+}
+
+#[test]
+fn interrupted_restore_preserves_a_later_change_in_the_same_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let groups = [Group::Menu];
+    write(root, "launcher", json!({"grid":true,"accent":"sky"}));
+    let pending = recovery::collect(root, &groups).unwrap();
+    write(root, "launcher", json!({"grid":false,"accent":"mint"}));
+    let recovery = recovery::collect(root, &groups).unwrap();
+    files::replace(
+        root,
+        "restore-plan.json",
+        &Plan {
+            pending: Some(pending),
+            recovery: Some(recovery),
+            undo: None,
+        },
+    )
+    .unwrap();
+    write(
+        root,
+        "launcher",
+        json!({"grid":true,"accent":"lilac","pins":["private"]}),
+    );
+    recovery::start(root).unwrap();
+    assert_eq!(
+        read(root, "launcher"),
+        json!({"grid":false,"accent":"lilac","pins":["private"]})
+    );
+    assert!(recovery::start(root).unwrap().is_none());
+}
+
+#[test]
+fn review_compares_only_transferable_values_and_keeps_groups_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "launcher",
+        json!({"accent":"mint", "pins":["private"]}),
+    );
+    write(root, "terminal", json!({"opacity": 77, "width": 90}));
+    let source = recovery::collect(root, &GROUPS).unwrap();
+    write(
+        root,
+        "launcher",
+        json!({"accent":"sky","compact":true,"pins":["private-2"]}),
+    );
+    let lines = compare(root, &source, Group::Menu).unwrap();
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().any(|v| v.contains("sky → mint")));
+    assert!(lines.iter().any(|v| v.contains("On → Default")));
+    assert!(lines
+        .iter()
+        .all(|v| !v.contains("private") && !v.contains("pins")));
+    write(root, "terminal", json!({"width": 900}));
+    assert!(compare(root, &source, Group::Terminal).is_err());
+    assert!(compare(root, &source, Group::Windows).unwrap().is_empty());
+}
+
+#[test]
+fn reading_and_language_preferences_are_separate_and_strictly_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "accessibility",
+        json!({"size":"larger","reduce_motion":true,"contrast":true,"private":"private"}),
+    );
+    write(
+        root,
+        "language",
+        json!({"language":"spanish","week":"monday","date":"day_first"}),
+    );
+    write(root, "idle", json!(0));
+    let all = recovery::collect(root, &GROUPS).unwrap();
+    let data = serde_json::to_string(&all).unwrap();
+    assert!(!data.contains("private") && !data.contains("idle"));
+    // Old backups can continue to omit both groups completely.
+    let legacy = all.selected(&[Group::Wallpaper, Group::Taskbar]).unwrap();
+    assert!(!legacy.settings.contains_key("language"));
+    assert!(!legacy.settings.contains_key("accessibility"));
+    let mut reading = all.selected(&[Group::Accessibility]).unwrap();
+    assert_eq!(reading.settings.len(), 1);
+    assert_eq!(reading.settings["accessibility"]["size"], "larger");
+    reading
+        .settings
+        .get_mut("accessibility")
+        .unwrap()
+        .insert("size".into(), json!("500px"));
+    assert!(reading.validate().is_err());
+    let mut dates = all.selected(&[Group::Language]).unwrap();
+    assert_eq!(dates.settings["language"]["week"], "monday");
+    dates
+        .settings
+        .get_mut("language")
+        .unwrap()
+        .insert("language".into(), json!("missing"));
+    assert!(dates.validate().is_err());
+}
