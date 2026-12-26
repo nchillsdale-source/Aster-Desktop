@@ -17,7 +17,7 @@ Try `./run --project .` to open this checkout, then `./run --agents` to use Agen
 
 ### Requirements
 
-The release target is **Fedora 45 x86-64**, with GTK 3.24, the GTK 3 VTE 2.91 ABI, Wayland, GLib, Cairo, Pango and a current Rust toolchain. The [quick start](../README.md#try-it-on-plasma) lists the Fedora packages. Run `scripts/doctor --dev` for a read-only prerequisite check. Cargo downloads the locked dependencies on first use. With them cached, set `CARGO_NET_OFFLINE=true` to refuse network fetches.
+The release target is **Fedora 45 x86-64**, with GTK 3.24, VTE 0.72 or newer (GTK 3, ABI 2.91), Wayland, GLib, Cairo, Pango and a current Rust toolchain. The [quick start](../README.md#try-it-on-plasma) lists the Fedora packages. Run `scripts/doctor --dev` for a read-only prerequisite check. Cargo downloads the locked dependencies on first use. With them cached, set `CARGO_NET_OFFLINE=true` to refuse network fetches.
 
 - `./dev` prefers system development files. On Fedora it can also derive local pkg-config metadata for the installed GTK libraries. The generated files under `build/` stay local.
 - Animated playback loads librsvg on demand and tries GTK’s OpenGL context through libepoxy. Cairo covers software fallback. See [wallpaper playback](wallpapers.md) for GPU and timing controls.
@@ -51,9 +51,17 @@ The library helper needs DNF5 with download support, RPM, CPIO and binutils. It 
 
 For individual files, see the [source guide](../src/README.md). Each new user-facing feature should have a discoverable home in Settings and an entry in the offline guide. Review the interaction at narrow widths, keyboard-only focus and screen-reader names. Check contrast, 125% text, high contrast, reduced motion and whether the change applies to one workspace, one profile or the whole session.
 
-The ordinary Plasma preview keeps all controls in a single GTK window. The nested shell uses a wallpaper layer, a separate panel and a transparent overlay. Ordinary applications sit between the wallpaper and panel. Input regions let users reach apps around the Dock and drawer. Hover labels are drawn last on the overlay and pass pointer input through. Close or unmap a control to cancel any pending label.
+The ordinary Plasma preview shares one GTK window between desktop tools. [Aster’s compositor](../compositor/README.md) gives each persistent tool a native Wayland toplevel. Menus, hover hints and the drawer stay on layer surfaces. The nested shell uses a wallpaper layer, a separate panel and a transparent overlay. Ordinary applications sit between the wallpaper and panel. Input regions let users reach apps around the Dock and drawer. Hover labels are drawn last on the overlay and pass pointer input through. Close or unmap a control to cancel any pending label.
 
 The nested session supervises the compositor and shell separately. The compositor reads a temporary shortcut configuration. Aster's profile survives restart. The private session bus dispatches launcher, terminal, workspace switching, Agent Center and Local MCP actions from other nested apps. Aster registers no host bindings. The outer desktop decides which keys reach the nested window. [COSMIC shortcut configuration](https://github.com/pop-os/cosmic-comp/blob/epoch-1.12.0/src/config/mod.rs#L238-L246) · [Wayland shortcut inhibition](https://raw.githubusercontent.com/wayland-mirror/wayland-protocols/main/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml)
+
+### Before adding a feature
+
+1. **Give it a home.** Add a searchable destination or link in a relevant [Settings group](../src/shell/settings/catalog.rs). Reuse the same action and preference model for shortcuts, menus and the page. Open both editors to verify that changes appear immediately, while keeping uncommitted choices and keyboard focus intact.
+2. **Teach users and agents.** Update the [Aster User Guide](aster-guide.md), task-specific documentation, English and Spanish labels, and the instructions for any relevant AI action. Keep menu names and section headings in title case in English. The offline guide must work with AI disabled. Keep MCP access local, explicit and limited to reviewed capabilities.
+3. **Review the design and accessibility.** Check grouping, button states and consequences at narrow widths, with large text and high contrast. Use only the keyboard to reach, change, cancel and reopen the feature. Verify accessible names, visible focus, color-independent feedback, reduced motion and a sensible focus destination on close.
+4. **Measure work and lifetime.** Build the page on demand, bound any background work, and retire signals, timers and stale results on hide, close or workspace change. Avoid saving on every frame. Exercise delayed results and covered windows, particularly before any edit, process launch or model request.
+5. **Verify both modes.** Add focused regressions and run the [private Wayland tests](#verification) in a single window and under Aster’s compositor. Use a synthetic profile for screenshots and check that the guide, settings search and labels agree with the implementation.
 
 ### Workspace and AI state
 
@@ -65,7 +73,7 @@ The nested session supervises the compositor and shell separately. The composito
 
 The wallpaper player samples animation time from the GTK frame clock. The accelerator uses cached layers for independent transforms and fades. A bounded queue of render-ahead images covers more complex shapes. Each player has at most one asynchronous vector job. Closing the view drops the last player reference and stale jobs cannot update a replacement. [GTK frame timing](https://docs.gtk.org/gdk3/method.FrameClock.get_frame_time.html)
 
-Nested Aster keeps shell controls on a transparent layer above applications. GTK can leave an old CSS shadow outside a resized widget's allocation. `Layers::track_shadow` maps the paint clip into layer coordinates and subtracts the widget body. A move, resize or unmap invalidates only the previous shadow region in addition to GTK's normal updates. The wallpaper can keep its own animation clock.
+Nested Aster keeps transient controls on a transparent layer above applications. GTK can leave an old CSS shadow outside a resized widget's allocation. `Layers::track_shadow` maps the paint clip into layer coordinates and subtracts the widget body. A move, resize or unmap invalidates only the previous shadow region in addition to GTK's normal updates. The wallpaper can keep its own animation clock.
 
 For simple custom widgets, start with [examples/templates.json](../examples/templates.json). New native widgets can add a model kind, a view and an editor entry. Keep untrusted template text declarative. Clipboard content, notes, PTYs and model replies are never executable configuration.
 
@@ -88,6 +96,14 @@ For a focused check use `scripts/test-wayland project_workspaces` or `scripts/te
 
 | Filter | Coverage |
 | --- | --- |
+| `tasks::tests::launches`, `task_overflow`, `task_strip` | Process and service lifetimes, handoffs, pins, grouping, popup dismissal and scrolling |
+| `shortcut_drag`, `taskbar_and_dock` | Pointer and keyboard feedback, saved positions, tray actions and preview settings |
+| `private_thumbnails`, `thumbnail_lifecycle`, `lumen_thumbnail_preferences` | Isolated media decoding, preview cancellation and the shared Settings switch |
+| `empty_recycle_bin`, `private_wayland_roundtrip`, `file_roundtrip` | Home bin review, conflict checks and restores in disposable folders |
+| `tool_no_op_activation`, `desktop_menu_stack`, `window_overview_clients` | Keyboard input after no-op activation, layers and independent native windows |
+| `welcome::`, `synchronized_wallpaper_editors` | First launch, compact and accessible layouts, updates and focus across open editors |
+| `lumen_keyboard_cursor`, `thumbnail_cache_reuse` | File targets after layout changes and reuse of a full preview cache |
+| `developer_tools::workflow`, `project_search::workflow`, `model_monitor::workflow`, `session_handoff` | Reviewed troubleshooting, permitted excerpts, paused polling and per-project notes |
 | `project_workspaces` | Folder picker, permissions, clearing saved history, live terminals, switching and archiving |
 | `workspace_round_trip`, `launcher_on_wayland`, `live_tabs` | Project widgets and wallpaper, launcher state and terminal sessions |
 | `agent_center::workflow` | Offline inventory, reviewed file snapshots, queued tasks, cancellation, guide, suggested buttons and saved history |
@@ -131,6 +147,17 @@ scripts/test-wayland --nested repaint-motion
 ```
 
 Both checks drag the Assistant's left and bottom edges with the Dock visible. The paused check compares the newly exposed wallpaper with a clean frame during and after the drag. In nested Aster it also drags a separate Wayland client's bottom-right grip. The motion check enables smoothing at 12 fps, confirms that the sky changes and compares the stationary mountain ridges. Screenshots go to `results/wayland/`.
+
+### Window effects and renderer checks
+
+With a render device available, compare the Settings readout with the driver in the compositor’s log. The Konsole check samples the window edge and opacity during a real drag. Overview and project switching also exercise buffer uploads by hidden apps. A lost draw surface fails the test even if the GTK assertions pass. See [how the compositor renders effects](compositor.md#how-window-effects-are-rendered).
+
+```bash
+scripts/test-wayland --gpu --nested desktop_effect_preferences
+scripts/test-wayland --gpu --nested windows
+scripts/test-wayland --nested window_overview_clients
+scripts/test-wayland --nested project_app_windows
+```
 
 ### Wallpaper frame pacing
 
