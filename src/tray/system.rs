@@ -76,7 +76,7 @@ fn overview(tray: bool) -> gtk::Widget {
     root.set_width_request(420);
     let head = ui::hbox(8);
     if tray {
-        head.pack_start(&ui::label("Device snapshot", "pref-title"), true, true, 0);
+        head.pack_start(&ui::label("Device Snapshot", "pref-title"), true, true, 0);
     } else {
         head.pack_start(
             &ui::paragraph(
@@ -91,7 +91,7 @@ fn overview(tray: bool) -> gtk::Widget {
     let refresh = if tray {
         ui::icon_button(
             "view-refresh-symbolic",
-            "Refresh device and memory snapshot",
+            "Refresh Device and Memory Snapshot",
         )
     } else {
         let refresh = ui::button("Refresh", "secondary");
@@ -249,7 +249,7 @@ fn meter(title: &str, capacity: Option<&Capacity>, storage: bool) -> gtk::Box {
 fn memory(root: &gtk::Box, apps: Apps) {
     const FIRST: usize = 5;
     let heading = ui::hbox(8);
-    heading.pack_start(&ui::label("Memory by app", "system-title"), true, true, 0);
+    heading.pack_start(&ui::label("Memory by App", "system-title"), true, true, 0);
     heading.add(&ui::label("Resident RAM", "caption"));
     root.add(&heading);
     if apps.rows.is_empty() {
@@ -266,7 +266,7 @@ fn memory(root: &gtk::Box, apps: Apps) {
         let more = ui::vbox(8);
         more.set_no_show_all(true);
         root.add(&more);
-        let toggle = gtk::ToggleButton::with_label("Show more");
+        let toggle = gtk::ToggleButton::with_label("Show More");
         toggle.set_widget_name("system-more");
         toggle.style_context().add_class("system-action");
         toggle.set_halign(gtk::Align::Start);
@@ -279,7 +279,7 @@ fn memory(root: &gtk::Box, apps: Apps) {
                 }
             }
             more.set_visible(button.is_active());
-            button.set_label(if button.is_active() { "Show less" } else { "Show more" });
+            button.set_label(if button.is_active() { "Show Less" } else { "Show More" });
         }));
         root.add(&toggle);
     }
