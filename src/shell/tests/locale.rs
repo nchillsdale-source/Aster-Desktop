@@ -48,6 +48,9 @@ fn language_and_time() {
     shell.show(Page::Settings);
     pump(95);
     assert_eq!(crate::locale::tr("Displays"), "Pantallas");
+    assert!(tree(&shell.taskbar().root).iter().any(|widget| {
+        widget.tooltip_text().as_deref() == Some("Desplazar las tareas a la izquierda")
+    }));
     assert_eq!(
         button(&shell, "panel-clock").tooltip_text().as_deref(),
         Some("Calendario")
@@ -67,7 +70,7 @@ fn language_and_time() {
     shell.show(Page::Taskbar);
     pump(110);
     click(&shell, "Items");
-    click(&shell, "24-hour clock");
+    click(&shell, "24-Hour Clock");
     click(&shell, "Done");
     shell.show(Page::Settings);
     pump(110);
