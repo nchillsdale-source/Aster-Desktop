@@ -4,7 +4,7 @@
 //! Never capture a surface, inspect a client process or persist focus history.
 
 use super::*;
-use crate::{launcher::fold, windows::caption};
+use crate::{launcher::fold, locale::tr, windows::caption};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -89,6 +89,11 @@ impl Shell {
             .focus(windows.active_id());
         windows.connect_tasks_changed(glib::clone!(@weak self as shell => move || {
             let windows = shell.taskbar().windows();
+            // Covers minimizing from the taskbar or compositor instead
+            // of the title button. Read the task list only on changes.
+            if windows.minimized_tool(tr("Agent Center")) {
+                shell.agents.minimized(shell.project().id);
+            }
             let selected = {
                 let mut history = shell.overview.history.borrow_mut();
                 history.focus(windows.active_id());
@@ -115,24 +120,29 @@ impl Shell {
     }
 
     pub(crate) fn application_obscured(&self) -> bool {
-        self.has_popup() || self.terminal.widget().get_visible()
+        self.menu_open() || self.terminal.widget().get_visible()
     }
 
-    /// Retire an overlay when launching or switching applications. Minimize
-    /// tools to keep their drafts and hide the drawer without killing a PTY.
-    /// The normal close path releases exclusive keyboard input.
+    /// Release switchers and layer-shell keyboard focus. Native tools keep
+    /// their original Wayland surfaces and compositor stacking positions.
     pub(super) fn dismiss_for_application(self: &Rc<Self>) {
-        self.terminal.hide();
-        if self
+        // A launch can succeed without mapping a window. Cycling can also
+        // select the tool that already has the keyboard. In either case
+        // Wayland sends no new activation event, so parking a native host
+        // now would silently disable its keyboard. Keep it as the current
+        // tool until another layer takes over. has_popup() checks real GTK
+        // focus when an external client is above it.
+        let focused_tool = self
             .popup
             .borrow()
             .as_ref()
-            .is_some_and(|p| p.page.frame().is_some())
-        {
-            self.minimize();
+            .is_some_and(|popup| popup.host.as_ref().is_some_and(|host| host.is_active()));
+        if focused_tool {
+            self.hide_hint();
         } else {
-            self.close();
+            self.park_active();
         }
+        self.release_for_tool();
     }
 
     /// Only an explicit switch to an existing window has a confirmed
@@ -164,7 +174,7 @@ impl Shell {
             .step(&ids, windows.active_id(), reverse);
         let Some((id, index)) = next else {
             self.end_cycle();
-            self.message("No application windows in this workspace.");
+            self.message(tr("No application windows in this workspace."));
             return;
         };
         let Some(title) = windows.title(id) else {
@@ -192,7 +202,7 @@ impl Shell {
             label
         });
         let title = if title.is_empty() {
-            "Window".into()
+            tr("Window").into()
         } else {
             caption(&title)
         };
@@ -262,7 +272,7 @@ fn tool_icon(page: Page) -> &'static str {
         Page::Assistant => "mail-message-new-symbolic",
         Page::Guide(_) => "help-browser-symbolic",
         Page::Workspaces | Page::WorkspaceSettings(..) => "folder-symbolic",
-        Page::Widgets(_) => "view-grid-symbolic",
+        Page::Widgets(_) => crate::widgets::ICON,
         Page::LocalMcp => "network-transmit-receive-symbolic",
         _ => "preferences-system-symbolic",
     }
@@ -290,10 +300,12 @@ fn cards(shell: &Shell) -> Vec<Card> {
                 let desktop = crate::tasks::resolve_app(&apps, &window.app_id)?;
                 apps.iter().find(|app| app.id == desktop)
             });
-            let fallback = if window.app_id == crate::lumen::APP_ID {
+            let fallback = if window.app_id == crate::SHELL_ID {
+                "Aster Desktop"
+            } else if window.app_id == crate::lumen::APP_ID {
                 "Lumen"
             } else if window.app_id.is_empty() {
-                "Application"
+                tr("Application")
             } else {
                 &window.app_id
             };
@@ -301,14 +313,15 @@ fn cards(shell: &Shell) -> Vec<Card> {
             let title = window.title;
             let workspace = caption(&window.label);
             let state = if window.minimized {
-                "minimized"
+                "Minimized"
             } else if window.active {
-                "active"
+                "Active"
             } else {
                 ""
             };
             let terms = fold(&format!(
-                "{title} {application} {workspace} {state} {}",
+                "{title} {application} {workspace} {state} {} {}",
+                tr(state),
                 caption(&window.app_id)
             ));
             cards.push(Card {
@@ -320,26 +333,37 @@ fn cards(shell: &Shell) -> Vec<Card> {
                 minimized: window.minimized,
                 icon: app
                     .and_then(|app| app.info.icon())
-                    .or_else(|| crate::lumen::task_icon(&window.app_id)),
+                    .or_else(|| crate::ui::system_icons::application_icon(&window.app_id)),
                 fallback: "application-x-executable-symbolic",
                 terms,
             });
         }
     }
-    for popup in shell.minimized.borrow().iter().rev() {
+    let mapped = shell.background.borrow();
+    let stowed = shell.minimized.borrow();
+    for (popup, minimized) in mapped
+        .iter()
+        .rev()
+        .filter(|p| p.host.is_none())
+        .map(|p| (p, false))
+        .chain(stowed.iter().rev().map(|p| (p, true)))
+    {
         let Some(frame) = popup.page.frame() else {
             continue;
         };
         let workspace = caption(&shell.workspaces.borrow().active().name);
+        let state = if minimized { "Minimized" } else { "Open" };
         cards.push(Card {
             target: Target::Tool(popup.page),
-            title: frame.title.to_owned(),
+            title: tr(frame.title).to_owned(),
             application: "Aster Desktop".into(),
             active: false,
-            minimized: true,
+            minimized,
             terms: fold(&format!(
-                "{} Aster Desktop {workspace} minimized",
-                frame.title
+                "{} {} Aster Desktop {workspace} {state} {}",
+                frame.title,
+                tr(frame.title),
+                tr(state)
             )),
             workspace,
             icon: None,
@@ -372,10 +396,10 @@ impl Grid {
         root.set_widget_name("aster-overview");
         root.style_context().add_class("window-overview");
         let header = ui::hbox(12);
-        header.add(&ui::label("Overview", "overview-title"));
+        header.add(&ui::label(tr("Overview"), "overview-title"));
         let entry = gtk::Entry::new();
         entry.set_widget_name("overview-search");
-        let prompt = "Search windows, apps or workspaces";
+        let prompt = tr("Search windows, apps or workspaces");
         entry.set_placeholder_text(Some(prompt));
         if let Some(accessible) = entry.accessible() {
             accessible.set_name(prompt);
@@ -383,7 +407,7 @@ impl Grid {
         entry.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("edit-find-symbolic"));
         entry.set_max_length(250);
         header.pack_start(&entry, true, true, 0);
-        let close = ui::icon_button("window-close-symbolic", "Close overview · Esc");
+        let close = ui::icon_button("window-close-symbolic", tr("Close Overview · Esc"));
         close.connect_clicked(glib::clone!(@weak shell => move |_| shell.close()));
         header.add(&close);
         root.add(&header);
@@ -392,13 +416,13 @@ impl Grid {
 
         let footer = ui::hbox(8);
         let help = ui::short(
-            "Arrow keys to select    ·    Enter to open    ·    Esc to return",
+            tr("Arrow keys to select    ·    Enter to open    ·    Esc to return"),
             "caption",
             58,
         );
         footer.pack_start(&help, true, true, 0);
-        let previous = ui::icon_button("go-previous-symbolic", "Previous page · Page Up");
-        let next = ui::icon_button("go-next-symbolic", "Next page · Page Down");
+        let previous = ui::icon_button("go-previous-symbolic", tr("Previous Page · Page Up"));
+        let next = ui::icon_button("go-next-symbolic", tr("Next Page · Page Down"));
         let summary = ui::label("", "muted");
         summary.set_widget_name("overview-count");
         footer.add(&previous);
@@ -568,11 +592,11 @@ impl Grid {
                 item.title,
                 item.workspace,
                 at + 1,
-                crate::locale::tr("of"),
+                tr("of"),
                 results.len()
             ));
         } else {
-            a.set_description(crate::locale::tr("No results"));
+            a.set_description(tr("No results"));
         }
     }
 
@@ -590,11 +614,11 @@ impl Grid {
         self.previous.set_sensitive(page > 0);
         self.next.set_sensitive(page + 1 < pages);
         self.summary.set_text(&if pages > 1 {
-            format!("{total} windows    ·    {} / {pages}", page + 1)
+            format!("{total} {}    ·    {} / {pages}", tr("windows"), page + 1)
         } else if total == 1 {
-            "1 window".into()
+            tr("1 window").into()
         } else {
-            format!("{total} windows")
+            format!("{total} {}", tr("windows"))
         });
         if total == 0 {
             let empty = ui::vbox(12);
@@ -611,7 +635,7 @@ impl Grid {
             } else {
                 "Minimized Aster tools appear here.\nUse a nested Aster session or log in to Aster for app windows."
             };
-            let label = ui::paragraph(message, "muted");
+            let label = ui::paragraph(tr(message), "muted");
             label.set_justify(gtk::Justification::Center);
             label.set_halign(gtk::Align::Center);
             empty.add(&label);
@@ -664,9 +688,9 @@ impl Grid {
             0,
         );
         let state = if item.minimized {
-            "Minimized"
+            tr("Minimized")
         } else if item.active {
-            "Active"
+            tr("Active")
         } else {
             ""
         };
@@ -703,7 +727,7 @@ impl Grid {
                 (Action::Minimize, "window-minimize-symbolic", "Minimize"),
                 (Action::Close, "window-close-symbolic", "Close"),
             ] {
-                let hint = format!("{name} · {}", item.title);
+                let hint = format!("{} · {}", tr(name), item.title);
                 let button = ui::icon_button(icon, &hint);
                 if let Some(accessible) = button.accessible() {
                     accessible.set_name(&hint);
@@ -732,12 +756,14 @@ impl Grid {
         };
         match target {
             Target::Tool(page) => {
-                if shell
-                    .minimized
+                // Preview tools stay mapped when covered. A live card
+                // can point to either a covered tool or a minimized one.
+                let covered = shell
+                    .background
                     .borrow()
                     .iter()
-                    .any(|tool| tool.page == page)
-                {
+                    .any(|p| p.host.is_none() && p.page == page);
+                if covered || shell.minimized.borrow().iter().any(|p| p.page == page) {
                     shell.show(page);
                     return;
                 }
@@ -770,7 +796,7 @@ impl Grid {
                 }
             }
         }
-        shell.message("This window changed. Select it again.");
+        shell.message(tr("This window changed. Select it again."));
         self.queue_refresh();
     }
 }
