@@ -3,6 +3,7 @@
 
 pub(crate) mod files;
 mod report;
+pub(super) mod search;
 
 use std::{
     collections::VecDeque,
@@ -21,6 +22,10 @@ const MAX_CHOICES: usize = 128;
 pub(super) struct Overview {
     pub report: String,
     pub files: Vec<String>,
+    // Search is scoped to this scan, even if the same path now names a
+    // different project. Neither field forms part of an attachment.
+    root: search::Identity,
+    partial: bool,
 }
 
 /// Use the same path policy for discovery and the later preview request.
@@ -255,7 +260,7 @@ pub(super) fn inspect(root: &Path, cancelled: &AtomicBool) -> Result<Overview, S
         }
     }
     check(cancelled)?;
-    Ok(scan.finish())
+    Ok(scan.finish(search::Identity::directory(&root)?))
 }
 
 #[cfg(test)]
