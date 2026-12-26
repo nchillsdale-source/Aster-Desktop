@@ -36,8 +36,8 @@ pub(super) fn build(
         badge: ui::label("", "layout-state"),
         switch_help: ui::paragraph("", "pref-help"),
         toggle: gtk::ComboBoxText::new(),
-        save: ui::button("Apply layouts", "primary"),
-        reset: ui::button("Reset draft", "secondary"),
+        save: ui::button("Apply Layouts", "primary"),
+        reset: ui::button("Reset Draft", "secondary"),
         notice: ui::paragraph("", "pref-help"),
         search: gtk::SearchEntry::new(),
         choices: ui::vbox(3),
@@ -78,7 +78,7 @@ pub(super) fn build(
     let available = ui::preferences::group("");
     let title = ui::hbox(9);
     title.add(&ui::icon("aster-language", 22));
-    title.pack_start(&ui::label("Available layouts", "pref-title"), true, true, 0);
+    title.pack_start(&ui::label("Available Layouts", "pref-title"), true, true, 0);
     title.add(&editor.pager);
     available.add(&title);
     editor
@@ -135,7 +135,7 @@ impl Editor {
         block.set_spacing(10);
         let heading = ui::hbox(9);
         heading.add(&ui::icon("aster-keyboard", 22));
-        heading.pack_start(&ui::label("Selected layouts", "pref-title"), true, true, 0);
+        heading.pack_start(&ui::label("Selected Layouts", "pref-title"), true, true, 0);
         self.badge.set_widget_name("layout-state");
         heading.add(&self.badge);
         block.add(&heading);
@@ -143,7 +143,7 @@ impl Editor {
         block.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let line = ui::hbox(10);
         let shortcut = ui::vbox(3);
-        shortcut.add(&ui::label("Switch layouts", "pref-title"));
+        shortcut.add(&ui::label("Switch Layouts", "pref-title"));
         shortcut.add(&self.switch_help);
         line.pack_start(&shortcut, true, true, 0);
         self.toggle.set_widget_name("layout-toggle");
@@ -272,11 +272,11 @@ impl Editor {
             );
             row.add(&ui::short(&key.tag(), "layout-code", 15));
             for (delta, icon, label, allowed) in [
-                (-1, "go-up-symbolic", "Move up", index > 0),
+                (-1, "go-up-symbolic", "Move Up", index > 0),
                 (
                     1,
                     "go-down-symbolic",
-                    "Move down",
+                    "Move Down",
                     index + 1 < draft.groups.len(),
                 ),
                 (0, "user-trash-symbolic", "Remove", draft.groups.len() > 1),
@@ -369,8 +369,8 @@ impl Editor {
             );
             self.pager.pack_start(&info, true, true, 0);
             for (delta, icon, label, available) in [
-                (-1, "go-previous-symbolic", "Previous layouts", page > 0),
-                (1, "go-next-symbolic", "Next layouts", page + 1 < pages),
+                (-1, "go-previous-symbolic", "Previous Layouts", page > 0),
+                (1, "go-next-symbolic", "Next Layouts", page + 1 < pages),
             ] {
                 let button = ui::icon_button(icon, label);
                 button.set_sensitive(available);
