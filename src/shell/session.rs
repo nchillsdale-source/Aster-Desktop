@@ -13,11 +13,11 @@ use crate::{
 impl Action {
     fn label(self) -> &'static str {
         tr(match self {
-            Self::Lock => "Lock screen",
+            Self::Lock => "Lock Screen",
             Self::Suspend => "Suspend",
-            Self::SignOut => "Sign out",
+            Self::SignOut => "Sign Out",
             Self::Restart => "Restart",
-            Self::ShutDown => "Shut down",
+            Self::ShutDown => "Shut Down",
         })
     }
 
@@ -87,7 +87,7 @@ impl Shell {
         root.set_width_request(426);
         let head = ui::hbox(10);
         head.add(&ui::icon("aster-power", 21));
-        head.pack_start(&ui::label(tr("Session & power"), "title"), true, true, 0);
+        head.pack_start(&ui::label(tr("Session & Power"), "title"), true, true, 0);
         let cancel = ui::icon_button("window-close-symbolic", tr("Cancel"));
         cancel.set_widget_name("session-cancel");
         cancel.connect_clicked(glib::clone!(@weak self as shell => move |b| {
@@ -147,7 +147,7 @@ impl Shell {
             list.add(&button);
             controls.push((button.downgrade(), note.downgrade(), detail));
         }
-        let settings = ui::button(tr("Lock & sleep settings"), "secondary");
+        let settings = ui::button(tr("Lock & Sleep Settings"), "secondary");
         settings.set_widget_name("open-lock-settings");
         settings.connect_clicked(glib::clone!(@weak self as shell => move |b| {
             if b.is_mapped() { shell.show_setting("session"); }
@@ -237,7 +237,7 @@ impl Shell {
     pub(super) fn lock_preferences(self: &Rc<Self>) -> gtk::Widget {
         let root = ui::vbox(14);
         root.set_widget_name("session-preferences");
-        let intro = ui::preferences::group(tr("Screen lock"));
+        let intro = ui::preferences::group(tr("Screen Lock"));
         let row = ui::hbox(12);
         row.add(&ui::icon("aster-lock", 25));
         if !login::standalone() {
@@ -261,7 +261,7 @@ impl Shell {
             true,
             0,
         );
-        let lock = ui::button(tr("Lock now"), "secondary");
+        let lock = ui::button(tr("Lock Now"), "secondary");
         lock.set_valign(gtk::Align::Center);
         lock.set_widget_name("session-lock-now");
         lock.connect_clicked(glib::clone!(@weak self as shell => move |b| {
@@ -271,10 +271,10 @@ impl Shell {
         intro.add(&row);
         root.add(&intro);
         root.add(&idle_form());
-        let more = ui::preferences::group(tr("Session & power"));
+        let more = ui::preferences::group(tr("Session & Power"));
         let row = ui::hbox(10);
         row.pack_start(&ui::paragraph(tr("Ctrl+Alt+Delete opens the power menu. Aster waits for the screen to lock before requesting sleep."), "pref-help"), true, true, 0);
-        let menu = ui::button(tr("Power menu"), "secondary");
+        let menu = ui::button(tr("Power Menu"), "secondary");
         menu.set_widget_name("session-open-menu");
         menu.set_valign(gtk::Align::Center);
         menu.connect_clicked(glib::clone!(@weak self as shell => move |b| {
@@ -296,10 +296,10 @@ fn idle_label(minutes: u32) -> String {
 }
 
 fn idle_form() -> gtk::Box {
-    let body = ui::preferences::group(tr("Automatic lock"));
+    let body = ui::preferences::group(tr("Automatic Lock"));
     let row = ui::hbox(12);
     row.pack_start(
-        &ui::label(tr("Lock when idle for"), "pref-title"),
+        &ui::label(tr("Lock When Idle For"), "pref-title"),
         true,
         true,
         0,
@@ -308,7 +308,7 @@ fn idle_form() -> gtk::Box {
     let choice = gtk::ComboBoxText::new();
     choice.set_widget_name("session-timeout");
     if let Some(info) = choice.accessible() {
-        info.set_name(tr("Lock when idle for"));
+        info.set_name(tr("Lock When Idle For"));
     }
     for minutes in login::IDLE_MINUTES {
         choice.append(Some(&minutes.to_string()), &idle_label(minutes));
@@ -333,11 +333,11 @@ fn idle_form() -> gtk::Box {
         } else if changed && next == 0 {
             tr("Automatic locking will turn off. Aster will still lock before sleep.").to_string()
         } else if changed {
-            format!("{}  ·  {}. {}", tr("Current timer"), idle_label(current.get()), tr("Choose Apply to change it."))
+            format!("{}  ·  {}. {}", tr("Current Timer"), idle_label(current.get()), tr("Choose Apply to change it."))
         } else if next == 0 {
             tr("Automatic locking is off. Aster still locks before sleep.").to_string()
         } else {
-            format!("{}  ·  {}", tr("Active timer"), idle_label(next))
+            format!("{}  ·  {}", tr("Active Timer"), idle_label(next))
         });
     });
     choice.connect_changed(describe.clone());
