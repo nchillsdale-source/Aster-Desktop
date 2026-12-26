@@ -286,7 +286,7 @@ mod tests {
     fn private_collisions_never_ask_to_renumber_the_outer_folder() {
         let child = Path::new("/source/docs/README");
         let mkdir = io::Error::from(io::ErrorKind::AlreadyExists);
-        let copy = glib::Error::new(gio::IOErrorEnum::Exists, "File exists");
+        let copy = glib::Error::new(gio::IOErrorEnum::Exists, "File Exists");
         for error in [inside_stage(mkdir, child), inside_stage(copy, child)] {
             assert!(
                 matches!(error, Error::Failed(message) if message.contains("/source/docs/README"))
