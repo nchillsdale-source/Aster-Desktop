@@ -155,7 +155,7 @@ impl Strip {
             .collect();
         if active.len() > VISIBLE {
             let more = self.imp().overflow.get_or_init(|| {
-                let b = ui::icon_button("view-more-symbolic", "More application indicators");
+                let b = ui::icon_button("view-more-symbolic", "More Application Indicators");
                 b.set_widget_name("app-indicators-more");
                 b.connect_clicked(glib::clone!(@weak self as strip => move |b| {
                     Popup::overflow(&strip,b);
