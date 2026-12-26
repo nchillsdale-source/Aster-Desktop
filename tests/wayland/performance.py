@@ -153,11 +153,14 @@ def exercise(app):
 
 
 profile = Path(os.environ["XDG_CONFIG_HOME"]) / "aster-desktop"
-assert not profile.exists() and PULSE.is_fifo()
+if NESTED:
+    profile /= "nested/aster-desktop"
+# session.sh creates just the Quick Setup marker for a returning user.
+# Reject other preferences so a saved wallpaper or layout cannot skew the run.
+assert PULSE.is_fifo() and not profile.is_symlink()
+assert list(profile.iterdir()) == [profile / "welcome.json"], profile
+assert json.loads((profile / "welcome.json").read_text()) is True
 if MOTION:
-    if NESTED:
-        profile /= "nested/aster-desktop"
-    profile.mkdir(parents=True)
     (profile / "wallpaper.json").write_text(json.dumps({
         "source": ART, "playback": {"fps": 12, "smooth": False, "paused": False}
     }))
