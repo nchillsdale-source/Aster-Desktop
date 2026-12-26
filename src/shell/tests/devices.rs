@@ -90,7 +90,7 @@ fn device_controls_keyboard() {
     send_key(&shell, key::Left);
     assert!(button(&shell, "status-portals").is_focus());
     screenshot(&shell, "devices-shortcuts");
-    assert!(shell.controls().activate_focus());
+    assert!(shell.focus_host().activate_focus());
     until("shortcut opens sharing settings", || {
         named(&shell, "portal-preview").is_some()
     });
@@ -107,15 +107,14 @@ fn device_controls_keyboard() {
     assert!(has(&shell, "Draft") && has(&shell, "Default · 48%"));
     let page = named(&shell, "settings-page-audio").unwrap();
     assert!(page.child_focus(gtk::DirectionType::TabForward));
-    assert!(item(&shell, "Reset level · Built-in speakers").is_focus());
+    assert!(item(&shell, "Reset Level · Built-in speakers").is_focus());
     assert!(page.child_focus(gtk::DirectionType::TabForward));
     assert!(button(&shell, "Set 49%").is_focus());
-    assert!(shell.controls().activate_focus());
+    assert!(shell.focus_host().activate_focus());
     until("confirmed draft", || has(&shell, "Default · 49%"));
     assert!(button(&shell, "devices-refresh").is_focus());
-    assert!(shell.device_prompt.borrow().is_none());
     item(&shell, "Unmute · Internal microphone").grab_focus();
-    assert!(shell.controls().activate_focus());
+    assert!(shell.focus_host().activate_focus());
     until("review microphone", || {
         named(&shell, "device-cancel").is_some()
     });
@@ -133,51 +132,25 @@ fn device_controls_keyboard() {
     shell.close();
 }
 
-/// This fixture already owns the private keyboard and pointer seat. A
-/// click over Settings while an unrelated app is on top should bring
-/// Settings forward without accidentally activating its Close button.
+/// A real click on the exposed titlebar should return keyboard focus
+/// without dismissing either window or requiring a special input layer.
 fn return_to_settings(shell: &Rc<Shell>) {
-    use std::os::unix::fs::FileTypeExt;
-
+    let settings = shell.focus_host();
+    let title = named(shell, "aster-title-drag").unwrap();
+    let (x, y, _, h) = super::frames::position(shell, &title);
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_default_size(200, 80);
     window.add(&gtk::Entry::new());
-    let layers = shell.layers.as_ref().unwrap();
-    shell.begin_device_change();
     window.show_all();
-    until("client above Settings", || {
-        layers.is_behind_clients() && window.is_active()
-    });
-    shell.device_reply(false);
-    assert!(layers.is_behind_clients());
-    until("return surface", || {
-        named(shell, "device-return").is_some_and(|area| area.allocated_width() > 1)
-    });
-    let close = button(shell, "settings-close");
-    let (x, y) = close
-        .translate_coordinates(
-            shell.controls(),
-            close.allocated_width() / 2,
-            close.allocated_height() / 2,
-        )
-        .unwrap();
-    assert!((0..1600).contains(&x) && (0..1000).contains(&y));
-    std::fs::write(
-        "/case/fixture/runtime/aster-window-point",
-        format!("{x} {y}"),
-    )
-    .unwrap();
-    let seat = env::var("ASTER_TEST_PULSE").unwrap();
-    assert!(std::fs::metadata(&seat).unwrap().file_type().is_fifo());
-    for action in b":bu" {
-        std::fs::write(&seat, [*action]).unwrap();
-        pump(96);
-    }
+    until("client above Settings", || window.is_active());
+    assert!(!settings.is_active() && settings.is_mapped());
+    super::frames::point(x + 34, y + h / 2);
+    super::frames::event(b'b');
+    super::frames::event(b'u');
     until("return to Settings without closing the client", || {
-        !layers.is_behind_clients() && shell.controls().is_active()
+        settings.is_active()
     });
-    assert!(named(shell, "device-return").is_none());
-    assert!(window.is_mapped() && close.is_mapped());
+    assert!(window.is_mapped() && title.is_mapped());
     window.close();
 }
 
@@ -197,7 +170,7 @@ fn device_controls_roundtrip() {
     fits(&shell, "network");
     screenshot(&shell, "devices-network");
 
-    act(&shell, "Scan · Wi-Fi on");
+    act(&shell, "Scan · Wi-Fi On");
     assert!(has(&shell, "Workshop"));
     screenshot(&shell, "devices-network-scan");
     button(&shell, "devices-hide-nearby").clicked();
@@ -205,11 +178,11 @@ fn device_controls_roundtrip() {
     ready(&shell);
     assert!(!has(&shell, "Workshop") && has(&shell, "Aster studio"));
     assert!(named(&shell, "devices-hide-nearby").is_none());
-    act(&shell, "Scan · Wi-Fi on");
-    act(&shell, "Join once · Workshop");
+    act(&shell, "Scan · Wi-Fi On");
+    act(&shell, "Join Once · Workshop");
     click(&shell, "device-cancel");
     assert!(has(&shell, "Aster studio"));
-    approve(&shell, "Join once · Workshop");
+    approve(&shell, "Join Once · Workshop");
     assert!(has(&shell, "Network connected."));
     approve(&shell, "Disconnect · Workshop");
     approve(&shell, "Connect · Ethernet");
@@ -218,7 +191,7 @@ fn device_controls_roundtrip() {
     assert!(has(&shell, "Orbit headphones") && !has(&shell, "Studio keyboard"));
     assert!(!has(&shell, "Aster studio") && !has(&shell, "Workshop"));
     fits(&shell, "bluetooth");
-    act(&shell, "Scan · Bluetooth on");
+    act(&shell, "Scan · Bluetooth On");
     assert!(has(&shell, "Studio keyboard"));
     screenshot(&shell, "devices-bluetooth");
     button(&shell, "devices-hide-nearby").clicked();
@@ -228,13 +201,13 @@ fn device_controls_roundtrip() {
     );
     ready(&shell);
     assert!(!has(&shell, "Studio keyboard") && has(&shell, "Orbit headphones"));
-    act(&shell, "Scan · Bluetooth on");
+    act(&shell, "Scan · Bluetooth On");
     approve(&shell, "Pair · Studio keyboard");
     approve(&shell, "Connect · Studio keyboard");
     approve(&shell, "Disconnect · Studio keyboard");
 
     // A stale confirmation must not issue a write after navigating away.
-    act(&shell, "Turn off · Bluetooth on");
+    act(&shell, "Turn Off · Bluetooth On");
     let old = button(&shell, "device-confirm");
     visit(&shell, "audio");
     ready(&shell);
@@ -250,7 +223,7 @@ fn device_controls_roundtrip() {
     slider.set_value(64.);
     assert!(has(&shell, "Default · 48%"));
     assert!(has(&shell, "Draft"));
-    act(&shell, "Reset level · Built-in speakers");
+    act(&shell, "Reset Level · Built-in speakers");
     assert_eq!(slider.value(), 48.);
     assert!(!has(&shell, "Draft"));
     slider.set_value(64.);
@@ -282,7 +255,7 @@ fn device_controls_roundtrip() {
     click(&shell, "Set 34%");
     ready(&shell);
     assert!(has(&shell, "34% · panel backlight"));
-    approve(&shell, "Use · Power saver");
+    approve(&shell, "Use · Power Saver");
     assert!(has(&shell, "Active · Reduce energy use"));
     shell.close();
 }
@@ -298,7 +271,7 @@ fn device_controls_compact() {
     .unwrap();
     shell.show_setting("network");
     ready(&shell);
-    act(&shell, "Scan · Wi-Fi on");
+    act(&shell, "Scan · Wi-Fi On");
     act(&shell, "Connect · Workshop");
     fits(&shell, "network");
     let confirm = button(&shell, "device-confirm");
@@ -316,7 +289,7 @@ fn device_controls_compact() {
     press(&shell, Mod::empty(), key::Escape);
     assert!(named(&shell, "device-confirm").is_none());
     assert!(item(&shell, "Connect · Workshop").is_focus());
-    assert!(shell.controls().action_group("aster-picker").is_none());
+    assert!(shell.picker_actions().is_none());
     for page in ["bluetooth", "audio", "power"] {
         visit(&shell, page);
         ready(&shell);
@@ -356,8 +329,8 @@ fn device_controls_errors() {
         if missing {
             assert!(has(&shell, "NetworkManager is unavailable"));
         } else {
-            item(&shell, "Scan · Wi-Fi on").grab_focus();
-            act(&shell, "Scan · Wi-Fi on");
+            item(&shell, "Scan · Wi-Fi On").grab_focus();
+            act(&shell, "Scan · Wi-Fi On");
             assert!(has(&shell, "Permission denied"));
             assert!(!has(&shell, "Workshop"));
             assert!(named(&shell, "devices-hide-nearby").is_none());
@@ -379,21 +352,23 @@ fn device_controls_external_prompt() {
     shell.show_setting("network");
     ready(&shell);
     let page = named(&shell, "settings-page-network").unwrap();
-    let layers = shell.layers.as_ref().unwrap();
-    // A completed change without a pending request must immediately
-    // disarm the watch, even if another window opens on the next frame.
-    shell.begin_device_change();
-    shell.device_reply(false);
+    let host = shell.focus_host();
+    let windows = shell.taskbar().windows();
+    until("Settings available", || {
+        host.is_active() && windows.list().len() == 1
+    });
+    let settings = windows.active_id().unwrap();
+    // An unrelated client may take focus without changing the device page.
     let other = gtk::Window::new(gtk::WindowType::Toplevel);
     other.set_default_size(300, 120);
     other.show_all();
     until("unrelated window", || {
-        !shell.taskbar().windows().unminimized_ids().is_empty()
+        other.is_active() && windows.list().len() == 2
     });
-    assert!(!layers.is_behind_clients());
+    assert!(page.is_mapped());
     other.close();
     until("unrelated window closed", || {
-        shell.taskbar().windows().unminimized_ids().is_empty()
+        windows.unminimized_ids() == [settings]
     });
     let client = gtk::Window::new(gtk::WindowType::Toplevel);
     client.set_title("Test connection dialog");
@@ -402,23 +377,19 @@ fn device_controls_external_prompt() {
 
     // An agent may appear after the service accepted the operation.
     // Keeping the page mapped avoids accidentally cancelling a real job.
-    shell.begin_device_change();
-    shell.device_reply(true);
+    let field = gtk::prelude::BinExt::child(&client).unwrap();
     client.show_all();
     until("Settings behind the external prompt", || {
-        layers.is_behind_clients()
+        client.is_active() && !host.is_active() && field.is_focus()
     });
     assert!(page.is_mapped());
-    assert!(shell.has_popup());
-    until("client keyboard", || client.is_active());
+    assert!(windows.unminimized_ids().contains(&settings));
     screenshot(&shell, "device-external-prompt");
     client.close();
     until("Settings restored after dialog", || {
-        !layers.is_behind_clients()
+        host.is_active() && windows.active_id() == Some(settings)
     });
-    assert!(page.is_mapped());
-    assert!(shell.has_popup());
-    until("Settings keyboard", || shell.controls().is_active());
+    assert!(page.is_mapped() && shell.has_popup());
     shell.close();
     shell.window.close();
 }
