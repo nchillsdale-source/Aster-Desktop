@@ -16,10 +16,14 @@ impl Shell {
             base.style_context().add_class("layer-stage");
             self.stage.add(&base);
             layers.controls.add(&self.stage);
+            // Map content separately so a later focus repair can show just
+            // the layer window, preserving hidden fields and drawer state.
+            self.stage.show_all();
             layers.track_shadow(&self.stage, &self.terminal.widget());
             let holder = ui::vbox(0);
             holder.pack_start(&panel.root, true, true, 0);
             layers.panel.add(&holder);
+            layers.watch_outputs(&self.window, &self.board);
             layers.panel.show_all();
             layers.controls.connect_size_allocate(
                 glib::clone!(@weak self as shell => move |_,_|shell.input_regions()),
@@ -56,14 +60,59 @@ impl Shell {
         self.controls().connect_set_focus(
             glib::clone!(@weak self as shell => move |_,_|shell.taskbar().refresh()),
         );
+        self.controls().connect_focus(
+            glib::clone!(@weak self as shell => @default-return glib::Propagation::Proceed,
+                move |window, direction| shell.tool_focus(window, direction)),
+        );
         self.panel_geometry(&panel);
         panel.refresh();
+    }
+
+    /// Framed tools share a GtkWindow with the terminal and, in preview
+    /// mode, the desktop and taskbar. Let GTK handle keys inside each
+    /// control first. When traversal reaches the window, wrap Tab within
+    /// the current tool just as a separate application window would.
+    fn tool_focus(&self, window: &gtk::Window, direction: gtk::DirectionType) -> glib::Propagation {
+        use gtk::DirectionType::{TabBackward, TabForward};
+        if !matches!(direction, TabForward | TabBackward) {
+            return glib::Propagation::Proceed;
+        }
+        let Some(surface) = self
+            .popup
+            .borrow()
+            .as_ref()
+            .filter(|popup| popup.page.frame().is_some())
+            .map(|popup| popup.surface.clone())
+        else {
+            return glib::Propagation::Proceed;
+        };
+        // A file picker, device prompt or other overlay can have its
+        // own focus above this tool. Never pull it back into the frame.
+        if !window
+            .focused_widget()
+            .is_some_and(|w| w.is_ancestor(&surface))
+        {
+            return glib::Propagation::Proceed;
+        }
+        if !surface.child_focus(direction) {
+            window.set_focus(gtk::Widget::NONE);
+            surface.child_focus(direction);
+        }
+        glib::Propagation::Stop
     }
 
     pub(super) fn controls(&self) -> &gtk::Window {
         self.layers
             .as_ref()
             .map_or(&self.window, |layers| &layers.controls)
+    }
+
+    /// Panel and drawer coordinates both start at the top-left of the
+    /// usable desktop. Its persistent canvas excludes GTK's native title
+    /// and shadow, and spans the whole output even when the COSMIC controls
+    /// surface is hidden.
+    pub(crate) fn desktop_area(&self) -> &gtk::Overlay {
+        &self.board.canvas
     }
 
     pub(super) fn taskbar(&self) -> &Rc<Panel> {
@@ -101,15 +150,19 @@ impl Shell {
                         glib::clone!(@weak popup.layer as layer => move || layer.queue_resize()),
                     );
                 }
-            } else if !matches!(
-                popup.page,
-                Page::Assistant
-                    | Page::Workspaces
-                    | Page::WorkspaceSettings(..)
-                    | Page::Agents
-                    | Page::LocalMcp
-                    | Page::Guide(_)
-            ) {
+            } else if popup.page.frame().is_some()
+                || matches!(popup.page, Page::Palette | Page::Overview)
+            {
+                // This runs from GTK's size-allocate signal. Invalidating the
+                // same layout unconditionally would schedule a new frame
+                // forever and leave drawing permanently one frame behind.
+                let inset = (panel.top(), panel.height());
+                if popup.panel_inset.replace(inset) != inset {
+                    glib::idle_add_local_once(
+                        glib::clone!(@weak popup.layer as layer => move || layer.queue_resize()),
+                    );
+                }
+            } else {
                 self.place_popup(&popup.surface, popup.page);
             }
         }
@@ -210,17 +263,9 @@ impl Shell {
         });
     }
 
-    /// Workspace tools use internal scrolling areas with fixed headers and
-    /// footers. Allocate them against the live usable area, never a screen
-    /// coordinate, so resizing a nested host cannot lose the bottom buttons.
-    pub(super) fn fit_workspace(&self, layer: &gtk::Overlay, page: Page) {
+    /// Keep quick command search in the usable center, clear of the panel.
+    pub(super) fn fit_center(&self, layer: &gtk::Overlay, size: (i32, i32)) {
         let panel = Rc::downgrade(self.taskbar());
-        let (w, h) = match page {
-            Page::Agents => (900, 602),
-            Page::Guide(_) => (760, 650),
-            Page::LocalMcp => (650, 568),
-            _ => (658, 510),
-        };
         layer.connect_get_child_position(move |host, _| {
             let bar = panel.upgrade()?;
             let width = host.allocated_width();
@@ -230,20 +275,8 @@ impl Shell {
             if width < 100 || height < 100 {
                 return None;
             }
-            // The project browser replaces the form on the same layer.
-            // Give the locations sidebar and file columns room on larger
-            // displays without forcing a horizontal minimum on small ones.
-            let (w, h) = if page == Page::Workspaces
-                && host
-                    .toplevel()
-                    .is_some_and(|win| win.action_group("aster-picker").is_some())
-            {
-                (840, 580)
-            } else {
-                (w, h)
-            };
-            let w = w.min((width - 24).max(1));
-            let h = h.min((height - 24).max(1));
+            let w = size.0.min((width - 24).max(1));
+            let h = size.1.min((height - 24).max(1));
             let y = (height - h) / 2 + if bar.top() { bar.height() } else { 0 };
             Some(gdk::Rectangle::new((width - w) / 2, y, w, h))
         });
