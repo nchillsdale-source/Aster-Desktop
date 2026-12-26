@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>Aster Desktop · 1.0 Alpha gallery</title>
+  <title>Aster Desktop 1.0 Alpha 2 · Preview Gallery</title>
   <link rel="icon" href="assets/aster.svg">
   <style>
     :root {
@@ -21,7 +21,10 @@
     :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
     button, summary, input { font: inherit; color: inherit; }
     button, summary { cursor: pointer; }
-    button { background: var(--inset); border: 1px solid var(--rule); border-radius: .6rem; }
+    button, summary, #find, nav a, #original { min-height: 2.75rem; }
+    button, h1, a, .brand { overflow-wrap: anywhere; }
+    button, nav a, input { scroll-margin-block: .6rem; }
+    button { background: var(--inset); border: 1px solid #737e92; border-radius: .6rem; }
     button:disabled { opacity: .55; cursor: default; }
     button:enabled:hover, nav a:hover { background: var(--rule); }
     [hidden] { display: none !important; }
@@ -44,11 +47,11 @@
     nav h2 { margin: 1.25rem .65rem .35rem; }
     nav a {
       display: block; margin-bottom: .15rem; text-decoration: none; color: var(--text);
-      border-radius: .5rem; padding: .48rem .7rem; font-size: .91rem;
+      border-radius: .5rem; padding: .65rem .7rem; font-size: .91rem;
     }
     nav a[aria-current] { background: var(--selected); color: var(--accent); font-weight: 650; }
     nav a[aria-current]::before { content: '•'; margin-right: .45em; }
-    #filter { background: var(--side); padding: .3rem .1rem .5rem; }
+    #filter { background: var(--side); padding: .45rem .1rem .5rem; }
     #find {
       width: 100%; padding: .5rem .75rem; background: var(--ground); border-radius: .55rem;
       border: 1px solid #737e92; color: var(--text); font-size: .9rem;
@@ -71,14 +74,15 @@
     }
     .stage video { width: 100%; object-fit: contain; }
     .stage img { margin-inline: auto; }
-    #tour-film { aspect-ratio: 1440/976; width: min(100%, max(22.13rem, 97.38vh)); }
+    #tour-film { aspect-ratio: 1440/984; width: min(100%, max(21.95rem, 96.59vh)); }
+    #effects-film { aspect-ratio: 1600/1000; width: min(100%, max(24rem, 105.6vh)); }
     #scenes-film { aspect-ratio: 3440/1440; width: min(100%, max(35.84rem, 157.67vh)); }
     figcaption {
-      margin-top: 1.1rem; display: flex; align-items: baseline;
+      margin-top: .85rem; display: flex; flex-wrap: wrap; align-items: baseline;
       gap: .6rem 1.7rem; justify-content: space-between; color: var(--muted);
     }
-    figcaption p { max-width: 72ch; }
-    #original { font-size: .93rem; white-space: nowrap; }
+    figcaption p { flex: 1 1 26rem; max-width: 72ch; }
+    #original { font-size: .93rem; white-space: nowrap; display: inline-flex; align-items: center; }
     details { border-top: 1px solid var(--rule); margin-top: 1.35rem; padding-top: .4rem; }
     summary { padding: .65rem 0; font-weight: 650; }
     .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: .6rem; }
@@ -97,7 +101,8 @@
       figcaption { display: grid; }
     }
     @media (max-width: 37rem) {
-      header { flex-wrap: wrap; }
+      header, .brand { flex-wrap: wrap; }
+      .brand > div { flex: 1 1 8rem; }
       .arrows { flex: 1 0 100%; }
       #counter { margin-right: auto; }
       .stage video, .stage img { border-radius: .5rem; }
@@ -120,30 +125,50 @@
   <aside>
     <div class="brand">
       <img src="assets/aster.svg" width="40" height="40" alt="">
-      <div><strong>Aster Desktop</strong><small>1.0 Alpha</small></div>
+      <div><strong>Aster Desktop</strong><small>Preview Gallery</small></div>
       <button type="button" id="toggle" aria-controls="library" aria-expanded="false">Browse</button>
     </div>
     <nav id="library" aria-label="Gallery">
       <div id="filter" hidden>
         <input id="find" type="search" placeholder="Find a preview" aria-label="Find a preview" autocomplete="off">
-        <output id="matches" for="find"></output>
+        <output id="matches" for="find" aria-live="polite"></output>
       </div>
       <section>
-        <h2>Films</h2>
-        <a href="docs/media/aster-desktop.mp4" data-slide="tour" data-caption="Follow Signal Lab from Lumen to a reviewed request in Agent Center. Captured in a Fedora 45 virtual session with a simulated AI reply.">Desktop walkthrough</a>
+        <h2>Alpha 2 Videos</h2>
+        <a href="docs/media/aster-desktop.mp4" data-slide="tour" data-caption="The Fedora 45 desktop from login to sign-out. Sample files, simulated AI replies and example devices.">Desktop tour · 9:29</a>
         <a href="docs/media/aster-wallpapers.mp4" data-slide="scenes" data-caption="See all four skies and landscapes in a silent 60 fps render of the bundled SVG layers.">Animated wallpapers</a>
+        <a href="docs/media/aster-effects.mp4" data-slide="effects" data-caption="Lumen in nested Aster on an RTX&nbsp;4090. Wobble strength is 87% and drag opacity is 74%. Transitions last 380&nbsp;ms.">Window Effects · 14 seconds</a>
       </section>
       <section>
-        <h2>On the desktop</h2>
+        <h2>New in Alpha 2</h2>
+        <a href="docs/media/quick-setup.png" data-slide="quick-setup" data-caption="Choose a Taskbar or Dock, screen edge, clock, wallpaper and motion preference. Finish or skip setup and return to it later.">Quick Setup</a>
+        <a href="docs/media/login-choices.png" data-slide="login-choices" data-caption="The test VM’s SDDM menu offers Aster and Aster (Safe Mode). The session picker looks different in Plasma Login Manager.">Login choices</a>
+        <a href="docs/media/safe-mode.png" data-slide="safe-mode" data-caption="Start a recovery session with a still background and temporary settings.">Safe Mode</a>
+        <a href="docs/media/desktop-menu.png" data-slide="desktop-menu" data-caption="Right-click empty wallpaper for files, the terminal, projects, widgets, effects, settings or the guide.">Desktop Menu</a>
+        <a href="docs/media/desktop-effects.png" data-slide="desktop-effects" data-caption="Check the window renderer, adjust wobble and drag opacity, and choose transitions for minimizing and maximizing.">Desktop Effects</a>
+        <a href="docs/media/effects-frame.png" data-slide="effects-frame" data-caption="See the wallpaper through Lumen as the window bends during a drag.">Drag transparency</a>
+        <a href="docs/media/lumen-gallery.png" data-slide="lumen-gallery" data-caption="Preview an image in Gallery. Lumen saves icon size and spacing separately for all five layouts.">Lumen Gallery</a>
+        <a href="docs/media/terminal-attached.png" data-slide="terminal-attached" data-caption="The terminal opens flush with the top edge, with tabs at the bottom. Drag its title area away to detach it.">Attached Terminal</a>
+        <a href="docs/media/window-overview.png" data-slide="window-overview" data-caption="Switch among open tools with Super+Tab. The underlying windows stay open.">Window Overview</a>
+        <a href="docs/media/project-search.png" data-slide="project-search" data-caption="Search a sample project with File Previews allowed. Review the matching lines before attaching them to an agent task.">Project Search</a>
+        <a href="docs/media/guide.png" data-slide="guide" data-caption="Open the offline Aster User Guide with F1 in the shell. Use Ctrl+F to look up a task.">Aster User Guide</a>
+        <a href="docs/media/desktop-guide-search.png" data-slide="desktop-guide-search" data-caption="Look up a topic with Ctrl+F in the built-in Aster User Guide.">Search the guide</a>
+      </section>
+      <section>
+        <h2>Desktop</h2>
         <a href="docs/media/dock.png" data-slide="dock" data-caption="Starveil behind a project note, clock, system monitor and centered Dock.">Widget desktop</a>
         <a href="docs/media/taskbar.png" data-slide="taskbar" data-caption="Start and apps sit on the left. Tray controls and the clock sit on the right.">Full-width Taskbar</a>
+        <a href="docs/media/panel-behavior.png" data-slide="panel-behavior" data-caption="Choose when the Dock hides, then adjust the delay and speed.">Panel behavior</a>
         <a href="docs/media/quick.png" data-slide="quick" data-caption="Press Super+A and type part of a name to narrow the list of applications.">Quick launcher</a>
         <a href="docs/media/start-editor-grid.png" data-slide="start-editor-grid" data-caption="Try the compact grid and choose the search position, menu behavior and accent.">Customize Start</a>
-        <a href="docs/media/palette.png" data-slide="palette" data-caption="Search for an agent action while a Lumen window is open on the right.">Command palette</a>
+        <a href="docs/media/palette.png" data-slide="palette" data-caption="Search for an agent action in the command palette with Super+Shift+P.">Command palette</a>
         <a href="docs/media/widgets.png" data-slide="widgets" data-caption="Add a clock, a system monitor or a quick note without putting files on the desktop.">Widget library</a>
-        <a href="docs/media/development-live.png" data-slide="development-live" data-caption="Watch a running agent task, the Git branch and recent file changes in a project.">Development widgets</a>
+        <a href="docs/media/development-live.png" data-slide="development-live" data-caption="Track agent tasks, the Git branch and recent project file changes.">Development widgets</a>
+        <a href="docs/media/quick-note.png" data-slide="quick-note" data-caption="Edit the fields of a reusable date widget in the template editor.">Create a widget</a>
+        <a href="docs/media/desktop-layout.png" data-slide="desktop-layout" data-caption="Return to a saved workspace with the note where you placed it.">Restore a workspace</a>
         <a href="docs/media/wallpaper-gallery.png" data-slide="wallpaper-gallery" data-caption="Choose a scene, set the frame limit or switch to a still background.">Wallpaper gallery</a>
         <a href="docs/media/inbox-open.png" data-slide="inbox-open" data-caption="Open the tray to see messages from applications and toggle Do Not Disturb.">Notifications</a>
+        <a href="docs/media/clipboard.png" data-slide="clipboard" data-caption="Filter clipboard entries and select a saved item from the tray.">Clipboard history</a>
         <a href="docs/media/trash.png" data-slide="trash" data-caption="See the bin status and open its contents in Lumen.">Recycle Bin</a>
       </section>
       <section>
@@ -152,28 +177,38 @@
         <a href="docs/media/window-management.png" data-slide="window-management" data-caption="Select Lumen and use the position grid to place it in the right half of the display.">Position a window</a>
         <a href="docs/media/saved-layouts.png" data-slide="saved-layouts" data-caption="Name a group of window positions and restore it later.">Saved layouts</a>
         <a href="docs/media/settings-app-rules.png" data-slide="settings-app-rules" data-caption="Choose where windows of an application should appear.">Application rules</a>
-        <a href="docs/media/terminal.png" data-slide="terminal" data-caption="Adjust the font, opacity, size and position from the top-right terminal controls.">Drop-down terminal</a>
-        <a href="docs/media/lumen-image.png" data-slide="lumen-image" data-caption="Inspect an image and its file properties without leaving the folder.">Image preview</a>
-        <a href="docs/media/lumen-text.png" data-slide="lumen-text" data-caption="Read a project README beside the file list.">Text preview</a>
+        <a href="docs/media/terminal.png" data-slide="terminal" data-caption="Use the controls below the attached terminal to adjust font, opacity, size and position.">Drop-down terminal</a>
+        <a href="docs/media/terminal-detached.png" data-slide="terminal-detached" data-caption="Drag the terminal away from the top edge and position it over the desktop.">Floating terminal</a>
+        <a href="docs/media/terminal-error.png" data-slide="terminal-error" data-caption="Select output in the terminal, press Ctrl+Shift+J and edit the draft before review.">Troubleshoot an error</a>
+        <a href="docs/media/lumen-image.png" data-slide="lumen-image" data-caption="Inspect a landscape and its dimensions beside the Gallery grid.">Image preview</a>
+        <a href="docs/media/lumen-view-options.png" data-slide="lumen-view-options" data-caption="Set the icon size and spacing for the current Lumen view.">View options</a>
+        <a href="docs/media/lumen-video.png" data-slide="lumen-video" data-caption="Play and seek through a local VP9 video within Lumen. Playback depends on installed codecs.">Video preview</a>
+        <a href="docs/media/lumen-text.png" data-slide="lumen-text" data-caption="Read an excerpt of the selected text file beside the file list.">Text preview</a>
         <a href="docs/media/lumen-file-icons.png" data-slide="lumen-file-icons" data-caption="Folders, documents, code, archives and media have distinct SVG icons.">Lumen icon grid</a>
         <a href="docs/media/lumen-wide-csv.png" data-slide="lumen-wide-csv" data-caption="A wide CSV row wraps inside the preview pane and leaves room for files.">Fixed preview width</a>
+        <a href="docs/media/lumen-restore.png" data-slide="lumen-restore" data-caption="Check the original destination before restoring a file from the Recycle Bin.">Restore a file</a>
       </section>
       <section>
         <h2>Projects and agents</h2>
         <a href="docs/media/workspaces.png" data-slide="workspaces" data-caption="Return to a recent project or show archived workspaces.">Project Workspaces</a>
-        <a href="docs/media/project-folder.png" data-slide="project-folder" data-caption="Select the embedding lab directory in Aster’s folder picker.">Choose a folder</a>
+        <a href="docs/media/project-apps.png" data-slide="project-apps" data-caption="Choose launchers for a project and inspect the apps assigned to it.">Project apps</a>
+        <a href="docs/media/project-folder.png" data-slide="project-folder" data-caption="Select a project directory in Aster’s folder picker.">Choose a folder</a>
         <a href="docs/media/workspace-settings.png" data-slide="workspace-settings" data-caption="Decide which files and actions a project can offer to agents.">Project permissions</a>
+        <a href="docs/media/project-excerpt.png" data-slide="project-excerpt" data-caption="Review the selected lines of a search result before attaching them to a task.">Read an excerpt</a>
         <a href="docs/media/assistant.png" data-slide="assistant" data-caption="A formatted example reply with headings, lists and a copyable code sample.">Assistant</a>
-        <a href="docs/media/agents.png" data-slide="agents" data-caption="Choose Reviewer for a task in the sample Iterator Lab workspace.">Agent Center</a>
+        <a href="docs/media/assistant-review.png" data-slide="assistant-review" data-caption="Review a suggestion to open Network &amp; Wi-Fi before allowing it.">Review a desktop action</a>
+        <a href="docs/media/agents.png" data-slide="agents" data-caption="Choose Reviewer and describe a project task in Agent Center.">Agent Center</a>
         <a href="docs/media/agent-review.png" data-slide="agent-review" data-caption="Inspect the request and the selected Rust function before contacting a model.">Review before sending</a>
-        <a href="docs/media/agent-result.png" data-slide="agent-result" data-caption="A simulated response suggests two tests for an iterator.">Review result</a>
+        <a href="docs/media/agent-result.png" data-slide="agent-result" data-caption="A simulated reply suggests how to check empty input.">Review result</a>
         <a href="docs/media/agent-split.png" data-slide="agent-split" data-caption="Read a simulated review beside Signal Lab’s sample files.">Work side by side</a>
         <a href="docs/media/action-edit.png" data-slide="action-edit" data-caption="Compare the old and new lines before allowing a one-time change.">Approve an edit</a>
         <a href="docs/media/action-check.png" data-slide="action-check" data-caption="Inspect the command, files and resource limits for a proposed check.">Approve a check</a>
         <a href="docs/media/action-activity.png" data-slide="action-activity" data-caption="Review completed actions and inspect an eligible undo.">Agent activity</a>
+        <a href="docs/media/agent-undo.png" data-slide="agent-undo" data-caption="Review the reverse diff and confirm which change to undo.">Undo an edit</a>
         <a href="docs/media/client-review.png" data-slide="client-review" data-caption="Check the destination and prompt before sending a task to a test client.">External client</a>
         <a href="docs/media/local-mcp.png" data-slide="local-mcp" data-caption="Enable local access and choose whether to share workspace names or accept desktop requests.">Local MCP</a>
         <a href="docs/media/mcp-approval.png" data-slide="mcp-approval" data-caption="Decide whether to let a local client switch the Taskbar to a Dock.">Confirm a request</a>
+        <a href="docs/media/local-request.png" data-slide="local-request" data-caption="A local test client asks Aster to open the AI Tools page. Approve once or reject.">Approve a local client</a>
       </section>
       <section>
         <h2>Calendar and reminders</h2>
@@ -197,6 +232,9 @@
         <a href="docs/media/settings-compatibility.png" data-slide="settings-compatibility" data-caption="Review the optional XWayland setting and its effect on older applications.">App compatibility</a>
         <a href="docs/media/workspace-context.png" data-slide="workspace-context" data-caption="Choose 8K, 16K, 32K tokens or the server default for the guide, conversation, attachments and model response.">Ollama context</a>
         <a href="docs/media/settings-agent-activity.png" data-slide="settings-agent-activity" data-caption="Manage session records and the option to retain undo copies.">Activity controls</a>
+        <a href="docs/media/settings-ai-tools.png" data-slide="settings-ai-tools" data-caption="Find the controls for troubleshooting, handoffs, local search and model information.">AI Tools</a>
+        <a href="docs/media/session-handoff.png" data-slide="session-handoff" data-caption="Write a short project note about where to resume work.">Session Handoff</a>
+        <a href="docs/media/model-monitor.png" data-slide="model-monitor" data-caption="Check the loaded model, memory use and context window with sample model data.">Model Monitor</a>
         <a href="docs/media/backups.png" data-slide="backups" data-caption="Choose which groups of saved preferences to export.">Backup and restore</a>
         <a href="docs/media/settings-updates.png" data-slide="settings-updates" data-caption="Choose a package and inspect its signature before installation.">Updates and recovery</a>
       </section>
@@ -205,8 +243,8 @@
   <main id="viewer" tabindex="-1">
     <header>
       <div aria-live="polite" aria-atomic="true">
-        <p class="eyebrow" id="group">Films</p>
-        <h1 id="title">Desktop walkthrough</h1>
+        <p class="eyebrow" id="group">Alpha 2 Videos</p>
+        <h1 id="title">Desktop tour · 9:29</h1>
       </div>
       <div class="arrows" hidden>
         <span id="counter"></span>
@@ -222,41 +260,54 @@
       <div class="stage">
         <video id="tour-film" controls playsinline preload="metadata" width="1440" poster="docs/media/tour-cover.webp"
                aria-label="Silent Aster Desktop walkthrough" src="docs/media/aster-desktop.mp4">
-          <track kind="chapters" src="docs/media/aster-desktop.vtt" srclang="en" label="Tour chapters">
+          <track kind="chapters" src="docs/media/aster-desktop.vtt" srclang="en" label="Scene descriptions">
           <a href="docs/media/aster-desktop.mp4">Open the MP4</a>
         </video>
         <video id="scenes-film" controls playsinline preload="none" width="3440" poster="docs/media/scenes-cover.webp"
                aria-label="Four animated SVG scenes, silent" src="docs/media/aster-wallpapers.mp4" hidden>
           <a href="docs/media/aster-wallpapers.mp4">Open the wallpaper video</a>
         </video>
+        <video id="effects-film" controls playsinline preload="none" width="1600" poster="docs/media/effects-frame.png"
+               aria-label="Silent screen recording of Lumen being dragged, maximized, minimized and restored" src="docs/media/aster-effects.mp4" hidden>
+          <track kind="chapters" src="docs/media/aster-effects.vtt" srclang="en" label="Window effects">
+          <a href="docs/media/aster-effects.mp4">Open the window effects video</a>
+        </video>
         <img id="shot" alt="" hidden>
       </div>
       <figcaption>
-        <p id="caption">A sample Rust project and a simulated reply in a Fedora 45 virtual session.</p>
+        <p id="caption">The Fedora 45 desktop from login to sign-out. Sample files, simulated AI replies and example devices.</p>
         <a id="original" href="docs/media/aster-desktop.mp4">Open MP4</a>
       </figcaption>
     </figure>
     <details id="tour-chapters" open hidden>
-      <summary>Walkthrough chapters</summary>
+      <summary>Jump to a Chapter</summary>
       <div class="times">
-          <button type="button" data-time="0"><time datetime="PT0S">0:00</time> A widget desktop built around projects</button>
-          <button type="button" data-time="2.33333"><time datetime="PT2.33333S">0:02</time> Switch workspaces</button>
-          <button type="button" data-time="6.13333"><time datetime="PT6.13333S">0:06</time> Return to Signal Lab</button>
-          <button type="button" data-time="8.33333"><time datetime="PT8.33333S">0:08</time> Browse the project in Lumen</button>
-          <button type="button" data-time="11.1333"><time datetime="PT11.1333S">0:11</time> Preview files without opening another app</button>
-          <button type="button" data-time="16.2667"><time datetime="PT16.2667S">0:16</time> Open a terminal in the project</button>
-          <button type="button" data-time="19.4667"><time datetime="PT19.4667S">0:19</time> Set the font, opacity and size</button>
-          <button type="button" data-time="22.8"><time datetime="PT22.8S">0:22</time> Find a setting</button>
-          <button type="button" data-time="26.9333"><time datetime="PT26.9333S">0:26</time> Move Lumen to the right half</button>
-          <button type="button" data-time="29.7333"><time datetime="PT29.7333S">0:29</time> Save the layout for next time</button>
-          <button type="button" data-time="35.1"><time datetime="PT35.1S">0:35</time> Find Agent Center in the command palette</button>
-          <button type="button" data-time="38.0667"><time datetime="PT38.0667S">0:38</time> Ask a review question</button>
-          <button type="button" data-time="44.2667"><time datetime="PT44.2667S">0:44</time> Review the exact request before sending</button>
-          <button type="button" data-time="48.0667"><time datetime="PT48.0667S">0:48</time> Read the reply beside your files</button>
-          <button type="button" data-time="52.5333"><time datetime="PT52.5333S">0:52</time> Check approved actions for this project</button>
-          <button type="button" data-time="55.7"><time datetime="PT55.7S">0:55</time> Choose what a local client can access</button>
-          <button type="button" data-time="60.3"><time datetime="PT60.3S">1:00</time> Pick an animated SVG background</button>
-          <button type="button" data-time="66.3667"><time datetime="PT66.3667S">1:06</time> Try it in Plasma or sign in to Aster</button>
+          <button type="button" data-time="0"><time datetime="PT0S">0:00</time> Welcome</button>
+          <button type="button" data-time="26.033333"><time datetime="PT26.033333S">0:26</time> Launchers</button>
+          <button type="button" data-time="41.633333"><time datetime="PT41.633333S">0:41</time> Widgets</button>
+          <button type="button" data-time="74.933333"><time datetime="PT74.933333S">1:14</time> Taskbar &amp; Dock</button>
+          <button type="button" data-time="108.666667"><time datetime="PT108.666667S">1:48</time> Calendar</button>
+          <button type="button" data-time="137.466667"><time datetime="PT137.466667S">2:17</time> Workspaces</button>
+          <button type="button" data-time="154.166667"><time datetime="PT154.166667S">2:34</time> Lumen</button>
+          <button type="button" data-time="197.366667"><time datetime="PT197.366667S">3:17</time> Windows</button>
+          <button type="button" data-time="245.333333"><time datetime="PT245.333333S">4:05</time> Terminal</button>
+          <button type="button" data-time="276.1"><time datetime="PT276.1S">4:36</time> Agent Center</button>
+          <button type="button" data-time="330.266667"><time datetime="PT330.266667S">5:30</time> File Operations</button>
+          <button type="button" data-time="352"><time datetime="PT352S">5:52</time> Approvals</button>
+          <button type="button" data-time="393.2"><time datetime="PT393.2S">6:33</time> Local MCP</button>
+          <button type="button" data-time="413.3"><time datetime="PT413.3S">6:53</time> Assistant</button>
+          <button type="button" data-time="460.833333"><time datetime="PT460.833333S">7:40</time> Devices</button>
+          <button type="button" data-time="495.166667"><time datetime="PT495.166667S">8:15</time> Preferences</button>
+          <button type="button" data-time="534.666667"><time datetime="PT534.666667S">8:54</time> Session</button>
+      </div>
+    </details>
+    <details id="effects-chapters" open hidden>
+      <summary>Window Effects in Lumen</summary>
+      <div class="times">
+        <button type="button" data-time="0"><time datetime="PT0S">0:00</time> Drag and hold</button>
+        <button type="button" data-time="4.2"><time datetime="PT4.2S">0:04</time> Maximize and restore</button>
+        <button type="button" data-time="7"><time datetime="PT7S">0:07</time> Minimize and reopen</button>
+        <button type="button" data-time="10.55"><time datetime="PT10.55S">0:10</time> Release and return to full opacity</button>
       </div>
     </details>
     <details id="scenes-chapters" open hidden>
@@ -269,7 +320,7 @@
       </div>
     </details>
     <footer>
-      <span id="hint" hidden>Use the arrow keys to browse. </span>
+      <span id="hint" hidden>Use the left and right arrows to browse outside the video player. </span>
       <a href="docs/preview.md">Text guide</a> · <a href="README.md">Install Aster</a>
     </footer>
   </main>
@@ -279,7 +330,7 @@
   // scripts disabled. With scripts enabled, load only the selected screenshot.
   const byId = id => document.getElementById(id);
   const links = Array.from(document.querySelectorAll('[data-slide]'));
-  const films = ['tour', 'scenes'];
+  const films = ['tour', 'scenes', 'effects'];
   const compact = window.matchMedia('(max-width: 56rem)');
   const toggle = byId('toggle');
   const field = byId('find');
@@ -331,7 +382,7 @@
     byId('caption').textContent = item.dataset.caption;
     byId('original').textContent = isFilm ? 'Open MP4' : 'Full size';
     byId('original').href = item.href;
-    document.title = item.textContent + ' · Aster Desktop 1.0 Alpha';
+    document.title = item.textContent + ' · Aster Desktop Gallery';
     // Keep the selected row visible without scrolling the viewer with it.
     if (!compact.matches && !item.hidden) {
       if (document.activeElement.matches('[data-slide]')) {
@@ -349,7 +400,8 @@
   // bookmarked fragments keep working without a router or a web server.
   function fromLocation() {
     const id = location.hash.slice(1);
-    if (id === 'viewer') return;
+    // A skip link targets the viewer without resetting the current slide.
+    if (id === 'viewer' && current.hasAttribute('aria-current')) return;
     show(links.find(link => link.dataset.slide === id) || links[0]);
   }
 
@@ -386,7 +438,7 @@
   }
   field.addEventListener('input', filterLibrary);
   field.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && visible.length > 0) {
+    if (!event.isComposing && event.key === 'Enter' && visible.length > 0) {
       event.preventDefault();
       choose(visible[0]);
     }
