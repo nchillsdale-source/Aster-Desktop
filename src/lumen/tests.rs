@@ -4,6 +4,7 @@ use super::*;
 use std::{fs, time::Instant};
 mod associations;
 mod tab_style;
+mod view_options;
 
 fn pump(ms: u64) {
     let deadline = Instant::now() + Duration::from_millis(ms);
@@ -50,6 +51,34 @@ fn separate_scrollbar(scroll: &gtk::ScrolledWindow, files: &impl IsA<gtk::Widget
         "File cells end at {right}, scrollbar starts at {left}, width {} px",
         bar.allocated_width()
     );
+}
+
+/// The last column ends at the cell area. Its neutral background and
+/// bottom rule must continue across the space above the vertical bar.
+fn continuous_header(scroll: &gtk::ScrolledWindow) {
+    let bar = scroll.vscrollbar().unwrap();
+    let (x, height) = bar.translate_coordinates(scroll, 0, 0).unwrap();
+    assert!(bar.is_mapped() && x > 20 && height > 2);
+    let mut image = cairo::ImageSurface::create(
+        cairo::Format::ARgb32,
+        scroll.allocated_width(),
+        scroll.allocated_height(),
+    )
+    .unwrap();
+    scroll.draw(&cairo::Context::new(&image).unwrap());
+    let stride = image.stride();
+    let bytes = image.data().unwrap();
+    let pixel = |column: i32, row: i32| {
+        let start = (row * stride + column * 4) as usize;
+        &bytes[start..start + 4]
+    };
+    for y in [height / 2, height - 1] {
+        assert_eq!(
+            pixel(x - 5, y),
+            pixel(x + bar.allocated_width() / 2, y),
+            "header gap at y={y}"
+        );
+    }
 }
 
 pub(super) fn capture_window(window: &gtk::Window, name: &str) {
@@ -217,6 +246,8 @@ fn icon_gallery() {
         Ok("/case/results")
     );
     std::env::set_var("XDG_CONFIG_HOME", "/case/fixture/lumen-icons");
+    // This gallery exercises the fallback artwork, even on hosts with codecs.
+    thumbnail_settings::set_enabled(false).unwrap();
     gtk::init().unwrap();
     styles();
     config::save(
@@ -508,6 +539,199 @@ fn named(parent: &impl IsA<gtk::Widget>, name: &str) -> Option<gtk::Widget> {
         .find_map(|child| named(&child, name))
 }
 
+/// Exercise the actual permanent action only in a fresh XDG directory
+/// inside the disposable compositor. Never use a developer's home bin.
+#[test]
+#[ignore = "scripts/test-wayland lumen::tests::empty_recycle_bin"]
+fn empty_recycle_bin() {
+    use gdk::{keys::constants as key, ModifierType as M};
+    use gtk::ResponseType;
+    use std::env;
+    for (key, expected) in [
+        ("ASTER_PRIVATE_TRAY_TEST", "1"),
+        ("HOME", "/case/fixture/home"),
+        ("XDG_DATA_HOME", "/case/fixture/data"),
+        ("XDG_RUNTIME_DIR", "/case/fixture/runtime"),
+        ("GDK_BACKEND", "wayland"),
+    ] {
+        assert_eq!(
+            env::var(key).as_deref(),
+            Ok(expected),
+            "use scripts/test-wayland"
+        );
+    }
+    let data = tempfile::tempdir_in("/case/fixture/home").unwrap();
+    env::set_var("XDG_DATA_HOME", data.path());
+    env::set_var("XDG_CONFIG_HOME", "/case/fixture/lumen-empty-bin");
+    gtk::init().unwrap();
+    styles();
+    let bin = data.path().join("Trash/files");
+    assert_eq!(operations::trash_root(), bin);
+    let folder = data.path().join("Documents");
+    let original = folder.join("note.txt");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&original, "Keep me").unwrap();
+    fs::create_dir_all(bin.join("Photos")).unwrap();
+    fs::write(bin.join("Photos/sample.jpg"), "sample").unwrap();
+    fs::write(bin.join("note.txt"), "Discard me").unwrap();
+    fs::write(bin.join(".hidden"), "hidden").unwrap();
+
+    // Prime the first configure. A floating compositor may retain its
+    // original size after a programmatic resize of an already mapped window.
+    config::save(
+        "lumen",
+        &Preferences {
+            width: 530,
+            height: 380,
+            ..Preferences::default()
+        },
+    )
+    .unwrap();
+    let browser = Browser::open(None, folder.clone());
+    let window = browser.window.upgrade().unwrap();
+    let action = &browser.view.empty_bin;
+    let finish = || {
+        let stop = Instant::now() + Duration::from_secs(6);
+        while browser.operations.busy() {
+            assert!(Instant::now() < stop, "empty-bin operation timed out");
+            pump(10);
+        }
+        ready(&browser);
+    };
+    let confirm = || {
+        let stop = Instant::now() + Duration::from_secs(6);
+        loop {
+            if let Some(dialog) = gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Dialog>().ok())
+                .find(|d| d.is_mapped() && d.widget_name() == "lumen-empty-confirm")
+            {
+                pump(130);
+                view::check_header(dialog.upcast_ref(), Some(&window));
+                assert!(browser.operations.busy());
+                assert!(!browser.operations.widget().is_visible());
+                let cancel = dialog.widget_for_response(ResponseType::Cancel).unwrap();
+                assert_eq!(dialog.default_widget().as_ref(), Some(&cancel));
+                assert!(cancel.is_focus());
+                let question = dialog.accessible().unwrap().description().unwrap();
+                assert!(question.contains("all 3 items") && question.contains("cannot be undone"));
+                return dialog;
+            }
+            assert!(Instant::now() < stop, "missing bin confirmation");
+            pump(10);
+        }
+    };
+    let menu = || {
+        pump(180);
+        window
+            .focused_widget()
+            .unwrap()
+            .ancestor(gtk::Popover::static_type())
+            .unwrap()
+            .downcast::<gtk::Popover>()
+            .unwrap()
+    };
+    let command = |menu: &gtk::Popover| {
+        named(menu, "lumen-menu-empty-bin")
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap()
+    };
+
+    ready(&browser);
+    assert!(browser.compact.get());
+    assert!(!action.is_visible());
+    browser.act(actions::Action::EmptyBin);
+    assert!(!browser.operations.busy());
+    assert!(browser.key(key::F10, M::empty()));
+    let ordinary_menu = menu();
+    assert!(named(&ordinary_menu, "lumen-menu-empty-bin").is_none());
+    ordinary_menu.popdown();
+    pump(210);
+
+    browser.change(bin.clone());
+    ready(&browser);
+    assert!(action.is_mapped() && action.is_sensitive());
+    assert_eq!(action.label().as_deref(), Some("Empty Recycle Bin…"));
+    assert!(action.allocated_height() >= 34);
+    let (left, _) = action.translate_coordinates(&window, 0, 0).unwrap();
+    assert!(left >= 0 && left + action.allocated_width() <= window.allocated_width());
+    select(&browser, "note.txt");
+    // Reproduce the warning in a real selection. The status label must
+    // stay transparent so GTK cannot paint an inset strip over the bar.
+    assert!(browser.key(key::c, M::CONTROL_MASK));
+    assert_eq!(
+        browser.view.message.text().as_str(),
+        "Restore items before using them outside the Recycle Bin."
+    );
+    assert!(!browser.view.message.style_context().has_class("warning"));
+    assert!(browser.view.notice.is_visible());
+    capture(&browser, "bin-restore-warning");
+    assert!(browser.key(key::Escape, M::empty()));
+    assert!(!browser.view.notice.is_visible());
+    assert!(browser.key(key::Delete, M::empty()));
+    assert!(browser.view.message.text().contains("Empty Recycle Bin…"));
+    assert!(!browser.view.message.style_context().has_class("warning"));
+    assert!(!browser.operations.busy());
+    capture(&browser, "bin-notice");
+
+    // Selection does not narrow the scope. Enter on the default button
+    // cancels the operation without touching the selection or any files.
+    assert!(browser.key(key::F10, M::empty()));
+    let global = menu();
+    command(&global).clicked();
+    let prompt = confirm();
+    assert!(!action.is_sensitive());
+    capture_window(prompt.upcast_ref(), "bin-confirm");
+    assert!(prompt.activate_default());
+    finish();
+    assert!(!browser.operations.widget().is_visible());
+    assert_eq!(browser.selected(), [bin.join("note.txt")]);
+    assert_eq!(fs::read_dir(&bin).unwrap().count(), 3);
+
+    // The worker cannot post an old question after a trip to another
+    // folder, even if the same location is active again at delivery.
+    action.clicked();
+    browser.change(folder.clone());
+    browser.change(bin.clone());
+    finish();
+    assert_eq!(fs::read_dir(&bin).unwrap().count(), 3);
+
+    browser.find();
+    browser.view.search.set_text("no matches");
+    browser.filter();
+    ready(&browser);
+    assert!(browser.listing.borrow().entries.is_empty());
+    assert!(action.is_sensitive());
+    browser.menu(&browser.view.empty_area, None, false);
+    let context = menu();
+    command(&context).clicked();
+    confirm().response(ResponseType::Cancel);
+    finish();
+
+    action.grab_focus();
+    assert!(window.activate_focus());
+    confirm().response(ResponseType::Accept);
+    finish();
+    assert_eq!(fs::read_dir(&bin).unwrap().count(), 0);
+    assert_eq!(fs::read_to_string(&original).unwrap(), "Keep me");
+    assert!(browser.view.empty_area.is_focus());
+    assert!(action.is_mapped() && !action.is_sensitive());
+    browser.end_search();
+    ready(&browser);
+    assert_eq!(browser.view.empty.text(), "The Recycle Bin is empty.");
+    capture(&browser, "bin-empty");
+    browser.menu(&browser.view.empty_area, None, false);
+    let empty_menu = menu();
+    assert!(!command(&empty_menu).is_sensitive());
+    empty_menu.popdown();
+    pump(210);
+    browser.change(folder);
+    ready(&browser);
+    assert!(!action.is_visible());
+    window.close();
+}
+
 /// Exercise tab history without a selection, both empty models, live refresh,
 /// a changed preview, and teardown while a worker still has a result pending.
 #[test]
@@ -544,12 +768,12 @@ fn browser_navigation() {
         .expect("New file dialog");
     assert_eq!(
         dialog.accessible().unwrap().name().as_deref(),
-        Some("New file")
+        Some("New File")
     );
     let field = named(&dialog, "lumen-name").expect("editable file name");
     assert_eq!(
         field.accessible().unwrap().name().as_deref(),
-        Some("File name")
+        Some("File Name")
     );
     dialog.response(gtk::ResponseType::Cancel);
     pump(90);
@@ -569,7 +793,7 @@ fn browser_navigation() {
             .unwrap()
             .name()
             .as_deref(),
-        Some("Folder path")
+        Some("Folder Path")
     );
     assert!(browser.key(key::Escape, M::empty()));
     assert!(browser.view.empty_area.is_mapped());
@@ -590,7 +814,7 @@ fn browser_navigation() {
     let close = named(&second, "lumen-close-tab").unwrap();
     assert_eq!(
         close.accessible().unwrap().name().as_deref(),
-        Some("Close tab 2, empty")
+        Some("Close Tab 2, empty")
     );
     close.grab_focus();
     assert!(close.is_focus());
@@ -742,6 +966,9 @@ fn lumen_column_alignment() {
     gtk::init().unwrap();
     styles();
     fs::write(folder.path().join("welcome.txt"), "Column layout fixture").unwrap();
+    for n in 0..26 {
+        fs::write(folder.path().join(format!("Report {n:02}.txt")), "Sample").unwrap();
+    }
     config::save(
         "lumen",
         &Preferences {
@@ -762,6 +989,7 @@ fn lumen_column_alignment() {
             pump(230);
         }
         let table = &browser.view.table;
+        continuous_header(&browser.view.details);
         let visible = table
             .columns()
             .into_iter()
