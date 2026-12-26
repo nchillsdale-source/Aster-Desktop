@@ -131,18 +131,18 @@ fn gallery_frames() {
         };
         settle();
         for action in [
-            "Create widget",
-            "Back to widgets",
-            "Remove template",
+            "Create Widget",
+            "Back to Widgets",
+            "Remove Template",
             "Keep",
-            "Change wallpaper",
+            "Change Wallpaper",
             "Choose SVG…",
             "picker-cancel",
             "wallpaper-back",
         ] {
             inspect(action).clicked();
         }
-        assert!(inspect("Create widget").is_sensitive());
+        assert!(inspect("Create Widget").is_sensitive());
         assert!(window.action_group("aster-picker").is_none());
         window.remove(&page);
     }
@@ -245,7 +245,7 @@ fn wallpaper_page_lifetime() {
     assert!(descendants(&reopened)
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::Button>().ok())
-        .any(|button| button.is_mapped() && button.label().as_deref() == Some("Pause animation")));
+        .any(|button| button.is_mapped() && button.label().as_deref() == Some("Pause Animation")));
     // Reopening must not steal the pending completion from a previously
     // minimized view. It also needs the latest selection when remapped.
     assert!(descendants(&minimized)
@@ -357,14 +357,14 @@ fn widget_editor_concurrent_changes() {
                     .filter_map(|w| w.downcast::<gtk::Label>().ok())
                     .map(|l| l.text())
                     .collect::<Vec<_>>();
-                labels.iter().any(|l| l == "Quick note") && labels.iter().any(|l| l == "Edit")
+                labels.iter().any(|l| l == "Quick Note") && labels.iter().any(|l| l == "Edit")
             })
             .unwrap()
             .clicked();
     };
     edit_note();
     button(&settings, "Lilac").clicked();
-    let save = button(&settings, "Save changes");
+    let save = button(&settings, "Save Changes");
     window.remove(&settings);
     note_buffer(&board).set_text("Typed after minimizing Settings");
     remove(0);
@@ -401,7 +401,7 @@ fn widget_editor_concurrent_changes() {
                 .text,
             "Replacement"
         );
-        assert!(button(&settings, "Create widget").is_mapped());
+        assert!(button(&settings, "Create Widget").is_mapped());
     }
     assert_eq!(reports.get(), 2);
     window.close();
@@ -470,14 +470,14 @@ fn widget_workspace_round_trip() {
     // Exercise real GTK signals on controls held past dismissal. A stale
     // editor could otherwise use the same card index on a different desk.
     home_buffer.set_text("Late paste");
-    old_button("Save changes").emit_clicked();
+    old_button("Save Changes").emit_clicked();
     old_button("Cancel").emit_clicked();
     assert!(desktop().widgets[2].recipe.text.is_empty());
     let library = board.panel(None, Rc::new(|| {}));
     assert!(descendants(&library)
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::Label>().ok())
-        .any(|label| label.text() == "Saved templates"));
+        .any(|label| label.text() == "Saved Templates"));
 
     // Force an atomic rename to fail. The pending timer is canceled but the
     // unsaved text must survive, and direct callers must stay on this desk.
@@ -507,7 +507,7 @@ fn widget_workspace_round_trip() {
     note_buffer(&board).set_text("Project final");
     board.switch_workspace(0);
     home_buffer.set_text("Late paste on a second visit");
-    old_button("Save changes").emit_clicked();
+    old_button("Save Changes").emit_clicked();
     board.flush_for_switch().unwrap();
     assert_eq!(desktop().widgets.len(), 3);
     assert_eq!(desktop().widgets[2].recipe.text, "Home draft");
