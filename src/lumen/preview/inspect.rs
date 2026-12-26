@@ -47,7 +47,7 @@ pub(super) struct Clip {
 
 const UNAVAILABLE: &str = "This item is unavailable. Refresh the folder and try again.";
 
-fn pin(path: &Path) -> Result<File> {
+pub(super) fn pin(path: &Path) -> Result<File> {
     if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
         return Err(UNAVAILABLE);
     }
@@ -76,14 +76,20 @@ fn pin(path: &Path) -> Result<File> {
     Ok(unsafe { File::from_raw_fd(fd as _) })
 }
 
-fn ordinary(file: &File) -> bool {
+pub(super) fn filesystem(file: &File) -> Option<libc::c_long> {
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: On success fstatfs fully initializes the output structure.
     if unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-        return false;
+        return None;
     }
     // SAFETY: The syscall succeeded above.
-    let kind = unsafe { stat.assume_init() }.f_type;
+    Some(unsafe { stat.assume_init() }.f_type)
+}
+
+fn ordinary(file: &File) -> bool {
+    let Some(kind) = filesystem(file) else {
+        return false;
+    };
     !matches!(
         kind,
         libc::PROC_SUPER_MAGIC
@@ -128,8 +134,8 @@ fn folder(item: &mut Item, file: &File, cancel: &Cancel) -> Result<()> {
         }
     }
     item.kind = "Folder".into();
-    item.rows.push(("Visible folders", folders.to_string()));
-    item.rows.push(("Visible files", files.to_string()));
+    item.rows.push(("Visible Folders", folders.to_string()));
+    item.rows.push(("Visible Files", files.to_string()));
     Ok(())
 }
 
@@ -229,27 +235,37 @@ pub(super) fn load(path: &Path, cancel: &Cancel) -> Result<Item> {
     Ok(item)
 }
 
+/// Both consumers recognize the same standalone formats. A suffix is only
+/// a hint. The restricted helper still has to recognize the actual bytes.
+pub(super) fn media_kind(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "png" | "apng" | "jpg" | "jpeg" | "jpe" | "jfif" | "webp" | "tif" | "tiff" | "bmp"
+        | "gif" | "svg" | "avif" | "avifs" | "jxl" | "heic" | "heif" | "hif" | "ico" | "cur" => {
+            "Image"
+        }
+        "pdf" => "Document",
+        "mp4" | "m4v" | "webm" | "mkv" | "avi" | "mov" | "qt" | "ogv" | "mpeg" | "mpg" | "flv"
+        | "f4v" | "3gp" | "3g2" | "m2ts" | "mts" | "vob" => "Video",
+        "mp3" | "wav" | "flac" | "aac" | "ogg" | "oga" | "m4a" | "m4b" | "opus" | "aif"
+        | "aiff" | "aifc" | "weba" => "Audio",
+        _ => return None,
+    })
+}
+
 fn contents(item: &mut Item, ext: &str, file: File, len: u64, cancel: &Cancel) -> Result<()> {
     const MIB: u64 = 1024 * 1024;
-    let kind = match ext {
-        "png" | "apng" | "jpg" | "jpeg" | "webp" | "tif" | "tiff" | "bmp" | "gif" | "svg"
-        | "avif" | "jxl" | "heic" | "heif" => "Image",
-        "pdf" => "Document",
-        "mp4" | "m4v" | "webm" | "mkv" | "avi" | "mov" | "ogv" | "mpeg" | "mpg" | "flv" => "Video",
-        "mp3" | "wav" | "flac" | "aac" | "ogg" | "oga" | "m4a" | "opus" | "aif" | "aiff" => "Audio",
-        _ => {
-            let (body, clipped) = text(&file)?;
-            item.kind = if ext.is_empty() {
-                "Text".into()
-            } else {
-                format!("{} text", clean(ext).to_uppercase())
-            };
-            item.visual = Visual::Text(body);
-            if clipped {
-                item.note = Some("Excerpt shown. Preview stops at 32 KiB or 400 lines.");
-            }
-            return Ok(());
+    let Some(kind) = media_kind(ext) else {
+        let (body, clipped) = text(&file)?;
+        item.kind = if ext.is_empty() {
+            "Text".into()
+        } else {
+            format!("{} text", clean(ext).to_uppercase())
+        };
+        item.visual = Visual::Text(body);
+        if clipped {
+            item.note = Some("Excerpt shown. Preview stops at 32 KiB or 400 lines.");
         }
+        return Ok(());
     };
     item.kind = format!("{} {kind}", ext.to_ascii_uppercase());
     if matches!(kind, "Image" | "Document") && len > 64 * MIB {
@@ -296,7 +312,7 @@ fn contents(item: &mut Item, ext: &str, file: File, len: u64, cancel: &Cancel) -
     if !video {
         if let Some(rate) = &track.sample_rate {
             item.rows
-                .push(("Sample rate", format!("{} Hz", clean(rate))));
+                .push(("Sample Rate", format!("{} Hz", clean(rate))));
         }
         if let Some(count) = track.channels {
             item.rows.push(("Channels", count.to_string()));
