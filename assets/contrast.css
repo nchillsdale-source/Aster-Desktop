@@ -1,0 +1,55 @@
+/* A higher-priority, opt-in GTK provider. Keep Aster's warm accent,
+ * strengthen control boundaries and make keyboard focus unmistakable.
+ * Inset shadows preserve layout, including Lumen's saved preview width. */
+window, .aster { color: #ffffff; }
+/* Back the freestanding clock on light or busy user-supplied SVGs. */
+.clock-small, .clock-medium, .clock-large {
+    background-color: rgba(12,17,29,.95);
+    border-radius: 10px;
+    box-shadow: 0 0 0 8px rgba(12,17,29,.95);
+}
+.pref-group, .settings-card, .settings-nav, .lumen-sidebar {
+    background-color: #111621;
+    box-shadow: inset 0 0 0 1px #77849c;
+}
+.pref-help, .caption, .muted, .settings-scope, .settings-subpage,
+.panel-date, .shortcut-label, .lumen-place-name, .lumen-status {
+    color: #e4ebff;
+}
+.pref-value, .accent, .index-group, .window-name { color: #ffcca9; }
+button.secondary, entry, .field, combobox button, checkbutton check,
+radiobutton radio, .pref-segments {
+    box-shadow: inset 0 0 0 1px #8d9bb3;
+}
+button:disabled, checkbutton:disabled, button:disabled label { color: #aeb9cd; }
+button.primary:disabled { background-color: #493831; color: #e5d3c7; }
+button:hover, .settings-link:hover, .settings-category:hover, row:hover {
+    background-color: #364560;
+}
+button.primary:hover { background-color: #ffdfc5; color: #121520; }
+.settings-subpage.current, .pref-segments button:checked {
+    color: #ffddc4;
+    background-color: #44302c;
+    box-shadow: inset 0 0 0 2px #ffc39e;
+}
+entry selection, textview selection, treeview:selected {
+    background-color: #284b75;
+    color: #ffffff;
+}
+separator { background-color: #78859c; }
+scrollbar slider { background-color: #d9e5fa; border-width: 2px; }
+scrollbar.vertical slider { min-width: 8px; }
+scrollbar.horizontal slider { min-height: 8px; }
+scrollbar:hover slider, scrollbar slider:active { background-color: #ffca9d; }
+scrollbar slider:disabled { background-color: transparent; }
+button:focus, entry:focus, .field:focus, row:focus, checkbutton:focus,
+radiobutton:focus, scale:focus, textview:focus, switch:focus {
+    outline: 2px solid #fff0ac;
+    outline-offset: -2px;
+    box-shadow: inset 0 0 0 2px #fff0ac;
+}
+button.primary:focus {
+    outline: 2px solid #211326;
+    outline-offset: -4px;
+    box-shadow: inset 0 0 0 2px #ffffff;
+}
