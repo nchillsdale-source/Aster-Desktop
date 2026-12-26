@@ -1,0 +1,97 @@
+# Signed updates and rollback
+
+Aster Desktop 1.0 Alpha for Fedora 45 x86-64 updates the shell, Lumen and `aster-comp` together in one local `aster-desktop` RPM. There is no background service, update feed or built-in release key. You choose the package and the signer you trust. Keep another working desktop available while testing the Aster login.
+
+The [1.0 Alpha trial RPM](packaging.md#release-files) is unsigned. The verifier will refuse that download. Use the steps below for a signed package whose signer you trust. The [local build procedure](packaging.md#build-and-inspect-the-package) and [signing instructions](#sign-a-local-build) describe how to prepare one.
+
+## Check a release in Settings
+
+1. Obtain the signed RPM and the signer’s **public** key. Confirm the full primary OpenPGP fingerprint through a separate trusted channel. A fingerprint supplied only alongside the download cannot establish who sent it. Confirm that the signer still controls that key and that it has not been revoked.
+2. In **Aster Settings → System → Updates & recovery**, open **Verify a local package**. Choose the RPM and public key, then enter the fingerprint. Settings accepts groups separated by spaces.
+3. Select **Verify package**. Check the exact version and release against the one you intended to use. If verification fails, stop and check all three inputs with the maintainer.
+4. Choose **Upgrade**, **Roll back** or **First install** and select **Copy preview**. Paste the command into a terminal, review it and run it as an ordinary user. The command contains local file paths and the public fingerprint. Clipboard history may retain that text.
+
+Settings performs the check locally. It never requests an administrator password or installs software. A check times out after 30 seconds. For slow removable storage, copy both files to a local folder before retrying.
+
+## Verify from a terminal
+
+Use a trusted copy of `scripts/update-session`. The installed copy lives under `/usr/libexec/aster-desktop/scripts/`. For a first install, start from a separately trusted checkout. Check the script before running it, especially before using administrator privileges.
+
+In Bash, substitute your actual paths and type the independently confirmed fingerprint at the prompt. The helper accepts a full 40- or 64-character hexadecimal fingerprint without spaces. Select regular files, with no symlinks, up to 1 MiB for the certificate and 1 GiB for the package.
+
+```bash
+tool=/usr/libexec/aster-desktop/scripts/update-session
+key="$HOME/Downloads/aster.asc"
+package="$HOME/Downloads/aster-desktop.rpm"
+read -r -p 'Trusted primary fingerprint: ' fingerprint
+"$tool" verify "$fingerprint" "$key" "$package"
+```
+
+`verify` needs Bash, coreutils and [Fedora 45’s RPM 6.1](https://packages.fedoraproject.org/pkgs/rpm/rpm/fedora-45.html). Verification uses temporary private copies and a separate [RPM keyring](https://rpm.org/docs/latest/man/rpm-config.5). [rpmkeys](https://rpm.org/docs/latest/man/rpmkeys.8) must find exactly the pinned primary key and validate the signature and digests. The helper rejects package lists, source RPMs, other package names, unexpected architectures or Fedora release tags, packages declaring obsoletes, and package scriptlets or triggers. It leaves the system keyring and personal GnuPG keys alone.
+
+A valid signature establishes which key signed the bytes. You still need to trust the signer, build process, package contents and any already-installed system triggers. An offline check cannot discover a newly revoked key or prove a release is current. Review a changed fingerprint independently before using it.
+
+## Preview and apply
+
+Select exactly one action. All three run a fresh signature check and [RPM’s test transaction](https://rpm.org/docs/latest/man/rpm.8). Version comparisons follow [RPM epoch, version and release ordering](https://rpm.org/docs/latest/man/rpm-version.7).
+
+| Action | Required state |
+| --- | --- |
+| `install` | No Aster RPM installed |
+| `upgrade` | Exactly one installed version, older than the selected package |
+| `rollback` | Exactly one installed version, newer than the selected package |
+
+```bash
+action=upgrade
+"$tool" "$action" "$fingerprint" "$key" "$package"
+```
+
+If dependencies are missing, review the [session requirements](packaging.md) and install the required Fedora packages separately using [DNF5](https://dnf5.readthedocs.io/en/latest/commands/install.8.html). Retry the preview. Aster uses RPM directly so only the selected key is trusted for the transaction. It does not fetch dependencies, create a DNF history entry or take a system snapshot.
+
+Before proceeding, keep a known-good signed release, its public certificate and the independently recorded fingerprint. Back up your files and Aster profile, ideally with a VM snapshot. A [portable settings backup](backups.md) covers only selected preferences.
+
+**Save work and sign out of Aster.** From another desktop on the test machine, an administrator can review the same action using a trusted, administrator-controlled copy of the helper. The example assumes the installed helper is present. For a first installation use the absolute path to your reviewed copy instead. Avoid running another package manager concurrently.
+
+```bash
+sudo "$tool" "$action" "$fingerprint" "$key" "$package" --apply
+```
+
+The helper verifies the current copies again, previews the transaction and asks you to type the action name. Check the displayed old and new versions at that point. Anything else cancels. Afterward run `/usr/libexec/aster-desktop/scripts/doctor --session` as your regular user and follow the [login checks](packaging.md#check-the-installed-system).
+
+## Safe mode
+
+Use **System → Updates & recovery → Use safe mode once** to try a fresh profile at the next launch. Reopening Settings in the current window leaves that choice armed. You can also choose **Aster (Safe Mode)** at the greeter, or start a temporary preview with `./run --safe` or `./run --nested --safe`.
+
+Aster uses a temporary settings directory, a still background, software wallpaper rendering and native Wayland. The normal profile is available at the following launch. A separate application bus also isolates `./run --safe --files` from an existing Lumen window. Safe mode does **not** isolate your files, installed apps or computer settings. File operations, commands, sound and network changes can still affect the computer.
+
+If the display remains unusable, choose the previous desktop at login. Keep a copy of important data and a verified previous build before trying an upgrade.
+
+## Return to the previous release
+
+If a preference prevents startup, try **Aster (Safe Mode)** at login first. For a package rollback, use the working alternative desktop and select your **older** signed RPM, its public key and independently trusted fingerprint. Repeat the preview and apply steps with `action=rollback`. Only this action enables RPM’s downgrade option. Never roll back to a release known to be unsafe.
+
+This changes the package only. It does not restore configuration, projects, system dependencies or data formats. Keep the old release and a trusted copy of the verification helper outside the installation. Aster neither downloads old versions nor saves them automatically. If you have no suitable older artifact or the system package database needs repair, restore your test snapshot.
+
+## Sign a local build
+
+Maintainers need [rpm-sign](https://packages.fedoraproject.org/pkgs/rpm/rpm-sign/fedora-45.html), `gnupg2` and a signing identity they already control. Follow the [build and inspection steps](packaging.md#build-and-inspect-the-package) using a new directory with exactly one trusted, unsigned release. Increase the version or RPM release before replacing a published build.
+
+Run from the project root without administrator privileges. Select the full primary fingerprint for the identity in your normal GnuPG directory or a deliberately selected `GNUPGHOME`. Use a fresh private output directory for each release.
+
+```bash
+read -r -p 'Maintainer primary fingerprint: ' fingerprint
+scripts/sign-session "$fingerprint" build/session-rpms/*.rpm build/signed-release
+```
+
+The script checks the unsigned build, signs a copy with [rpmsign](https://rpm.org/docs/latest/man/rpmsign.1), exports only the [public certificate](https://www.gnupg.org/documentation/manuals/gnupg/Operational-GPG-Commands.html) and verifies the pair before publishing them together in the local output directory. GnuPG handles any passphrase prompt. The original RPM stays unsigned. The output contains the signed RPM and `aster.asc`. Distribute only those public files, retain a previous working pair, and communicate the fingerprint separately. No project keys are generated or uploaded by this command.
+
+## Regression checks
+
+`tests/updates.sh` requires the Fedora RPM build tools, `rpm-sign`, `gnupg2`, Python 3 and Bubblewrap with user namespaces. It creates temporary signing identities, a private RPM database and inert test packages in an offline sandbox. It checks real signatures and dependency previews with simulated installed versions. A second, disposable user namespace exercises the real confirmation prompt, cancellation, installation, upgrade and rollback with signed one-file fixtures and an empty RPM database. It checks the installed version, file contents and keyring after every action. The host RPM database stays outside the test. Private Wayland tests exercise Settings with a simulated verifier.
+
+```bash
+tests/updates.sh
+./dev cargo test --locked --bin aster-desktop shell::settings::verify
+scripts/test-wayland local_package_verification
+scripts/test-wayland --nested local_package_verification
+```
