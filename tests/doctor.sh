@@ -36,6 +36,10 @@ export CODEX_API_KEY=do-not-echo ANTHROPIC_API_KEY=do-not-echo GEMINI_API_KEY=do
 # declarative tests including PATH lookups, sysfs, --cosmic and build paths.
 gtk_pc=yes
 bwrap_help=''
+selected='731: 00000000000be050 11 FUNC GLOBAL DEFAULT 20 vte_terminal_get_text_selected'
+range='751: 00000000000b6b60 20 FUNC GLOBAL DEFAULT 20 vte_terminal_get_text_range_format'
+vte_symbols=$selected$'\n'$range
+vte_version=''
 socket_ready() { [[ $1 == "$host/run/session" && -f $1 ]]; }
 metadata() {
     local owner=0
@@ -43,6 +47,12 @@ metadata() {
         'pkg-config --exists') [[ $gtk_pc == yes ]] ;;
         'bwrap --help') [[ -n $bwrap_help ]] && printf '%s\n' "$bwrap_help" ;;
         'readelf -Wd') printf '%s\n' '0x01 (NEEDED) Shared library: [libgbm.so.1]' ;;
+        'readelf --dyn-syms')
+            [[ $3 == -W && $4 == "$lib/libvte-2.91.so.0" && -n $vte_symbols ]] &&
+                printf '%s\n' "$vte_symbols" ;;
+        'rpm -qf')
+            [[ $5 == "$lib/libvte-2.91.so.0" && -n $vte_version ]] &&
+                printf '%s\n' "$vte_version" ;;
         'stat -c')
             [[ $5 != "${untrusted:-}" ]] || owner=1000
             /usr/bin/stat -c "$owner %a" -- "${@:5}" 2>/dev/null ;;
@@ -75,6 +85,26 @@ contains 'No DRM render nodes'
 contains 'Bubblewrap unavailable'
 contains 'Lumen PDF, video and audio helpers missing'
 excludes NEED
+contains 'OK    GTK 3 VTE 0.72+'
+# An older GTK 3 VTE can have the correct SONAME but still prevent the
+# desktop from starting. A similarly named getter or import is not enough.
+vte_symbols=$selected expect 1
+contains 'Missing vte_terminal_get_text_range_format'
+vte_symbols=$range$'\n'${selected}_full expect 1 --dev
+contains 'Missing vte_terminal_get_text_selected'
+vte_symbols=$selected$'\n'${range/DEFAULT 20/DEFAULT UND} expect 1
+contains 'Missing vte_terminal_get_text_range_format'
+vte_symbols=${vte_symbols}@@VTE_0.72 expect 0
+contains 'OK    GTK 3 VTE 0.72+'
+# No development package or mandatory binutils on a runtime-only host.
+vte_symbols='' vte_version=0.70.6 expect 1
+contains 'Install GTK 3 VTE 0.72+ (vte291 on Fedora). Found 0.70.6'
+vte_symbols='' vte_version=0.72.0 expect 0
+contains 'OK    GTK 3 VTE 0.72+'
+vte_symbols='' vte_version=0.100.0 expect 0
+contains 'OK    GTK 3 VTE 0.72+'
+vte_symbols='' vte_version=do-not-echo expect 0
+contains 'Could not verify GTK 3 VTE 0.72+'
 WAYLAND_DISPLAY=do-not-echo expect 1
 contains 'Start from a Wayland session'
 WAYLAND_DISPLAY=$host/run/session expect 0
@@ -92,6 +122,8 @@ contains 'Aster shortcuts missing gapplication'
 stub "$bin/gapplication"
 expect 0 --cosmic
 contains 'Private D-Bus'
+vte_symbols=$selected expect 1 --nested
+contains 'Missing vte_terminal_get_text_range_format'
 /usr/bin/mkdir -p "$base"/build/cosmic/usr/{bin,lib64}
 /usr/bin/mv "$bin/aster-comp" "$base/dist"
 /usr/bin/mv "$lib/libgtk-layer-shell.so.0" "$base/build/cosmic/usr/lib64"
@@ -136,6 +168,11 @@ contains '/usr/bin/blueman-applet'
 contains 'io.asterdesktop.Lumen.svg'
 contains 'solid background'
 excludes NEED
+vte_symbols=$selected expect 1 --session
+contains 'Missing vte_terminal_get_text_range_format'
+untrusted=$lib/libvte-2.91.so.0 expect 1 --session
+contains 'GTK 3, VTE and Wayland runtime missing or unsafe'
+excludes 'OK    GTK 3 VTE 0.72+'
 untrusted=$bin/aster-comp expect 1 --session
 contains '/usr/bin/aster-comp'
 excludes 'Aster compositor direct libraries'
@@ -194,7 +231,7 @@ expect 0
 contains 'NVIDIA · nvidia · no read/write access'
 contains 'NVIDIA DRM modesetting disabled'
 contains 'NVIDIA EGL Wayland bridge missing'
-contains 'Check graphics support'
+contains 'Check Graphics Support'
 /usr/bin/ln -sf /dev/null "$host/dev/dri/$node"
 printf '0x8086\n' > "$sys/vendor"
 /usr/bin/ln -sf ../xe "$sys/driver"
@@ -218,4 +255,5 @@ contains 'User namespaces disabled'
 /usr/bin/rm "$lib/libvte-2.91.so.0" "$lib/libwayland-client.so.0"
 expect 1
 contains 'libvte-2.91.so.0 libwayland-client.so.0'
+contains 'Install GTK 3 VTE 0.72+ (vte291 on Fedora)'
 printf 'PASS  %d isolated preflight cases\n' "$cases"
