@@ -1,64 +1,135 @@
 #!/usr/bin/env bash
-# A normal window is the lightest path. --cosmic starts a private compositor
-# with the same Rust binary as its desktop, all inside an existing Wayland
-# session. Neither mode installs files or takes over Plasma's login session.
-# Run ./run for the windowed shell or ./run --cosmic to manage native
-# Wayland clients inside a private desktop. Arguments such as --terminal
-# are forwarded to the Rust shell after selecting the session.
+# A Wayland window runs inside the current desktop. --nested starts an
+# isolated Aster compositor. The display manager has its own supervisor.
 set -euo pipefail
-base=$(cd -- "$(dirname -- "$0")" && pwd -P)
-shell="$base/dist/aster-desktop"
-[[ -x "$shell" ]] || "$base/scripts/build"
+export -n CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+nested=no
+mode=wayland
+while (( $# )); do
+    case $1 in
+        --nested|--cosmic) nested=yes ;;
+        --safe) mode=safe ;;
+        *) break ;;
+    esac
+    shift
+done
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    echo 'Usage: ./run [--cosmic] [--launcher | --terminal | --widgets | --assistant | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide]'
-    echo 'Default: a Wayland window. --cosmic: a separate nested COSMIC desktop.'
+    echo 'Usage: ./run [--nested] [--safe] [--files [FOLDER] | --launcher | --overview | --palette | --terminal | --widgets | --assistant | --settings | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide]'
+    echo 'Default: a Wayland window. --nested: a private Aster desktop (--cosmic is an alias).'
+    echo '--safe starts with temporary settings and XWayland off.'
     exit
 fi
-if [[ ${1:-} == --version ]]; then exec "$shell" --version; fi
-if [[ -z ${WAYLAND_DISPLAY:-} || -z ${XDG_RUNTIME_DIR:-} ]]; then
+if [[ ${1:-} != --version && ( -z ${WAYLAND_DISPLAY:-} || -z ${XDG_RUNTIME_DIR:-} ) ]]; then
     echo 'Start Aster inside an active Wayland desktop session.' >&2
     exit 1
 fi
-if [[ ${1:-} != --cosmic ]]; then
-    exec env -u ASTER_NESTED GDK_BACKEND=wayland "$shell" "$@"
+base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+shell="$base/dist/aster-desktop"
+[[ -f $shell && -x $shell ]] || "$base/scripts/build"
+if [[ ${1:-} == --version ]]; then exec "$shell" --version; fi
+if [[ ${1:-} == --files || ${1:-} == --mcp ]]; then
+    unset CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+    if [[ $1 == --mcp && ( $mode == safe || $nested == yes ) ]]; then
+        echo 'Use ./aster-mcp [--nested] for the local bridge.' >&2
+        exit 2
+    fi
+    # Safe Lumen must use the temporary profile AND a private application
+    # bus or GTK can silently forward the request to the normal instance.
+    if [[ $nested == no && $mode != safe ]]; then exec env -u ASTER_NESTED GDK_BACKEND=wayland "$shell" "$@"; fi
 fi
 
-shift
-prefix="$base/build/cosmic/usr"
-comp="$prefix/bin/cosmic-comp"
-if [[ ! -x "$comp" ]]; then
-    comp=$(command -v cosmic-comp || true)
+unset ASTER_SAFE_MODE ASTER_SESSION_DIR ASTER_COMPOSITOR_PID ASTER_LOGIN_SESSION ASTER_RECOVERY
+profile=${XDG_CONFIG_HOME:-"$HOME/.config"}
+[[ $profile == /* ]] || profile=$HOME/.config
+if [[ $nested == yes ]]; then
+    profile="$profile/aster-desktop/nested"
+    prefix="$base/build/cosmic/usr"
+    comp="$base/dist/aster-comp"
+    [[ -x $comp ]] || comp=$(type -P aster-comp || true)
+    if [[ ! -x $comp || ( ! -f "$prefix/lib64/libgtk-layer-shell.so.0" && ! -f /usr/lib64/libgtk-layer-shell.so.0 ) ]]; then
+        echo 'Run scripts/build-compositor and install GTK Layer Shell (or use scripts/fetch-layer-shell on Fedora).' >&2
+        exit 1
+    fi
 fi
-if [[ ! -x "$comp" || ( ! -f "$prefix/lib64/libgtk-layer-shell.so.0" && ! -f /usr/lib64/libgtk-layer-shell.so.0 ) ]]; then
-    echo "Install cosmic-comp and GTK Layer Shell, or run scripts/fetch-cosmic on Fedora." >&2
-    exit 1
+# An explicit --safe works even when the normal profile is unreadable.
+if [[ $mode != safe && ( -e $profile/aster-desktop/safe-start.json ||
+                         -e $profile/aster-desktop/xwayland.json ) ]]; then
+    mode=$(XDG_CONFIG_HOME="$profile" "$shell" --consume-startup)
 fi
-# Force winit, remove the X11 fallback and keep the compositor on a private
-# session bus. Never select a hardware (KMS) backend. Use a separate config
-# directory so simultaneously running previews cannot overwrite each other.
-profile="${XDG_CONFIG_HOME:-$HOME/.config}/aster-desktop/nested"
-mkdir -m 700 -p "$profile"
-# Resolve the outer Wayland socket before giving COSMIC a private runtime.
-# This also prevents the nested Documents portal from trying to mount on top
-# of Plasma's. Only paths created by this invocation are eligible for cleanup.
+if [[ $nested == no && $mode != safe ]]; then
+    export CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+    exec env -u ASTER_NESTED GDK_BACKEND=wayland "$shell" "$@"
+fi
 outer=$WAYLAND_DISPLAY
 [[ $outer == /* ]] || outer="$XDG_RUNTIME_DIR/$outer"
 runtime=$(mktemp -d "$XDG_RUNTIME_DIR/aster.XXXXXXXX")
-cleanup_nested_runtime() {
-    # The document portal can still be unmounting when dbus-run-session exits.
-    # Never descend into that FUSE filesystem or any other mount.
+private_pid=
+interrupted=0
+interrupt_aster() {
+    # A signal can arrive between starting the job and recording $!.
+    # Defer exit in that short interval so cleanup knows what to stop.
+    interrupted=$1
+    if [[ -n $private_pid ]]; then exit "$interrupted"; fi
+}
+own_aster_group() {
+    # Only ever signal a process group created by this invocation. The
+    # leader must still be our direct child, even when escalating a stop.
+    local stat parent group
+    [[ -n $private_pid ]] && IFS= read -r stat 2>/dev/null <"/proc/$private_pid/stat" || return 1
+    # The executable name, in parentheses, can contain spaces.
+    read -r _ parent group _ <<<"${stat##*) }"
+    [[ $parent == "$$" && $group == "$private_pid" ]]
+}
+cleanup_aster_runtime() {
+    trap - EXIT
+    trap '' HUP INT TERM
+    if own_aster_group && kill -TERM -- "-$private_pid" 2>/dev/null; then
+        # Give the session a bounded chance to exit before removing its
+        # sockets. The foreground terminal and its desktop are outside it.
+        for _ in {1..20}; do
+            kill -0 -- "-$private_pid" 2>/dev/null || break
+            sleep .05
+        done
+        if own_aster_group; then kill -KILL -- "-$private_pid" 2>/dev/null || :; fi
+        wait "$private_pid" 2>/dev/null || :
+    fi
+    # A document portal can still be unmounting. Do not enter its FUSE mount.
     rm -rf --one-file-system -- "$runtime" 2>/dev/null || :
 }
-trap cleanup_nested_runtime EXIT
-# Passing a child directly to cosmic-comp starts kiosk mode, where bindings
-# do not run. Launch the shell after the private compositor has its socket.
-# The compositor's preferences live only for this run. Its clients use the
-# nested profile, which keeps their settings across restarts.
-shortcuts="$runtime/config/cosmic/com.system76.CosmicSettings.Shortcuts/v1"
-mkdir -p "$shortcuts"
-cp "$base/assets/shortcuts.ron" "$shortcuts/custom"
-printf '{}\n' > "$shortcuts/defaults"
-env -u DISPLAY -u WAYLAND_SOCKET ASTER_HOST_RUNTIME_DIR="$XDG_RUNTIME_DIR" COSMIC_BACKEND=winit \
-    XDG_CONFIG_HOME="$runtime/config" XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$outer" \
-    XDG_DATA_DIRS="$prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
-    dbus-run-session -- "$base/scripts/nested-session" "$comp" "$shell" "$profile" "$prefix" "$@"
+trap cleanup_aster_runtime EXIT
+trap 'interrupt_aster 129' HUP
+trap 'interrupt_aster 130' INT
+trap 'interrupt_aster 143' TERM
+if [[ $mode == safe ]]; then
+    profile="$runtime/safe"
+    unset CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+    export ASTER_SAFE_MODE=1 ASTER_WALLPAPER_RENDERER=cairo
+fi
+(umask 077 && mkdir -p -- "$profile")
+if [[ $nested == yes ]]; then
+    # Create the one-use credentials pipe in this shell. The private bus
+    # should not inherit an unrelated child to reap.
+    exec {keys}< <(printf '%s\0' "${CODEX_API_KEY-}" "${ANTHROPIC_API_KEY-}" "${GEMINI_API_KEY-}")
+fi
+# Bash monitor mode gives this one background job its own process group
+# with $! as leader. Explicit wait lets signals sent to ./run alone reach
+# the private session immediately, without a new resident supervisor.
+set -m
+if [[ $nested == no ]]; then
+    # A separate application bus cannot forward --safe to a normal instance.
+    env -u ASTER_NESTED XDG_CONFIG_HOME="$profile" GDK_BACKEND=wayland dbus-run-session -- "$shell" "$@" </dev/null &
+else
+    # The compositor stays a client of the outer session. Its runtime and
+    # preference paths are private.
+    env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET ASTER_HOST_RUNTIME_DIR="$XDG_RUNTIME_DIR" COSMIC_BACKEND=winit \
+        XDG_CONFIG_HOME="$runtime/config" XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$outer" \
+        XDG_DATA_DIRS="$prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+        dbus-run-session -- "$base/scripts/nested-session" "$comp" "$shell" "$profile" "$prefix" "$mode" "$@" \
+        <&"$keys" {keys}<&- &
+fi
+private_pid=$!
+set +m
+if [[ $nested == yes ]]; then exec {keys}<&-; fi
+if (( interrupted )); then exit "$interrupted"; fi
+wait "$private_pid"
+private_pid=
