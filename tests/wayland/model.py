@@ -56,6 +56,9 @@ class Fixture(BaseHTTPRequestHandler):
         assert self.path == "/api/chat"
         n = next(CHAT)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        # Even a long reply must not evict the system guide or the input
+        # that was reviewed. Check both steps on the actual HTTP request.
+        assert body["truncate"] is False and body["shift"] is False
         # Rename after writing so the GUI test can use existence as a barrier.
         path = ROOT / f"chat-{n}.tmp"
         path.write_text(json.dumps(body))
@@ -65,7 +68,7 @@ class Fixture(BaseHTTPRequestHandler):
             time.sleep(0.02)
         prompt = body["messages"][-1]["content"]
         answer = DOCK if "switch to the Dock" in prompt else REPLY
-        self.respond({"message": {"role": "assistant", "content": answer}})
+        self.respond({"done": True, "message": {"role": "assistant", "content": answer}})
 
 
 if __name__ == "__main__":
