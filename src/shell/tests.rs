@@ -6,6 +6,7 @@ mod assistant;
 mod backups;
 mod calendar;
 mod desktop_actions;
+mod developer_tools;
 mod devices;
 mod displays;
 mod frames;
@@ -13,6 +14,7 @@ mod handoffs;
 mod indicators;
 mod layouts;
 mod local_mcp;
+mod model_monitor;
 mod overview;
 mod pacing;
 mod palette;
@@ -20,9 +22,11 @@ mod panel;
 mod portals;
 mod project_tour;
 mod projects;
+mod session_handoff;
 mod settings;
 mod tour;
 mod wallpaper;
+mod welcome;
 
 const SAMPLE: &str = r#"## A small Rust iterator
 
@@ -88,6 +92,19 @@ fn draw_shell(shell: &Shell) -> cairo::ImageSurface {
         }
         layers.panel.child().unwrap().draw(&cr);
         cr.restore().unwrap();
+        // Wayland does not expose toplevel positions to a client. These
+        // fixture images are layout checks; compositor stacking is tested
+        // separately through real pointer events on the disposable seat.
+        if let Some(tool) = shell.popup.borrow().as_ref().filter(|p| p.host.is_some()) {
+            let layer = &tool.layer;
+            cr.save().unwrap();
+            cr.translate(
+                ((w - layer.allocated_width()) / 2) as f64,
+                ((h - layers.panel.allocated_height() - layer.allocated_height()) / 2) as f64,
+            );
+            layer.draw(&cr);
+            cr.restore().unwrap();
+        }
         if layers.controls.is_mapped() {
             shell.stage.draw(&cr);
         }
@@ -120,10 +137,30 @@ fn tree(widget: &impl IsA<gtk::Widget>) -> Vec<gtk::Widget> {
 }
 
 fn all_widgets(shell: &Shell) -> Vec<gtk::Widget> {
-    let mut all = tree(&shell.window);
+    // Resolve controls in the active tool first, even if more than one
+    // frame has the same close, titlebar and navigation labels.
+    let mut all = shell
+        .popup
+        .borrow()
+        .as_ref()
+        .map(|p| tree(&p.layer))
+        .unwrap_or_default();
+    let existing = all
+        .iter()
+        .cloned()
+        .collect::<std::collections::HashSet<_>>();
+    all.extend(
+        tree(&shell.window)
+            .into_iter()
+            .filter(|w| !existing.contains(w)),
+    );
     if let Some(layers) = &shell.layers {
         all.extend(tree(&layers.panel));
-        all.extend(tree(&layers.controls));
+        all.extend(
+            tree(&layers.controls)
+                .into_iter()
+                .filter(|w| !existing.contains(w)),
+        );
     }
     all
 }
@@ -166,7 +203,7 @@ fn send_key(shell: &Shell, key: gdk::keys::Key) {
     let mut event = gdk::Event::new(gdk::EventType::KeyPress)
         .downcast::<gdk::EventKey>()
         .unwrap();
-    event.as_mut().window = shell.controls().window().unwrap().to_glib_full();
+    event.as_mut().window = shell.focus_host().window().unwrap().to_glib_full();
     event.set_device(
         shell
             .controls()
@@ -183,7 +220,7 @@ fn send_key(shell: &Shell, key: gdk::keys::Key) {
         .unwrap()
         .entries_for_keyval(*key)[0]
         .keycode() as u16;
-    assert!(shell.controls().propagate_key_event(&event), "{key:?}");
+    assert!(shell.focus_host().propagate_key_event(&event), "{key:?}");
     pump(90);
 }
 
@@ -314,6 +351,7 @@ fn integrated_shell() {
     assert!(start.emit_by_name::<bool>("button-press-event", &[&*event]));
     assert_eq!(opened(&shell), Some(Page::MenuSettings));
     screenshot(&shell, "settings");
+    let start_settings = shell.popup.borrow().as_ref().unwrap().surface.clone();
     press(&shell, Mod::SUPER_MASK, key::a);
     assert_eq!(opened(&shell), Some(Page::Quick));
     let entry = shell
@@ -338,13 +376,19 @@ fn integrated_shell() {
         "launcher off center by ({dx},{dy}) half-pixels"
     );
     press(&shell, Mod::CONTROL_MASK, key::space);
-    assert_eq!(opened(&shell), None);
+    assert!(!shell.menu_open());
+    assert!(
+        start_settings.is_mapped(),
+        "launcher must leave the editor open"
+    );
+    shell.close_page(Page::MenuSettings);
+    until("Start settings closed", || !start_settings.is_mapped());
     click(&shell, "Widgets");
     screenshot(&shell, "widgets");
-    click(&shell, "Create widget");
+    click(&shell, "Create Widget");
     screenshot(&shell, "create");
-    click(&shell, "Save a reusable template");
-    click(&shell, "Add widget");
+    click(&shell, "Save a Reusable Template");
+    click(&shell, "Add Widget");
     assert_eq!(opened(&shell), None);
     screenshot(&shell, "custom");
     let doc: serde_json::Value = crate::config::load("desktop");
@@ -361,18 +405,18 @@ fn integrated_shell() {
     let saved: serde_json::Value = crate::config::load("desktop");
     assert_eq!(saved["widgets"][2]["text"], "Private fixture\nAutosave me");
     notes.buffer().unwrap().set_text("");
-    click(&shell, "Clipboard history · Ctrl+Shift+V");
+    click(&shell, "Clipboard History · Ctrl+Shift+V");
     screenshot(&shell, "clipboard");
-    click(&shell, "Recycle bin");
+    click(&shell, "Recycle Bin");
     screenshot(&shell, "trash");
     click(&shell, "Assistant");
     pump(200);
     screenshot(&shell, "assistant-offline");
-    click(&shell, "Close assistant");
+    click(&shell, "Close Assistant");
     assert_eq!(opened(&shell), None);
-    click(&shell, "Keyboard shortcuts · Capture with Ctrl+Alt+K");
+    click(&shell, "Keyboard Shortcuts · Capture with Ctrl+Alt+K");
     screenshot(&shell, "shortcuts");
-    click(&shell, "Capture shortcuts");
+    click(&shell, "Capture Shortcuts");
     assert!(shell.capture.borrow().is_some());
     press(&shell, Mod::CONTROL_MASK | Mod::MOD1_MASK, key::k);
     assert!(shell.capture.borrow().is_none());
