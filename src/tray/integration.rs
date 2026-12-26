@@ -100,8 +100,8 @@ fn restore_settings(tray: &Tray, panels: &gtk::Box, popup: &gtk::Widget) {
         .find_map(|w| w.downcast::<gtk::CheckButton>().ok())
         .unwrap();
     for (action, expected) in [
-        ("Pause clipboard history", false),
-        ("Resume clipboard history", true),
+        ("Pause Clipboard History", false),
+        ("Resume Clipboard History", true),
     ] {
         assert_ne!(capture.is_active(), expected);
         panels.add(&page);
@@ -164,7 +164,7 @@ fn check_targets(board: &gtk::Clipboard, popup: &gtk::Widget, search: &gtk::Sear
     // assertions check the MIME data received by a paste target, not a label.
     search.set_text("sample file");
     pulse();
-    click(popup, "Copy to clipboard");
+    click(popup, "Copy to Clipboard");
     let files = Rc::new(RefCell::new(Vec::new()));
     board.request_uris(glib::clone!(@strong files => move |_, uris| {
         *files.borrow_mut() = uris.iter().map(ToString::to_string).collect();
@@ -177,7 +177,7 @@ fn check_targets(board: &gtk::Clipboard, popup: &gtk::Widget, search: &gtk::Sear
 
     search.set_text("PNG");
     pulse();
-    click(popup, "Copy to clipboard");
+    click(popup, "Copy to Clipboard");
     let image = Rc::new(RefCell::new(Vec::new()));
     board.request_contents(
         &gdk::Atom::intern("image/png"),
@@ -190,10 +190,10 @@ fn check_targets(board: &gtk::Clipboard, popup: &gtk::Widget, search: &gtk::Sear
     search.set_text("");
 }
 
-fn capture(window: &gtk::Window) {
+fn capture(window: &gtk::Window, name: &str) {
     // Only synthetic contents are present in this private test process.
     let mode = env::var("ASTER_TEST_COMPOSITOR").unwrap();
-    let output = format!("/case/results/tray-{mode}.png");
+    let output = format!("/case/results/{name}-{mode}.png");
     settle();
     window.check_resize();
     let surface = cairo::ImageSurface::create(
@@ -206,6 +206,103 @@ fn capture(window: &gtk::Window) {
     surface
         .write_to_png(&mut fs::File::create(output).unwrap())
         .unwrap();
+}
+
+/// Run after Restore, exclusively in the guarded Wayland fixture below.
+/// More items than the preview can show must still be counted and reviewed.
+fn empty_bin(window: &gtk::Window, tray: &Tray, bin: &gtk::Widget, full: &Cell<bool>) {
+    let root = Path::new("/case/fixture/data/Trash");
+    assert_eq!(glib::user_data_dir().join("Trash"), root);
+    let files = root.join("files");
+    assert_eq!(fs::read_dir(&files).unwrap().count(), 0);
+    for i in 0..14 {
+        fs::write(files.join(format!("example-{i}.txt")), "test").unwrap();
+    }
+    let launch = button(bin, "Empty Recycle Bin…");
+    let open = button(bin, "Open Bin");
+    until(|| full.get() && shows(bin, "Home Volume  ·  Showing 12 of 14"));
+    assert!(launch.is_sensitive());
+    // Hide before the scan's main-loop completion, then remap the very
+    // same widget. A canceled result must not steal the new menu's focus.
+    launch.clicked();
+    assert!(shows(bin, "Checking Recycle Bin…"));
+    assert!(!launch.is_sensitive());
+    bin.hide();
+    bin.show_all();
+    until(|| launch.is_sensitive() && open.is_focus());
+    settle();
+    assert!(!shows(bin, "Empty Recycle Bin?"));
+    let width = bin.allocated_width();
+    let height = bin.allocated_height();
+    let launch_y = launch.translate_coordinates(bin, 0, 0).unwrap().1;
+
+    launch.clicked();
+    launch.clicked();
+    until(|| shows(bin, "Empty Recycle Bin?"));
+    let cancel = button(bin, "Cancel");
+    let stale = button(bin, "Empty Recycle Bin");
+    assert!(cancel.is_focus());
+    assert!(!open.is_mapped() && !launch.is_mapped());
+    let description = cancel.accessible().unwrap().description().unwrap();
+    assert!(description.contains("14 items") && description.contains("cannot be undone"));
+    capture(window, "tray-empty-review");
+    assert!(bin.allocated_width() <= width);
+    assert_eq!(bin.allocated_height(), height);
+    assert!(
+        stale.translate_coordinates(bin, 0, 0).unwrap().1 + stale.allocated_height() <= launch_y
+    );
+    assert!(window.activate_default(), "Return must choose Cancel");
+    until(|| launch.is_mapped());
+    assert!(!stale.is_mapped());
+    stale.clicked();
+    until(|| launch.is_sensitive());
+    assert!(open.is_focus());
+    assert_eq!(fs::read_dir(&files).unwrap().count(), 14);
+
+    // Modify one file in place after review, leaving the directory stamp
+    // intact. The other items can be removed, but this one must survive
+    // and the user must see both the partial result and a refreshed list.
+    launch.clicked();
+    until(|| shows(bin, "Empty Recycle Bin?"));
+    let changed = files.join("example-3.txt");
+    fs::write(&changed, "new contents").unwrap();
+    let approve = button(bin, "Empty Recycle Bin");
+    approve.clicked();
+    assert!(!approve.is_mapped() && shows(bin, "Emptying Recycle Bin…"));
+    approve.clicked();
+    // Let the partial result finish with no mapped popup. Wait for the
+    // actual completion callback, not just the last filesystem change.
+    bin.hide();
+    until(|| tray.bin.warning_pending());
+    bin.show_all();
+    until(|| shows(bin, "Some items could not be removed.") && shows(bin, "example-3.txt"));
+    assert!(!tray.bin.warning_pending());
+    assert!(full.get() && launch.is_sensitive());
+    assert_eq!(fs::read_dir(&files).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(&changed).unwrap(), "new contents");
+    bin.hide();
+    bin.show_all();
+    until(|| launch.is_sensitive());
+    assert!(!shows(bin, "Some items could not be removed."));
+
+    launch.clicked();
+    until(|| shows(bin, "Empty Recycle Bin?"));
+    button(bin, "Empty Recycle Bin").clicked();
+    // An approved action can outlive the popup. Reopening it must show
+    // a busy state until completion, then a fresh list and indicator.
+    bin.hide();
+    bin.show_all();
+    assert!(!launch.is_sensitive() && shows(bin, "Emptying Recycle Bin…"));
+    until(|| !full.get() && shows(bin, "Home bin is empty"));
+    assert!(shows(bin, "Recycle Bin emptied."));
+    assert!(!launch.is_sensitive() && open.is_sensitive());
+    assert_eq!(fs::read_dir(&files).unwrap().count(), 0);
+
+    fs::write(&changed, "later arrival").unwrap();
+    until(|| full.get() && shows(bin, "example-3.txt"));
+    assert!(!shows(bin, "Recycle Bin emptied."));
+    fs::remove_file(changed).unwrap();
+    until(|| !full.get() && shows(bin, "Home bin is empty"));
 }
 
 #[test]
@@ -266,6 +363,7 @@ fn private_wayland_roundtrip() {
     window.add(&panels);
     window.show_all();
     until(|| window.is_active() && shows(&bin, "Home bin is empty"));
+    assert!(!button(&bin, "Empty Recycle Bin…").is_sensitive());
 
     fs::write(
         root.join("info/idea #2?.md.trashinfo"),
@@ -295,11 +393,11 @@ fn private_wayland_roundtrip() {
 
     search.set_text("");
     check_targets(&board, &popup, &search);
-    capture(&window);
-    let retired = button(&popup, "Copy to clipboard");
-    click(&popup, "Remove from Aster history");
+    capture(&window, "tray");
+    let retired = button(&popup, "Copy to Clipboard");
+    click(&popup, "Remove from Aster History");
     assert!(!shows(&popup, "PNG image"));
-    click(&popup, "Clear Aster history only");
+    click(&popup, "Clear Aster History Only");
     // Deliver a delayed activation to a removed row. Even if GTK still
     // owns the PNG for paste, history must stay empty and the popup open.
     assert!(!retired.is_mapped());
@@ -308,11 +406,11 @@ fn private_wayland_roundtrip() {
     settle();
     assert!(!recalled.get());
     assert!(shows(&popup, "Clipboard history is empty"));
-    click(&popup, "Pause clipboard history");
+    click(&popup, "Pause Clipboard History");
     pulse();
     board.set_text("paused");
     settle();
-    click(&popup, "Resume clipboard history");
+    click(&popup, "Resume Clipboard History");
     assert!(shows(&popup, "Clipboard history is empty"));
     assert_eq!(
         crate::config::load::<serde_json::Value>("tray"),
@@ -320,7 +418,8 @@ fn private_wayland_roundtrip() {
     );
     restore_settings(&tray, &panels, &popup);
 
-    click(&bin, "Restore to original folder…");
+    click(&bin, "Restore to Original Folder…");
+    assert!(!button(&bin, "Empty Recycle Bin…").is_sensitive());
     let stale = button(&bin, "Restore");
     button(&bin, "Cancel").clicked();
     assert!(
@@ -331,9 +430,21 @@ fn private_wayland_roundtrip() {
     until(|| shows(&bin, "prompt.md"));
     settle();
     assert!(trashed.is_file() && !destination.exists());
-    click(&bin, "Restore to original folder…");
+
+    // Simulate another Aster window starting Empty after the tray opened
+    // its Restore confirmation. The helper must wait for a fresh request.
+    click(&bin, "Restore to Original Folder…");
+    let emptying = fs::File::open(root.join("files")).unwrap();
+    emptying.try_lock().unwrap();
+    click(&bin, "Restore");
+    until(|| shows(&bin, "Recycle Bin is busy. Try again.") && shows(&bin, "prompt.md"));
+    assert!(trashed.is_file() && !destination.exists());
+    drop(emptying);
+
+    click(&bin, "Restore to Original Folder…");
     click(&bin, "Restore");
     until(|| !full.get() && shows(&bin, "Item restored"));
     assert_eq!(fs::read_to_string(destination).unwrap(), "fixture");
     assert!(!trashed.exists());
+    empty_bin(&window, &tray, &bin, &full);
 }
