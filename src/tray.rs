@@ -6,7 +6,10 @@
 mod clipboard;
 #[cfg(test)]
 mod integration;
-mod trash;
+pub(crate) mod notifications;
+pub(crate) use notifications::private_address;
+pub(crate) mod system;
+pub(crate) mod trash;
 
 use crate::ui::icon;
 use gtk::prelude::*;
@@ -32,6 +35,10 @@ impl Tray {
 
     pub fn clipboard(&self, close: Rc<dyn Fn()>) -> gtk::Widget {
         self.clipboard.popup(close)
+    }
+
+    pub fn clipboard_preferences(&self) -> gtk::Widget {
+        self.clipboard.preferences()
     }
 
     pub fn trash(&self, close: Rc<dyn Fn()>) -> gtk::Widget {
@@ -71,8 +78,7 @@ fn label(text: &str, class: &str) -> gtk::Label {
 /// The list has its own scrollbar, so the footer remains reachable for
 /// large histories. The shell reserves the rest of the window for widgets.
 fn list_in(root: &Row, height: i32) -> Row {
-    let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    let scroll = crate::ui::scroller();
     scroll.set_min_content_height(height);
     let rows = Row::new(Axis::Vertical, 3);
     scroll.add(&rows);
