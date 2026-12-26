@@ -1,10 +1,10 @@
 # Taskbar and Dock
 
-Press **Ctrl+Alt+P**, right-click unused panel space or run `./run --taskbar` to open the standalone editor. You can also use **Aster Settings → Taskbar & Dock**. Right-click the Aster symbol for [Start settings](launcher.md).
+Press **Ctrl+Alt+P**, right-click unused panel space or run `./run --taskbar` to open the standalone editor. You can also use **Aster Settings → Desktop → Taskbar & Dock**. Right-click the Aster symbol for [Start settings](launcher.md).
 
 Choose **Appearance** to switch layouts and preview the screen edge, alignment, icon size, spacing and opacity. **Behavior** controls when the panel hides and reappears. **Items** lets you show or hide individual shortcuts, tray controls and clock details. On smaller displays, scroll the editor to reach the lower controls. **Done** closes the standalone editor.
 
-Changes apply immediately across all workspaces in this profile. **Reset defaults** restores both layouts and their shared settings. Your pins, shortcut order and tray order stay intact.
+Changes apply immediately across all workspaces in this profile. **Reset Defaults** restores both layouts and their shared settings. Your pins, shortcut order and tray order stay intact.
 
 ## Two starting layouts
 
@@ -26,29 +26,48 @@ Icons can range from 16 to 40 logical pixels. Spacing ranges from 0 to 12 px, op
 
 | Visibility | What happens |
 | --- | --- |
-| **Always visible** | Aster reserves panel space so maximized windows fit beside it. A fullscreen app can still take the whole screen. |
-| **Auto-hide** | The panel slides away when your pointer leaves. |
-| **Hide when covered** | Any visible app overlapping the panel's expanded rectangle hides it. A window beside a floating Dock does not count. |
-| **Hide for the active window** | Only the focused window can trigger hiding by overlap. |
-| **Hide when maximized** | A maximized or fullscreen app on the active compositor workspace or the full-size Aster terminal hides the panel. |
+| **Always Visible** | Aster reserves panel space so maximized windows fit beside it. A fullscreen app can still take the whole screen. |
+| **Auto-Hide** | The panel slides away when your pointer leaves. |
+| **Hide When Covered** | Any visible app overlapping the panel's expanded rectangle hides it. A window beside a floating Dock does not count. |
+| **Hide for the Active Window** | Only the focused window can trigger hiding by overlap. |
+| **Hide When Maximized** | A maximized or fullscreen app on the active compositor workspace or the full-size Aster terminal hides the panel. |
 
-An open menu, keyboard navigation on the panel or a pointer over the panel keeps it visible. To reveal a hidden panel, touch the narrow highlighted strip at the selected edge. A Dock's reveal target stays aligned with its footprint. **Reveal edge** adjusts target thickness from 2 to 14 px. **Hide delay** allows 0–2,000 ms. **Reveal delay** allows 0–600 ms. **Slide animation** controls movement independently of both delays.
+An open menu, keyboard navigation on the panel or a pointer over the panel keeps it visible. To reveal a hidden panel, touch the narrow highlighted strip at the selected edge. A Dock's reveal target stays aligned with its footprint. **Reveal Edge** adjusts target thickness from 2 to 14 px. **Hide Delay** allows 0–2,000 ms. **Reveal Delay** allows 0–600 ms.
 
-For a floating layout that makes room for your editor, select **Dock → Center**, enable **Magnify on hover** and choose **Hide when covered**. The default delays are 450 ms to hide and 70 ms to reveal.
+For a floating layout that makes room for your editor, select **Dock → Center**, enable **Magnify on Hover** and choose **Hide When Covered**. The default delays are 450 ms to hide and 70 ms to reveal.
+
+**Slide Animation** controls the panel itself as it hides and reappears. To slide a window toward the panel when you minimize it, choose **Minimize → Slide** in [Desktop Effects](windows.md#desktop-effects). **Drag Opacity** on that page affects moving windows independently of the panel’s own opacity.
 
 ## Pins, tasks and tray items
 
 In **Start**, click the pin beside an app, right-click the app, or select it and press **Ctrl+P**. A star marks a favorite in Start independently of pinning.
 
-- **Shortcuts** include Start, built-in tools and pins. Drag one onto another visible shortcut to move it to that position. Home and each project remember their own order, pins and favorites. Pinned apps also offer **Move left** and **Move right** on right-click.
+- **Shortcuts** include Start, built-in tools and pins. Drag one onto another visible shortcut to move it to that position. Home and each project remember their own order, pins and favorites. Pinned apps also offer **Move Left** and **Move Right** on right-click.
 - **Tray** buttons, including the clock, reorder the same way. Their order is shared across workspaces. You cannot drag between the two groups. If a destination is offscreen, scroll the task strip or use its arrows first.
-- **Restore minimized windows** appears when you minimize an Aster tool, for example with **Alt+F9** while it has focus. Use it to reopen the tool even if its usual shortcut is hidden.
+- In the single-window preview, **Restore Minimized Windows** appears when you minimize an Aster tool, for example with **Alt+F9** while it has focus. In nested Aster or an Aster login, use the tool’s running task or **Super+Tab** instead.
 
-In the Aster login or nested desktop, selecting a running app focuses it. Selecting the focused app minimizes it. Selecting it again restores it. **Group app windows** combines windows of the same application and adds a count. Choose an individual window by its title. Right-click provides per-window actions. Applications may ask to save work or decline a close request.
+On a smaller screen, Aster shortens the built-in row first so app names have room. A new or activated task scrolls into view. The arrows and wheel let you reach the other entries. A changing browser tab title leaves your scroll position alone. Leave Start first to keep it visible as you scroll, or drag it into the scrolling row. Only a press highlights a shortcut with the mouse. Keyboard navigation keeps a visible focus ring.
 
-If an Aster tool, menu or terminal covers the app, the first click brings the app forward and gives it keyboard focus. Aster minimizes the tool with its form intact, dismisses open menus and hides the terminal. Use **Restore minimized windows** to resume the form or **F12** to return to the same terminal tabs.
+### Apps in the Plasma preview
 
-**Items** controls Search apps, Projects, Agents, Terminal, Assistant, Widgets, Lumen files, Clipboard, Recycle bin, System & notifications, Keyboard shortcuts and Clock. The clock has separate date and 24-hour controls. Hiding a button leaves its shortcut and service active. To pause clipboard collection or silence banners, use the [tray controls](tray.md). Start and the sliders remain available.
+In `./run`, open an app through Start, Quick Launcher, the command palette, Project Apps or Lumen. Its shortcut appears in the Taskbar or Dock. If the app is already pinned, look for the indicator under that pin. Lumen follows its own running service, whether you open it separately, from Files or from the Recycle Bin.
+
+- A **dot** means Aster can still see a process it launched or a running app service. The dot clears when the last tracked instance exits. An unpinned task normally disappears with it.
+- A **recent shortcut** has no running dot. This can happen when Brave passes a request to an existing browser and the launcher exits immediately. Aster keeps up to three such shortcuts in memory for this session when a launch ends within a second or its lifetime is unavailable. Right-click an installed app to **Pin to Taskbar**. An unpinned launch shortcut also offers **Dismiss Shortcut**, which leaves the application running. Lumen’s own activity stays visible until its service exits.
+- Clicking an app shortcut sends another launch request. The app decides whether to reuse a window or open another. Use Plasma to switch and minimize host windows. Aster does not import Plasma’s window list.
+- **Aster Settings → Desktop → Taskbar & Dock → Items → Show Launched Apps** is on by default in the preview. Turning it off removes the temporary entries and stops watching their activity. Pins and the apps themselves stay in place.
+
+### Window controls in Aster
+
+Start `./run --nested` to try real window controls inside Plasma. Open the apps from that session. A browser that reuses an existing profile can send a window to the desktop already using that profile. Only windows on Aster’s own display provide window controls.
+
+In the Aster login or nested desktop, each application window and each Aster tool window has a running task. Select a single window’s task to bring it forward, select it again while focused to minimize it, and select it once more to restore it. Right-click for individual window actions. Applications may ask to save work or decline a close request.
+
+**Behavior → Group App Windows** combines windows of the same application and shows a count. Settings, Assistant and other Aster tools can share an **Aster Desktop** button. Select the group and choose the window by title, or use [Window Overview](overview.md) to search for it.
+
+When a tool, menu or terminal covers an app, the first click on the app’s task brings it forward with keyboard focus. The tool stays open behind it with its form intact. Temporary menus close and the drop-down terminal hides. Press **F12** to return to the same terminal tabs.
+
+**Items** controls Search Apps, Projects, Agents, Terminal, Assistant, Widgets, Lumen Files, Clipboard, Recycle Bin, System & Notifications, Keyboard Shortcuts and Clock. The clock has separate date and 24-hour controls. Hiding a button leaves its shortcut and service active. To pause clipboard collection or silence banners, use the [tray controls](tray.md). Start and the sliders remain available.
 
 Click the keyboard button to review shortcuts. **Ctrl+Alt+K** requests or releases shortcut capture while Aster has focus. Availability depends on the compositor. The session button toggles fullscreen in the windowed preview (**F11**) or closes the desktop in nested Aster.
 
@@ -57,17 +76,17 @@ Click the keyboard button to review shortcuts. **Ctrl+Alt+K** requests or releas
 - **Projects** opens the [workspace picker](workspaces.md) with **Ctrl+Alt+W**. With labels visible, the button reads **Projects** on Home or shows the selected project's name. Hover over the folder for the full name. **Ctrl+Alt+Left** and **Ctrl+Alt+Right** cycle through open workspaces.
 - **Agents** opens [Agent Center](agents.md) for the current workspace with **Ctrl+Alt+A**. A green dot marks running or queued tasks across all workspaces. Hover for the count. A pending [Local MCP](mcp-clients.md) request also lights the dot and takes priority in the hover label. Press **Ctrl+Alt+M** to review it.
 
-In **Aster Settings → Project apps**, save up to 12 installed apps for this workspace. Enable **Send folder** only if you want a compatible app to receive the project path. Launch an app individually or choose **Launch all**. Switching projects never starts these apps automatically.
+In **Aster Settings → Projects & AI → Project Apps**, save up to 12 installed apps for this workspace. Enable **Send Folder** only if you want a compatible app to receive the project path. Launch an app individually or choose **Launch All**. Switching projects never starts these apps automatically.
 
-In nested Aster, right-click a running task and select the folder below a window title. Choose a workspace or **All workspaces**. You can also use **Project apps → Open windows → Assign here** or **Show on all**. Each assignment filters one window’s task button for this session. The window remains open and visible, and can still cover the panel.
+In nested Aster, right-click a running task and select the folder below a window title. Choose a workspace or **All Workspaces**. You can also use **Project Apps → Open Windows → Assign Here** or **Show on All**. Each assignment filters one window’s task button for this session. The window remains open and visible, and can still cover the panel.
 
 Click **+N** to include windows assigned elsewhere. **All** returns to current and shared windows. **Switch** opens the assigned workspace. Switching projects clears the temporary view. Archiving a project releases its windows back to all workspaces.
 
 ## What the panel can observe
 
-In `./run --nested`, the panel follows app windows on the active compositor workspace of the single nested output. Minimized windows and other compositor workspaces are excluded from coverage. Switching Aster projects changes pins and terminal tabs while leaving those app windows visible. The compositor may withhold geometry during a drag. The bar uses the new bounds once released. The built-in terminal participates in overlap detection in both modes. For example, put the bar at the top, select **Hide when covered** and open the default terminal with **F12**.
+In a nested or login session, the panel checks app and tool windows on its display and active compositor workspace. Minimized windows and other compositor workspaces are excluded from coverage. Switching Aster projects changes pins and terminal tabs while leaving application windows visible. The compositor may withhold geometry during a drag. The bar uses the new bounds once released. The built-in terminal also participates in overlap detection.
 
-The ordinary `./run` preview is a KDE application. Its pins launch apps through the host. It only checks overlap with its own embedded terminal. It neither tracks host application windows nor moves or hides the Plasma panel.
+The ordinary `./run` preview checks overlap only with its own embedded terminal. It leaves Plasma’s panel and host window list alone. The [launch indicator](#apps-in-the-plasma-preview) uses [GIO launch notifications](https://docs.gtk.org/gio/signal.AppLaunchContext.launched.html), [process descriptors](https://man7.org/linux/man-pages/man2/pidfd_open.2.html) and D-Bus service ownership. Aster never scans the process list to build these shortcuts. No host window titles, process IDs or launch history are saved by this feature.
 
 ## Calendar and information bubbles
 
@@ -81,6 +100,6 @@ Hovering a panel button briefly displays its label above open Aster popups. That
 
 The model and policy live in `src/panel/model.rs`. The event-driven timers are in `src/panel/visibility.rs`. The preferences UI is in `src/panel/preferences.rs`. `src/tasks/` maps application IDs to pins and live tasks. `src/windows/` owns the Wayland protocol connection. `src/nested.rs` assigns surface roles and `src/shell/layout.rs` coordinates input regions, geometry and focus.
 
-Run `scripts/test-wayland taskbar_and_dock` for layout and appearance. Other filters cover drag order (`shortcut_drag`), decorated windows (`panel_client_area`), edge reveal (`pointer_at_edge`), apps (`task_strip`) and popup placement (`calendar_follows_clock`). Insert `--nested` before the filter to run inside the nested compositor.
+Run `scripts/test-wayland taskbar_and_dock` for layout and appearance. Other filters cover drag order (`shortcut_drag`), decorated windows (`panel_client_area`), edge reveal (`pointer_at_edge`), apps (`task_strip`, `task_overflow`, `tasks::tests::launches`) and popup placement (`calendar_follows_clock`). Insert `--nested` before the filter to run inside the nested compositor.
 
 Run `scripts/test-wayland --nested taskbar_application_focus` to check keyboard focus on a pinned app after switching from Settings, Start, the command palette and the overview. The fixture also verifies that the Settings query and terminal tab survive the switch.
