@@ -1,7 +1,7 @@
 //! Exercise the central settings page with no drawer, no tabs and no PTY.
 use super::*;
 
-fn control(page: &gtk::Widget, name: &str) -> gtk::Widget {
+pub(super) fn control(page: &gtk::Widget, name: &str) -> gtk::Widget {
     fn find(parent: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
         if parent.widget_name() == name {
             return Some(parent.clone());
@@ -46,10 +46,20 @@ fn compact_drawer_settings() {
     // A missing private project displays the real controls without a shell.
     terminal.switch_workspace(1, Some(&glib::home_dir().join("missing")));
     terminal.show();
+    assert!(terminal.0.opening_since.get().is_none(), "Reduce Motion");
     let gear = terminal.test_gear();
     wait_until(|| gear.is_mapped() && gear.allocated_width() > 1);
     gear.emit_clicked();
     let popup = terminal.test_popover().unwrap();
+    let attached = control(popup.upcast_ref(), "terminal-attached")
+        .downcast::<gtk::CheckButton>()
+        .unwrap();
+    assert!(attached.is_active());
+    assert!(attached.can_focus());
+    attached.set_active(false);
+    assert_eq!(terminal.0.notebook.tab_pos(), gtk::PositionType::Top);
+    attached.set_active(true);
+    assert_eq!(terminal.0.notebook.tab_pos(), gtk::PositionType::Bottom);
     let done = control(popup.upcast_ref(), "terminal-settings-done");
     wait_until(|| done.is_mapped() && done.allocated_height() > 1);
     done.grab_focus();
@@ -155,6 +165,16 @@ fn embedded_preferences() {
     scale(&page, "terminal-height").set_value(61.);
     scale(&page, "terminal-horizontal").set_value(80.);
     scale(&page, "terminal-vertical").set_value(20.);
+    let attached = control(&page, "terminal-attached")
+        .downcast::<gtk::CheckButton>()
+        .unwrap();
+    assert!(!attached.is_active());
+    attached.set_active(true);
+    assert_eq!(scale(&page, "terminal-vertical").value(), 0.);
+    assert_eq!(terminal.0.notebook.tab_pos(), gtk::PositionType::Bottom);
+    attached.set_active(false);
+    assert_eq!(scale(&page, "terminal-vertical").value(), 20.);
+    assert_eq!(terminal.0.notebook.tab_pos(), gtk::PositionType::Top);
     window.hide();
     let layout = Geometry {
         width: 72,
@@ -169,12 +189,21 @@ fn embedded_preferences() {
     // values. This must still replace the edited files on disk.
     window.show_all();
     wait_until(|| page.is_mapped());
+    // A keyboard or drag commit in a second frame updates this mapped
+    // page immediately without reselecting the Terminal section.
+    terminal.0.toggle_attachment();
+    assert!(attached.is_active());
+    assert_eq!(scale(&page, "terminal-vertical").value(), 0.);
+    terminal.0.toggle_attachment();
+    assert!(!attached.is_active());
+    assert_eq!(scale(&page, "terminal-vertical").value(), 20.);
     control(&page, "terminal-reset")
         .downcast::<gtk::Button>()
         .unwrap()
         .emit_clicked();
     stack.remove(&page);
     assert_eq!(config::load::<Geometry>("terminal"), Geometry::default());
+    assert!(attached.is_active());
     assert_eq!(
         config::load::<Appearance>("terminal-appearance"),
         Appearance::default()
