@@ -1,0 +1,55 @@
+/* The System page is shared by Settings and the tray. Its enclosing
+ * scroller decides height, while the content reflows at 420px or wider. */
+.system-page .system-title { font-size: 14px; font-weight: 600; }
+.system-page .system-key { font-size: 13px; }
+.system-page .system-block {
+    background-color: rgba(225,234,255,.052);
+    border-radius: 11px;
+    padding: 11px 14px;
+}
+.system-page .system-cpu {
+    color: #ffbd99;
+    font-size: 13px;
+    font-weight: 600;
+}
+.system-page button.system-action {
+    font-size: 12px;
+    font-weight: 500;
+    color: #ffbd99;
+    background-color: rgba(255,179,139,.1);
+    padding: 6px 10px;
+}
+.system-page button.system-action:hover { background-color: rgba(255,179,139,.17); }
+.system-page button.system-action:disabled { color: #9fa6b5; background-color: rgba(255,255,255,.05); }
+.system-page progressbar trough, .system-page progressbar progress {
+    min-height: 5px;
+    border: none;
+    border-radius: 5px;
+    background: rgba(218,226,247,.105);
+}
+.system-page progressbar progress { background: #a1caff; }
+.system-page progressbar.system-storage progress { background: #90dec8; }
+.system-page progressbar.system-ollama progress { background: #ffb38b; }
+#system-audio-scale trough, #system-audio-scale highlight {
+    min-height: 4px;
+    border: none;
+    border-radius: 5px;
+    background: #404756;
+}
+#system-audio-scale highlight, #system-audio-scale slider {
+    border: none;
+    background: #ffb38b;
+}
+#system-audio-scale slider { min-height: 14px; min-width: 14px; margin: -5px; }
+#system-audio-scale:focus slider { box-shadow: 0 0 0 3px rgba(255,179,139,.35); }
+
+/* Links to device pages, deliberately distinct from radio toggles. */
+#aster-status .status-link { background-color: #242933; padding: 9px 6px; border-radius: 10px; }
+#aster-status .status-link:hover { background-color: #353a46; }
+#aster-status .status-link-text { font-size: 13px; font-weight: 500; }
+#aster-status .status-link:focus,
+#aster-status .status-tab:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+
+.session-action { padding: 9px 12px; background: #252a35; border-radius: 9px; }
+.session-action:hover { background: #343b49; }
+.session-action:disabled .pref-help { color: #a5aec1; }
