@@ -450,3 +450,82 @@ fn reading_and_language_preferences_are_separate_and_strictly_typed() {
         .insert("language".into(), json!("missing"));
     assert!(dates.validate().is_err());
 }
+
+#[test]
+fn desktop_effects_are_optional_bounded_and_in_their_own_group() {
+    let profile = tempfile::tempdir().unwrap();
+    let value = crate::effects::Effects::default();
+    let mut json = serde_json::to_value(value).unwrap();
+    json["extra"] = json!("excluded");
+    fs::write(
+        profile.path().join("desktop-effects.json"),
+        json.to_string(),
+    )
+    .unwrap();
+    let all = recovery::collect(profile.path(), &GROUPS).unwrap();
+    assert!(!all
+        .selected(&[Group::Windows])
+        .unwrap()
+        .settings
+        .contains_key("desktop-effects"));
+    let mut effects = all.selected(&[Group::Effects]).unwrap();
+    assert_eq!(
+        serde_json::to_value(&effects.settings["desktop-effects"]).unwrap(),
+        serde_json::to_value(value).unwrap()
+    );
+    effects
+        .settings
+        .get_mut("desktop-effects")
+        .unwrap()
+        .insert("opacity".into(), json!(0));
+    assert!(effects.validate().is_err());
+}
+
+#[test]
+fn file_view_profiles_require_all_five_views_and_nothing_private() {
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let mut profiles = vec![json!({"size":1,"spacing":"normal"}); 5];
+    profiles[4] = json!({"size":3,"spacing":"roomy"});
+    let value = json!({"mode":"gallery","profiles":profiles,"folder":"private"});
+    write(source.path(), "lumen-views", value);
+    write(source.path(), "welcome", json!(true));
+    let snapshot = recovery::collect(source.path(), &[Group::Lumen]).unwrap();
+    snapshot.validate().unwrap();
+    assert!(!serde_json::to_string(&snapshot)
+        .unwrap()
+        .contains("private"));
+    assert_eq!(snapshot.settings.len(), 1);
+    let changes = compare(target.path(), &snapshot, Group::Lumen).unwrap();
+    assert_eq!(changes.len(), 6);
+    assert!(changes
+        .iter()
+        .any(|s| s.contains("gallery · size, spacing    Default → 4/4, roomy")));
+    assert!(compare(source.path(), &snapshot, Group::Lumen)
+        .unwrap()
+        .is_empty());
+
+    for invalid in [
+        json!({"size":1,"spacing":"normal","path":"private"}),
+        json!({"size":4,"spacing":"normal"}),
+        json!({"size":1,"spacing":"enormous"}),
+        json!({"size":1}),
+        json!(null),
+    ] {
+        let mut bad = snapshot.clone();
+        bad.settings
+            .get_mut("lumen-views")
+            .unwrap()
+            .get_mut("profiles")
+            .unwrap()[1] = invalid;
+        assert!(bad.validate().is_err());
+    }
+    for (name, value) in [("mode", json!("private")), ("profiles", json!([]))] {
+        let mut bad = snapshot.clone();
+        bad.settings
+            .get_mut("lumen-views")
+            .unwrap()
+            .insert(name.into(), value);
+        assert!(bad.validate().is_err());
+    }
+}
