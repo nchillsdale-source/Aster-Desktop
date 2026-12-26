@@ -1,0 +1,59 @@
+/* Settings owns card, caption and body styles. Only hardware-specific
+   actions, the status line and the two native gauges are styled here. */
+.devices .device-status { color: #a9b6cb; font-size: 13px; }
+.devices .device-status.warning { color: #ffb099; }
+.devices spinner { color: #ffc39e; }
+.devices expander:focus > title,
+.devices button.device-action:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+.devices .pref-value, .devices .device-name { font-weight: 500; }
+.devices button.device-action {
+    min-height: 18px;
+    font-size: 14px;
+    font-weight: 500;
+    color: #ffc3a1;
+    background-color: rgba(255,179,139,.10);
+    padding: 8px 12px;
+}
+.devices button.device-action:hover { background-color: rgba(255,179,139,.18); }
+.devices button.device-off { background-color: rgba(255,255,255,.065); color: #f0eff4; }
+.devices button.device-off:hover { color: #ffb0a8; background-color: rgba(255,155,140,.13); }
+.devices button.device-action:disabled { color: #a7adba; background-color: rgba(255,255,255,.05); }
+.devices expander > title { padding: 7px 0; color: #ffc39e; }
+.devices .device-confirm {
+    padding: 12px;
+    background-color: rgba(255,179,139,.065);
+    border: 1px solid rgba(255,179,139,.15);
+    border-radius: 10px;
+}
+.devices levelbar trough, .devices levelbar block.empty {
+    padding: 0;
+    background: #41495d;
+    border: none;
+    border-radius: 6px;
+}
+.devices levelbar block {
+    background: #8ed5b6;
+    border: none;
+    min-height: 7px;
+    margin: 0;
+    border-radius: 6px;
+}
+.devices levelbar block.low { background: #ff9b8c; }
+.devices scale { padding: 9px 9px; }
+.devices scale trough, .devices scale highlight {
+    min-height: 5px;
+    background: #465067;
+    border: 0;
+    border-radius: 5px;
+}
+.devices scale slider, .devices scale highlight {
+    background: #ffb38b;
+    border: 0;
+}
+.devices scale slider {
+    min-height: 15px;
+    min-width: 15px;
+    margin: -5px;
+    border-radius: 100%;
+}
+.devices scale:focus slider { box-shadow: 0 0 0 3px rgba(255,179,139,.36); }
