@@ -67,7 +67,6 @@ pub(super) struct Reply {
     pub cards: Vec<Card>,
     pub notice: Option<Result<&'static str>>,
     pub session: Session,
-    pub awaiting_activation: bool,
 }
 
 impl Job {
@@ -84,10 +83,8 @@ impl Job {
                 cards: Vec::new(),
                 notice: Some(Err("Hardware access is disabled in test mode.")),
                 session: self.session,
-                awaiting_activation: false,
             };
         }
-        let mut awaiting_activation = false;
         let notice = action.map(|action| {
             self.deadline = Instant::now() + Duration::from_secs(40);
             match action {
@@ -105,7 +102,6 @@ impl Job {
                     result.map(|progress| match progress {
                         network::Progress::Finished(message) => message,
                         network::Progress::Activating => {
-                            awaiting_activation = true;
                             "Connection requested. Check for a desktop prompt, then Refresh to verify the link."
                         }
                     })
@@ -136,7 +132,6 @@ impl Job {
             cards,
             notice,
             session: self.session,
-            awaiting_activation,
         }
     }
 }
