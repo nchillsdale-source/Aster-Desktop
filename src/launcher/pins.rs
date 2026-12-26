@@ -12,13 +12,23 @@ use std::{
     rc::{Rc, Weak},
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum Change<'a> {
+    Shortcuts,
+    // Retain the old snapshot only for the duration of this notification.
+    // A subscriber with no visible apps can leave discovery lazy.
+    Catalog(&'a [App]),
+}
+
+pub(crate) type Observer = dyn Fn(Change<'_>);
+
 #[derive(Default)]
 pub(super) struct Changes {
-    callbacks: RefCell<Vec<Weak<dyn Fn()>>>,
+    callbacks: RefCell<Vec<Weak<Observer>>>,
 }
 
 impl Changes {
-    pub(super) fn notify(&self) {
+    pub(super) fn notify(&self, change: Change<'_>) {
         // Release the borrow before entering GTK. A callback may replace a
         // view, and that view may subscribe while this notification is live.
         let active: Vec<_> = self
@@ -28,7 +38,7 @@ impl Changes {
             .filter_map(Weak::upgrade)
             .collect();
         for callback in active {
-            callback();
+            callback(change);
         }
     }
 }
@@ -101,8 +111,8 @@ impl Launcher {
         self.prefs.borrow().pins.iter().any(|item| item == id)
     }
 
-    pub(crate) fn watch(&self, callback: impl Fn() + 'static) -> Rc<dyn Fn()> {
-        let callback: Rc<dyn Fn()> = Rc::new(callback);
+    pub(crate) fn watch(&self, callback: impl Fn(Change<'_>) + 'static) -> Rc<Observer> {
+        let callback: Rc<Observer> = Rc::new(callback);
         let mut observers = self.changes.callbacks.borrow_mut();
         observers.retain(|weak| weak.strong_count() != 0);
         observers.push(Rc::downgrade(&callback));
@@ -119,7 +129,7 @@ impl Launcher {
             return false;
         }
         self.edit(|prefs| prefs.change_pin(id, pinned));
-        self.changes.notify();
+        self.changes.notify(Change::Shortcuts);
         !self.prefs.borrow().unsaved
     }
 
@@ -128,7 +138,7 @@ impl Launcher {
             return false;
         }
         self.edit(|prefs| prefs.move_pin(source, target));
-        self.changes.notify();
+        self.changes.notify(Change::Shortcuts);
         !self.prefs.borrow().unsaved
     }
 }
