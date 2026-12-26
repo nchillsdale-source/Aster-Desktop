@@ -13,10 +13,102 @@ use std::{
 };
 
 #[test]
+fn captions_keep_window_names_on_one_line_without_direction_overrides() {
+    use super::caption;
+    assert_eq!(caption("A\nB\u{202e}C"), "A B C");
+    assert_eq!(
+        caption("RTL\u{2066}title\u{2069}\u{2028}end"),
+        "RTL title  end"
+    );
+    assert_eq!(caption("تقرير اليوم"), "تقرير اليوم");
+    assert_eq!(caption(&"海".repeat(450)).chars().count(), 300);
+}
+
+#[test]
+fn placement_notifies_panel_and_wallpaper_without_rebuilding_tasks() {
+    use super::Change;
+    let windows = Windows::new(false);
+    let coverage = Rc::new(Cell::new(0));
+    let tasks = Rc::new(Cell::new(0));
+    let added = Rc::new(Cell::new(0));
+    windows.connect_changed(glib::clone!(@weak windows, @strong coverage, @strong added => move || {
+        if coverage.get() == 0 {
+            windows.connect_changed(glib::clone!(@strong added => move || added.set(added.get() + 1)));
+        }
+        coverage.set(coverage.get() + 1);
+    }));
+    windows
+        .connect_tasks_changed(glib::clone!(@strong tasks => move || tasks.set(tasks.get() + 1)));
+    windows.notify(Change::Coverage);
+    assert_eq!((coverage.get(), tasks.get(), added.get()), (1, 0, 0));
+    windows.notify(Change::Tasks);
+    assert_eq!((coverage.get(), tasks.get(), added.get()), (2, 1, 1));
+}
+
+#[test]
+fn placement_updates_keep_task_storage_and_notify_coverage() {
+    use super::{sync_snapshot, Change, Placement, Task};
+    let mut live = vec![Task {
+        id: 1,
+        title: "Notes".into(),
+        app_id: "org.test.Editor".into(),
+        outputs: vec![Placement {
+            global: 1,
+            connector: Some("DP-1".into()),
+            rect: None,
+        }],
+        ..Task::default()
+    }];
+    let mut snapshot = Vec::new();
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Tasks);
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Unchanged);
+    let title = snapshot[0].title.as_ptr();
+    let outputs = snapshot[0].outputs.as_ptr();
+    for x in 0..60 {
+        let rect = Some((x, 20, 800, 400));
+        live[0].rect = rect;
+        live[0].outputs[0].rect = rect;
+        assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Coverage);
+        assert_eq!(snapshot, live);
+        assert_eq!(snapshot[0].title.as_ptr(), title);
+        assert_eq!(snapshot[0].outputs.as_ptr(), outputs);
+    }
+    // Changing only the connector affects both panel overlap and playback.
+    live[0].outputs[0].connector = Some("HDMI-1".into());
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Coverage);
+    live[0].maximized = true;
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Coverage);
+    for fullscreen in [true, false] {
+        live[0].fullscreen = fullscreen;
+        assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Coverage);
+        assert_eq!(snapshot, live);
+    }
+    live[0].minimized = true;
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Tasks);
+    live[0].title.push_str(" revised");
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Tasks);
+    live.push(Task {
+        id: 2,
+        ..Task::default()
+    });
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Tasks);
+    live[0].active = true;
+    live[1].rect = Some((10, 20, 640, 480));
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Tasks);
+    live.remove(0);
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Tasks);
+    assert_eq!(snapshot, live);
+    live.clear();
+    assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Tasks);
+    assert!(snapshot.is_empty());
+}
+
+#[test]
 fn plasma_preview_has_no_window_connection() {
     let windows = Windows::new(false);
     assert!(!windows.supported());
     assert!(windows.list().is_empty());
+    assert!(windows.unminimized_ids().is_empty());
     windows.connect_changed(|| panic!("preview should never receive events"));
     windows.close(7);
     windows.toggle(7);
@@ -132,8 +224,10 @@ fn nested_window_actions() {
     until(&windows, |tasks| tasks[0].active && !tasks[1].active);
     windows.toggle(first_id);
     until(&windows, |tasks| tasks[0].minimized);
+    assert_eq!(windows.unminimized_ids(), [second_id]);
     windows.toggle(first_id);
     until(&windows, |tasks| tasks[0].active && !tasks[0].minimized);
+    assert_eq!(windows.unminimized_ids(), [first_id, second_id]);
 
     first.maximize();
     until(&windows, |tasks| {
@@ -144,6 +238,11 @@ fn nested_window_actions() {
     });
     first.fullscreen();
     until(&windows, |tasks| tasks[0].fullscreen);
+    // Resolve the real wl_output.name, including an output that was
+    // already bound before these two windows were created.
+    assert!(windows.covers(Some("WINIT-0"), |task, rect| task.fullscreen
+        && rect.is_some()));
+    assert!(!windows.covers(Some("absent-display"), |_, _| true));
     first.unfullscreen();
     until(&windows, |tasks| !tasks[0].fullscreen);
 
