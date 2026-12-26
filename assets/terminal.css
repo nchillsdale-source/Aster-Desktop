@@ -8,6 +8,12 @@ notebook.terminal-drawer {
     border-radius: 14px;
     box-shadow: 0 10px 24px rgba(6,8,18,.33);
 }
+/* The edge of an attached drawer meets the output or its pinned top
+ * panel. Retain the side strokes, with only the lower corners rounded. */
+notebook.terminal-drawer.attached-top {
+    border-radius: 0 0 14px 14px;
+    border-top-width: 0;
+}
 notebook.terminal-drawer > stack,
 .terminal-drawer .terminal-screen,
 .terminal-drawer vte-terminal { background: transparent; }
@@ -18,6 +24,16 @@ notebook.terminal-drawer > header {
     border-radius: 13px 13px 0 0;
     border-bottom: 1px solid rgba(224,232,255,.09);
 }
+notebook.terminal-drawer > header.bottom {
+    border-radius: 0 0 13px 13px;
+    border-top: 1px solid rgba(224,232,255,.09);
+    border-bottom: none;
+}
+.terminal-drawer #terminal-drag {
+    background: transparent;
+    border-radius: 8px;
+}
+.terminal-drawer #terminal-drag:hover { background: rgba(255,255,255,.065); }
 notebook.terminal-drawer > header tabs {
     padding: 0;
     margin: 0;
@@ -55,6 +71,22 @@ notebook.terminal-drawer > header tab:checked {
 .terminal-layout .destructive-action { background: rgba(255,123,120,.12); color: #ffa29c; }
 .terminal-layout .destructive-action:hover { background: rgba(255,123,120,.2); }
 .terminal-layout .slider-value { font-size: 13px; color: #bbbfcf; }
+.terminal-layout checkbutton { min-height: 30px; border-radius: 7px; padding: 0 5px; }
+.terminal-layout checkbutton check {
+    min-width: 15px;
+    min-height: 15px;
+    margin-right: 7px;
+    background: #252936;
+    border: 1px solid #929caf;
+    border-radius: 4px;
+}
+.terminal-layout checkbutton check:checked {
+    background: #ffb38b;
+    border-color: #ffb38b;
+    color: #30201c;
+}
+.terminal-layout checkbutton:hover { background: rgba(255,255,255,.065); }
+.terminal-layout checkbutton:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
 .terminal-layout combobox button { background: rgba(255,255,255,.075); }
 .terminal-layout combobox button:hover { background: rgba(255,255,255,.13); }
 .terminal-layout separator { margin: 6px 0; }
