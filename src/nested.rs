@@ -91,7 +91,6 @@ pub struct Layers {
     api: &'static Api,
     pub panel: gtk::Window,
     pub controls: gtk::Window,
-    behind_clients: Cell<bool>,
     reservation: Cell<Option<(bool, i32)>>,
     outputs: std::cell::OnceCell<std::rc::Rc<outputs::Outputs>>,
 }
@@ -121,7 +120,6 @@ impl Layers {
             api,
             panel,
             controls,
-            behind_clients: Cell::new(false),
             reservation: Cell::new(None),
             outputs: std::cell::OnceCell::new(),
         })
@@ -217,42 +215,12 @@ impl Layers {
             .input_shape_combine_region(Some(&cairo::Region::create()));
     }
 
-    /// Let a system agent open a normal Wayland window above Settings.
-    /// Changing layer on COSMIC preserves the surface and its mapped child
-    /// widgets. Hiding the surface instead would cancel the device request.
-    pub fn behind_clients(&self, behind: bool) {
-        if self.behind_clients.replace(behind) == behind {
-            return;
-        }
-        let raw = self.controls.to_glib_none().0;
-        // SAFETY: Main-thread call on the initialized layer surface. Layer
-        // shell's bottom (1) sits below clients, overlay (3) above them.
-        unsafe {
-            if behind {
-                (self.api.keyboard)(raw, 0);
-            }
-            (self.api.layer)(raw, if behind { 1 } else { 3 });
-        }
-        // Keep the pointer region. The lowered surface cannot intercept
-        // clicks on clients above it, and its exposed area must not leak
-        // clicks through Settings into the desktop widgets underneath.
-        self.controls.queue_draw();
-        self.controls.display().flush();
-    }
-
-    pub fn is_behind_clients(&self) -> bool {
-        self.behind_clients.get()
-    }
-
     /// Keep the overlay unmapped until its first use. Some compositors
     /// leave the keyboard with no destination when a focused layer unmaps.
     /// When closing, clear its input region and release exclusive focus
     /// instead. It then receives no pointer events, and a click on any
     /// client, widget or the panel transfers keyboard focus as usual.
     pub fn overlay(&self, open: bool, menu: bool) {
-        if self.behind_clients.get() {
-            return;
-        }
         if !open && !self.controls.is_mapped() {
             return;
         }
