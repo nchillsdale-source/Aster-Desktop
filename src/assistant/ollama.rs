@@ -2,9 +2,46 @@
 //! with fixed arguments and no shell. Piping JSON to stdin keeps prompt text
 //! out of process listings. The GTK thread never waits on model inference.
 use gio::SubprocessFlags as Flags;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::ffi::OsStr;
+
+const MAX_CHAT_REPLY: usize = 128 * 1024;
+
+/// Aster's system message includes the manual, desktop capabilities and the
+/// action catalogue. On some tokenizers this alone exceeds 4,096 tokens.
+/// Keep the default modest, never grow the model automatically with a large
+/// paste, and let a workspace defer to an already tuned Ollama installation.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) enum ContextWindow {
+    #[default]
+    #[serde(rename = "8192")]
+    EightK,
+    #[serde(rename = "16384")]
+    SixteenK,
+    #[serde(rename = "32768")]
+    ThirtyTwoK,
+    #[serde(rename = "server")]
+    Server,
+}
+
+impl ContextWindow {
+    pub(crate) const ALL: [Self; 4] =
+        [Self::EightK, Self::SixteenK, Self::ThirtyTwoK, Self::Server];
+
+    pub(crate) fn tokens(self) -> Option<u32> {
+        match self {
+            Self::EightK => Some(8192),
+            Self::SixteenK => Some(16384),
+            Self::ThirtyTwoK => Some(32768),
+            Self::Server => None,
+        }
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
 
 #[derive(Serialize, Clone)]
 pub(crate) struct Message {
@@ -20,11 +57,33 @@ impl Message {
         }
     }
     pub fn reply(text: &str) -> Self {
+        // Match the live chat to its persistence budget. Preserve older
+        // long replies on restore too. End with our own plain-text notice,
+        // so a partial example cannot become a final desktop action tag.
+        const NOTICE: &str = "\n\n[Reply shortened at 128 KiB. Ask for a shorter section.]";
+        let content = if text.len() > MAX_CHAT_REPLY {
+            let end = text.floor_char_boundary(MAX_CHAT_REPLY - NOTICE.len());
+            format!("{}{NOTICE}", &text[..end])
+        } else {
+            text.into()
+        };
         Self {
             role: "assistant",
-            content: text.into(),
+            content,
         }
     }
+}
+
+#[test]
+fn long_chat_replies_keep_a_unicode_prefix_and_an_explicit_notice() {
+    let exact = "x".repeat(MAX_CHAT_REPLY);
+    assert_eq!(Message::reply(&exact).content, exact);
+    let long = format!("a{}\n[[aster:dock]]", "🌱".repeat(MAX_CHAT_REPLY / 4));
+    let saved = Message::reply(&long).content;
+    assert!(saved.starts_with("a🌱") && saved.len() <= MAX_CHAT_REPLY);
+    assert!(saved.ends_with("Ask for a shorter section.]"));
+    assert_eq!(Message::reply(&saved).content, saved);
+    assert!(!saved.contains("[[aster:dock]]"));
 }
 
 /// The service at localhost can itself offer cloud models. Hide recognized
@@ -33,10 +92,8 @@ impl Message {
 pub(crate) fn models(tags: &Value) -> Result<Vec<String>, String> {
     let array = tags["models"].as_array().ok_or("Unexpected model list")?;
     let mut names = Vec::new();
+    let mut remote = std::collections::HashSet::new();
     for record in array {
-        if !record["remote_model"].is_null() || !record["remote_host"].is_null() {
-            continue;
-        }
         let Some(name) = record["name"].as_str() else {
             continue;
         };
@@ -47,14 +104,47 @@ pub(crate) fn models(tags: &Value) -> Result<Vec<String>, String> {
         {
             continue;
         }
-        names.push(name.to_owned());
+        // Both Assistant and Agent Center submit only the name. A local
+        // looking duplicate cannot safely disambiguate a name also listed
+        // with remote metadata, regardless of the server's response order.
+        if !record["remote_model"].is_null()
+            || !record["remote_host"].is_null()
+            || record["model"]
+                .as_str()
+                .is_some_and(|id| id.to_ascii_lowercase().contains("cloud"))
+        {
+            remote.insert(name);
+        } else {
+            names.push(name);
+        }
     }
-    names.sort();
+    names.sort_unstable();
     names.dedup();
-    Ok(names)
+    Ok(names
+        .into_iter()
+        .filter(|name| !remote.contains(name))
+        .map(str::to_owned)
+        .collect())
 }
 
-pub(crate) fn question(guide: String, model: &str, history: &[Message], prompt: &str) -> Value {
+#[test]
+fn an_ambiguous_model_name_cannot_hide_remote_routing() {
+    let tags = json!({"models": [
+        {"name":"alias", "model":"provider:Cloud"},
+        {"name":"one"}, {"name":"one","remote_model":"other"},
+        {"name":"two","remote_host":"host"}, {"name":"two"},
+        {"name":"dev","model":"dev"}, {"name":"dev"}
+    ]});
+    assert_eq!(models(&tags).unwrap(), vec!["dev"]);
+}
+
+pub(crate) fn question(
+    guide: String,
+    model: &str,
+    context: ContextWindow,
+    history: &[Message],
+    prompt: &str,
+) -> Value {
     // The guide lives outside the rolling conversation. It is regenerated
     // for every call, including fresh tasks and chats after Clear, and is
     // never accumulated in history or stored alongside user messages.
@@ -65,13 +155,91 @@ pub(crate) fn question(guide: String, model: &str, history: &[Message], prompt: 
     });
     messages.extend_from_slice(history);
     messages.push(Message::user(prompt));
+    let mut options = json!({"num_predict":1024});
+    if let Some(tokens) = context.tokens() {
+        options["num_ctx"] = tokens.into();
+    }
+    // Bytes are a poor predictor of token count, especially for source code
+    // and non-Latin scripts. Have Ollama check the real, templated request.
+    // Refuse to clip input at submission (truncate) or drop earlier guide
+    // tokens while generating a long answer near the window edge (shift).
     json!({
         "model":model,
         "messages":messages,
         "stream":false,
         "keep_alive":"2m",
-        "options":{"num_predict":1024}
+        "truncate":false,
+        "shift":false,
+        "options":options
     })
+}
+
+/// Translate only a known capacity error. Do not retry a reviewed task,
+/// manipulate its attachments or echo prompt text from the server here.
+fn request_error(message: &str) -> String {
+    if message.contains("exceeds the available context size")
+        || message.contains("exceeds the context length")
+    {
+        return "Ollama context is full. Increase it in Workspace & AI. For chat, copy your draft before clearing history. For tasks, choose Reuse task and attach less.".into();
+    }
+    message.replace('\0', "�").chars().take(220).collect()
+}
+
+#[test]
+fn context_limits_keep_the_whole_request_or_report_overflow() {
+    let guide = "A reference guide. ".repeat(1024);
+    let question_text = "📝λ".repeat(8192);
+    let history = [Message::user("one"), Message::reply("two")];
+    for limit in ContextWindow::ALL {
+        let body = question(guide.clone(), "local", limit, &history, &question_text);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 4);
+        assert_eq!(body["messages"][0]["content"], guide);
+        assert_eq!(body["messages"][2]["content"], "two");
+        assert_eq!(body["messages"][3]["content"], question_text);
+        assert_eq!(body["truncate"], false);
+        assert_eq!(body["shift"], false);
+        assert_eq!(body["options"]["num_predict"], 1024);
+        match limit.tokens() {
+            Some(tokens) => assert_eq!(body["options"]["num_ctx"], tokens),
+            None => assert!(body["options"].get("num_ctx").is_none()),
+        }
+        assert_eq!(limit.is_default(), limit.tokens() == Some(8192));
+    }
+    let overflow = "request (4261 tokens) exceeds the available context size (4096 tokens)";
+    assert!(request_error(overflow).contains("Workspace & AI"));
+    assert_eq!(request_error("model unavailable"), "model unavailable");
+}
+
+#[test]
+fn incomplete_answers_cannot_offer_actions_or_structured_edits() {
+    for mut response in [
+        json!({"done":true,"done_reason":"length"}),
+        json!({"done":false}),
+    ] {
+        assert!(answer(&response).unwrap_err().contains("incomplete"));
+        response["message"] = json!({"content":"Partial text\n[[aster:dock]]"});
+        let text = answer(&response).unwrap();
+        assert!(text.starts_with("Partial text") && !text.ends_with("[[aster:dock]]"));
+        response["message"]["content"] = r#"{"path":"a.rs","content":"text"}"#.into();
+        assert!(proposal_answer(&response).is_err());
+    }
+    let mut draft = json!({"message":{"content":"{}"}});
+    assert!(proposal_answer(&draft).is_err());
+    draft["done"] = true.into();
+    assert_eq!(proposal_answer(&draft).unwrap(), "{}");
+}
+
+fn interrupted(response: &Value) -> bool {
+    response["done"] == false || response["done_reason"] == "length"
+}
+
+/// A proposal may happen to be valid JSON even if the model was stopped.
+/// Never offer an incomplete action for review, even as an editable draft.
+pub(crate) fn proposal_answer(response: &Value) -> Result<String, String> {
+    if response["done"] != true || interrupted(response) {
+        return Err("Ollama returned an incomplete proposal. Ask for a smaller change.".into());
+    }
+    answer(response)
 }
 
 pub(crate) fn answer(response: &Value) -> Result<String, String> {
@@ -80,11 +248,20 @@ pub(crate) fn answer(response: &Value) -> Result<String, String> {
         .unwrap_or_default()
         .trim_matches(['\r', '\n']);
     if text.trim().is_empty() {
+        if interrupted(response) {
+            return Err("Ollama returned an incomplete reply. Ask for a shorter section or increase Ollama context in Workspace & AI.".into());
+        }
         return Err("No reply from this model. Try another model or a shorter question.".into());
     }
     // Preserve meaningful Markdown indentation. GTK uses NUL-terminated
     // strings for labels and clipboard data, even when JSON used an escape.
-    Ok(text.replace('\0', "�"))
+    let mut reply = text.replace('\0', "�");
+    if interrupted(response) {
+        // Keep useful partial text, but never leave a clickable action tag
+        // on the final line of a reply that was cut off.
+        reply.push_str("\n\n[Incomplete Ollama reply. Ask for a shorter section.]");
+    }
+    Ok(reply)
 }
 
 /// One bounded subprocess per request. -q must come first to bypass personal
@@ -131,7 +308,7 @@ pub(crate) fn request(
                 let value: Value = serde_json::from_str(out.as_deref().unwrap_or_default())
                     .map_err(|_| "Ollama returned an unreadable response.")?;
                 if let Some(e) = value["error"].as_str() {
-                    return Err(e.replace('\0', "�").chars().take(220).collect());
+                    return Err(request_error(e));
                 }
                 Ok(value)
             })();
