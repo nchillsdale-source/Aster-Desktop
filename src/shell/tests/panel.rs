@@ -100,8 +100,8 @@ fn taskbar_and_dock() {
     screenshot(&shell, "taskbar-settings");
     click(&shell, "Dock");
     assert!(panel.is_dock());
-    scale(&shell, "Icon size", 33.);
-    scale(&shell, "Screen gap", 16.);
+    scale(&shell, "Icon Size", 33.);
+    scale(&shell, "Screen Gap", 16.);
     click(&shell, "Done");
     screenshot(&shell, "dock");
     tray_boundary(&shell);
@@ -114,12 +114,27 @@ fn taskbar_and_dock() {
     click(&shell, "Top");
     click(&shell, "Right");
     click(&shell, "Items");
-    click(&shell, "24-hour clock");
+    click(&shell, "24-Hour Clock");
+    // Only a regular preview lacks its own window list. This switch must
+    // never disable real task handles in nested Aster or the login session.
+    if nested {
+        assert!(named(&shell, "panel-preview-apps").is_none());
+    } else {
+        let launches = named(&shell, "panel-preview-apps")
+            .unwrap()
+            .downcast::<gtk::CheckButton>()
+            .unwrap();
+        assert!(launches.is_active());
+        assert_eq!(launches.label().as_deref(), Some("Show Launched Apps"));
+        screenshot(&shell, "taskbar-show-launched-apps");
+        launches.clicked();
+        assert!(!launches.is_active());
+    }
     screenshot(&shell, "taskbar-items");
     click(&shell, "Behavior");
     visibility(&shell, 1);
-    scale(&shell, "Hide delay", 150.);
-    scale(&shell, "Reveal edge", 6.);
+    scale(&shell, "Hide Delay", 150.);
+    scale(&shell, "Reveal Edge", 6.);
     screenshot(&shell, "taskbar-behavior");
     assert!(panel_is_open(&shell), "an open menu prevents hiding");
     click(&shell, "Done");
@@ -138,6 +153,7 @@ fn taskbar_and_dock() {
     screenshot(&shell, "hidden");
     let saved: serde_json::Value = crate::config::load("taskbar");
     assert_eq!(saved["dock_style"]["size"], 33);
+    assert_eq!(saved["preview_apps"], nested);
     assert_eq!(saved["hours24"], true);
     assert_eq!(saved["visibility"], "auto");
     // Test the real crossing handlers with a short enter/leave sequence.
@@ -204,7 +220,7 @@ fn taskbar_and_dock() {
         pump(100);
     }
     open_panel(&shell);
-    click(&shell, "Reset defaults");
+    click(&shell, "Reset Defaults");
     click(&shell, "Done");
     pump(180);
     assert!(!panel.top() && !panel.is_dock());
@@ -214,18 +230,18 @@ fn taskbar_and_dock() {
         open_panel(&shell);
         click(&shell, "Dock");
         click(&shell, "Top");
-        scale(&shell, "Icon size", 40.);
-        scale(&shell, "Icon spacing", 12.);
-        scale(&shell, "Screen gap", 30.);
+        scale(&shell, "Icon Size", 40.);
+        scale(&shell, "Icon Spacing", 12.);
+        scale(&shell, "Screen Gap", 30.);
         screenshot(&shell, "taskbar-compact");
         tray_boundary(&shell);
-        scale(&shell, "Icon spacing", 0.);
+        scale(&shell, "Icon Spacing", 0.);
         tray_boundary(&shell);
         let surface = shell.popup.borrow().as_ref().unwrap().surface.clone();
         let (_, y) = surface.translate_coordinates(&window, 0, 0).unwrap();
         assert!(y >= panel.height() && y + surface.allocated_height() <= window.allocated_height());
         assert!(panel.root.allocated_width() <= window.allocated_width());
-        click(&shell, "Reset defaults");
+        click(&shell, "Reset Defaults");
         click(&shell, "Done");
     }
     assert!(panel.reserve() >= 36);
@@ -435,7 +451,7 @@ fn panel_hints_above_calendar() {
     pump(350);
     let button = all_widgets(&shell)
         .into_iter()
-        .find(|w| w.tooltip_text().as_deref() == Some("Clipboard history · Ctrl+Shift+V"))
+        .find(|w| w.tooltip_text().as_deref() == Some("Clipboard History · Ctrl+Shift+V"))
         .unwrap();
     assert!(
         !button.has_tooltip(),
@@ -484,7 +500,7 @@ fn panel_hints_above_calendar() {
         let calendar = shell.popup.borrow().as_ref().unwrap().surface.clone();
         assert_eq!(opened(&shell), Some(Page::Calendar));
         assert_eq!(focused, shell.controls().focused_widget());
-        assert_eq!(hint.text(), "Clipboard history · Ctrl+Shift+V");
+        assert_eq!(hint.text(), "Clipboard History · Ctrl+Shift+V");
         assert!(hint.is_mapped());
         assert!(shell.stage.is_overlay_pass_through(&hint));
         let stack = shell.stage.children();
@@ -508,6 +524,21 @@ fn panel_hints_above_calendar() {
         shell.close();
     }
     window.close();
+}
+
+/// Sample the straight top edge, away from the glyph and running indicator.
+/// Both the peach and high-contrast rings have a bright red channel here.
+/// GTK can retain :focus even when no focus feedback should be visible.
+fn panel_ring(button: &impl IsA<gtk::Widget>) -> bool {
+    let width = button.allocated_width();
+    let mut image =
+        cairo::ImageSurface::create(cairo::Format::Rgb24, width, button.allocated_height())
+            .unwrap();
+    button.draw(&cairo::Context::new(&image).unwrap());
+    let offset = (width / 2) as usize * 4;
+    let data = image.data().unwrap();
+    let pixel = u32::from_ne_bytes(data[offset..offset + 4].try_into().unwrap());
+    pixel.to_be_bytes()[1] > 150
 }
 
 /// Drag the actual buttons on the private input seat. Recreate an independent
@@ -552,8 +583,12 @@ fn shortcut_drag() {
         for step in b"[b]u0" {
             std::fs::write(&pulse, [*step]).unwrap();
             pump(105);
+            if *step == b'b' {
+                assert!(panel_ring(&button(&shell, a)), "missing press ring on {a}");
+            }
         }
         pump(200);
+        assert!(!panel_ring(&button(&shell, a)), "stale ring on {a}");
         assert_eq!(
             opened(&shell),
             None,
@@ -563,8 +598,8 @@ fn shortcut_drag() {
     };
     drag("Fixture app", "Projects");
     assert!(x("Fixture app") < x("Projects"));
-    drag("Assistant", "Search apps");
-    assert!(x("Assistant") < x("Search apps"));
+    drag("Assistant", "Search Apps");
+    assert!(x("Assistant") < x("Search Apps"));
     let tools = [
         "start",
         "search",
@@ -585,23 +620,95 @@ fn shortcut_drag() {
     pump(180);
     drag("Projects", "Fixture app");
     assert!(x("Projects") < x("Fixture app"));
-    let bin = "Recycle bin";
-    let clipboard = "Clipboard history · Ctrl+Shift+V";
+    let bin = "Recycle Bin";
+    let clipboard = "Clipboard History · Ctrl+Shift+V";
     drag(bin, clipboard);
     assert!(x(bin) < x(clipboard));
     let tray: Vec<String> = crate::config::load("tray-order");
     assert_eq!(&tray[2..4], ["trash", "clipboard"]);
     screenshot(&shell, "shortcut-dock");
+    // Follow the reordered icon with the real pointer. Both clicks belong
+    // to the Recycle Bin, even though its parent handles right-clicks too.
+    let center = x(bin);
+    std::fs::write(
+        "/case/fixture/runtime/drag-icons",
+        format!("{center} {center}"),
+    )
+    .unwrap();
+    for steps in ["[s", "[bu"] {
+        for step in steps.bytes() {
+            std::fs::write(&pulse, [step]).unwrap();
+            pump(105);
+            if step == b'b' {
+                assert!(panel_ring(&button(&shell, bin)));
+            }
+        }
+        assert_eq!(opened(&shell), Some(Page::Trash));
+        assert!(button(&shell, "Empty Recycle Bin…").is_mapped());
+        assert!(button(&shell, "Open Bin").is_focus());
+        shell.close();
+        pump(135);
+        let icon = button(&shell, bin);
+        assert!(
+            !panel_ring(&icon),
+            "ring after closing tray with {steps}: state {:?}, classes {:?}, keyboard {}",
+            icon.state_flags(),
+            icon.style_context().list_classes(),
+            tree(&shell.taskbar().root)
+                .iter()
+                .any(|w| w.style_context().has_class("keyboard-focus"))
+        );
+    }
+    if !shell.nested {
+        // Escape from a keyboard-opened menu can return focus to Start.
+        // Clicking blank wallpaper then changes input mode without
+        // necessarily transferring focus to another widget.
+        let start = tree(&shell.taskbar().root)
+            .into_iter()
+            .find(|w| w.style_context().has_class("start"))
+            .unwrap();
+        start.grab_focus();
+        shell.window.set_focus_visible(true);
+        pump(100);
+        assert!(panel_ring(&start));
+        for step in b"0bu" {
+            std::fs::write(&pulse, [*step]).unwrap();
+            pump(105);
+        }
+        assert!(
+            !panel_ring(&start),
+            "wallpaper click left the Start ring visible"
+        );
+
+        // A click on empty wallpaper must dismiss the task popover,
+        // just like a click elsewhere on the Dock.
+        let app = x("Fixture app");
+        std::fs::write("/case/fixture/runtime/drag-icons", format!("{app} {app}")).unwrap();
+        for step in b"[s" {
+            std::fs::write(&pulse, [*step]).unwrap();
+            pump(150);
+        }
+        assert!(shell.taskbar().tasks().menu_open());
+        for step in b"0bu" {
+            std::fs::write(&pulse, [*step]).unwrap();
+            pump(140);
+        }
+        assert!(
+            !shell.taskbar().tasks().menu_open(),
+            "wallpaper click did not dismiss the pin menu"
+        );
+        assert!(opened(&shell).is_none());
+    }
     let dir = glib::home_dir().join("Drag project");
     std::fs::create_dir_all(&dir).unwrap();
     shell.open_project(&dir, "").unwrap();
     pump(210);
-    assert!(x("Assistant") > x("Search apps"));
+    assert!(x("Assistant") > x("Search Apps"));
     assert!(shell.launcher.pins().is_empty());
     assert!(x(bin) < x(clipboard));
     shell.switch_workspace(0).unwrap();
     pump(230);
-    assert!(x("Assistant") < x("Search apps"));
+    assert!(x("Assistant") < x("Search Apps"));
     assert!(x("Projects") < x("Fixture app"));
     assert!(x(bin) < x(clipboard));
 
@@ -706,26 +813,22 @@ fn panel_client_area() {
 #[ignore = "scripts/test-wayland [--cosmic] keyboard_panel_and_start"]
 fn keyboard_panel_and_start() {
     let shell = private_shell("keyboard-panel");
-    let fire = |key: gdk::keys::Key, modifiers: Mod| {
+    let fire = |host: &gtk::Window, key: gdk::keys::Key, modifiers: Mod| {
         use glib::translate::ToGlibPtr;
         let mut event = gdk::Event::new(gdk::EventType::KeyPress)
             .downcast::<gdk::EventKey>()
             .unwrap();
         // GTK drops events without a realized surface before propagation.
         // The event owns the reference and releases it on drop.
-        event.as_mut().window = shell.controls().window().unwrap().to_glib_full();
-        event.set_device(
-            shell
-                .controls()
-                .display()
-                .default_seat()
-                .unwrap()
-                .keyboard()
-                .as_ref(),
-        );
+        event.as_mut().window = host.window().unwrap().to_glib_full();
+        event.set_device(host.display().default_seat().unwrap().keyboard().as_ref());
         event.as_mut().keyval = *key;
+        event.as_mut().hardware_keycode = gdk::Keymap::for_display(&host.display())
+            .unwrap()
+            .entries_for_keyval(*key)[0]
+            .keycode() as u16;
         event.as_mut().state = modifiers.bits();
-        assert!(shell.controls().propagate_key_event(&event));
+        assert!(host.propagate_key_event(&event));
         pump(85);
     };
     let forward = gtk::DirectionType::TabForward;
@@ -741,21 +844,26 @@ fn keyboard_panel_and_start() {
         assert!(entry.is_focus());
         assert!(browser.child_focus(forward));
         let target = if page == Page::Menu {
-            "open-window-overview"
+            "start-user-guide"
         } else {
             "open-command-palette"
         };
         assert!(button(&shell, target).is_focus());
+        if page == Page::Menu {
+            assert!(browser.child_focus(forward));
+            assert!(button(&shell, "open-window-overview").is_focus());
+            assert!(browser.child_focus(back));
+        }
         assert!(browser.child_focus(back));
         assert!(entry.is_focus());
         entry.set_text("test text");
         assert!(browser.child_focus(forward));
-        fire(key::f, Mod::CONTROL_MASK);
+        fire(shell.controls(), key::f, Mod::CONTROL_MASK);
         assert!(entry.is_focus());
         assert_eq!(entry.selection_bounds(), Some((0, 9)));
         entry.set_text("");
         if page == Page::Menu {
-            fire(key::F10, Mod::SHIFT_MASK);
+            fire(shell.controls(), key::F10, Mod::SHIFT_MASK);
             let action = shell.controls().focused_widget().unwrap();
             assert!(
                 action.style_context().has_class("app-action"),
@@ -772,6 +880,15 @@ fn keyboard_panel_and_start() {
         }
         shell.close();
     }
+    // In nested mode the panel and its popup live on separate surfaces.
+    let host = shell.layers.as_ref().map_or(&shell.window, |l| &l.panel);
+    for (key, modifiers) in [(key::Menu, Mod::empty()), (key::F10, Mod::SHIFT_MASK)] {
+        button(&shell, "Recycle Bin").grab_focus();
+        fire(host, key, modifiers);
+        assert_eq!(opened(&shell), Some(Page::Trash));
+        assert!(button(&shell, "Open Bin").is_focus());
+        shell.close();
+    }
     open_panel(&shell);
     let dock = button(&shell, "Dock");
     dock.grab_focus();
@@ -783,8 +900,8 @@ fn keyboard_panel_and_start() {
     shell.close();
     shell.show(Page::MenuSettings);
     pump(110);
-    button(&shell, "Reset defaults").grab_focus();
-    click(&shell, "Reset defaults");
+    button(&shell, "Reset Defaults").grab_focus();
+    click(&shell, "Reset Defaults");
     assert!(button(&shell, "List").is_focus());
     shell.close();
     // In nested mode the real layer takes focus only on a seat click.
@@ -795,7 +912,25 @@ fn keyboard_panel_and_start() {
             .into_iter()
             .find(|w| w.style_context().has_class("start"))
             .unwrap();
-        start.grab_focus();
+        for contrast in [false, true] {
+            if contrast {
+                shell.show_setting("accessibility");
+                pump(120);
+                click(&shell, "access-contrast");
+                shell.close();
+            }
+            start.grab_focus();
+            shell.window.set_focus_visible(true);
+            pump(80);
+            assert!(
+                panel_ring(&start),
+                "missing focus ring, contrast={contrast}"
+            );
+            shell.window.set_focus_visible(false);
+            pump(80);
+            assert!(start.is_focus());
+            assert!(!panel_ring(&start), "stale focus ring, contrast={contrast}");
+        }
         shell.window.set_focus_visible(true);
         panel.adjust(crate::panel::Adjustment::AutoHide);
         pump(620);
@@ -823,7 +958,7 @@ fn live_settings_previews() {
     shell.show(Page::MenuSettings);
     pump(175);
     let grid = button(&shell, "Grid");
-    let (x, y) = grid.translate_coordinates(shell.controls(), 0, 0).unwrap();
+    let (x, y, _, _) = super::frames::position(&shell, &grid);
     eprintln!(
         "Start Grid target ({x},{y}) {}×{}",
         grid.allocated_width(),
@@ -916,7 +1051,7 @@ fn live_settings_previews() {
                     click(&shell, "Dock");
                     click(&shell, "Top");
                     click(&shell, "Right");
-                    scale(&shell, "Screen gap", 26.);
+                    scale(&shell, "Screen Gap", 26.);
                 }
                 "start" => {
                     click(&shell, "List");
@@ -952,7 +1087,7 @@ fn live_settings_previews() {
             );
             check();
             screenshot(&shell, &format!("preferences-{id}-{suffix}"));
-            click(&shell, "Reset defaults");
+            click(&shell, "Reset Defaults");
             if id == "panel" {
                 click(&shell, "Items");
                 check();
