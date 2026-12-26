@@ -71,10 +71,10 @@ impl Draft {
             }
             let mut edits = Vec::new();
             if !next.on {
-                edits.push("Disable display".into());
+                edits.push("Disable Display".into());
             } else {
                 if !old.on {
-                    edits.push("Enable display".into());
+                    edits.push("Enable Display".into());
                 }
                 if !old.on || old.mode != next.mode {
                     edits.push(format!(
@@ -108,7 +108,7 @@ impl Draft {
 }
 
 fn rotation(value: u32) -> &'static str {
-    ["Normal", "90° left", "180°", "90° right"][(value % 4) as usize]
+    ["Normal", "90° Left", "180°", "90° Right"][(value % 4) as usize]
 }
 
 struct Page {
@@ -227,20 +227,20 @@ impl Page {
         let header = ui::hbox(10);
         header.add(&ui::icon("aster-displays", 19));
         let tag = if self.client.borrow().is_none() && self.draft.borrow().is_none() {
-            "Read only"
+            "Read Only"
         } else if self.scope == Some(Scope::Virtual) {
             "Nested Aster"
         } else {
-            "Aster login"
+            "Aster Login"
         };
         header.pack_start(&ui::label(tag, "pref-title"), true, true, 0);
         if refresh {
             if let Some(d) = self.draft.borrow().as_ref() {
                 let changed = !d.layout.matches(&d.choices);
                 let text = if changed {
-                    "Unsaved changes"
+                    "Unsaved Changes"
                 } else {
-                    "Current layout"
+                    "Current Layout"
                 };
                 let state = ui::label(text, if changed { "pref-value" } else { "pref-help" });
                 state.set_widget_name("display-state");
@@ -388,7 +388,7 @@ impl Page {
         revert.connect_clicked(
             clone!(@weak self as page=>move |b|if b.is_mapped(){page.request(Request::Revert)}),
         );
-        let keep = ui::button("Keep changes", "primary");
+        let keep = ui::button("Keep Changes", "primary");
         keep.set_widget_name("display-keep");
         keep.connect_clicked(clone!(@weak self as page=>move |b|if b.is_mapped(){page.request(Request::Keep(serial))}));
         row.add(&revert);
@@ -449,7 +449,7 @@ impl Page {
         let row = ui::hbox(12);
         row.style_context().add_class("pref-group");
         let labels = ui::vbox(3);
-        labels.add(&ui::label("Primary desktop", "pref-title"));
+        labels.add(&ui::label("Primary Desktop", "pref-title"));
         labels.add(&ui::paragraph(
             if dirty {
                 "Apply or reset your layout first."
@@ -462,7 +462,7 @@ impl Page {
         let combo = gtk::ComboBoxText::new();
         combo.set_widget_name("display-primary");
         if let Some(a) = combo.accessible() {
-            a.set_name("Primary desktop");
+            a.set_name("Primary Desktop");
         }
         combo.append(Some(""), "Automatic");
         let current = crate::nested::primary().unwrap_or_default();
@@ -628,7 +628,7 @@ impl Page {
         } else {
             line.add(&ui::icon("aster-displays", 18));
             let title = if scope == Scope::Virtual {
-                "Virtual display"
+                "Virtual Display"
             } else if o.model.is_empty() {
                 &o.name
             } else {
@@ -680,7 +680,7 @@ impl Page {
                 );
                 let rate = self.picker(
                     "display-refresh-rate",
-                    "Refresh rate",
+                    "Refresh Rate",
                     &rates.iter().map(|m| m.rate()).collect::<Vec<_>>(),
                     b,
                     move |d, i| d.choices[d.selected].mode = rates[i],
