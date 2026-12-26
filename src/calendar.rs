@@ -157,7 +157,8 @@ impl Calendar {
             if let Some(alert) = alert {
                 let heading = match alert.count {
                     1 if alert.missed => {
-                        crate::locale::tr(&format!("Missed {}", alert.kind.id())).to_owned()
+                        crate::locale::tr(&format!("Missed {}", alert.kind.english_label()))
+                            .to_owned()
                     }
                     1 => alert.kind.label().to_owned(),
                     n => format!("{n} {}", crate::locale::tr("reminders")),
