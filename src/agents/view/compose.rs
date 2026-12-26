@@ -6,14 +6,14 @@ impl Desk {
         if !access.local_ai && !access.external_ai {
             body.add(&ui::label("AI requests are off", "title"));
             body.add(&ui::paragraph("Choose Local AI for Ollama or allow external clients for reviewed text. Desktop controls and project overview work without a model.","muted"));
-            body.add(&self.action("Workspace permissions", "secondary", |d| d.permissions()));
+            body.add(&self.action("Workspace Permissions", "secondary", |d| d.permissions()));
             return;
         }
         if let Some(kind) = self.draft.borrow().proposal {
             let row = ui::hbox(8);
             let label = format!("Ollama proposal · {}", kind.title());
             row.pack_start(&ui::label(&label, "chat-heading"), true, true, 0);
-            row.add(&self.action("Leave proposal", "secondary", |desk| {
+            row.add(&self.action("Leave Proposal", "secondary", |desk| {
                 desk.draft.borrow_mut().proposal = None;
                 desk.render();
             }));
@@ -41,12 +41,15 @@ impl Desk {
         let available = self.destination().is_ok();
 
         let title = ui::hbox(8);
-        title.pack_start(
-            &ui::label("What should the agent do?", "workspace-title"),
-            true,
-            true,
-            0,
-        );
+        let draft = self.draft.borrow();
+        let diagnostic = draft.prompt.starts_with(DIAGNOSTIC_TEMPLATE);
+        let caption = if diagnostic {
+            tr("Paste or Edit the Error")
+        } else {
+            tr("What should the agent do?")
+        };
+        let label = ui::label(caption, "workspace-title");
+        title.pack_start(&label, true, true, 0);
         let reset = self.action("Clear", "agent-small", |d| {
             let mut draft = d.draft.borrow_mut();
             draft.prompt.clear();
@@ -56,15 +59,21 @@ impl Desk {
         });
         let prompt = gtk::TextView::new();
         prompt.set_widget_name("agent-prompt");
+        label.set_mnemonic_widget(Some(&prompt));
+        ui::accessible_name(&prompt, caption);
         prompt.set_wrap_mode(gtk::WrapMode::WordChar);
         prompt.set_accepts_tab(false);
         let buffer = prompt.buffer().expect("GTK text buffer");
-        let draft = self.draft.borrow();
         buffer.set_text(&draft.prompt);
+        // The empty diagnostic has a trailing newline. Put Ctrl+V on that
+        // line even when model discovery has just rebuilt the editor.
+        if diagnostic {
+            buffer.place_cursor(&buffer.end_iter());
+        }
         reset.set_sensitive(!draft.context.is_empty() || !draft.prompt.is_empty());
         title.add(&reset);
         body.add(&title);
-        let field = ui::scroll(&prompt);
+        let field = ui::wrapped_scroll(&prompt);
         field.set_min_content_height(50);
         field.style_context().add_class("field");
         body.pack_start(&field, true, true, 0);
@@ -90,43 +99,51 @@ impl Desk {
         }
 
         let foot = ui::hbox(8);
-        let copy = self.action("Review copy", "secondary", |d| d.go(Screen::Copy));
+        let copy = self.action("Review Copy", "secondary", |d| d.go(Screen::Copy));
         copy.set_widget_name("agent-review-copy");
         copy.set_tooltip_text(Some(
             "Review a text prompt to paste yourself. No client is started.",
         ));
         let can_copy = access.external_ai && draft.client.is_some() && draft.context.is_empty();
         if draft.client.is_none() {
-            let add = self.action("Add context", "secondary", |d| d.choose());
+            let add = self.action("Add Context", "secondary", |d| d.choose());
             add.set_sensitive(access.local_ai && draft.context.len() < 3);
             foot.add(&add);
         } else {
             if can_copy {
-                copy.set_sensitive(!draft.prompt.trim().is_empty());
+                copy.set_sensitive(draft.has_task());
                 foot.add(&copy);
             }
             // The copy approval is on the opposite edge of its review page.
             foot.add(&ui::label("Text only · No files or chat", "caption"));
         }
-        let review = self.action("Review task", "primary", |d| d.review());
+        let review = self.action("Review Task", "primary", |d| d.review());
         review.set_widget_name("agent-review-task");
-        review.set_sensitive(available && !draft.prompt.trim().is_empty());
+        review.set_sensitive(available && draft.has_task());
         drop(draft);
         foot.pack_end(&review, false, false, 0);
         body.add(&foot);
         buffer.connect_changed(
-            glib::clone!(@weak self as desk,@weak review,@weak reset => move |buf|{
+            glib::clone!(@weak self as desk,@weak review,@weak reset,@weak prompt => move |buf|{
+                // GTK clipboard delivery can finish after Clear or after
+                // switching workspaces. Never resurrect a retired editor.
+                if !prompt.is_mapped() { return; }
                 let value=buf.text(&buf.start_iter(),&buf.end_iter(),true).unwrap_or_default();
                 let mut draft=desk.draft.borrow_mut();
                 draft.prompt=value.into();
-                review.set_sensitive(available && !draft.prompt.trim().is_empty());
-                copy.set_sensitive(can_copy && !draft.prompt.trim().is_empty());
+                review.set_sensitive(available && draft.has_task());
+                copy.set_sensitive(can_copy && draft.has_task());
                 reset.set_sensitive(!draft.context.is_empty()||!draft.prompt.is_empty());
             }),
         );
-        glib::idle_add_local_once(
-            glib::clone!(@weak prompt=>move||if prompt.is_mapped(){prompt.grab_focus();}),
-        );
+        glib::idle_add_local_once(glib::clone!(@weak prompt=>move||if prompt.is_mapped(){
+            prompt.grab_focus();
+            if diagnostic {
+                if let Some(mark) = prompt.buffer().and_then(|buffer| buffer.get_insert()) {
+                    prompt.scroll_mark_onscreen(&mark);
+                }
+            }
+        }));
     }
 
     pub(super) fn review_view(self: &Rc<Self>, body: &gtk::Box) {
@@ -134,7 +151,7 @@ impl Desk {
         let Some(review) = reviewed.as_ref() else {
             return;
         };
-        body.add(&ui::label("Review before sending", "title"));
+        body.add(&ui::label("Review Before Sending", "title"));
         let role = review
             .proposal
             .map_or(self.draft.borrow().role.name(), actions::Kind::title);
@@ -150,7 +167,7 @@ impl Desk {
                 } else {
                     "This request and the built-in Aster guide will go to local Ollama. Check for sensitive details. The agent cannot run commands or edit files."
                 },"muted"));
-                "Run task".to_owned()
+                "Run Task".to_owned()
             }
             Destination::External(app) => {
                 body.add(&ui::short(
@@ -170,7 +187,7 @@ impl Desk {
         };
         body.pack_start(&plain(&review.text, "agent-request"), true, true, 0);
         let foot = ui::hbox(7);
-        let edit = self.action("Edit task", "secondary", |d| d.go(Screen::New));
+        let edit = self.action("Edit Task", "secondary", |d| d.go(Screen::New));
         // Leave Edit at the old Review position. A double-click must never
         // approve a send before the user has read the reviewed text.
         foot.pack_end(&edit, false, false, 0);
