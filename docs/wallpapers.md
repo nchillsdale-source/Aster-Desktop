@@ -1,6 +1,6 @@
 # Wallpaper and motion
 
-Press **Ctrl+Alt+S → Wallpaper**, or right-click empty desktop space and choose **Change wallpaper**. Select a tile to apply it, then **Done** to close. The check mark follows the current choice, including a change made while the gallery was minimized. Each [workspace](workspaces.md) remembers its own background, fit and playback settings.
+Press **Ctrl+Alt+S → Wallpaper**, or right-click empty desktop space and choose **Change Wallpaper**. Select a tile to apply it, then **Done** to close. The check mark follows the current choice, including a change made while the gallery was minimized. Each [workspace](workspaces.md) remembers its own background, fit and playback settings.
 
 ![Aster’s wallpaper gallery and playback controls](media/wallpaper-gallery.png)
 
@@ -26,8 +26,8 @@ For a still background choose **Dusk**, **Night** or **Plain**. Dusk and Night r
 | **Stretch** | Fills both axes independently. This can distort shapes. |
 | **Sync** | Follows the window’s Wayland frame clock. The default for new profiles. |
 | **60, 30, 20 or 12 fps** | Limits new vector samples. Smoothing can still present intermediate positions. |
-| **Smooth motion between frames** | Enabled by default. Cached layers move at display cadence. Other animations blend successive frames. |
-| **Pause animation** | Holds the visible frame. **Resume animation** continues from that position. The pause setting persists, but returning to a workspace or restarting begins its timeline at zero. |
+| **Smooth Motion Between Frames** | Enabled by default. Cached layers move at display cadence. Other animations blend successive frames. |
+| **Pause Animation** | Holds the visible frame. **Resume Animation** continues from that position. The pause setting persists, but returning to a workspace or restarting begins its timeline at zero. |
 
 Start with **Sync** and smoothing. To conserve power, try **20 fps** or **12 fps** and switch smoothing off. If fast shapes look blurred, raise the sampling rate or disable blending. For detailed artwork on a narrow screen, try **Contain**.
 
@@ -35,15 +35,15 @@ The counter beside **Animated SVG** measures distinct frames drawn by Aster over
 
 ## Bring your own SVG
 
-1. Select **Choose SVG…** and pick a self-contained UTF-8 SVG up to 2 MiB. Try [Drift](../examples/drift.svg). Check the path and select **Use wallpaper**. **Cancel** or **Escape** returns to the gallery.
+1. Select **Choose SVG…** and pick a self-contained UTF-8 SVG up to 2 MiB. Try [Drift](../examples/drift.svg). Check the path and select **Use Wallpaper**. **Cancel** or **Escape** returns to the gallery.
 2. Aster validates and prepares the artwork before replacing the current picture. A failed import keeps that picture. Switching workspaces cancels a pending import.
-3. Aster saves a private copy as `wallpaper.svg` beside `wallpaper.json` in the [workspace configuration directory](widgets.md#reuse-and-share). Reimport after editing the original. **Use saved SVG** recalls the last successful import, even after choosing a preset. The next successful import replaces that copy.
+3. Aster saves a private copy as `wallpaper.svg` beside `wallpaper.json` in the [workspace configuration directory](widgets.md#reuse-and-share). Reimport after editing the original. **Use Saved SVG** recalls the last successful import, even after choosing a preset. The next successful import replaces that copy.
 
 An unreadable saved SVG falls back to the workspace’s still background without overwriting the saved choice. See the [SVG animation reference](svg-animation.md) and [CSS keyframes](svg-css.md) for supported features and limits.
 
 ## Check rendering and performance
 
-Open **Aster Settings → Graphics**. **Current wallpaper** reports what the player actually uses. **Check graphics support** probes the driver separately. A successful probe can coexist with a still background or CPU rendering. **Use hardware acceleration when available** applies across this profile’s workspaces. It controls Aster wallpaper playback only.
+Open **Aster Settings → Devices → Graphics**. **Current Wallpaper** reports what the player actually uses. **Check Graphics Support** probes the driver separately. A successful probe can coexist with a still background or CPU rendering. **Use Hardware Acceleration When Available** applies across this profile’s workspaces. It controls Aster wallpaper playback only. To see what draws app windows, search Settings for [Window Renderer](windows.md#which-renderer-is-drawing-my-windows).
 
 Aster tries OpenGL for animated playback and can fall back to Cairo. For troubleshooting, close the current desktop and start `ASTER_WALLPAPER_RENDERER=cairo ./run` or add `--nested`. This override disables the acceleration switch for that run. `ASTER_DEBUG_WALLPAPER=1` prints renderer and cache diagnostics.
 
