@@ -161,7 +161,7 @@ pub(super) fn record(shell: &Rc<Shell>, dir: &Path) {
     // The final switch should restore both while retaining the global Dock.
     let previous = shell.project().id;
     click(shell, "Widgets");
-    click(shell, "Change wallpaper");
+    click(shell, "Change Wallpaper");
     click(shell, "Night");
     click(shell, "Done");
     let note = all_widgets(shell)
@@ -184,7 +184,7 @@ pub(super) fn record(shell: &Rc<Shell>, dir: &Path) {
         frame: 0,
     };
 
-    film.title("Aster Desktop   ·   1.0 Alpha");
+    film.title(concat!("Aster Desktop   ·   ", env!("CARGO_PKG_VERSION")));
     film.hold(32);
     film.click("Projects");
     film.title("Open a project folder");
@@ -249,7 +249,7 @@ pub(super) fn record(shell: &Rc<Shell>, dir: &Path) {
     film.click("Agents");
     compose(shell, "");
     film.hold(16);
-    film.click("Workspace permissions");
+    film.click("Workspace Permissions");
     film.hold(27);
     film.click("workspace-files");
     film.hold(15);
@@ -265,21 +265,21 @@ pub(super) fn record(shell: &Rc<Shell>, dir: &Path) {
     film.hold(10);
 
     film.title("Preview and attach one file");
-    film.click("Project overview");
+    film.click("Project Overview");
     until("offline overview", || {
         named(shell, "agent-overview").is_some()
     });
     assert!(text_content(shell, "agent-overview").contains("src/lib.rs"));
     film.hold(48);
-    film.click("Choose file");
+    film.click("Choose File");
     film.hold(16);
     film.click("agent-file-src/lib.rs");
     until("preview", || named(shell, "agent-preview").is_some());
     assert_eq!(text_content(shell, "agent-preview"), EXAMPLE);
     film.hold(40);
-    film.click("Attach file");
+    film.click("Attach File");
     film.hold(20);
-    film.click("Review task");
+    film.click("Review Task");
     film.title("Review the prompt and code");
     let approved = text_content(shell, "agent-request");
     assert!(approved.contains(PROMPT) && approved.ends_with(EXAMPLE));
@@ -289,7 +289,7 @@ pub(super) fn record(shell: &Rc<Shell>, dir: &Path) {
     // Hold the loopback response just long enough to see the real running
     // state. Compare the request at the HTTP boundary with the GTK preview.
     fs::write(fixture("pause-1"), "").unwrap();
-    film.click("Run task");
+    film.click("Run Task");
     assert_eq!(body(1)["messages"][1]["content"], approved);
     film.title("Code review   ·   Sample model reply");
     film.hold(20);
@@ -301,9 +301,9 @@ pub(super) fn record(shell: &Rc<Shell>, dir: &Path) {
     film.title("Connect a local MCP client");
     film.click("Local MCP");
     film.hold(18);
-    film.enable("Enable local MCP");
+    film.enable("Enable Local MCP");
     film.hold(24);
-    film.enable("Allow desktop requests");
+    film.enable("Allow Desktop Requests");
     film.hold(20);
     let mut client = Client::new(shell.nested);
     client.call(1, "aster_set_panel", serde_json::json!({"setting":"dock"}));
@@ -311,7 +311,7 @@ pub(super) fn record(shell: &Rc<Shell>, dir: &Path) {
     assert_eq!(shell.panel_status()["layout"], "taskbar");
     film.title("Approve one change to the desktop");
     film.hold(62);
-    film.click("Approve once");
+    film.click("Approve Once");
     assert!(client.result(1, true).contains("Dock"));
     assert_eq!(shell.panel_status()["layout"], "dock");
     film.hold(28);
