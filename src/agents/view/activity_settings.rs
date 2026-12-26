@@ -13,11 +13,11 @@ impl Center {
         title.add(&ui::short(&project.name, "pref-title", 24));
         title.add(&ui::paragraph(tr("Only the two preferences below are saved. Activity and undo copies expire when Aster closes."), "pref-help"));
         head.pack_start(&title, true, true, 0);
-        let open = ui::button(tr("View activity"), "secondary");
+        let open = ui::button(tr("View Activity"), "secondary");
         open.set_widget_name("activity-open");
         open.set_valign(gtk::Align::Center);
         open.connect_clicked(glib::clone!(@weak self as center => move |button| {
-            if let Some(shell) = center.shell.upgrade().filter(|s| s.project().id == id && button.is_mapped()) {
+            if let Some(shell) = center.shell.upgrade().filter(|s| active_button(s, id, button)) {
                 shell.show_agent_activity();
             }
         }));
@@ -32,16 +32,16 @@ impl Center {
         let (name, title, help, erase, done) = match kind {
             Retention::Approvals => (
                 "history",
-                "Remember approvals",
+                "Remember Approvals",
                 "Keep the last 32 action names, sources, times and outcomes. Turning this off clears this list. Saved conversations and running work are separate.",
-                "Clear history",
+                "Clear History",
                 "Activity history cleared.",
             ),
             Retention::Copies => (
                 "undo",
-                "Keep undo copies",
+                "Keep Undo Copies",
                 "Keep previous and edited text for up to four files. Turning this off clears the copies. Only unchanged files can be restored after review.",
-                "Clear copies",
+                "Clear Copies",
                 "Undo copies cleared. Project files are unchanged.",
             ),
         };
@@ -85,11 +85,17 @@ impl Center {
         card.add(&notice);
 
         toggle.connect_toggled(glib::clone!(@weak self as center, @weak controls, @weak notice => move |button| {
-            if !button.is_mapped() || !center.current_workspace(id) {
+            if !button.is_mapped() || !center.shell.upgrade().is_some_and(|s| s.project().id == id) {
                 return;
             }
             let enabled = button.is_active();
             if center.journal(id).borrow().prefs.enabled(kind) == enabled {
+                return;
+            }
+            if !center.shell.upgrade().is_some_and(|s| active_button(&s, id, button)) {
+                // A check button toggles before delivering the signal.
+                // Restore the real preference without clearing any copies.
+                button.set_active(!enabled);
                 return;
             }
             if center.retain_activity(id, kind, enabled).is_err() {
@@ -103,20 +109,25 @@ impl Center {
             notice.show();
         }));
         ask.connect_clicked(
-            glib::clone!(@weak controls, @weak cancel, @weak notice => move |button| {
-                if button.is_mapped() && button.is_sensitive() {
+            glib::clone!(@weak self as center, @weak controls, @weak cancel, @weak notice => move |button| {
+                if center.shell.upgrade().is_some_and(|s| active_button(&s, id, button)) {
                     notice.hide();
                     controls.set_visible_child_name("confirm");
                     cancel.grab_focus();
                 }
             }),
         );
-        cancel.connect_clicked(glib::clone!(@weak controls, @weak ask => move |_| {
-            controls.set_visible_child_name("idle");
-            ask.grab_focus();
-        }));
+        cancel.connect_clicked(
+            glib::clone!(@weak self as center, @weak controls, @weak ask => move |button| {
+                if !center.shell.upgrade().is_some_and(|s| active_button(&s, id, button)) {
+                    return;
+                }
+                controls.set_visible_child_name("idle");
+                ask.grab_focus();
+            }),
+        );
         confirm.connect_clicked(glib::clone!(@weak self as center, @weak controls, @weak ask, @weak notice => move |button| {
-            if !button.is_mapped() || !button.is_sensitive() || !center.current_workspace(id) {
+            if !center.shell.upgrade().is_some_and(|s| active_button(&s, id, button)) {
                 return;
             }
             center.erase_activity(id, kind);
@@ -126,11 +137,5 @@ impl Center {
             ask.grab_focus();
         }));
         card
-    }
-
-    fn current_workspace(&self, id: u64) -> bool {
-        self.shell
-            .upgrade()
-            .is_some_and(|shell| shell.project().id == id)
     }
 }
