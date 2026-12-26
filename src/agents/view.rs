@@ -8,10 +8,26 @@ mod destination;
 mod manual;
 mod project;
 mod results;
+mod search;
 
 use super::*;
 use crate::{locale::tr, shell::Page, ui};
 use gtk::prelude::*;
+
+/// GTK can finish activating a button *after* the user switched windows.
+/// Native Wayland tools remain mapped while minimized, and preview tools
+/// share one toplevel. Require both the exact foreground layer and active
+/// GTK window before acting on any decision, including Copy or Cancel.
+fn active_button(shell: &Shell, project: u64, button: &impl IsA<gtk::Button>) -> bool {
+    let button = button.as_ref();
+    button.is_sensitive()
+        && shell.in_front(button)
+        && button
+            .toplevel()
+            .and_then(|host| host.downcast::<gtk::Window>().ok())
+            .is_some_and(|host| host.is_active())
+        && shell.project().id == project
+}
 
 impl Desk {
     pub(super) fn panel(self: &Rc<Self>) -> gtk::Widget {
@@ -67,10 +83,10 @@ impl Desk {
     fn bind(self: &Rc<Self>, button: &gtk::Button, run: impl Fn(&Rc<Self>) + 'static) {
         let weak = Rc::downgrade(self);
         button.connect_clicked(move |b| {
-            if let Some(desk) = weak
-                .upgrade()
-                .filter(|d| d.valid() && b.is_mapped() && b.is_sensitive())
-            {
+            if let Some(desk) = weak.upgrade().filter(|d| {
+                d.view.upgrade().is_some_and(|view| b.is_ancestor(&view))
+                    && d.shell().is_some_and(|s| active_button(&s, d.id(), b))
+            }) {
                 run(&desk);
             }
         });
@@ -127,7 +143,7 @@ impl Desk {
         );
         let project = gtk::Button::new();
         project.set_widget_name("agent-workspace");
-        project.set_tooltip_text(Some(tr("Switch workspace · Ctrl+Alt+W")));
+        project.set_tooltip_text(Some(tr("Switch Workspace · Ctrl+Alt+W")));
         project.style_context().add_class("project-chip");
         let chip = ui::hbox(7);
         chip.add(&ui::icon("folder-symbolic", 16));
@@ -151,14 +167,14 @@ impl Desk {
         });
         mcp.set_tooltip_text(Some(tr("Local MCP · Ctrl+Alt+M")));
         header.add(&mcp);
-        let guide = ui::icon_button("help-browser-symbolic", tr("Aster guide · F1"));
+        let guide = ui::icon_button("help-browser-symbolic", tr("Aster User Guide · F1"));
         self.bind(&guide, |d| {
             if let Some(s) = d.shell() {
-                s.show(Page::Guide(true))
+                s.show(Page::Guide(crate::shell::GuideOrigin::Agents))
             }
         });
         header.add(&guide);
-        let settings = ui::icon_button("preferences-system-symbolic", tr("Workspace permissions"));
+        let settings = ui::icon_button("preferences-system-symbolic", tr("Workspace Permissions"));
         self.bind(&settings, |d| d.permissions());
         header.add(&settings);
         let root = ui::window::body(&root, &header, 12);
@@ -167,7 +183,7 @@ impl Desk {
         let aside = ui::vbox(6);
         aside.style_context().add_class("agent-rail");
         aside.set_width_request(190);
-        let new = self.action(&format!("+  {}", tr("New task")), "agent-nav", |d| {
+        let new = self.action(&format!("+  {}", tr("New Task")), "agent-nav", |d| {
             d.go(Screen::New)
         });
         new.set_widget_name("agent-new");
@@ -175,7 +191,7 @@ impl Desk {
             new.style_context().add_class("chosen");
         }
         aside.add(&new);
-        let overview = self.action(tr("Project overview"), "agent-nav", |d| {
+        let overview = self.action(tr("Project Overview"), "agent-nav", |d| {
             if d.overview.borrow().is_some() {
                 d.go(Screen::Overview);
             } else {
@@ -186,7 +202,7 @@ impl Desk {
             overview.style_context().add_class("chosen");
         }
         aside.add(&overview);
-        let actions = self.action(tr("Project actions"), "agent-nav", |d| {
+        let actions = self.action(tr("Project Actions"), "agent-nav", |d| {
             d.go(Screen::Actions)
         });
         actions.set_widget_name("agent-actions");
@@ -200,7 +216,7 @@ impl Desk {
             activity.style_context().add_class("chosen");
         }
         aside.add(&activity);
-        let recent = ui::label(tr("RECENT TASKS"), "eyebrow");
+        let recent = ui::label(tr("Recent Tasks"), "eyebrow");
         recent.set_margin_start(8);
         recent.set_margin_top(4);
         aside.add(&recent);
@@ -211,7 +227,7 @@ impl Desk {
         let privacy = if self.project.borrow().access.keep_results {
             tr("History saved locally")
         } else {
-            tr("Session only")
+            tr("Session Only")
         };
         let policy = self.action(privacy, "agent-privacy", |d| d.permissions());
         policy.set_tooltip_text(Some(tr("History and permissions for this workspace")));
@@ -300,7 +316,7 @@ fn status_class(status: Status) -> &'static str {
 /// view. Unlike a rendered answer this never interprets Markdown delimiters.
 fn plain(data: &str, name: &str) -> gtk::ScrolledWindow {
     let view = plain_view(data, name);
-    let scroller = ui::scroll(&view);
+    let scroller = ui::wrapped_scroll(&view);
     scroller.style_context().add_class("review-text");
     scroller
 }
