@@ -38,6 +38,24 @@ impl Terminal {
     pub(crate) fn tour_output(&self) -> String {
         self.0.current_tab().unwrap().shell.test_text().to_string()
     }
+
+    /// Exercise the active drawer, including its real VTE selection, only
+    /// on the scripted Wayland seat. Keep arbitrary input out of this hook.
+    pub(crate) fn test_diagnostic(&self, selected: bool) {
+        assert_eq!(std::env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+        assert_eq!(
+            std::env::var("ASTER_TEST_OUTPUT").as_deref(),
+            Ok("/case/results")
+        );
+        let tab = self.0.current_tab().unwrap();
+        wait_until(|| tab.shell.ready());
+        if selected {
+            tab.shell.select_test_text();
+        } else {
+            tab.shell.send_test_input("printf 'diagnostic-%d\\n' 374\n");
+            wait_until(|| tab.shell.test_text().contains("diagnostic-374"));
+        }
+    }
 }
 
 fn settings_button(inner: &Inner) -> gtk::Button {
@@ -52,7 +70,7 @@ fn settings_button(inner: &Inner) -> gtk::Button {
         .filter_map(|w| w.downcast::<gtk::Button>().ok())
         .find(|w| {
             w.tooltip_text()
-                .is_some_and(|tip| tip.starts_with("Terminal settings"))
+                .is_some_and(|tip| tip.starts_with("Terminal Settings"))
         })
         .unwrap()
 }
@@ -108,7 +126,9 @@ fn check_appearance(inner: &Inner, opacity: u8) {
             u32::from_ne_bytes(pixels[n..n + 4].try_into().unwrap())
         };
         for x in [6, width - 50] {
-            let color = pixel(x, height - 36);
+            // Sample inside the VTE band regardless of which edge owns
+            // the opaque tab strip.
+            let color = pixel(x, top + tab.shell.widget().allocated_height() - 24);
             let expected = if solid { 255 } else { alpha };
             assert!(
                 ((color >> 24) as u8).abs_diff(expected) <= 2,
@@ -233,11 +253,39 @@ fn live_tabs() {
         ModifierType::SUPER_MASK,
         ModifierType::MOD1_MASK,
     ] {
-        for key in [key::T, key::W, key::V] {
+        for key in [key::T, key::W, key::V, key::J, key::D] {
             assert!(!press(&terminal, shifted | extra, key));
         }
     }
     assert_eq!(inner.notebook.n_pages(), 1);
+    assert_eq!(inner.notebook.tab_pos(), gtk::PositionType::Bottom);
+    assert!(inner.notebook.style_context().has_class("attached-top"));
+    assert!(!press(&terminal, ctrl, key::d));
+    assert!(!press(&terminal, ctrl, key::j));
+    // A deliberate request with no selection opens an empty draft by
+    // default. Granting recent-line access applies to the very next click.
+    // This callback never contacts an agent or forwards text to a network.
+    let draft = Rc::new(RefCell::new(None));
+    terminal.on_troubleshoot(Rc::new(glib::clone!(@strong draft => move |text| {
+        draft.replace(Some(text));
+    })));
+    assert!(press(&terminal, shifted, key::J));
+    assert_eq!(draft.take().as_deref(), Some(""));
+    let controls = inner.notebook.action_widget(gtk::PackType::End).unwrap();
+    let troubleshoot = preferences::control(&controls, "terminal-troubleshoot")
+        .downcast::<gtk::Button>()
+        .unwrap();
+    config::save("terminal-recent-lines", &true).unwrap();
+    troubleshoot.emit_clicked();
+    assert!(draft.take().is_some_and(|text| text.contains("first-57")));
+    config::save("terminal-recent-lines", &false).unwrap();
+    assert!(press(&terminal, shifted, key::D));
+    assert_eq!(inner.notebook.tab_pos(), gtk::PositionType::Top);
+    assert!(!inner.notebook.style_context().has_class("attached-top"));
+    assert_eq!(config::load::<Geometry>("terminal").vertical, 50);
+    assert!(press(&terminal, shifted, key::D));
+    assert!(config::load::<Geometry>("terminal").attached());
+    assert_eq!(inner.current_tab().unwrap().page, first.page);
     assert!(!press(&terminal, ctrl, key::c));
     assert!(!press(&terminal, ModifierType::empty(), key::Escape));
     assert!(!press(&terminal, ModifierType::empty(), key::Tab));
@@ -265,6 +313,8 @@ fn live_tabs() {
     assert_eq!(inner.current_tab().unwrap().page, first.page);
     terminal.toggle();
     assert!(!terminal.is_visible());
+    troubleshoot.emit_clicked();
+    assert!(draft.borrow().is_none());
     assert!(terminal.has_running_sessions());
     assert!(editor.is_focus());
     let hidden_close = first
@@ -300,7 +350,9 @@ fn live_tabs() {
     assert_eq!(anchor.x(), x + button.allocated_width() / 2);
     assert_eq!(anchor.y(), y);
     assert_eq!(anchor.height(), button.allocated_height());
-    let body = layout.child().unwrap().downcast::<gtk::Box>().unwrap();
+    let body = preferences::control(layout.upcast_ref(), "terminal-settings-form")
+        .downcast::<gtk::Box>()
+        .unwrap();
     let controls = body
         .children()
         .into_iter()
@@ -384,6 +436,7 @@ fn live_tabs() {
     let restored = Terminal::new();
     assert_eq!(*restored.0.appearance.borrow(), appearance);
     assert_eq!(restored.0.geometry.get(), inner.geometry.get());
+    assert_eq!(restored.0.notebook.tab_pos(), gtk::PositionType::Top);
     preferences::preview_live_tabs(&terminal);
     inner.notebook.reorder_child(&second.page, Some(0));
     assert!(press(&terminal, ModifierType::MOD1_MASK, key::_1));
