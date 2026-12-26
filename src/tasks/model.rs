@@ -73,9 +73,9 @@ pub(super) fn resolve<'a>(
     best.map(str::to_owned)
 }
 
-pub(super) fn arrange(
+pub(super) fn arrange<'a>(
     pins: Vec<String>,
-    windows: &[Window],
+    windows: impl IntoIterator<Item = &'a Window>,
     group: bool,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Vec<Item> {
