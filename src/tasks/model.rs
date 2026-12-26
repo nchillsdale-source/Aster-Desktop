@@ -31,6 +31,7 @@ pub(super) struct Item {
     pub desktop_id: Option<String>,
     pub pinned_slot: bool,
     pub windows: Vec<Window>,
+    pub preview: Option<super::preview::Status>,
 }
 
 /// Prefer an exact desktop ID. A short name or StartupWMClass must identify
@@ -85,6 +86,7 @@ pub(super) fn arrange<'a>(
             desktop_id: Some(id),
             pinned_slot: true,
             windows: Vec::new(),
+            preview: None,
         })
         .collect();
     for window in windows {
@@ -113,6 +115,7 @@ pub(super) fn arrange<'a>(
                 desktop_id,
                 pinned_slot: false,
                 windows: vec![window.clone()],
+                preview: None,
             });
         }
     }
