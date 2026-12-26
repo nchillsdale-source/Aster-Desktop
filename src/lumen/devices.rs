@@ -18,7 +18,7 @@ enum Job {
 impl Job {
     fn label(&self) -> &'static str {
         match self {
-            Self::Mount(_) => "Mount and open",
+            Self::Mount(_) => "Mount and Open",
             Self::Unmount(_) => "Unmount",
             _ => "Eject",
         }
@@ -208,7 +208,7 @@ impl Browser {
             if let Some(path) = device.location {
                 self.link_folder(&button, path);
             } else if let Some(job) = device.jobs.iter().find(|j| matches!(j, Job::Mount(_))) {
-                let hint = format!("Mount and open {title}");
+                let hint = format!("Mount and Open {title}");
                 button.set_tooltip_text(Some(&hint));
                 if let Some(accessible) = button.accessible() {
                     accessible.set_name(&hint);
@@ -221,7 +221,7 @@ impl Browser {
                 let options = view::button(
                     "device",
                     "view-more-symbolic",
-                    &format!("Device actions for {title}"),
+                    &format!("Device Actions for {title}"),
                 );
                 let jobs = device.jobs;
                 options.connect_clicked(glib::clone!(@weak self as browser => move |anchor|{
