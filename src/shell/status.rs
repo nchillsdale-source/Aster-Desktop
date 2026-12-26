@@ -71,7 +71,7 @@ impl Shell {
             group.add(&button);
         }
         tabs.pack_start(&group, true, true, 0);
-        let close = ui::icon_button("window-close-symbolic", "Close system panel");
+        let close = ui::icon_button("window-close-symbolic", "Close System Panel");
         close.connect_clicked(glib::clone!(@weak self as shell => move |_|shell.close()));
         tabs.add(&close);
         root.add(&tabs);
@@ -96,11 +96,11 @@ impl Shell {
                 button.style_context().add_class("status-link");
                 if let Some(info) = button.accessible() {
                     let full = if id == "portals" {
-                        "Screen sharing"
+                        "Screen Sharing"
                     } else {
                         label
                     };
-                    info.set_name(&format!("{full} settings"));
+                    info.set_name(&format!("{full} Settings"));
                 }
                 let tile = ui::vbox(5);
                 tile.set_halign(gtk::Align::Center);
