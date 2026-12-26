@@ -81,6 +81,9 @@ fn project_workspaces() {
     click(&shell, "workspace-open-folder");
     let draft = entry(&shell, "workspace-path");
     let name = entry(&shell, "workspace-name");
+    // An unmounted form must retain its entire frame. Hold only a weak
+    // reference so this test cannot keep a detached title bar alive.
+    let draft_header = control(&shell, "aster-titlebar").downgrade();
     draft.set_text("~/Projects");
     name.set_text("Unfinished name");
     let browse = || {
@@ -107,6 +110,8 @@ fn project_workspaces() {
     screenshot(&shell, "project-folders");
     press(&shell, Mod::empty(), key::Escape);
     assert!(draft.is_mapped() && !picker.is_mapped());
+    assert_eq!(draft_header.upgrade(), named(&shell, "aster-titlebar"));
+    assert!(control(&shell, "frame-close").is_sensitive());
     assert!(shell.controls().action_group("aster-picker").is_none());
     assert_eq!(draft.text(), "~/Projects");
     assert_eq!(name.text(), "Unfinished name");
@@ -116,6 +121,7 @@ fn project_workspaces() {
     browse();
     click(&shell, "picker-cancel");
     assert!(draft.is_mapped());
+    assert!(draft_header.upgrade().is_some_and(|bar| bar.is_mapped()));
     assert_eq!(name.text(), "Unfinished name");
 
     // A close or shortcut while browsing must discard the old callback.
@@ -130,6 +136,7 @@ fn project_workspaces() {
     click(&shell, "Projects");
     click(&shell, "workspace-open-folder");
     let path = entry(&shell, "workspace-path");
+    let form_header = control(&shell, "aster-titlebar").downgrade();
     path.set_text("~/Projects");
     let project = root.join("embedding lab");
     let chooser = browse();
@@ -163,6 +170,8 @@ fn project_workspaces() {
     click(&shell, "picker-accept");
     assert_eq!(shell.project().id, 0);
     assert!(path.is_mapped() && path.has_focus());
+    assert!(form_header.upgrade().is_some_and(|bar| bar.is_mapped()));
+    assert!(control(&shell, "frame-maximize").is_sensitive());
     assert_eq!(path.text().as_str(), project.to_str().unwrap());
     click(&shell, "workspace-open");
     let first = shell.project().id;
@@ -201,6 +210,13 @@ fn project_workspaces() {
     click(&shell, &format!("workspace-settings-{first}"));
     click(&shell, "workspace-history");
     click(&shell, "workspace-save");
+    assert!(shell.project().access.keep_results);
+    assert!(named(&shell, "workspace-clear-history").is_some());
+    // Neither Return from the name entry nor a repeated click on the
+    // previous Save action may confirm deletion of stored AI history.
+    entry(&shell, "workspace-name").emit_activate();
+    assert!(shell.project().access.keep_results);
+    click(&shell, "workspace-clear-history");
     for key in ["assistant-history", "agent-history"] {
         assert_eq!(
             fs::read_to_string(config::directory_for(first).join(format!("{key}.json"))).unwrap(),
@@ -235,6 +251,16 @@ fn project_workspaces() {
     let fourth = shell.project().id;
     click(&shell, "Projects");
     click(&shell, &format!("workspace-archive-{fourth}"));
+    // A retained button from a hidden confirmation should never end a
+    // project session or discard its drafts.
+    let confirm = button(&shell, "workspace-confirm-archive");
+    shell.minimize();
+    assert!(!confirm.is_mapped());
+    confirm.clicked();
+    assert_eq!(shell.project().id, fourth);
+    assert!(!shell.project().archived);
+    shell.show(Page::Workspaces);
+    pump(100);
     click(&shell, "workspace-confirm-archive");
     assert_eq!(shell.project().id, 0);
     assert!(shell.workspace_registry().find(fourth).unwrap().archived);
@@ -315,4 +341,403 @@ fn project_workspaces() {
     window.close();
     pump(90);
     assert!(!window.is_mapped());
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--cosmic] workspace_permissions"]
+fn workspace_permissions() {
+    let shell = private_shell("workspace-permissions");
+    let folder = Path::new("/case/fixture/home/Document tools");
+    fs::create_dir_all(folder).unwrap();
+    shell.open_project(folder, "Document tools").unwrap();
+    let before = shell.project();
+    shell.show(Page::Workspaces);
+    pump(100);
+    shell.minimize();
+    let revision = shell.workspace_revision.get();
+    assert_eq!(shell.minimized.borrow().len(), 1);
+    shell.show_setting("workspace");
+    pump(160);
+    let state = || {
+        control(&shell, "workspace-dirty")
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text()
+    };
+    assert_eq!(state(), "Saved");
+    assert!(!control(&shell, "workspace-save").is_sensitive());
+    assert!(!control(&shell, "workspace-cancel").is_sensitive());
+    entry(&shell, "workspace-name").set_text("Text tools");
+    click(&shell, "workspace-files");
+    click(&shell, "workspace-edits");
+    click(&shell, "workspace-commands");
+    assert_eq!(state(), "Unsaved changes");
+    assert!(!control(&shell, "workspace-manage").is_sensitive());
+    assert_eq!(before, shell.project());
+    screenshot(&shell, "workspace-permissions");
+    super::settings::visit(&shell, "mcp");
+    super::settings::visit(&shell, "workspace");
+    assert!(checked(&shell, "workspace-commands"));
+    click(&shell, "workspace-cancel");
+    assert_eq!(before, shell.project());
+    assert!(!checked(&shell, "workspace-files"));
+    assert!(!checked(&shell, "workspace-edits"));
+    assert!(!checked(&shell, "workspace-commands"));
+    assert_eq!(entry(&shell, "workspace-name").text(), before.name);
+    assert_eq!(state(), "Saved");
+    // Changing only the local limit must be keyboard accessible and
+    // reversible. Pausing local AI leaves the draft preference intact.
+    let context = control(&shell, "workspace-local-context")
+        .downcast::<gtk::ComboBoxText>()
+        .unwrap();
+    let pending = control(&shell, "workspace-local-context-pending");
+    assert_eq!(context.active_text().as_deref(), Some("8K tokens"));
+    assert!(context.is_sensitive());
+    context.grab_focus();
+    pump(90);
+    send_key(&shell, key::Down);
+    assert_eq!(context.active_text().as_deref(), Some("16K tokens"));
+    assert!(pending.is_mapped());
+    assert_eq!(state(), "Unsaved changes");
+    assert!(control(&shell, "workspace-save").is_sensitive());
+    assert_eq!(before, shell.project());
+    screenshot(&shell, "workspace-context");
+    click(&shell, "workspace-local-ai");
+    assert!(!context.is_sensitive());
+    assert_eq!(context.active(), Some(1));
+    click(&shell, "workspace-cancel");
+    assert!(context.is_sensitive());
+    assert_eq!(context.active(), Some(0));
+    assert!(!pending.is_mapped());
+    context.set_active(Some(1));
+    click(&shell, "workspace-save");
+    assert_eq!(shell.project().access.local_context.tokens(), Some(16384));
+    assert_eq!(shell.workspace_revision.get(), revision);
+    assert_eq!(shell.minimized.borrow().len(), 1);
+    saved_project(&shell);
+    context.set_active(Some(2));
+    click(&shell, "workspace-files");
+    click(&shell, "workspace-edits");
+    click(&shell, "workspace-history");
+    click(&shell, "workspace-save");
+    assert!(shell.project().access.keep_results);
+    assert_ne!(shell.workspace_revision.get(), revision);
+    assert!(shell.minimized.borrow().is_empty());
+    assert_eq!(shell.project().access.local_context.tokens(), Some(32768));
+    assert!(!pending.is_mapped());
+    assert_eq!(state(), "Saved");
+
+    // A reset now uses the just-saved state. Revoking a prerequisite
+    // must clear all dependent grants and warn before deleting history.
+    context.set_active(Some(3));
+    click(&shell, "workspace-overview");
+    assert!(!checked(&shell, "workspace-edits"));
+    click(&shell, "workspace-history");
+    assert!(state().contains("clears stored AI history"));
+    click(&shell, "workspace-cancel");
+    assert_eq!(context.active(), Some(2));
+    assert!(checked(&shell, "workspace-files"));
+    assert!(checked(&shell, "workspace-edits"));
+    assert!(checked(&shell, "workspace-history"));
+    click(&shell, "workspace-external-ai");
+    let stale = control(&shell, "workspace-save")
+        .downcast::<gtk::Button>()
+        .unwrap();
+    shell.close();
+    stale.clicked();
+    assert!(!shell.project().access.external_ai);
+    saved_project(&shell);
+}
+
+/// Exercise the same fixed action rows with both the compact header and
+/// expanded category navigation. All fixture strings are synthetic.
+#[test]
+#[ignore = "scripts/test-wayland [--cosmic] project_permissions_spanish"]
+fn project_permissions_spanish() {
+    assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+    let data = Path::new("/case/fixture/project-privacy-data");
+    env::set_var("XDG_DATA_HOME", data);
+    fs::create_dir_all(data.join("applications")).unwrap();
+    // GIO detects local folder support through this placeholder. The
+    // fixture is never launched, even when we focus its play button.
+    fs::write(
+        data.join("applications/privacy-editor.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Sample editor\nIcon=text-editor\nExec=/usr/bin/false %f\n",
+    ).unwrap();
+    let shell = private_shell("project-privacy-es");
+    let path = Path::new("/case/fixture/home/Sample project");
+    fs::create_dir_all(path).unwrap();
+    shell.open_project(path, "Studio review").unwrap();
+    config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+    crate::locale::initialize();
+
+    // Use the real size policy, high contrast stylesheet and localized
+    // buttons. These settings belong only to the disposable test profile.
+    shell.show_setting("accessibility");
+    pump(160);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    assert_eq!(crate::accessibility::reading_width(125), 100);
+    assert!(checked(&shell, "access-contrast"));
+    shell.close();
+    pump(100);
+
+    let text = |name: &str| {
+        control(&shell, name)
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text()
+    };
+    let access = |name: &str| control(&shell, name).accessible().unwrap().name().unwrap();
+    for (width, height, kind) in [(700, 450, "compact"), (1120, 690, "wide")] {
+        config::save(
+            "settings-window",
+            &serde_json::json!({"width":width,"height":height}),
+        )
+        .unwrap();
+        shell.show_setting("workspace");
+        pump(185);
+        let frame = shell.popup.borrow().as_ref().unwrap().surface.clone();
+        assert_eq!(
+            (frame.allocated_width(), frame.allocated_height()),
+            (width, height)
+        );
+        let fits = |id: &str| {
+            assert_eq!(
+                (frame.allocated_width(), frame.allocated_height()),
+                (width, height),
+                "unexpected frame resize for {id}"
+            );
+            let area = control(&shell, id);
+            let (x, y) = area.translate_coordinates(&frame, 0, 0).unwrap();
+            assert!(
+                x >= 0
+                    && y >= 0
+                    && x + area.allocated_width() <= width - 8
+                    && y + area.allocated_height() <= height - 8,
+                "{id} at ({x}, {y}) size {} × {} outside {width} x {height}",
+                area.allocated_width(),
+                area.allocated_height()
+            );
+        };
+        let no_sideways = |id: &str| {
+            let scroll = control(&shell, id)
+                .ancestor(gtk::ScrolledWindow::static_type())
+                .unwrap()
+                .downcast::<gtk::ScrolledWindow>()
+                .unwrap();
+            let h = scroll.hadjustment();
+            assert!(
+                h.upper() <= h.page_size() + 1.,
+                "{id} needs {} for {}",
+                h.upper(),
+                h.page_size()
+            );
+        };
+        assert_eq!(access("workspace-name"), "Nombre visible");
+        assert_eq!(text("workspace-owner"), "Studio review");
+        entry(&shell, "workspace-name").set_text("Pending name");
+        click(&shell, "workspace-files");
+        click(&shell, "workspace-commands");
+        assert_eq!(text("workspace-dirty"), "Cambios sin guardar");
+        assert_eq!(text("workspace-files-pending"), "Se activará");
+        assert!(access("workspace-commands").contains("Se activará"));
+        assert!(!shell.project().access.commands);
+        fits("workspace-save");
+        fits("workspace-cancel");
+        no_sideways("workspace-commands");
+        screenshot(&shell, &format!("permissions-es-{kind}"));
+        click(&shell, "workspace-cancel");
+        assert!(!checked(&shell, "workspace-commands"));
+        assert_eq!(entry(&shell, "workspace-name").text(), "Studio review");
+        let context = control(&shell, "workspace-local-context")
+            .downcast::<gtk::ComboBoxText>()
+            .unwrap();
+        assert_eq!(access("workspace-local-context"), "Contexto de Ollama");
+        context.grab_focus();
+        context.set_active(Some(3));
+        assert_eq!(context.active_text().as_deref(), Some("Valor del servidor"));
+        assert!(access("workspace-local-context").contains("Cambios sin guardar"));
+        assert!(context
+            .accessible()
+            .unwrap()
+            .description()
+            .unwrap()
+            .contains("más memoria"));
+        screenshot(&shell, &format!("workspace-context-es-{kind}"));
+        fits("workspace-local-context-help");
+        fits("workspace-local-context");
+        no_sideways("workspace-local-context");
+        click(&shell, "workspace-cancel");
+        click(&shell, "workspace-history");
+        click(&shell, "workspace-save");
+        click(&shell, "workspace-history");
+        let (save_left, _) = control(&shell, "workspace-save")
+            .translate_coordinates(&frame, 0, 0)
+            .unwrap();
+        click(&shell, "workspace-save");
+        assert!(shell.project().access.keep_results);
+        // Let GTK recalculate the wrapped warning and both buttons before
+        // comparing the new targets against the previous Save position.
+        screenshot(&shell, &format!("confirm-history-es-{kind}"));
+        fits("workspace-clear-history");
+        let clear = control(&shell, "workspace-clear-history");
+        let (clear_left, _) = clear.translate_coordinates(&frame, 0, 0).unwrap();
+        assert!(
+            clear_left + clear.allocated_width() <= save_left,
+            "the destructive action overlaps the previous Save target"
+        );
+        assert!(control(&shell, "workspace-cancel").is_focus());
+        assert_eq!(
+            button(&shell, "workspace-clear-history").label().as_deref(),
+            Some("Guardar y borrar")
+        );
+        // Changing the draft after a warning withdraws that confirmation.
+        click(&shell, "workspace-local-ai");
+        assert!(named(&shell, "workspace-clear-history").is_none());
+        click(&shell, "workspace-local-ai");
+        click(&shell, "workspace-save");
+        click(&shell, "workspace-clear-history");
+        assert!(!shell.project().access.keep_results);
+        super::settings::visit(&shell, "mcp");
+        let switch = |id: &str| control(&shell, id).downcast::<gtk::Switch>().unwrap();
+        assert_eq!(access("Enable local MCP"), "Activar MCP local");
+        assert!(switch("Allow desktop requests")
+            .accessible()
+            .unwrap()
+            .description()
+            .unwrap()
+            .contains("Ctrl+Alt+M"));
+        switch("Enable local MCP").set_active(true);
+        switch("Share workspace names").set_active(true);
+        switch("Allow desktop requests").set_active(true);
+        pump(150);
+        assert!(text("mcp-disclosure").starts_with("Nombres compartidos"));
+        assert_eq!(text("mcp-access"), "Preguntar siempre");
+        fits("mcp-disconnect");
+        no_sideways("Enable local MCP");
+        screenshot(&shell, &format!("mcp-es-{kind}"));
+        click(&shell, "mcp-disconnect");
+        assert!(!switch("Share workspace names").is_active());
+        assert!(!switch("Allow desktop requests").is_active());
+        super::settings::visit(&shell, "project-apps");
+        assert_eq!(access("project-app-search"), "Buscar una app instalada");
+        fits("project-app-launch-all");
+        no_sideways("project-app-search");
+        control(&shell, "project-app-search")
+            .downcast::<gtk::SearchEntry>()
+            .unwrap()
+            .set_text("privacy-editor");
+        pump(80);
+        let add = "project-app-add-privacy-editor.desktop";
+        let send = "project-app-folder-privacy-editor.desktop";
+        let play = "project-app-launch-privacy-editor.desktop";
+        let remove = "project-app-remove-privacy-editor.desktop";
+        assert_eq!(access(add), "Añadir · Sample editor");
+        click(&shell, add);
+        assert_eq!(access(send), "Pasar carpeta · Sample editor");
+        assert_eq!(access(play), "Abrir Sample editor");
+        assert_eq!(access(remove), "Quitar de la lista · Sample editor");
+        assert!(!checked(&shell, send));
+        control(&shell, send).grab_focus();
+        click(&shell, send);
+        assert!(control(&shell, send).is_focus());
+        assert!(text("project-app-folder-note").starts_with("1 app recibirá"));
+        assert!(checked(&shell, send));
+        no_sideways(send);
+        screenshot(&shell, &format!("apps-es-{kind}"));
+        click(&shell, remove);
+        assert!(!control(&shell, "project-app-launch-all").is_sensitive());
+        shell.close();
+        pump(80);
+    }
+}
+
+/// Block individual atomic writes using directories in this private
+/// profile. This simulates two different storage failures without relying
+/// on disk exhaustion, file permissions or a particular test UID.
+#[test]
+#[ignore = "scripts/test-wayland [--cosmic] workspace_history_failure"]
+fn workspace_history_failure() {
+    let shell = private_shell("workspace-history-fail-safe");
+    let folder = Path::new("/case/fixture/home/History fixture");
+    fs::create_dir_all(folder).unwrap();
+    shell.open_project(folder, "History fixture").unwrap();
+    let project = shell.project();
+    let id = project.id;
+    let mut enabled = project.access;
+    enabled.keep_results = true;
+    let off = project.access;
+    let dir = config::directory_for(id);
+    assert!(dir.starts_with("/case/fixture/"));
+    let tasks = dir.join("agent-history.json");
+    let chats = dir.join("assistant-history.json");
+    let blocked = |path: &Path| path.with_extension(format!("{}.tmp", std::process::id()));
+    let registry_block = blocked(&config::directory().join("workspaces.json"));
+    let chat_block = blocked(&chats);
+    let retain = || {
+        shell.edit_workspace(id, &project.name, enabled).unwrap();
+        for key in ["agent-history", "assistant-history"] {
+            config::save_for(id, key, &["sample transcript"]).unwrap();
+        }
+    };
+    retain();
+    let original = fs::read(&tasks).unwrap();
+
+    // Validation and registry I/O happen before the first history write.
+    assert!(shell.edit_workspace(id, "", off).is_err());
+    fs::create_dir(&registry_block).unwrap();
+    assert!(shell.edit_workspace(id, &project.name, off).is_err());
+    fs::remove_dir(&registry_block).unwrap();
+    assert!(shell.project().access.keep_results);
+    assert!(!shell.workspace_registry().history_pending(id));
+    assert_eq!(fs::read(&tasks).unwrap(), original);
+    assert_eq!(fs::read(&chats).unwrap(), original);
+    saved_project(&shell);
+
+    // Once the decision is saved, failure on the second file leaves an
+    // explicit retry, with retention off on disk and in the live shell.
+    fs::create_dir(&chat_block).unwrap();
+    shell.show_setting("workspace");
+    pump(160);
+    click(&shell, "workspace-history");
+    click(&shell, "workspace-save");
+    click(&shell, "workspace-clear-history");
+    assert!(named(&shell, "workspace-history-pending").is_some());
+    assert!(!control(&shell, "workspace-history").is_sensitive());
+    assert!(!shell.project().access.keep_results);
+    assert!(shell.workspace_registry().history_pending(id));
+    assert_eq!(fs::read(&tasks).unwrap(), b"[]\n");
+    assert_eq!(fs::read(&chats).unwrap(), original);
+    assert!(shell.edit_workspace(id, &project.name, enabled).is_err());
+    saved_project(&shell);
+    shell.close();
+    shell.show_setting("workspace");
+    pump(160);
+    assert!(named(&shell, "workspace-history-retry").is_some());
+    fs::remove_dir(&chat_block).unwrap();
+
+    // Another read-only caller, e.g. Lumen, must not erase anything.
+    assert!(Registry::load().0.history_pending(id));
+    assert_eq!(fs::read(&chats).unwrap(), original);
+    click(&shell, "workspace-history-retry");
+    assert!(!shell.workspace_registry().history_pending(id));
+    assert!(control(&shell, "workspace-history").is_sensitive());
+    assert!(named(&shell, "workspace-history-pending").is_none());
+    assert!(!checked(&shell, "workspace-history"));
+    assert_eq!(fs::read(&chats).unwrap(), b"[]\n");
+    saved_project(&shell);
+    shell.close();
+
+    // A future shell mount can also finish work for an inactive project.
+    retain();
+    fs::create_dir(&chat_block).unwrap();
+    shell.edit_workspace(id, &project.name, off).unwrap();
+    fs::remove_dir(&chat_block).unwrap();
+    assert!(shell.workspace_registry().history_pending(id));
+    shell.switch_workspace(0).unwrap();
+    assert!(!shell.workspace_registry().history_pending(id));
+    assert_eq!(fs::read(&chats).unwrap(), b"[]\n");
+    assert_eq!(fs::read(&tasks).unwrap(), b"[]\n");
+    saved_project(&shell);
 }
