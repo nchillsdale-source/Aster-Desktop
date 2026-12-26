@@ -1,0 +1,12 @@
+[Icon Theme]
+Name=Aster
+Comment=Symbolic title bar controls for the nested desktop
+Inherits=Adwaita,hicolor
+Directories=16x16/actions
+
+[16x16/actions]
+Size=16
+Type=Scalable
+MinSize=8
+MaxSize=128
+Context=Actions
