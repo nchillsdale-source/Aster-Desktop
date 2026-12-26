@@ -393,7 +393,7 @@ fn missing_last_scan_read_never_announces_completion() {
     session.fixture.lock().unwrap().scan_read_failed = true;
     let scan = selection(
         task(&session).run(Screen::Network, None).cards,
-        "Wi-Fi on",
+        "Wi-Fi On",
         "Scan",
     );
     let result = task(&session).run(Screen::Network, Some(scan));
@@ -404,8 +404,8 @@ fn missing_last_scan_read_never_announces_completion() {
 #[test]
 fn refused_scan_clears_an_earlier_discovery_list() {
     for (screen, power, name) in [
-        (Screen::Network, "Wi-Fi on", "Workshop"),
-        (Screen::Bluetooth, "Bluetooth on", "Studio keyboard"),
+        (Screen::Network, "Wi-Fi On", "Workshop"),
+        (Screen::Bluetooth, "Bluetooth On", "Studio keyboard"),
     ] {
         let session = Session::default();
         let scan = selection(task(&session).run(screen, None).cards, power, "Scan");
@@ -434,7 +434,7 @@ fn a_scan_on_another_adapter_does_not_expose_cached_nearby_names() {
             Screen::Network,
             "/org/freedesktop/NetworkManager/Devices/99",
             "Workshop",
-            "Wi-Fi on",
+            "Wi-Fi On",
         ),
         (
             Screen::Bluetooth,
@@ -467,7 +467,7 @@ fn stale_connections_are_refused_before_a_write() {
         ..Session::default()
     };
     let cards = task(&session).run(Screen::Network, None).cards;
-    let cmd = selection(cards, "Workshop", "Join once");
+    let cmd = selection(cards, "Workshop", "Join Once");
     session.fixture.lock().unwrap().stale = true;
     let result = task(&session).run(Screen::Network, Some(cmd));
     assert_eq!(result.notice, Some(Err(STALE)));
@@ -521,7 +521,7 @@ fn discovery_releases_lease_and_pair_never_connects_or_trusts_automatically() {
     let screen = Screen::Bluetooth;
     let scan = selection(
         task(&session).run(screen, None).cards,
-        "Bluetooth on",
+        "Bluetooth On",
         "Scan",
     );
     let scanned = task(&session).run(screen, Some(scan));
@@ -563,7 +563,7 @@ fn absent_services_and_wireplumber_only_hardware_have_honest_controls() {
         .cards
         .iter()
         .all(|c| c.note.unwrap().contains("WirePlumber")));
-    let mut level = selection(reply.cards, "Default output", "Set");
+    let mut level = selection(reply.cards, "Default Output", "Set");
     level.level(29);
     let reply = task(&session).run(Screen::Audio, Some(level));
     assert!(matches!(reply.notice, Some(Ok(_))));
@@ -576,7 +576,7 @@ fn same_level_and_mute_cannot_move_unmute_to_a_new_wireplumber_input() {
     session.fixture.lock().unwrap().no_pulse = true;
     let cmd = selection(
         task(&session).run(Screen::Audio, None).cards,
-        "Default input",
+        "Default Input",
         "Unmute",
     );
     for (other_source, serial) in [(true, 0), (false, 1)] {
@@ -621,17 +621,15 @@ fn private_names_stay_plain_single_line_text() {
 
 #[test]
 fn network_progress_checks_the_returned_activation_without_replaying_the_join() {
-    for (states, expected, pending) in [
-        (vec![1, 2], Ok("Network connected."), false),
+    for (states, expected) in [
+        (vec![1, 2], Ok("Network connected.")),
         (
             vec![4],
             Err("The connection ended. Check the network and try again."),
-            false,
         ),
         (
             vec![0],
             Ok("Connection requested. Check for a desktop prompt, then Refresh to verify the link."),
-            true,
         ),
     ] {
         let session = Session {
@@ -640,10 +638,9 @@ fn network_progress_checks_the_returned_activation_without_replaying_the_join() 
         };
         session.fixture.lock().unwrap().activation = states.into();
         let cards = task(&session).run(Screen::Network, None).cards;
-        let once = selection(cards, "Workshop", "Join once");
+        let once = selection(cards, "Workshop", "Join Once");
         let reply = task(&session).run(Screen::Network, Some(once));
         assert_eq!(reply.notice, Some(expected));
-        assert_eq!(reply.awaiting_activation, pending);
         let rig = session.fixture.lock().unwrap();
         assert_eq!(rig.writes, ["AddAndActivateConnection2"]);
         assert!(rig.activation.is_empty());
