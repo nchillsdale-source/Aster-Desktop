@@ -19,7 +19,7 @@ pub(super) fn controls() -> gtk::Box {
 fn heading() -> gtk::Box {
     let header = ui::hbox(8);
     header.add(&ui::icon("audio-volume-high-symbolic", 17));
-    header.pack_start(&ui::label("Shared output", "system-title"), true, true, 0);
+    header.pack_start(&ui::label("Shared Output", "system-title"), true, true, 0);
     header
 }
 
@@ -29,7 +29,7 @@ fn intro(root: &gtk::Box, error: Option<&str>) {
         if error.is_some() {
             "Retry"
         } else {
-            "Load controls"
+            "Load Controls"
         },
         "system-action",
     );
@@ -51,7 +51,7 @@ fn display(root: &gtk::Box, output: Output) {
     let level = ui::label(&format!("{state} · {}%", output.level()), "caption");
     level.set_widget_name("system-audio-state");
     header.add(&level);
-    let reload = ui::icon_button("view-refresh-symbolic", "Reload default output settings");
+    let reload = ui::icon_button("view-refresh-symbolic", "Reload Default Output Settings");
     reload.connect_clicked(glib::clone!(@weak root, @strong output => move |button| {
         if button.is_mapped() { apply(&root, Some(output.clone()), Action::Read); }
     }));
