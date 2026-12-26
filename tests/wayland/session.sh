@@ -72,6 +72,29 @@ attach_private_seat() {
     seat=$!
     trap 'kill "$seat" "$compositor" 2>/dev/null || true' EXIT
 }
+# GTK can complete every assertion after EGL loses a frame. Check the
+# compositor's own log for invalid surface queries and failed submissions.
+# This also catches a skipped draw after a hidden window uploaded a texture.
+check_nested_frames() {
+    [[ $ASTER_TEST_COMPOSITOR == cosmic ]] || return 0
+    [[ -r $1 ]] || { echo "Missing compositor log $1" >&2; return 1; }
+    if grep -E 'BAD_SURFACE|Failed to render frame|Failed to submit buffer for display' "$1" >&2; then
+        echo "Nested compositor lost its drawing surface or failed to present a frame." >&2
+        return 1
+    fi
+}
+
+# Existing-session fixtures exercise a clean, already onboarded desktop.
+# First launch and recovery have their own tests. Only write in this seat.
+case ${1:-} in
+    release|windows|notifications|repaint|repaint-motion|lumen-release|performance|performance-motion)
+        [[ $XDG_CONFIG_HOME == /case/fixture/config ]] || exit 2
+        profile=$XDG_CONFIG_HOME/aster-desktop
+        if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then profile+=/nested/aster-desktop; fi
+        mkdir -p "$profile"
+        printf 'true\n' > "$profile/welcome.json"
+        ;;
+esac
 # The packaged app gets the same virtual seat but executes the real launcher.
 if [[ ${1:-} == release ]]; then
     attach_private_seat
@@ -86,6 +109,7 @@ fi
 if [[ ${1:-} == performance || ${1:-} == performance-motion ]]; then
     attach_private_seat
     timeout -k 3 55 python3 -B /case/bin/performance.py "$1"
+    check_nested_frames "$ASTER_TEST_OUTPUT/$ASTER_TEST_REPORT.log"
     exit
 fi
 if [[ ${1:-} == lumen-release ]]; then
@@ -111,6 +135,11 @@ fi
 if [[ ${1:-} == windows || ${1:-} == notifications ]]; then
     attach_private_seat
     timeout -k 3 70 python3 -B "/case/bin/$1.py"
+    if [[ $1 == windows ]]; then
+        check_nested_frames "$ASTER_TEST_OUTPUT/cosmic-windows.log"
+    else
+        check_nested_frames "$ASTER_TEST_OUTPUT/cosmic-inbox.log"
+    fi
     exit
 fi
 # GTK owns process-global state. Invoke each ignored test in a fresh process
@@ -126,13 +155,24 @@ if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     prefix=(dbus-run-session -- /case/bin/aster-comp --no-xwayland)
 fi
 for name in "${names[@]}"; do
-    if [[ ( "$name" == tray::* || "$name" == tasks::* || "$name" == lumen::* || "$name" == shell::*shortcut_drag || "$name" == shell::*pointer_at_edge || "$name" == shell::*terminal_anchor || "$name" == shell::*window_frames || "$name" == shell::*assistant_resize || "$name" == shell::*display_controls_keyboard || "$name" == shell::*device_controls_keyboard ) && ! -p "$ASTER_TEST_PULSE" ]]; then
-        attach_private_seat
-    fi
+    # Attach the virtual keyboard even when running a single matching
+    # case. A missing FIFO would turn a write into an ordinary file.
+    case "$name" in
+        tray::*|tasks::*|lumen::*|shell::*shortcut_drag|shell::*pointer_at_edge|\
+        shell::*terminal_anchor|shell::*window_frames|shell::*desktop_menu_stack|\
+        shell::*tool_window_effects|shell::*assistant_resize|shell::*tool_no_op_activation|\
+        shell::*display_controls_keyboard|shell::*device_controls_keyboard)
+            if [[ ! -p "$ASTER_TEST_PULSE" ]]; then
+                attach_private_seat
+            fi
+            ;;
+    esac
     printf '\n%s  %s\n' "$ASTER_TEST_COMPOSITOR" "$name"
-    # The namespace has its own loopback interface. Only this one test can
+    # The namespace has its own loopback interface. Only opt-in tests can
     # reach the deterministic model fixture. Other tests cover offline mode.
-    if [[ $name == shell::tests::agent_center::workflow ]]; then
+    if [[ $name == shell::tests::agent_center::workflow || $name == shell::tests::agent_center::project_search::workflow || $name == shell::tests::model_monitor::workflow || $name == shell::tests::developer_tools::workflow ]]; then
+        # Every run has its own model journal, even in a multi-case batch.
+        if [[ -d /case/fixture/model ]]; then mv /case/fixture/model "/case/fixture/model-$name-previous"; fi
         python3 /case/bin/model.py &
         model=$!
         for _ in {1..100}; do
@@ -149,8 +189,32 @@ for name in "${names[@]}"; do
         # isolation, discovery and cancellation code with a dummy key.
         client_env=(env "PATH=/case/bin:$PATH" ANTHROPIC_API_KEY=fixture-only CODEX_API_KEY=must-stay-out)
     fi
-    timeout --kill-after=3s 90s "${prefix[@]}" "${client_env[@]}" /case/bin/tests \
-        --exact "$name" --ignored --test-threads=1 --nocapture
+    # Exercise the real, credential-checked compositor endpoint for this
+    # case only. Both the test and its compositor live in this namespace.
+    # Keep other fixtures free to supply their own synthetic peer.
+    compositor_env=()
+    if [[ $ASTER_TEST_COMPOSITOR == cosmic && $name == shell::tests::settings::desktop_effect_preferences* ]]; then
+        directory=$(mktemp -d "$XDG_RUNTIME_DIR/effects.XXXXXXXX")
+        compositor_env=(env "ASTER_SESSION_DIR=$directory" ASTER_SHELL_EXE=/case/bin/tests ASTER_NESTED=1)
+    fi
+    command_line=(timeout --kill-after=3s 90s "${compositor_env[@]}" "${prefix[@]}" "${client_env[@]}"
+        /case/bin/tests --exact "$name" --ignored --test-threads=1 --nocapture)
+    if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
+        # A bus-activated helper (for example GVfs discovery) can inherit
+        # stdout and outlive the test. A pipe to tee would then wait for
+        # that helper even after timeout and the compositor have exited.
+        # Use a fresh inode per case so late writes cannot pollute the next
+        # result. Keep failure output and the actual command exit status.
+        frame_log=$(mktemp "$XDG_RUNTIME_DIR/aster-test-frame.XXXXXXXX")
+        status=0
+        "${command_line[@]}" >"$frame_log" 2>&1 || status=$?
+        cat "$frame_log"
+        (( status == 0 )) || exit "$status"
+        check_nested_frames "$frame_log"
+        rm -f -- "$frame_log"
+    else
+        "${command_line[@]}"
+    fi
     if [[ -n ${model:-} ]]; then
         kill "$model"
         wait "$model" || true
