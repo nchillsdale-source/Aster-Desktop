@@ -1,0 +1,28 @@
+/* Selection is an inset stroke so navigating the grid never moves a card. */
+.window-overview .overview-title { font-size: 20px; font-weight: 600; }
+.window-overview entry { background: #242933; padding: 10px 13px; }
+.overview-card {
+    background: #232833;
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 1px rgba(230,233,245,.075);
+}
+.overview-card.selected {
+    background: #322e34;
+    box-shadow: inset 0 0 0 1.5px #ffb38b;
+}
+.overview-card .overview-open { padding: 15px 13px 9px; border-radius: 12px 12px 6px 6px; }
+.overview-card .overview-open image { color: #bfc9e2; }
+.overview-card .overview-app { font-size: 13px; color: #b2bacb; }
+.overview-card .overview-name { font-size: 15px; font-weight: 600; }
+.overview-card .overview-active { color: #ffbf98; font-size: 12px; }
+.overview-card .overview-commands { margin: 1px 8px 10px 13px; min-height: 28px; }
+.overview-card .overview-commands button { padding: 6px; color: #c6cddd; }
+.overview-card .overview-commands button:disabled { color: rgba(198,205,221,.3); }
+.overview-step {
+    padding: 11px 17px;
+    border-radius: 12px;
+    background: #191c24;
+    color: #ffe0cc;
+    border: 1px solid rgba(255,179,139,.7);
+    box-shadow: 0 5px 15px rgba(5,6,13,.3);
+}
