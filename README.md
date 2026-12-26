@@ -1,20 +1,37 @@
-# Aster Desktop · 1.0 Alpha
+# Aster Desktop · 1.0 Alpha 2
 
-**A Rust-based Wayland desktop for AI-assisted development.** Open a project folder and give it a workspace of its own. Switch projects and your widgets, terminal tabs, pinned apps and agent permissions follow you. The desktop surface is for widgets. Files live in [Lumen](docs/lumen.md).
+<img src="assets/aster.svg" alt="" width="68" align="right">
 
-[Try it on Plasma](#try-it-on-plasma) · [Release files](https://github.com/nchillsdale-source/Aster-Desktop/releases) · [See the demo](#watch-the-walkthrough) · [Browse the guides](docs/README.md) · [Read the test report](docs/verification.md)
+**A Rust-based Wayland desktop for AI-assisted development.** Open a folder as a project and give it a desktop of its own. When you switch projects, your widgets, terminal tabs, pinned apps and agent permissions follow you. The desktop surface is for widgets. Files live in [Lumen](docs/lumen.md).
 
-[![Aster Desktop with the animated Starveil wallpaper, a clock, system monitor, project note and centered Dock](docs/media/dock.png)](docs/media/dock.png)
+[Watch the tour](#watch-the-walkthrough) · [Try it on Plasma](#try-it-on-plasma) · [Install alongside Plasma](#install-alongside-plasma) · [Download Alpha 2](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.2) · [User guide](docs/aster-guide.md)
 
-**Release status** · This is a development alpha for **Fedora 45 x86-64**. Start in a window on Plasma Wayland. You can also try Aster’s own compositor inside Plasma. The [Fedora session RPM](docs/packaging.md#release-files) is **unsigned**. Use a disposable VM for that installation and keep a working fallback desktop. Hardware, screen sharing, suspend and assistive technology still need wider testing. The shell and file manager run without an AI model.
+[![Aster Desktop with the Starveil wallpaper, clock, System Monitor, Quick Note and centered Dock](docs/media/dock.png)](docs/media/dock.png)
+
+**Fedora 45 x86-64 · Development preview.** Try Aster in a window, run its compositor inside Plasma or add a separate Aster login. The session RPM is **unsigned**. Keep a working fallback desktop. [See the test report](docs/verification.md#current-source) for the verified configurations and remaining hardware tests. The shell and file browser work without an AI model.
 
 ## Watch the walkthrough
 
-https://github.com/user-attachments/assets/87564fe5-d33b-4df3-a003-f0b1291335a5
+The **66-second preview** shows the desktop in use. [Download the **full 9:29 tour**](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-alpha.2/Aster-Desktop-1.0-Alpha-2.mp4) for 17 chapters, from choosing a login to signing out.
 
-[Download the MP4](docs/media/aster-desktop.mp4) · [Text track](docs/media/aster-desktop.vtt) · [Follow the chapters and screenshots](docs/preview.md) · [Open the offline gallery after downloading the project](Preview.html)
+https://github.com/user-attachments/assets/0f0ae51a-a349-4d5d-8851-bb17dbe46335
 
-Recorded in a Fedora Wayland guest using the 1.0 Alpha package. The project files are examples. The AI reply is simulated so you can see the review flow without sharing code or contacting a provider.
+[Chapters and 81 screenshots](docs/preview.md#desktop-walkthrough) · [Compact MP4](docs/media/aster-desktop.mp4) · [Timed text](docs/media/aster-desktop.vtt) · [Window effects in motion](docs/media/aster-effects.mp4)
+
+For an offline tour, extract [the desktop ZIP](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.2) and open [Preview.html](Preview.html). Choose a chapter or search the gallery. The silent recording combines a Fedora test login, nested GPU effects and isolated Wayland examples. Projects and files are samples. The model replies and some devices are simulated. The file edit, sandboxed command, Undo and local MCP request run in a test workspace.
+
+## What’s new in Alpha 2
+
+Quick Setup lets you choose the panel, clock, wallpaper and motion settings on first launch. Return to it any time from **Aster Settings → System → Help & Setup**.
+
+| [Quick Setup](docs/settings.md#help-and-quick-setup) | [Lumen Gallery](docs/lumen.md#choose-a-file-view) |
+| --- | --- |
+| [![Quick Setup offers a Taskbar or Dock with clock and wallpaper choices](docs/media/quick-setup.png)](docs/media/quick-setup.png) | [![Lumen Gallery with image thumbnails and adjustable spacing](docs/media/lumen-gallery.png)](docs/media/lumen-gallery.png) |
+
+- **Arrange your workspace.** Right-click the wallpaper for desktop actions. Keep multiple tools open together. Search **Effects** in Settings to adjust window wobble, drag opacity and transitions. In Lumen choose among five layouts, each with its own icon size and spacing.
+- **Investigate any terminal error.** Press **Ctrl+Alt+J** to open a blank [troubleshooting draft](docs/agents.md#troubleshoot-an-error). In Aster’s [terminal](docs/terminal.md), **Ctrl+Shift+J** uses selected text. You can also opt in to the last 24 rows when nothing is selected. Other applications’ terminals are never read automatically.
+- **Pick the context.** [Search Project Files](docs/agent-context.md#search-project-files) requires permission. Read the excerpts before attaching them. Find **Session Handoff** and **Model Monitor** in [AI Tools](docs/settings.md#find-ai-tools).
+- **Get help offline.** Press **F1** in the shell, search for “Guide” in Start or open **System → Help & Setup** in Settings. The [Aster User Guide](docs/aster-guide.md) is bundled with the desktop.
 
 ## From a folder to a reviewed change
 
@@ -26,24 +43,24 @@ Recorded in a Fedora Wayland guest using the 1.0 Alpha package. The project file
 
 | [Lumen file preview](docs/lumen.md) | [Agent Center with a simulated reply](docs/agents.md) |
 | --- | --- |
-| [![Lumen shows a landscape image and its dimensions beside the file list](docs/media/lumen-image.png)](docs/media/lumen-image.png) | [![Reviewer response with Rust assertions alongside the project files](docs/media/agent-split.png)](docs/media/agent-split.png) |
+| [![Lumen shows a landscape image and its dimensions beside project thumbnails](docs/media/lumen-image.png)](docs/media/lumen-image.png) | [![Agent Center reviewing empty input beside the project files in Lumen](docs/media/agent-split.png)](docs/media/agent-split.png) |
 
 ## Choose a way to run Aster
 
 | Mode | Start | What it controls |
 | --- | --- | --- |
-| Plasma preview | `./run` | A regular Wayland window. Your existing desktop still manages applications. |
+| Plasma preview | `./run` | A regular Wayland window. The [Taskbar and Dock](docs/taskbar.md#apps-in-the-plasma-preview) show apps opened through Aster. Plasma manages their windows. |
 | Nested Aster | `./run --nested` | A separate desktop and compositor in a host window, with its own profile and window controls. |
 | Aster login | [Download or build a session RPM](docs/packaging.md) | A separate Wayland login that manages displays, windows, lock and idle behavior. |
 | Lumen only | `./lumen "$HOME/Downloads"` | A stand-alone file browser on the current Wayland desktop. |
 
-**The preview runs as your account.** Terminal commands, files and controls such as sound or networking can affect the host. Use a disposable VM for installation and device experiments.
+**The preview runs as your account.** Terminal commands, files and controls such as sound or networking can affect the host. A disposable VM or separate account is a good first test.
 
 ## Try it on Plasma
 
 ### 1. Install the shell dependencies
 
-In Fedora 45 KDE, start a terminal under **Plasma (Wayland)**. Install the build tools and GTK 3 libraries. By default, the first build downloads the Rust crates in [Cargo.lock](Cargo.lock). For an offline build, use the [source supplements](docs/packaging.md#release-files) and their included instructions.
+In Fedora 45 KDE, start a terminal under **Plasma (Wayland)**. Install the build tools and GTK 3 libraries. The current source requires **VTE 0.72 or later** for GTK 3 (the Fedora package is `vte291`). By default, the first build downloads the Rust crates in [Cargo.lock](Cargo.lock). For an offline build, use the [source supplements](docs/packaging.md#release-files) and their included instructions.
 
 ```bash
 sudo dnf install git-core rust cargo gcc pkgconf-pkg-config gtk3-devel \
@@ -60,10 +77,10 @@ cd Aster-Desktop
 scripts/doctor --dev
 scripts/build
 ./run --version
-./run --project .
+./run
 ```
 
-The version check prints `Aster Desktop 1.0.0-alpha.1`. The last command opens this checkout as your first project. Use `./run` to resume the previous workspace or `./run --safe` for a temporary profile. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
+The version check prints `Aster Desktop 1.0.0-alpha.2`. The last command opens the desktop. New profiles offer Quick Setup. Use `./run --project .` to open this folder as a project or `./run --safe` for a temporary profile. Direct launches and Safe Mode skip the automatic setup prompt. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
 
 ### 3. Try the Aster compositor
 
@@ -76,7 +93,22 @@ scripts/doctor --nested
 ./run --nested
 ```
 
-Save work in the nested session before closing its outer window. For a login from the display manager, follow the [separate Fedora packaging and recovery guide](docs/packaging.md). The Alpha download and local builds are unsigned. The [updates guide](docs/updates.md) explains signature verification, preview and rollback.
+Save work in the nested session before closing its outer window. For a login from the display manager, follow the [separate Fedora packaging and recovery guide](docs/packaging.md). The Alpha 2 RPM and local builds are unsigned. The [updates guide](docs/updates.md) explains signature verification, preview and rollback.
+
+## Install alongside Plasma
+
+The [Fedora session RPM](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.2) adds **Aster** and **Aster (Safe Mode)** to the Wayland session menu. It leaves Plasma, the existing login manager and its session entries in place. Aster includes its own compositor. No separate COSMIC desktop is required.
+
+1. **Check the package.** Read the [installation and recovery guide](docs/packaging.md#try-the-package-in-a-test-machine). Build the RPM locally or download `Aster-Desktop-1.0-Alpha-2.fc45.x86_64.rpm` and `SHA256SUMS` from the same release. Verify the source and checksum. Keep any signature requirements enabled.
+2. **Review the transaction.** Follow the [DNF preview and install steps](docs/packaging.md#try-the-package-in-a-test-machine). Stop if it proposes removing or replacing your desktop. Run `/usr/libexec/aster-desktop/scripts/doctor --session` before leaving Plasma.
+3. **Choose a session.** Save your work, close any nested preview and sign out completely. Choose **Aster** in the login screen’s session menu before signing in. Safe Mode uses temporary preferences and a still wallpaper.
+4. **Return to Plasma.** Press **Ctrl+Alt+Delete → Sign Out**. Choose **Plasma** at login. Some login screens remember your last choice. To remove Aster, review [the removal command](docs/packaging.md#recover-a-session) from Plasma.
+
+Both desktops share your account’s files, Recycle Bin, app defaults and some device settings. Safe Mode still has access to those files. Use a separate account or a VM to isolate experiments.
+
+| [Login choices in a Fedora test VM](docs/packaging.md#first-login-and-recovery) | [Safe Mode](docs/packaging.md#recover-a-session) |
+| --- | --- |
+| [![Aster and Aster Safe Mode in SDDM’s Wayland session selector](docs/media/login-choices.png)](docs/media/login-choices.png) | [![The temporary recovery desktop with a still background](docs/media/safe-mode.png)](docs/media/safe-mode.png) |
 
 ## Make the desktop yours
 
@@ -88,8 +120,9 @@ Save work in the nested session before closing its outer window. For a login fro
 
 - **Desktop and panel** · [Create a widget](docs/widgets.md), right-click [Start](docs/launcher.md) to change its layout or switch between a [Taskbar and a Dock](docs/taskbar.md). Drag shortcuts to reorder them. Choose always visible, auto-hide or hide when covered.
 - **Apps and windows** · **Super+A** filters installed apps as you type. Use **Ctrl+Space** with Aster focused if Plasma captures the shortcut. **Super+Tab** opens the [window overview](docs/overview.md). [XWayland](docs/windows.md#older-x11-applications) is optional and off by default.
+- **[Desktop Effects](docs/windows.md#desktop-effects)** · Tune window wobble, drag opacity and minimize or maximize transitions. Search Settings for **Window Renderer** to see what draws your windows. [Check the accelerated path](docs/compositor.md#checking-the-accelerated-path) in a nested session.
 - **Tray and calendar** · Open [clipboard history, notifications and the Recycle Bin](docs/tray.md) from the panel. Select the clock for [events, tasks and alarms](docs/calendar.md), including multi-day times, colored dots and 12- or 24-hour display.
-- **Graphics and access** · Pick an [animated SVG](docs/wallpapers.md) or a still. Aster tries hardware acceleration with a compatible graphics stack and has a software rendering path. Check **Devices → Graphics**. In **Input & access**, adjust text size, contrast, motion, keyboard layouts and language.
+- **Graphics and access** · Pick an [animated SVG](docs/wallpapers.md) or a still. Check wallpaper acceleration in **Devices → Graphics**. In **Input & Access**, adjust text size, contrast, motion, keyboard layouts and language.
 
 ## Use AI on your terms
 
