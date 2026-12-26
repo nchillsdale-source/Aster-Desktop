@@ -27,7 +27,53 @@ fn title(shell: &Shell, index: usize) -> String {
 }
 
 #[test]
-#[ignore = "scripts/test-wayland --cosmic taskbar_application_focus"]
+#[ignore = "scripts/test-wayland [--nested] tool_no_op_activation"]
+fn tool_no_op_activation() {
+    let shell = private_shell("tool-no-op-activation");
+    let windows = shell.taskbar().windows();
+    shell.show(Page::Settings);
+    let entry = shell.settings_search.upgrade().unwrap();
+    until("Settings alone owns the keyboard", || {
+        shell.has_popup()
+            && entry.is_focus()
+            && shell.focus_host().is_active()
+            && (!shell.nested
+                || windows
+                    .active_id()
+                    .and_then(|id| windows.title(id))
+                    .as_deref()
+                    == Some("Aster Settings"))
+    });
+    // Test actual keys from the disposable compositor seat. Emitting
+    // changed on the entry would bypass the native key event guard.
+    let check = || {
+        pump(145);
+        assert_eq!(opened(&shell), Some(Page::Settings));
+        frames::event(b'q');
+        until("Settings still accepts typing", || entry.text() == "zxqw");
+        entry.set_text("");
+    };
+    check();
+    // The compositor need not send another activation when the only
+    // available window is focused or a launch opens no new window.
+    if shell.nested {
+        shell.cycle_window(false);
+        check();
+    }
+    shell.application_launched();
+    check();
+    if !shell.nested {
+        shell.show(Page::Quick);
+        pump(150);
+        shell.application_launched();
+        check();
+    }
+    shell.dismiss_all_tools();
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland --nested taskbar_application_focus"]
 fn taskbar_application_focus() {
     if env::var("ASTER_TEST_COMPOSITOR").as_deref() != Ok("cosmic") {
         return;
@@ -58,9 +104,19 @@ fn taskbar_application_focus() {
         windows.active_id().is_some() && client.is_active()
     });
     let id = windows.active_id().unwrap();
-    let select = || {
+    let select = |source| {
+        assert!(
+            windows
+                .list()
+                .iter()
+                .filter(|w| w.title == "Aster Settings")
+                .all(|w| w.app_id == crate::SHELL_ID),
+            "{:?}",
+            windows.list()
+        );
         click(&shell, "Pinned editor document");
-        until("selected window and its keyboard focus", || {
+        pump(120);
+        until(source, || {
             !shell.has_popup()
                 && !shell.terminal.is_visible()
                 && windows.active_id() == Some(id)
@@ -72,13 +128,24 @@ fn taskbar_application_focus() {
     until("terminal tab", || book.n_pages() == 1);
     let tab = book.nth_page(Some(0)).unwrap();
     shell.show(Page::Settings);
-    pump(120);
+    // GTK and the task protocol use distinct Wayland connections. A
+    // mapped panel alone is not evidence that either focus event arrived.
+    until("Settings owns focus on both connections", || {
+        shell.has_popup()
+            && windows
+                .list()
+                .iter()
+                .any(|w| w.title == "Aster Settings" && w.active)
+    });
     let search = shell.settings_search.upgrade().unwrap();
     search.set_text("wallpaper");
-    select();
-    assert_eq!(shell.minimized.borrow().len(), 1);
+    select("editor focused from Settings");
+    assert!(shell.minimized.borrow().is_empty());
+    assert!(search.is_mapped(), "switching must leave Settings mapped");
     shell.show(Page::Settings);
-    pump(120);
+    until("existing Settings raised above the editor", || {
+        shell.has_popup() && !client.is_active()
+    });
     assert!(search.is_mapped());
     assert_eq!(search.text(), "wallpaper");
     shell.close();
@@ -86,8 +153,8 @@ fn taskbar_application_focus() {
     assert_eq!(book.nth_page(Some(0)).unwrap(), tab);
     shell.terminal.hide();
     shell.show(Page::Menu);
-    pump(120);
-    select();
+    until("Start menu has keyboard", || shell.controls().is_active());
+    select("editor focused from Start");
     assert!(shell.minimized.borrow().is_empty());
     for (page, name) in [
         (Page::Palette, "palette-input"),
@@ -110,7 +177,7 @@ fn taskbar_application_focus() {
     until("active task minimized", || {
         windows.unminimized_ids().is_empty()
     });
-    select();
+    select("editor restored from minimized task");
     client.close();
     shell.quitting.set(true);
     shell.window.close();
@@ -126,13 +193,32 @@ fn window_overview_tools() {
     assert!(named(&shell, "overview-open-0").is_none());
     press(&shell, Mod::empty(), key::Escape);
     assert!(!shell.has_popup());
-    for page in [Page::Settings, Page::Guide(false), Page::Workspaces] {
+    for page in [
+        Page::Settings,
+        Page::Guide(crate::shell::GuideOrigin::Desktop),
+        Page::Workspaces,
+    ] {
         shell.show(page);
         pump(135);
         click(&shell, "frame-minimize");
     }
-    assert_eq!(shell.minimized.borrow().len(), 3);
-    if !shell.nested {
+    if shell.nested {
+        until("three native tools minimized", || {
+            shell
+                .taskbar()
+                .windows()
+                .list()
+                .iter()
+                .filter(|w| w.minimized)
+                .count()
+                == 3
+        });
+        assert!(
+            shell.minimized.borrow().is_empty(),
+            "native tools must not be added twice"
+        );
+    } else {
+        assert_eq!(shell.minimized.borrow().len(), 3);
         shell.window.resize(690, 490);
         pump(180);
     }
@@ -140,9 +226,24 @@ fn window_overview_tools() {
     pump(145);
     let entry = search(&shell);
     assert!(entry.is_focus());
-    assert!(title(&shell, 0).contains("Project Workspaces"));
+    // The compositor supplies native activation order. The preview
+    // supplies its own MRU order. Every minimized tool must occur once.
+    let titles = (0..3).map(|i| title(&shell, i)).collect::<Vec<_>>();
+    for name in ["Project Workspaces", "Aster Settings", "Aster User Guide"] {
+        assert_eq!(
+            titles.iter().filter(|title| title.contains(name)).count(),
+            1,
+            "{titles:?}"
+        );
+    }
+    if !shell.nested {
+        assert!(titles[0].contains("Project Workspaces"));
+    }
     let access = entry.accessible().unwrap();
-    assert!(access.description().unwrap().contains("Project Workspaces"));
+    assert!(access
+        .description()
+        .unwrap()
+        .contains(titles[0].split('·').next().unwrap().trim()));
     input(&entry, key::Right);
     assert!(access.description().unwrap().contains("2 of 3"));
     let second = button(&shell, "overview-open-1");
@@ -161,18 +262,48 @@ fn window_overview_tools() {
     entry.emit_activate();
     pump(125);
     assert_eq!(opened(&shell), Some(Page::Settings));
-    assert_eq!(shell.minimized.borrow().len(), 2);
+    if shell.nested {
+        until("two underlying native tools minimized", || {
+            shell
+                .taskbar()
+                .windows()
+                .list()
+                .iter()
+                .filter(|w| w.minimized)
+                .count()
+                == 2
+        });
+    } else {
+        assert_eq!(shell.minimized.borrow().len(), 2);
+    }
     // A retained widget from an old visit must not replace the current tool.
     entry.set_text("Guide");
     entry.emit_activate();
     assert_eq!(opened(&shell), Some(Page::Settings));
     // Opening Overview directly from an in-progress form must preserve it
-    // just like an explicit minimize, including its populated controls.
+    // without minimizing or unmapping its populated controls.
     let settings = shell.popup.borrow().as_ref().unwrap().surface.clone();
     press(&shell, Mod::SUPER_MASK, key::Tab);
-    assert_eq!(shell.minimized.borrow().len(), 3);
+    if shell.nested {
+        until("two underlying native tools minimized", || {
+            shell
+                .taskbar()
+                .windows()
+                .list()
+                .iter()
+                .filter(|w| w.minimized)
+                .count()
+                == 2
+        });
+    } else {
+        assert_eq!(shell.minimized.borrow().len(), 2);
+    }
+    assert!(settings.is_mapped());
     search(&shell).set_text("Settings");
     search(&shell).emit_activate();
+    until("return to existing Settings", || {
+        opened(&shell) == Some(Page::Settings)
+    });
     assert_eq!(shell.popup.borrow().as_ref().unwrap().surface, settings);
     shell.window.close();
 }
@@ -240,7 +371,7 @@ fn window_overview_clients() {
         assert_eq!(shell.project().id, 0, "cycling stays inside the project");
     };
     // Supersede an already visible panel tooltip without changing focus.
-    let clipboard = button(&shell, "Clipboard history · Ctrl+Shift+V");
+    let clipboard = button(&shell, "Clipboard History · Ctrl+Shift+V");
     let enter = gdk::Event::new(gdk::EventType::EnterNotify);
     let _ = clipboard.emit_by_name::<bool>("enter-notify-event", &[&enter]);
     until("hover hint", || shell.hints.bubble.upgrade().is_some());
@@ -260,9 +391,21 @@ fn window_overview_clients() {
     });
     cycle(false, 7);
     shell.show(Page::Settings);
-    pump(145);
+    let settings = shell.focus_host();
+    until("Settings owns the keyboard and is listed as active", || {
+        settings.is_active()
+            && windows
+                .active_id()
+                .and_then(|id| windows.title(id))
+                .as_deref()
+                == Some("Aster Settings")
+    });
     shell.cycle_window(false);
-    until("keep the open tool", || shell.minimized.borrow().len() == 1);
+    until("focus moved to another client", || {
+        !shell.has_popup() && clients.iter().any(|(client, _)| client.is_active())
+    });
+    assert!(settings.is_mapped(), "switching windows closed Settings");
+    assert!(shell.minimized.borrow().is_empty());
     shell.show(Page::Overview);
     pump(170);
     assert!(named(&shell, "overview-step").is_none());
