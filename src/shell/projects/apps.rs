@@ -61,11 +61,11 @@ impl Shell {
         let list = ui::preferences::group("");
         let line = ui::hbox(10);
         line.add(&ui::icon("application-x-executable-symbolic", 18));
-        line.add(&ui::label(tr("Launch list"), "pref-title"));
+        line.add(&ui::label(tr("Launch List"), "pref-title"));
         let count = ui::label("", "pref-value");
         count.set_widget_name("project-app-count");
         line.add(&count);
-        let launch = ui::button(tr("Launch all"), "primary");
+        let launch = ui::button(tr("Launch All"), "primary");
         launch.set_widget_name("project-app-launch-all");
         line.pack_end(&launch, false, false, 0);
         list.add(&line);
@@ -108,7 +108,7 @@ impl Shell {
         let saved = ui::vbox(5);
         list.add(&saved);
         page.add(&list);
-        let live = ui::preferences::group(tr("Open windows"));
+        let live = ui::preferences::group(tr("Open Windows"));
         let windows = ui::vbox(7);
         live.add(&windows);
         page.add(&live);
@@ -184,11 +184,11 @@ impl WindowRow {
         self.title.set_tooltip_text(Some(title));
         if let Some(a) = self.assign.accessible() {
             let target = if self.project == Some(workspace.id) {
-                tr("All workspaces")
+                tr("All Workspaces")
             } else {
                 &workspace.name
             };
-            a.set_name(&format!("{} · {title} · {target}", tr("Show window on")));
+            a.set_name(&format!("{} · {title} · {target}", tr("Show Window On")));
         }
     }
 }
@@ -286,13 +286,13 @@ impl Apps {
                 available += 1;
                 if self.project.root.is_some() && (supports_folder(app) || item.folder) {
                     folder_option = true;
-                    let folder = gtk::CheckButton::with_label(tr("Send folder"));
+                    let folder = gtk::CheckButton::with_label(tr("Send Folder"));
                     folder.set_widget_name(&format!("project-app-folder-{id}"));
                     sharing += usize::from(item.folder);
                     let hint = tr("Pass this workspace’s folder when launching this app here. The app uses its own file permissions.");
                     folder.set_tooltip_text(Some(hint));
                     if let Some(a) = folder.accessible() {
-                        a.set_name(&format!("{} · {}", tr("Send folder"), app.name));
+                        a.set_name(&format!("{} · {}", tr("Send Folder"), app.name));
                         a.set_description(hint);
                     }
                     folder.set_active(item.folder);
@@ -326,7 +326,7 @@ impl Apps {
                 "list-remove-symbolic",
                 &format!(
                     "{} · {}",
-                    tr("Remove from launch list"),
+                    tr("Remove from Launch List"),
                     app.map_or(id, |a| &a.name)
                 ),
             );
@@ -351,7 +351,7 @@ impl Apps {
         self.folder_notice.set_text(&note);
         self.folder_notice.set_visible(folder_option);
         if let Some(a) = self.launch.accessible() {
-            a.set_name(&format!("{} · {}", tr("Launch all"), self.project.name));
+            a.set_name(&format!("{} · {}", tr("Launch All"), self.project.name));
             a.set_description(if folder_option {
                 &note
             } else {
@@ -433,7 +433,15 @@ impl Apps {
                 failed.push(shortcut.desktop_id.clone());
                 continue;
             };
-            if launch(app, shortcut, &self.project, &self.launch.display()).is_ok() {
+            if launch(
+                &shell.launcher,
+                app,
+                shortcut,
+                &self.project,
+                &self.launch.display(),
+            )
+            .is_ok()
+            {
                 opened += 1;
             } else {
                 failed.push(app.name.clone());
@@ -499,7 +507,7 @@ impl Apps {
                 let scope = if window.project.is_some() {
                     window.label.as_str()
                 } else {
-                    tr("All workspaces")
+                    tr("All Workspaces")
                 };
                 text.add(&ui::short(scope, "pref-help", 26));
                 row.pack_start(&text, true, true, 0);
@@ -522,9 +530,9 @@ impl Apps {
                 let assigned_here = window.project == Some(self.project.id);
                 let assign = ui::button(
                     if assigned_here {
-                        tr("Show on all")
+                        tr("Show on All")
                     } else {
-                        tr("Assign here")
+                        tr("Assign Here")
                     },
                     "secondary",
                 );
@@ -567,29 +575,22 @@ impl Apps {
 /// Only a checked folder option can pass a path. GIO handles desktop file
 /// argument expansion and desktop activation, without invoking a shell.
 fn launch(
+    launcher: &crate::launcher::Launcher,
     app: &App,
     shortcut: &Shortcut,
     project: &Project,
     display: &gdk::Display,
 ) -> Result<(), ()> {
     if !shortcut.folder {
-        return app.launch(display).map_err(|_| ());
+        return launcher.launch(app, display, &[]).map_err(|_| ());
     }
     if !supports_folder(app) {
         return Err(());
     }
     let root = project.root.as_ref().ok_or(())?;
     project.check_folder().map_err(|_| ())?;
-    if std::env::var_os("ASTER_TEST_MODE").is_some() {
-        return Ok(());
-    }
-    let context = display.app_launch_context();
-    if let Some(ctx) = &context {
-        ctx.set_timestamp(gtk::current_event_time());
-        ctx.set_icon(app.info.icon().as_ref());
-    }
-    app.info
-        .launch(&[gio::File::for_path(root)], context.as_ref())
+    launcher
+        .launch(app, display, &[gio::File::for_path(root)])
         .map_err(|_| ())
 }
 
