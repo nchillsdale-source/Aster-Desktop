@@ -114,6 +114,12 @@ fi
 if [[ ${1:-} == windows ]]; then
     [[ $mode == cosmic ]] || { echo 'Use scripts/test-wayland --nested windows.' >&2; exit 2; }
     [[ -x /usr/bin/konsole ]] || { echo 'The windows test needs Konsole.' >&2; exit 1; }
+    # The palette and window controls are sampled in logical pixels.
+    # Keep the same scanout for GPU and software test seats.
+    render_env+=(ASTER_TEST_SIZE=1600x1000)
+    if [[ ${render_env[0]} == ASTER_TEST_GPU=1 ]]; then
+        render_env+=("RUST_LOG=warn,smithay::backend::renderer=info,smithay::backend::egl=info")
+    fi
     mounts+=(--ro-bind "$PWD/tests/wayland/windows.py" /case/bin/windows.py)
 fi
 if [[ ${1:-} == notifications ]]; then
