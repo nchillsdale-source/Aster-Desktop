@@ -42,6 +42,9 @@ scrollbar.vertical slider { min-width: 8px; }
 scrollbar.horizontal slider { min-height: 8px; }
 scrollbar:hover slider, scrollbar slider:active { background-color: #ffca9d; }
 scrollbar slider:disabled { background-color: transparent; }
+/* This provider overrides the panel skin, including its pointer rule. */
+.desktop-panel button:focus { outline: 0; box-shadow: none; }
+.desktop-panel button:active, .desktop-panel.keyboard-focus button:focus,
 button:focus, entry:focus, .field:focus, row:focus, checkbutton:focus,
 radiobutton:focus, scale:focus, textview:focus, switch:focus {
     outline: 2px solid #fff0ac;
