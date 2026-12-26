@@ -3,11 +3,13 @@
 
 mod button;
 mod model;
+mod order;
+mod projects;
 #[cfg(test)]
 mod tests;
 
 use crate::{
-    launcher::{actions, Launcher},
+    launcher::{actions, App, Launcher},
     ui,
     windows::Windows,
 };
@@ -15,9 +17,19 @@ use glib::{clone, Propagation};
 use gtk::prelude::*;
 use model::Window;
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::{Rc, Weak},
 };
+
+/// Match taskbar and overview icons through the same desktop-file rules.
+/// A client-supplied identifier is never used as a file or icon path.
+pub(crate) fn resolve_app(apps: &[App], app_id: &str) -> Option<String> {
+    model::resolve(
+        app_id,
+        apps.iter()
+            .map(|app| (app.id.as_str(), app.startup_class.as_deref())),
+    )
+}
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 struct Style {
@@ -35,6 +47,11 @@ impl Style {
 
 pub struct Tasks {
     owner: Weak<Self>,
+    builtins: OnceCell<order::Builtins>,
+    order_revision: Rc<Cell<u64>>,
+    shell: OnceCell<Weak<crate::shell::Shell>>,
+    projects: RefCell<projects::Projects>,
+    project_changed: RefCell<Option<Box<dyn Fn()>>>,
     launcher: Launcher,
     windows: Rc<Windows>,
     _pins: Rc<dyn Fn()>,
@@ -58,11 +75,10 @@ impl Tasks {
         // Host show_all calls should never make an empty strip take up space.
         root.set_no_show_all(true);
         let content = ui::hbox(3);
-        let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+        let scroll = crate::ui::scroller();
         // The external controls page horizontally without a scrollbar that
         // would increase the panel height when another app starts.
         scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
-        scroll.set_shadow_type(gtk::ShadowType::None);
         scroll.set_kinetic_scrolling(false);
         scroll.add(&content);
 
@@ -83,6 +99,11 @@ impl Tasks {
 
         let tasks = Rc::new_cyclic(|weak: &Weak<Self>| Self {
             owner: weak.clone(),
+            builtins: OnceCell::new(),
+            order_revision: Rc::default(),
+            shell: OnceCell::new(),
+            projects: RefCell::default(),
+            project_changed: RefCell::default(),
             launcher: launcher.clone(),
             windows: windows.clone(),
             _pins: launcher.watch(clone!(@strong weak => move || {
@@ -105,7 +126,7 @@ impl Tasks {
             menu: glib::WeakRef::new(),
             menu_changed: RefCell::new(None),
         });
-        windows.connect_changed(clone!(@weak tasks => move || {
+        windows.connect_tasks_changed(clone!(@weak tasks => move || {
             tasks.refresh_windows();
         }));
         tasks.bind_scrolling();
@@ -127,7 +148,7 @@ impl Tasks {
         let previous = self.max_width.replace(max_width.max(0));
         if style != self.style.replace(style) {
             self.render();
-        } else if previous != self.max_width.get() {
+        } else if previous != self.max_width.get() || self.builtins.get().is_some() {
             self.fit();
         }
     }
@@ -206,8 +227,17 @@ impl Tasks {
                 .zip(&old)
                 .any(|(now, was)| now.id != was.id || now.app_id != was.app_id)
         {
+            self.retain_assignments();
             self.render();
+            self.notify_projects();
             return;
+        }
+        if live
+            .iter()
+            .zip(&old)
+            .any(|(now, was)| now.title != was.title)
+        {
+            self.notify_projects();
         }
         let changed: Vec<_> = live
             .iter()
@@ -230,21 +260,26 @@ impl Tasks {
     fn render(&self) {
         // End any in-flight drag before building the new buttons. A gesture
         // cancellation callback can inspect the strip while GTK removes it.
+        self.order_revision
+            .set(self.order_revision.get().wrapping_add(1));
         let mut tiles = self.tiles.take();
-        for tile in tiles.drain(..) {
-            self.content.remove(&tile.cell);
+        let focus = tiles.iter().find_map(button::Tile::focus);
+        for child in self.content.children() {
+            if !self.native(&child) {
+                self.content.remove(&child);
+            }
         }
+        tiles.clear();
         let live = self.live.borrow();
         let pins = self.launcher.pins();
         if !pins.is_empty() || !live.is_empty() {
             // Keep GIO discovery lazy on a fresh, empty desktop.
             let apps = self.launcher.apps();
-            let items = model::arrange(pins, &live, self.style.get().group, |app_id| {
-                model::resolve(
-                    app_id,
-                    apps.iter()
-                        .map(|app| (app.id.as_str(), app.startup_class.as_deref())),
-                )
+            // Filter before grouping so a pin never activates an unrelated
+            // window of the same app from a different Aster project.
+            let visible = self.visible_windows(&live);
+            let items = model::arrange(pins, visible, self.style.get().group, |app_id| {
+                resolve_app(&apps, app_id)
             });
             for item in items {
                 let app = apps
@@ -255,9 +290,18 @@ impl Tasks {
                 tiles.push(tile);
             }
         }
+        self.other_windows(&live);
+        // Refreshing a pin or opening an unrelated app rebuilds these
+        // buttons. Keep a keyboard user on the same shortcut or window,
+        // never on a different app that happened to take the old slot.
+        let restore = focus.and_then(|key| tiles.iter().find_map(|t| t.matching_button(&key)));
         self.tiles.replace(tiles);
+        self.apply_order();
         self.content.show_all();
         self.fit();
+        if let Some(button) = restore.filter(|button| button.is_mapped()) {
+            button.grab_focus();
+        }
     }
 
     fn fit(&self) {
