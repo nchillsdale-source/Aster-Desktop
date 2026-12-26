@@ -9,7 +9,7 @@ use super::{
     stage::Poster,
     Cancel, Result,
 };
-use crate::ui;
+use crate::{locale::tr, ui};
 use gtk::prelude::*;
 use std::{
     cell::Cell,
@@ -33,7 +33,7 @@ pub(super) struct Transport {
 }
 
 fn button(name: &str, icon: &str, hint: &str) -> gtk::Button {
-    let button = ui::icon_button(icon, hint);
+    let button = ui::icon_button(icon, tr(hint));
     button.set_widget_name(name);
     button
 }
@@ -45,7 +45,8 @@ fn icon(button: &gtk::Button, name: &str, hint: &str) {
     {
         image.set_from_icon_name(Some(name), gtk::IconSize::Button);
     }
-    button.set_tooltip_text(Some(hint));
+    button.set_tooltip_text(Some(tr(hint)));
+    ui::accessible_name(button, tr(hint));
 }
 
 impl Transport {
@@ -55,7 +56,7 @@ impl Transport {
         let play = button(
             "lumen-preview-play",
             "media-playback-start-symbolic",
-            "Play preview",
+            "Play Preview",
         );
         let elapsed = ui::label("", "lumen-preview-clock");
         let seek = gtk::Scale::with_range(
@@ -67,11 +68,13 @@ impl Transport {
         seek.set_draw_value(false);
         seek.set_widget_name("lumen-preview-seek");
         seek.set_sensitive(clip.duration.is_some());
-        seek.set_tooltip_text(Some(if clip.duration.is_some() {
-            "Seek preview"
+        let hint = if clip.duration.is_some() {
+            tr("Seek Preview")
         } else {
-            "Duration unavailable"
-        }));
+            tr("Duration unavailable")
+        };
+        seek.set_tooltip_text(Some(hint));
+        ui::accessible_name(&seek, hint);
         let error = ui::paragraph("", "warning");
         error.set_no_show_all(true);
         row.add(&play);
@@ -111,13 +114,13 @@ impl Transport {
             let sound = button(
                 "lumen-preview-sound",
                 "audio-volume-muted-symbolic",
-                "Enable sound",
+                "Enable Sound",
             );
             sound.connect_clicked(glib::clone!(@weak player => move |sound| {
                 let muted = !player.muted.get();
                 player.muted.set(muted);
-                if muted { icon(sound, "audio-volume-muted-symbolic", "Enable sound"); }
-                else { icon(sound, "audio-volume-high-symbolic", "Mute sound"); }
+                if muted { icon(sound, "audio-volume-muted-symbolic", "Enable Sound"); }
+                else { icon(sound, "audio-volume-high-symbolic", "Mute Sound"); }
                 if player.playing.get() { player.start(); }
             }));
             row.pack_end(&sound, false, false, 0);
@@ -152,12 +155,12 @@ impl Transport {
     fn pause(&self) {
         self.session.take().stop();
         self.playing.set(false);
-        icon(&self.play, "media-playback-start-symbolic", "Play preview");
+        icon(&self.play, "media-playback-start-symbolic", "Play Preview");
     }
 
     fn failure(&self, message: &str) {
         self.pause();
-        self.error.set_text(message);
+        self.error.set_text(tr(message));
         self.error.show();
     }
 
@@ -201,7 +204,7 @@ impl Transport {
     fn start(self: &Rc<Self>) {
         let token = self.begin();
         self.playing.set(true);
-        icon(&self.play, "media-playback-pause-symbolic", "Pause preview");
+        icon(&self.play, "media-playback-pause-symbolic", "Pause Preview");
         if self.position.get() >= self.limit() {
             self.update(0.);
         }
