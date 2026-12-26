@@ -1,5 +1,5 @@
-//! Lumen's preview pane is a consumer of one explicit selection. Listing a
-//! folder never creates a decoder, follows a link or preloads its children.
+//! The preview pane follows one explicit selection. Visible file icons
+//! share its isolated decoders, with separate cancellation and size limits.
 mod decode;
 mod detail;
 mod inspect;
@@ -8,8 +8,10 @@ mod process;
 mod stage;
 #[cfg(test)]
 mod tests;
+mod thumbnail;
 
-use crate::{lumen::icons, ui};
+use crate::{locale::tr, lumen::icons, ui};
+pub(super) use decode::Pixels;
 use gtk::prelude::*;
 use inspect::{Item, Visual};
 use std::{
@@ -22,6 +24,12 @@ use std::{
     },
     time::Duration,
 };
+pub(super) use thumbnail::{thumbnail, thumbnail_candidate};
+
+/// Construct the GTK image on the main thread, after accepting the result.
+pub(super) fn pixbuf(pixels: Pixels) -> gdk_pixbuf::Pixbuf {
+    stage::pixbuf(pixels)
+}
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -29,13 +37,13 @@ type Result<T> = std::result::Result<T, &'static str>;
 /// can finish after cancellation, but its result can never replace a newer
 /// selection (even if the user has selected that same path again).
 #[derive(Clone, Default)]
-struct Cancel(Arc<AtomicBool>);
+pub(super) struct Cancel(Arc<AtomicBool>);
 
 impl Cancel {
-    fn stop(&self) {
+    pub(super) fn stop(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
-    fn stopped(&self) -> bool {
+    pub(super) fn stopped(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 }
@@ -57,20 +65,35 @@ impl Preview {
         root.set_widget_name("lumen-preview");
         root.style_context().add_class("lumen-preview");
         root.set_width_request(super::model::PREVIEW_MIN);
-        root.add(&ui::label("Preview", "lumen-preview-heading"));
+        root.add(&ui::label(tr("Preview"), "lumen-preview-heading"));
         let body = ui::vbox(14);
         // Keep right-aligned metadata away from the high-contrast thumb.
         body.set_margin_end(4);
         let scroll = ui::scroll(&body);
-        // Reserve the vertical gutter even when the last metadata row just
-        // fits. Poster height depends on its width. An automatic bar could
-        // narrow the photo enough to hide the bar again on the next frame,
-        // making the photo and the labels jump forever. CSS leaves this
-        // gutter inside the right inset, so the user's divider stays put.
-        // Keep horizontal overflow local for long lines and unusual scripts.
-        scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Always);
+        // A photo's height follows its width. Letting the scrollbar take
+        // width from the photo can make it fit, hide the bar, then overflow
+        // again. Reserve the same 12px inset with and without the thumb.
+        // Only the outer preview shares this adjustment. Text excerpts
+        // keep their own scrollbars, wheel navigation and selection.
+        scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::External);
         scroll.set_propagate_natural_width(false);
-        root.pack_start(&scroll, true, true, 0);
+        let content = ui::hbox(0);
+        content.pack_start(&scroll, true, true, 0);
+        let gutter = ui::vbox(0);
+        gutter.set_width_request(12);
+        let range = scroll.vadjustment();
+        let bar = gtk::Scrollbar::new(gtk::Orientation::Vertical, Some(&range));
+        bar.set_widget_name("lumen-preview-vertical");
+        ui::accessible_name(&bar, tr("Preview"));
+        // show_all runs on initial map and when the pane reopens. A bar
+        // without a scroll range should stay hidden and unfocusable.
+        bar.set_no_show_all(true);
+        range.connect_changed(glib::clone!(@weak bar => move |a| {
+            bar.set_visible(a.page_size() > 0. && a.upper() - a.lower() > a.page_size());
+        }));
+        gutter.pack_start(&bar, true, true, 0);
+        content.add(&gutter);
+        root.pack_start(&content, true, true, 0);
         let pane = Rc::new(Self {
             root,
             body,
@@ -173,7 +196,7 @@ impl Preview {
         let icon = ui::icon(name, 38);
         icon.set_margin_top(55);
         icon.style_context().add_class("lumen-preview-idle");
-        let label = ui::paragraph(message, "muted");
+        let label = ui::paragraph(tr(message), "muted");
         label.set_xalign(0.5);
         label.set_justify(gtk::Justification::Center);
         self.body.add(&icon);
@@ -225,7 +248,7 @@ impl Preview {
             let details = ui::vbox(9);
             for (key, value) in item.rows {
                 let row = ui::hbox(8);
-                row.add(&ui::label(key, "lumen-preview-key"));
+                row.add(&ui::label(tr(key), "lumen-preview-key"));
                 let value = ui::short(&value, "lumen-preview-value", 18);
                 value.set_xalign(1.);
                 row.pack_end(&value, true, true, 0);
@@ -234,7 +257,7 @@ impl Preview {
             self.body.add(&details);
         }
         if let Some(note) = item.note {
-            self.body.add(&ui::paragraph(note, "caption"));
+            self.body.add(&ui::paragraph(tr(note), "caption"));
         }
         self.body.show_all();
     }
