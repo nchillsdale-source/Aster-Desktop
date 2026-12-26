@@ -1,0 +1,104 @@
+#!/usr/bin/bash
+# Build a local binary RPM from the same tree used by the private login
+# tests. No build step starts the compositor, executable or user services.
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+umask 022
+usage() {
+    printf '%s\n' 'Usage: scripts/package-session OUTPUT_DIRECTORY [BUILT_BINARY]' \
+        'Run scripts/build and scripts/build-compositor first. The default binary is dist/aster-desktop.' \
+        'Creates one unsigned RPM, without installing it or overwriting an existing RPM.'
+}
+fail() { printf 'package-session: %s\n' "$*" >&2; exit 1; }
+case ${1:-} in
+    --help|-h) usage; exit 0 ;;
+    -*) usage >&2; exit 2 ;;
+esac
+if (( $# < 1 || $# > 2 )) || [[ -z $1 ]]; then usage >&2; exit 2; fi
+base=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+binary=${2:-"$base/dist/aster-desktop"}
+for command in rpmbuild rpm rpmkeys rpm2cpio cpio tar diff readelf; do
+    type -P "$command" >/dev/null || fail "Missing build tool $command"
+done
+[[ -f $binary && -x $binary ]] || fail 'Run scripts/build and scripts/build-compositor first.'
+[[ $(uname -m) == x86_64 && $(env -i PATH="$PATH" HOME=/ LC_ALL=C rpm --eval '%{fedora}') == 45 ]] ||
+    fail 'This session package requires Fedora 45 x86_64.'
+# RPM orders a tilde prerelease before the matching final release. Reject
+# other version syntax instead of passing arbitrary text into RPM macros.
+version=$(sed -nE '/^\[package\]/,/^\[/{s/^version = "([^"]+)"$/\1/p;}' "$base/Cargo.toml")
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]] || fail 'Unsupported Cargo version.'
+rpm_version=${version/-/\~}
+work=$(mktemp -d /tmp/aster-rpm.XXXXXXXX)
+pending=
+cleanup() {
+    [[ -z $pending ]] || rm -f -- "$pending"
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+# Isolate the builder from the user's RPM macros, signing keys, saved
+# credentials and project path. An empty local database is sufficient.
+mkdir -p "$work"/{home,tmp,db,SOURCES,SPECS}
+clean=(/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C HOME="$work/home" TMPDIR="$work/tmp")
+"${clean[@]}" "$base/scripts/stage-session" "$work/stage" "$binary"
+staged=$work/stage/usr/libexec/aster-desktop/dist/aster-desktop
+compositor=$work/stage/usr/bin/aster-comp
+readelf -h "$compositor" | grep -F 'Advanced Micro Devices X86-64' >/dev/null ||
+    fail 'Expected the x86_64 Aster compositor.'
+if ! grep -aFq 'io.asterdesktop.Nested' "$compositor" || ! grep -aFq 'ASTER_SESSION_DIR' "$compositor"; then
+    fail 'Rebuild the matching compositor with scripts/build-compositor.'
+fi
+# An optimized Rust build can inline CLI flag comparisons and omit those
+# strings. Check the stable session marker from the help message instead.
+# This tests compatibility only, not provenance. Never run the candidate.
+header=$(readelf -h "$staged") || fail 'The staged desktop must be an ELF executable.'
+[[ $header == *'Advanced Micro Devices X86-64'* ]] || fail 'Expected the x86_64 shell.'
+if ! grep -aFq -- "Aster Desktop $version · Wayland session interface 1" "$staged"; then
+    fail "Use scripts/build to rebuild Aster $version with login support."
+fi
+[[ -z $(find "$work/stage" ! -type d ! -type f -print -quit) ]] ||
+    fail 'Staging may contain only ordinary files and directories.'
+"${clean[@]}" tar -C "$work/stage" -cf "$work/SOURCES/aster-session.tar" usr
+cp "$base/packaging/aster-desktop.spec" "$work/SPECS/"
+"${clean[@]}" rpmbuild -bb --quiet --define "_topdir $work" --define "_dbpath $work/db" \
+    --define "_tmppath $work/tmp" \
+    --define '_buildhost aster-local' --define "aster_version $rpm_version" \
+    "$work/SPECS/aster-desktop.spec"
+
+packages=("$work"/RPMS/*/*.rpm)
+(( ${#packages[@]} == 1 )) && [[ -f ${packages[0]} ]] || fail 'Expected one binary package.'
+package=${packages[0]}
+"${clean[@]}" rpmkeys --dbpath "$work/db" --checksig --nosignature "$package"
+query() { "${clean[@]}" rpm --dbpath "$work/db" --nomanifest -qp "$@" "$package"; }
+# Check the actual RPM header before publishing. A correct executable can
+# still be wrapped in the wrong package. Keep the release number in sync
+# with packaging/aster-desktop.spec when rebuilding a published version.
+identity=$(query --qf '%{NAME}.%{ARCH} %{OS} %{EPOCHNUM}:%{VERSION}-%{RELEASE}%|SOURCEPACKAGE?{ source}:{}|%|OBSOLETENAME?{ obsoletes}:{}|')
+[[ $identity == "aster-desktop.x86_64 linux 0:$rpm_version-1.fc45" ]] ||
+    fail 'Unexpected binary package identity, version, release or obsoletes.'
+# RPM lists file triggers separately from package triggers and scriptlets.
+# Match the checks in sign-session and update-session for unsigned builds too.
+scripts=$(query --scripts --triggers --filetriggers)
+[[ -z $scripts ]] || fail 'Unexpected package scriptlets or triggers.'
+roles=$(query --qf '[%{FILEUSERNAME}:%{FILEGROUPNAME} %{FILEMODES:perms}\n]')
+while IFS= read -r role; do
+    case $role in
+        'root:root drwxr-xr-x'|'root:root -rwxr-xr-x'|'root:root -rw-r--r--') ;;
+        *) fail "Unexpected package ownership or mode $role" ;;
+    esac
+done <<<"$roles"
+# Compare bytes, including the executable and icon files. Unpack only our
+# freshly built, unsigned package in a disposable directory.
+mkdir "$work/check"
+(cd "$work/check" && "${clean[@]}" rpm2cpio "$package" | "${clean[@]}" cpio -idm --quiet --no-absolute-filenames)
+diff -qr --no-dereference "$work/stage" "$work/check" || fail 'The RPM differs from the staged session.'
+
+# Publish only a verified complete file. A same-directory hard link fails
+# atomically if a previous build already occupies that exact package name.
+mkdir -p -- "$1"
+output=$(CDPATH='' cd -- "$1" && pwd -P)
+target=$output/${package##*/}
+pending=$(mktemp "$output/.aster-rpm.XXXXXXXX")
+install -m0644 -- "$package" "$pending"
+ln -T -- "$pending" "$target" || fail 'Choose a new writable output directory. Existing RPMs are never replaced.'
+printf 'Verified local unsigned package %s\n' "$target"
