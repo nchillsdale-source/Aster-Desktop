@@ -1,5 +1,6 @@
 //! Exercise the same GTK buttons, curl transport and JSON boundaries a user
 //! sees. The isolated session supplies its own short-lived Ollama fixture.
+mod project_search;
 use super::*;
 use crate::config;
 use serde_json::Value;
@@ -32,6 +33,7 @@ pub(super) fn body(n: usize) -> Value {
 }
 
 pub(super) fn compose(shell: &Shell, text: &str) {
+    active_center(shell);
     until("the local model", || {
         named(shell, "agent-model").is_some_and(|w| w.is_sensitive())
     });
@@ -46,6 +48,14 @@ pub(super) fn compose(shell: &Shell, text: &str) {
         "cloud tags are hidden"
     );
     text_buffer(shell, "agent-prompt").set_text(text);
+}
+
+/// On Wayland a newly mapped GTK window can be waiting for the seat.
+/// Synthetic clicks must respect the same ownership as real input.
+pub(super) fn active_center(shell: &Shell) {
+    until("Agent Center receives focus", || {
+        opened(shell) == Some(Page::Agents) && shell.focus_host().is_active()
+    });
 }
 
 #[test]
@@ -82,8 +92,9 @@ fn workflow() {
     // background model list fetch. Hidden and sensitive names stay absent.
     press(&shell, shortcut, key::a);
     assert_eq!(opened(&shell), Some(Page::Agents));
+    active_center(&shell);
     assert!(named(&shell, "agent-prompt").is_none());
-    click(&shell, "Project overview");
+    click(&shell, "Project Overview");
     until("offline inventory", || {
         named(&shell, "agent-overview").is_some()
     });
@@ -112,18 +123,18 @@ fn workflow() {
     // An Activity deep link does not contact Ollama. The first visit to
     // New task must load models without requiring a manual Refresh click.
     shell.show_agent_activity();
-    pump(65);
+    active_center(&shell);
     assert!(!fixture("tags-1").exists());
     click(&shell, "agent-new");
     compose(&shell, PROMPT);
     click(&shell, "Reviewer");
     screenshot(&shell, "agents");
-    click(&shell, "Project overview");
+    click(&shell, "Project Overview");
     until("refreshed inventory", || {
         named(&shell, "agent-overview").is_some()
     });
     screenshot(&shell, "agent-overview");
-    click(&shell, "Choose file");
+    click(&shell, "Choose File");
     assert!(named(&shell, "agent-file-secrets.json").is_none());
     // Unmap before the main loop can start the queued file read. A restored
     // panel must offer the picker again, without a hidden read or spinner.
@@ -148,17 +159,30 @@ fn workflow() {
         named(&shell, "agent-preview").is_some()
     });
     assert_eq!(text_content(&shell, "agent-preview"), EXAMPLE);
-    click(&shell, "Attach file");
-    click(&shell, "Review task");
+    click(&shell, "Attach File");
+    click(&shell, "Review Task");
     let approved = text_content(&shell, "agent-request");
     assert!(approved.starts_with("Review the supplied material"));
     assert!(approved.contains(PROMPT) && approved.ends_with(EXAMPLE));
     assert!(!approved.contains("not attached"));
     assert!(!fixture("chat-1.json").exists());
     screenshot(&shell, "agent-review");
+    let send = button(&shell, "agent-submit");
+    let delayed_send = || {
+        send.clicked();
+        assert_eq!(shell.job_count(id), 0, "inactive review queued a task");
+        assert!(!fixture("chat-1.json").exists());
+    };
     press(&shell, Mod::empty(), key::F1);
-    assert_eq!(opened(&shell), Some(Page::Guide(true)));
+    assert_eq!(
+        opened(&shell),
+        Some(Page::Guide(crate::shell::GuideOrigin::Agents))
+    );
     assert!(named(&shell, "aster-guide").is_some());
+    // Preview tools share one active window. A mapped review behind the
+    // Guide must not receive the final GTK click from an earlier gesture.
+    assert!(send.is_mapped() && send.is_sensitive());
+    delayed_send();
     screenshot(&shell, "aster-guide");
     let input = shell.guide_search.upgrade().unwrap();
     press(&shell, Mod::CONTROL_MASK, key::f);
@@ -180,14 +204,47 @@ fn workflow() {
     assert_eq!(input.text().as_str(), "wifi");
     press(&shell, Mod::empty(), key::Escape);
     assert!(input.text().is_empty());
-    click(&shell, "Back from Aster guide");
+    click(&shell, "Back from Aster User Guide");
+    active_center(&shell);
+    assert_eq!(text_content(&shell, "agent-request"), approved);
+    click(&shell, "frame-minimize");
+    if shell.nested {
+        until("native Agent Center minimized", || {
+            shell.taskbar().windows().minimized_tool("Agent Center")
+        });
+        assert!(send.is_mapped(), "Wayland keeps the native review alive");
+    }
+    delayed_send();
+    shell.show(Page::Agents);
+    until("original review owns the keyboard again", || {
+        shell.in_front(&send) && shell.focus_host().is_active()
+    });
+    // A separate app can receive the seat without changing which Aster
+    // tool is foremost. Even then the stale control must be inert.
+    let host = shell.focus_host();
+    let other = gtk::Window::new(gtk::WindowType::Toplevel);
+    other.set_title("Approval focus fixture");
+    other.show();
+    other.present();
+    until("another application has focus", || {
+        other.is_active() && !host.is_active()
+    });
+    assert!(shell.in_front(&send));
+    delayed_send();
+    other.close();
+    host.present();
+    until("review active again", || host.is_active());
     assert_eq!(text_content(&shell, "agent-request"), approved);
     fs::write(dir.join("src/lib.rs"), "edited after review").unwrap();
 
     // Hold a real curl open while a second task is queued. Cancellation
     // of the queued item must never reach the network or cancel the first.
     fs::write(fixture("pause-1"), "").unwrap();
-    click(&shell, "Run task");
+    // The same button remains usable through GTK's normal keyboard
+    // activation after restoring the foreground review.
+    assert_eq!(send.label().as_deref(), Some("Run Task"));
+    send.grab_focus();
+    assert!(host.activate_focus());
     let first = body(1);
     assert_eq!(first["options"]["num_ctx"], 16384);
     assert_eq!(first["messages"][1]["content"], approved);
@@ -199,8 +256,8 @@ fn workflow() {
     click(&shell, "agent-new");
     click(&shell, "Debugger");
     compose(&shell, "Explain a failing assertion.");
-    click(&shell, "Review task");
-    click(&shell, "Run task");
+    click(&shell, "Review Task");
+    click(&shell, "Run Task");
     assert_eq!(shell.job_count(id), 2);
     assert!(!fixture("chat-2.json").exists());
     // Activity must target the queued ID even when a different task is
@@ -212,6 +269,27 @@ fn workflow() {
     );
     let queued = button(&shell, "activity-stop-2");
     assert_eq!(queued.label().as_deref(), Some("Cancel"));
+    shell.show_setting("agent-activity");
+    until("Activity preferences own the keyboard", || {
+        shell.focus_host().is_active() && named(&shell, "activity-history").is_some()
+    });
+    let history = button(&shell, "activity-history")
+        .downcast::<gtk::CheckButton>()
+        .unwrap();
+    let remember = history.is_active();
+    assert!(queued.is_mapped());
+    queued.clicked();
+    assert_eq!(shell.job_count(id), 2, "a covered Cancel stopped a job");
+    shell.show(Page::Agents);
+    until("Activity has focus", || {
+        shell.in_front(&queued) && shell.focus_host().is_active()
+    });
+    history.clicked();
+    assert_eq!(
+        history.is_active(),
+        remember,
+        "a covered retention choice changed"
+    );
     queued.grab_focus();
     click(&shell, "activity-stop-2");
     assert!(named(&shell, "activity-stop-2").is_none());
@@ -226,8 +304,8 @@ fn workflow() {
     press(&shell, shortcut, key::a);
     compose(&shell, "Plan the next milestone.");
     assert!(named(&shell, "agent-job-1").is_none());
-    click(&shell, "Review task");
-    click(&shell, "Run task");
+    click(&shell, "Review Task");
+    click(&shell, "Run Task");
     assert_eq!(shell.agents.count(None), 2);
     assert!(!fixture("chat-2.json").exists());
     fs::write(fixture("pause-2"), "").unwrap();
@@ -242,7 +320,7 @@ fn workflow() {
         .contains("Home, without a project folder"));
     assert!(!second.to_string().contains("fn sum_even"));
     assert_eq!(shell.job_count(id), 0);
-    click(&shell, "Stop task");
+    click(&shell, "Stop Task");
     assert_eq!(shell.agents.count(None), 0);
     fs::remove_file(fixture("pause-2")).unwrap();
     assert!(!config::directory_for(0).join("agent-history.json").exists());
@@ -252,12 +330,13 @@ fn workflow() {
         toast.hide();
     }
     press(&shell, shortcut, key::a);
+    active_center(&shell);
     click(&shell, "agent-job-1");
     assert!(named(&shell, "agent-answer").is_some());
     assert!(named(&shell, "aster-suggestion").is_none());
     assert_eq!(shell.panel_status()["layout"], "taskbar");
     screenshot(&shell, "agent-result");
-    click(&shell, "Copy task result");
+    click(&shell, "Copy Task Result");
     let clipboard = shell.window.clipboard(&gdk::SELECTION_CLIPBOARD);
     let copy = clipboard.wait_for_text().unwrap();
     assert!(copy.contains("**zero**") && !copy.contains("[[aster:"));
@@ -270,12 +349,13 @@ fn workflow() {
     // Restore from a saved record rather than a parked GTK view.
     shell.agents.forget(id);
     press(&shell, shortcut, key::a);
+    active_center(&shell);
     click(&shell, "agent-job-1");
-    click(&shell, "Reuse task");
+    click(&shell, "Reuse Task");
     assert_eq!(text_content(&shell, "agent-prompt"), PROMPT);
-    click(&shell, "Review task");
+    click(&shell, "Review Task");
     assert!(!text_content(&shell, "agent-request").contains(EXAMPLE));
-    click(&shell, "Edit task");
+    click(&shell, "Edit Task");
     click(&shell, "Clear");
     // Block the atomic writer in this disposable profile. The user must
     // still see the saved task and have a way to retry deleting it.
@@ -335,11 +415,11 @@ fn workflow() {
             let saved = fs::read(&chat).unwrap();
             let blocker = chat.with_extension(format!("{}.tmp", std::process::id()));
             fs::create_dir(&blocker).unwrap();
-            click(&shell, "Clear this chat");
+            click(&shell, "Clear This Chat");
             assert!(named(&shell, "assistant-reply-heading").is_some());
             assert_eq!(fs::read(&chat).unwrap(), saved);
             fs::remove_dir(blocker).unwrap();
-            click(&shell, "Clear this chat");
+            click(&shell, "Clear This Chat");
             assert!(named(&shell, "assistant-reply-heading").is_none());
             assert_eq!(fs::read_to_string(&chat).unwrap().trim(), "[]");
         }
@@ -360,7 +440,7 @@ fn workflow() {
         .unwrap()
         .contains("Using Aster Desktop"));
     assert_eq!(shell.panel_status()["layout"], "taskbar");
-    click(&shell, "Copy reply as Markdown");
+    click(&shell, "Copy Reply as Markdown");
     let answer = clipboard.wait_for_text().unwrap();
     assert!(answer.contains("Dock") && !answer.contains("[[aster:"));
     let detached = button(&shell, "aster-suggestion");
@@ -377,7 +457,7 @@ fn workflow() {
     assert_eq!(
         labels
             .iter()
-            .filter(|s| s.starts_with("Ollama suggestion"))
+            .filter(|s| s.starts_with("Ollama Suggestion"))
             .count(),
         1
     );
@@ -417,17 +497,17 @@ fn workflow() {
                 "{name} overlaps Dock"
             );
         };
-        check("Review task");
+        check("Review Task");
         screenshot(&shell, "agents-compact");
-        handoffs::review_step(&shell, "Review task", "agent-submit", "Edit task");
-        check("Run task");
+        handoffs::review_step(&shell, "Review Task", "agent-submit", "Edit Task");
+        check("Run Task");
         press(&shell, Mod::empty(), key::F1);
         check("aster-guide");
         press(&shell, Mod::empty(), key::F1);
         assert!(text_content(&shell, "agent-request").contains(PROMPT));
         shell.close();
         press(&shell, shortcut, key::m);
-        check("Enable local MCP");
+        check("Enable Local MCP");
         screenshot(&shell, "local-mcp-compact");
         shell.close();
     }
