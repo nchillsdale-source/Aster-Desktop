@@ -131,6 +131,12 @@ const UNAVAILABLE: &str = "This file is unavailable or has changed. Refresh the 
 const TOO_LARGE: &str = "This file exceeds the 16 KiB preview limit. Choose a smaller file.";
 
 pub(crate) fn read(root: &File, relative: &str) -> Result<String, String> {
+    read_versioned(root, relative).map(|(text, _)| text)
+}
+
+/// Return metadata from the actual read handle. A separate path lookup
+/// could accidentally associate old bytes with a new file's identity.
+pub(super) fn read_versioned(root: &File, relative: &str) -> Result<(String, Metadata), String> {
     let pinned = pin(Some(root), OsStr::new(relative)).map_err(|_| UNAVAILABLE)?;
     let before = pinned.metadata().map_err(|_| UNAVAILABLE)?;
     if !regular(&before) {
@@ -170,5 +176,5 @@ pub(crate) fn read(root: &File, relative: &str) -> Result<String, String> {
     {
         return Err("This file appears to be binary. Choose a plain text file.".into());
     }
-    Ok(text)
+    Ok((text, after))
 }
