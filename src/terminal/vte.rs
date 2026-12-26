@@ -209,7 +209,7 @@ impl Shell {
 
 /// Keep arbitrary Unix filename bytes intact. VTE receives the directory
 /// separately from argv, so spaces, quotes and shell syntax remain literal.
-fn working_directory(path: &Path) -> Option<CString> {
+pub(super) fn working_directory(path: &Path) -> Option<CString> {
     if !path.is_absolute() || !path.is_dir() {
         return None;
     }
