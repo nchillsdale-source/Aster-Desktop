@@ -15,12 +15,12 @@ use std::{cell::Cell, rc::Rc};
 
 const LEADS: [(Option<u16>, &str); 7] = [
     (None, "None"),
-    (Some(0), "At the time"),
-    (Some(5), "5 minutes before"),
-    (Some(10), "10 minutes before"),
-    (Some(15), "15 minutes before"),
-    (Some(60), "1 hour before"),
-    (Some(1440), "24 hours before"),
+    (Some(0), "At the Time"),
+    (Some(5), "5 Minutes Before"),
+    (Some(10), "10 Minutes Before"),
+    (Some(15), "15 Minutes Before"),
+    (Some(60), "1 Hour Before"),
+    (Some(1440), "24 Hours Before"),
 ];
 
 fn field(container: &gtk::Box, name: &str, value: &impl IsA<gtk::Widget>) -> gtk::Box {
@@ -89,13 +89,13 @@ struct Editor {
 impl Editor {
     fn from(item: Item, hours24: bool) -> Self {
         let all_day = gtk::CheckButton::with_label(if item.kind == Kind::Task {
-            tr("No due time")
+            tr("No Due Time")
         } else {
-            tr("All day")
+            tr("All Day")
         });
         all_day.set_widget_name("calendar-all-day");
         all_day.set_active(item.minute.is_none());
-        let sound = gtk::CheckButton::with_label(tr("Play alarm sound"));
+        let sound = gtk::CheckButton::with_label(tr("Play Alarm Sound"));
         sound.set_widget_name("calendar-sound");
         sound.set_active(item.sound);
         let enabled = gtk::CheckButton::with_label(tr("Enabled"));
@@ -134,9 +134,9 @@ impl Editor {
             when: ClockField::new(
                 "calendar-time",
                 match item.kind {
-                    Kind::Event => "Start time",
-                    Kind::Alarm => "Alarm time",
-                    Kind::Task => "Due time",
+                    Kind::Event => "Start Time",
+                    Kind::Alarm => "Alarm Time",
+                    Kind::Task => "Due Time",
                 },
                 item.minute.unwrap_or(540),
                 hours24,
@@ -150,7 +150,7 @@ impl Editor {
             ),
             end_time: ClockField::new(
                 "calendar-end-time",
-                "End time",
+                "End Time",
                 item.end.and_then(|end| end.minute).unwrap_or(600),
                 hours24,
             ),
@@ -176,7 +176,7 @@ impl Editor {
             field(body, "Color", &super::dots::choices(&self.color));
             self.event_fields(view, body, initial_duration);
         } else {
-            field(body, "Date", &view.date_field(&self.date, "Choose date"));
+            field(body, "Date", &view.date_field(&self.date, "Choose Date"));
             let time = ui::hbox(7);
             time.pack_start(&self.when.row, true, true, 0);
             if kind == Kind::Task {
@@ -187,7 +187,7 @@ impl Editor {
         if kind != Kind::Task {
             field(body, "Repeat", &self.repeat);
         }
-        let reminder = field(body, "Remind me", &self.reminder);
+        let reminder = field(body, "Remind Me", &self.reminder);
         if kind == Kind::Alarm {
             let switches = ui::hbox(16);
             switches.add(&self.enabled);
@@ -234,9 +234,9 @@ impl Editor {
             let date = view.date_field(
                 date,
                 if label == "Starts" {
-                    "Choose start date"
+                    "Choose Start Date"
                 } else {
-                    "Choose end date"
+                    "Choose End Date"
                 },
             );
             row.pack_start(&date, true, true, 0);
@@ -279,9 +279,9 @@ impl Editor {
         presets.set_homogeneous(true);
         for (name, mins) in [
             ("30 min", 30),
-            ("1 hour", 60),
-            ("2 hours", 120),
-            ("24 hours", 1440),
+            ("1 Hour", 60),
+            ("2 Hours", 120),
+            ("24 Hours", 1440),
         ] {
             let quick = ui::button(tr(name), "calendar-length");
             quick.connect_clicked(clone!(@strong preset,@strong changed=>move |_|{
@@ -473,7 +473,7 @@ impl View {
         let title = format!(
             "{} {}",
             if id == 0 { "New" } else { "Edit" },
-            item.kind.id()
+            item.kind.english_label()
         );
         let heading = self.secondary_heading(&title);
         body.add(&heading);
