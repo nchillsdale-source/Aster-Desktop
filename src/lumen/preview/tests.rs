@@ -65,7 +65,7 @@ fn links_are_metadata_only_and_folders_count_visible_immediate_children() {
     assert_eq!(inspect(&alias).unwrap().kind, "Symbolic link");
     assert!(inspect(&alias.join("inside")).is_err());
     let item = inspect(dir.path()).unwrap();
-    for key in ["Visible files", "Visible folders"] {
+    for key in ["Visible Files", "Visible Folders"] {
         assert!(item.rows.contains(&(key, "1".into())));
     }
     assert_eq!(clock(3650.), "1:00:50");
@@ -562,6 +562,31 @@ fn preview_overflow_stays_still() {
     window.add(&stage);
     window.show_all();
     until(|| pane.root.is_mapped());
+    settle();
+    // A mapped full-height thumb on an empty preview is misleading. Check
+    // the real widget, not just the adjustment (which was already correct).
+    let scroll = pane
+        .body
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap()
+        .downcast::<gtk::ScrolledWindow>()
+        .unwrap();
+    let shown = || {
+        let mut bars = Vec::new();
+        for widget in [
+            scroll.vscrollbar(),
+            widget(pane.root.upcast_ref(), "lumen-preview-vertical"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if widget.is_mapped() {
+                bars.push(widget);
+            }
+        }
+        bars
+    };
+    assert!(shown().is_empty(), "empty preview shows a scrollbar");
     pane.clear();
     pane.display(Item {
         name: "Square sample.png".into(),
@@ -585,13 +610,6 @@ fn preview_overflow_stays_still() {
         note: None,
     });
     let image = poster(&pane, 1.);
-    let scroll = pane
-        .root
-        .children()
-        .pop()
-        .unwrap()
-        .downcast::<gtk::ScrolledWindow>()
-        .unwrap();
     let title = widget(pane.root.upcast_ref(), "lumen-preview-name").unwrap();
     let frame = split.allocated_height() - scroll.allocated_height();
     let required = frame + pane.body.preferred_height().0;
@@ -627,6 +645,26 @@ fn preview_overflow_stays_still() {
             spare < 0,
             "overflow with {spare}px spare"
         );
+        let bars = shown();
+        assert_eq!(
+            bars.len(),
+            usize::from(spare < 0),
+            "bars with {spare}px spare"
+        );
+        if let Some(bar) = bars.first() {
+            let (left, _) = bar.translate_coordinates(&pane.root, 0, 0).unwrap();
+            let (right, _) = scroll
+                .translate_coordinates(&pane.root, scroll.allocated_width(), 0)
+                .unwrap();
+            assert!(left >= right, "scrollbar covers the preview");
+            assert!(bar.is_sensitive());
+        }
     }
+    // Return directly from a scrolling preview to the empty hint.
+    split.set_size_request(900, required - 40);
+    until(|| !shown().is_empty());
+    pane.show(None);
+    settle();
+    assert!(shown().is_empty());
     window.close();
 }
