@@ -1,11 +1,16 @@
 //! Two panes share one GTK overlay. Closing the overlay releases its widgets.
 //! The Desk keeps only the draft and task state, not a hidden second window.
+mod actions_page;
+mod activity_page;
+mod activity_settings;
 mod compose;
+mod destination;
+mod manual;
 mod project;
 mod results;
 
 use super::*;
-use crate::{shell::Page, ui};
+use crate::{locale::tr, shell::Page, ui};
 use gtk::prelude::*;
 
 impl Desk {
@@ -13,16 +18,44 @@ impl Desk {
         let root = ui::vbox(12);
         root.style_context().add_class("agent-center");
         self.view.set(Some(&root));
-        let needs_models = self.project.borrow().access.local_ai
+        // On restore remove any stale Apply button or cancelled spinner.
+        // Leave unaffected pages intact, including their current text focus.
+        let refresh = Rc::new(Cell::new(false));
+        root.connect_map(
+            glib::clone!(@weak self as desk, @strong refresh => move |root| {
+                if refresh.replace(false) && desk.view.upgrade().as_ref() == Some(root) {
+                    desk.render();
+                }
+            }),
+        );
+        root.connect_unmap(glib::clone!(@weak self as desk => move |root| {
+            // Closing the overlay, even briefly during a project switch,
+            // invalidates any project approval or read still in flight.
+            if desk.view.upgrade().as_ref() == Some(root) {
+                refresh.set(desk.reader.borrow().is_some() || desk.actions.borrow().review.is_some());
+                desk.release_review();
+            }
+        }));
+        self.render_destination(true);
+        root.upcast()
+    }
+
+    /// Deep links can open Activity or Project actions before the task
+    /// editor has ever been visited. Discover the local models on the first
+    /// visit to New task, keeping the other pages free of service requests.
+    /// A failed lookup waits for Refresh or a fresh panel, not every click.
+    fn render_destination(self: &Rc<Self>, fresh_panel: bool) {
+        let needs_models = self.screen.get() == Screen::New
+            && self.draft.borrow().client.is_none()
+            && self.project.borrow().access.local_ai
             && self.discovery.borrow().is_none()
             && self.models.borrow().is_empty()
-            && self.screen.get() == Screen::New;
+            && (fresh_panel || self.model_error.borrow().is_none());
         if needs_models {
             self.discover();
         } else {
             self.render();
         }
-        root.upcast()
     }
 
     fn valid(&self) -> bool {
@@ -34,7 +67,10 @@ impl Desk {
     fn bind(self: &Rc<Self>, button: &gtk::Button, run: impl Fn(&Rc<Self>) + 'static) {
         let weak = Rc::downgrade(self);
         button.connect_clicked(move |b| {
-            if let Some(desk) = weak.upgrade().filter(|d| d.valid() && b.is_mapped()) {
+            if let Some(desk) = weak
+                .upgrade()
+                .filter(|d| d.valid() && b.is_mapped() && b.is_sensitive())
+            {
                 run(&desk);
             }
         });
@@ -52,8 +88,12 @@ impl Desk {
     }
 
     pub(super) fn go(self: &Rc<Self>, screen: Screen) {
-        self.stop_read();
-        self.notice.take();
+        self.go_with_notice(screen, None);
+    }
+
+    pub(super) fn go_with_notice(self: &Rc<Self>, screen: Screen, notice: Option<&str>) {
+        self.release_review();
+        self.notice.replace(notice.map(str::to_owned));
         if screen != Screen::Review {
             self.reviewed.take();
         }
@@ -61,7 +101,11 @@ impl Desk {
             self.preview.take();
         }
         self.screen.set(screen);
-        self.render();
+        // A closed panel has no GTK widgets. Its first map will handle both
+        // rendering and discovery, including a draft staged from elsewhere.
+        if self.view.upgrade().is_some() {
+            self.render_destination(false);
+        }
     }
 
     pub(super) fn warn(self: &Rc<Self>, error: String) {
@@ -76,11 +120,14 @@ impl Desk {
         for child in root.children() {
             root.remove(&child);
         }
-        let header = ui::hbox(8);
-        header.pack_start(&ui::label("Agent Center", "title"), true, true, 0);
+        let header = ui::window::header(
+            tr("Agent Center"),
+            "system-run-symbolic",
+            tr("Close Agent Center"),
+        );
         let project = gtk::Button::new();
         project.set_widget_name("agent-workspace");
-        project.set_tooltip_text(Some("Switch workspace · Ctrl+Alt+W"));
+        project.set_tooltip_text(Some(tr("Switch workspace · Ctrl+Alt+W")));
         project.style_context().add_class("project-chip");
         let chip = ui::hbox(7);
         chip.add(&ui::icon("folder-symbolic", 16));
@@ -97,44 +144,38 @@ impl Desk {
             }
         });
         header.add(&project);
-        let mcp = self.action("Local MCP", "secondary", |d| {
+        let mcp = self.action(tr("Local MCP"), "secondary", |d| {
             if let Some(s) = d.shell() {
                 s.show(Page::LocalMcp)
             }
         });
-        mcp.set_tooltip_text(Some("Local MCP · Ctrl+Alt+M"));
+        mcp.set_tooltip_text(Some(tr("Local MCP · Ctrl+Alt+M")));
         header.add(&mcp);
-        let guide = ui::icon_button("help-browser-symbolic", "Aster guide · F1");
+        let guide = ui::icon_button("help-browser-symbolic", tr("Aster guide · F1"));
         self.bind(&guide, |d| {
             if let Some(s) = d.shell() {
                 s.show(Page::Guide(true))
             }
         });
         header.add(&guide);
-        let settings = ui::icon_button("preferences-system-symbolic", "Workspace permissions");
+        let settings = ui::icon_button("preferences-system-symbolic", tr("Workspace permissions"));
         self.bind(&settings, |d| d.permissions());
         header.add(&settings);
-        let close = ui::icon_button("window-close-symbolic", "Close Agent Center");
-        self.bind(&close, |d| {
-            if let Some(s) = d.shell() {
-                s.close()
-            }
-        });
-        header.add(&close);
-        root.add(&header);
-        root.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
-
+        let root = ui::window::body(&root, &header, 12);
         let panes = ui::hbox(16);
-        let aside = ui::vbox(9);
+        // Leave room for a complete task row at 125% on the 455 px frame.
+        let aside = ui::vbox(6);
         aside.style_context().add_class("agent-rail");
         aside.set_width_request(190);
-        let new = self.action("+  New task", "agent-nav", |d| d.go(Screen::New));
+        let new = self.action(&format!("+  {}", tr("New task")), "agent-nav", |d| {
+            d.go(Screen::New)
+        });
         new.set_widget_name("agent-new");
         if self.screen.get() == Screen::New {
             new.style_context().add_class("chosen");
         }
         aside.add(&new);
-        let overview = self.action("Project overview", "agent-nav", |d| {
+        let overview = self.action(tr("Project overview"), "agent-nav", |d| {
             if d.overview.borrow().is_some() {
                 d.go(Screen::Overview);
             } else {
@@ -145,29 +186,46 @@ impl Desk {
             overview.style_context().add_class("chosen");
         }
         aside.add(&overview);
-        let recent = ui::label("RECENT TASKS", "eyebrow");
+        let actions = self.action(tr("Project actions"), "agent-nav", |d| {
+            d.go(Screen::Actions)
+        });
+        actions.set_widget_name("agent-actions");
+        if self.screen.get() == Screen::Actions {
+            actions.style_context().add_class("chosen");
+        }
+        aside.add(&actions);
+        let activity = self.action(tr("Activity"), "agent-nav", |d| d.go(Screen::Activity));
+        activity.set_widget_name("agent-activity");
+        if self.screen.get() == Screen::Activity {
+            activity.style_context().add_class("chosen");
+        }
+        aside.add(&activity);
+        let recent = ui::label(tr("RECENT TASKS"), "eyebrow");
         recent.set_margin_start(8);
-        recent.set_margin_top(10);
+        recent.set_margin_top(4);
         aside.add(&recent);
         let jobs = ui::vbox(4);
         self.sidebar.set(Some(&jobs));
         self.fill_jobs();
         aside.pack_start(&ui::scroll(&jobs), true, true, 0);
         let privacy = if self.project.borrow().access.keep_results {
-            "History saved locally"
+            tr("History saved locally")
         } else {
-            "Session only"
+            tr("Session only")
         };
         let policy = self.action(privacy, "agent-privacy", |d| d.permissions());
-        policy.set_tooltip_text(Some("History and permissions for this workspace"));
+        policy.set_tooltip_text(Some(tr("History and permissions for this workspace")));
         aside.add(&policy);
         panes.pack_start(&aside, false, false, 0);
         let body = ui::vbox(11);
         body.set_margin_top(3);
         body.set_margin_end(2);
         match self.screen.get() {
+            Screen::Actions => self.actions_page(&body),
+            Screen::Activity => self.activity_page(&body),
             Screen::New => self.compose(&body),
             Screen::Review => self.review_view(&body),
+            Screen::Copy => self.copy_view(&body),
             Screen::Overview | Screen::Preview | Screen::Files => self.sources(&body),
             Screen::Task(id) => self.result(&body, id),
         }
@@ -196,7 +254,7 @@ impl Desk {
         }
         let jobs = self.jobs.borrow();
         if jobs.is_empty() {
-            let empty = ui::label("No tasks yet", "caption");
+            let empty = ui::label(tr("No tasks yet"), "caption");
             empty.set_margin(8);
             list.add(&empty);
         }
@@ -217,9 +275,9 @@ impl Desk {
                 spin.start();
                 caption.add(&spin);
             }
-            caption.add(&ui::label(job.role.name(), "caption"));
+            caption.add(&ui::short(tr(job.role.name()), "caption", 12));
             caption.add(&ui::label("·", "caption"));
-            caption.add(&ui::label(job.status.label(), status_class(job.status)));
+            caption.add(&ui::label(tr(job.status.label()), status_class(job.status)));
             item.add(&caption);
             line.add(&item);
             self.bind(&line, move |d| d.go(Screen::Task(id)));
@@ -241,6 +299,13 @@ fn status_class(status: Status) -> &'static str {
 /// Present the exact UTF-8 attachment or message in a plain, selectable
 /// view. Unlike a rendered answer this never interprets Markdown delimiters.
 fn plain(data: &str, name: &str) -> gtk::ScrolledWindow {
+    let view = plain_view(data, name);
+    let scroller = ui::scroll(&view);
+    scroller.style_context().add_class("review-text");
+    scroller
+}
+
+fn plain_view(data: &str, name: &str) -> gtk::TextView {
     let view = gtk::TextView::new();
     view.set_widget_name(name);
     view.set_monospace(true);
@@ -248,7 +313,5 @@ fn plain(data: &str, name: &str) -> gtk::ScrolledWindow {
     view.set_wrap_mode(gtk::WrapMode::WordChar);
     view.set_pixels_below_lines(2);
     view.buffer().unwrap().set_text(data);
-    let scroller = ui::scroll(&view);
-    scroller.style_context().add_class("review-text");
-    scroller
+    view
 }
