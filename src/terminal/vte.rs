@@ -5,7 +5,7 @@
 //! These signatures follow VTE's 2.91 ABI. The GTK 4 library is a different
 //! ABI even though many of its exported symbols have the same names.
 
-use glib::translate::{from_glib_none, ToGlibPtr};
+use glib::translate::{from_glib_full, from_glib_none, ToGlibPtr};
 use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_long, c_void, CString};
 use std::os::unix::ffi::OsStrExt;
@@ -33,6 +33,17 @@ unsafe extern "C" {
     fn vte_terminal_set_audible_bell(view: View, enabled: c_int);
     fn vte_terminal_set_scrollback_lines(view: View, lines: c_long);
     fn vte_terminal_get_has_selection(view: View) -> c_int;
+    fn vte_terminal_get_text_selected(view: View, format: c_int) -> *mut c_char;
+    fn vte_terminal_get_cursor_position(view: View, column: *mut c_long, row: *mut c_long);
+    fn vte_terminal_get_text_range_format(
+        view: View,
+        format: c_int,
+        start_row: c_long,
+        start_column: c_long,
+        end_row: c_long,
+        end_column: c_long,
+        length: *mut usize,
+    ) -> *mut c_char;
     fn vte_terminal_copy_clipboard_format(view: View, format: c_int);
     fn vte_terminal_paste_clipboard(view: View);
     fn vte_terminal_get_pty(view: View) -> *mut c_void;
@@ -191,6 +202,46 @@ impl Shell {
         }
     }
 
+    pub(super) fn has_selection(&self) -> bool {
+        // SAFETY: This widget is a live VteTerminal on its GTK thread.
+        unsafe { vte_terminal_get_has_selection(self.view.to_glib_none().0) != 0 }
+    }
+
+    /// Read rendered plain text once, on a user gesture. No PTY taps, shell
+    /// hooks, clipboard changes or background monitoring are involved.
+    pub(super) fn diagnostic_text(&self, allow_recent: bool) -> String {
+        const TEXT: c_int = 1; // VTE_FORMAT_TEXT
+        let view = self.view.to_glib_none().0;
+        // SAFETY: Both text getters return a newly allocated UTF-8 string
+        // (or NULL). VTE uses absolute buffer rows for both calls, including
+        // soft wraps. The optional byte length is not needed for plain text.
+        let text = unsafe {
+            if self.has_selection() {
+                vte_terminal_get_text_selected(view, TEXT)
+            } else if allow_recent {
+                let (mut col, mut row) = (0, 0);
+                vte_terminal_get_cursor_position(view, &mut col, &mut row);
+                vte_terminal_get_text_range_format(
+                    view,
+                    TEXT,
+                    (row - 23).max(0),
+                    0,
+                    row,
+                    col,
+                    null_mut(),
+                )
+            } else {
+                return String::new();
+            }
+        };
+        if text.is_null() {
+            return String::new();
+        }
+        // SAFETY: Transfer full, so GString releases the allocation exactly once.
+        let text: glib::GString = unsafe { from_glib_full(text) };
+        super::troubleshoot::excerpt(&text)
+    }
+
     pub(super) fn copy_selection(&self) {
         // SAFETY: self.view is always the live VteTerminal from new().
         unsafe {
@@ -270,6 +321,15 @@ impl Shell {
         matches!(self.status.get(), Status::Running(_))
     }
 
+    pub(super) fn select_test_text(&self) {
+        unsafe extern "C" {
+            fn vte_terminal_select_all(view: View);
+        }
+        // SAFETY: The disposable shell owns this VTE on the GTK thread.
+        unsafe { vte_terminal_select_all(self.view.to_glib_none().0) };
+        assert!(self.has_selection());
+    }
+
     pub(super) fn send_test_input(&self, input: &str) {
         unsafe extern "C" {
             fn vte_terminal_feed_child(view: View, text: *const c_char, length: isize);
@@ -285,16 +345,26 @@ impl Shell {
     }
 
     pub(super) fn test_text(&self) -> glib::GString {
+        // Keep tests on the same GTK 3 VTE 0.72 baseline as the desktop.
+        // This plain-text getter reads the visible rows, including when the
+        // viewport is scrolled away from the cursor. Since 0.76 VTE forwards
+        // this exact call to get_text_format(VTE_FORMAT_TEXT).
         unsafe extern "C" {
-            fn vte_terminal_get_text_format(view: View, format: c_int) -> *mut c_char;
+            fn vte_terminal_get_text(
+                view: View,
+                selected: Option<unsafe extern "C" fn(View, c_long, c_long, *mut c_void) -> c_int>,
+                data: *mut c_void,
+                attributes: *mut glib::ffi::GArray,
+            ) -> *mut c_char;
         }
-        // SAFETY: VTE transfers a newly allocated UTF-8 buffer to the caller.
-        unsafe {
-            glib::translate::from_glib_full(vte_terminal_get_text_format(
-                self.view.to_glib_none().0,
-                1,
-            ))
-        }
+        // SAFETY: The test owns the live VTE. VTE requires NULL for the
+        // callback and attributes, and transfers the returned UTF-8 buffer.
+        let text = unsafe {
+            vte_terminal_get_text(self.view.to_glib_none().0, None, null_mut(), null_mut())
+        };
+        assert!(!text.is_null(), "VTE failed to read the test viewport");
+        // SAFETY: Transfer full, checked above.
+        unsafe { from_glib_full(text) }
     }
 }
 
