@@ -2,6 +2,7 @@
 //! colors and control sizes. Native title bars keep GTK's drag, snap, resize
 //! and accessibility behavior. The shell handles those actions for overlays.
 use super::*;
+use crate::locale::tr;
 
 /// Baseline for a full application on a desktop-sized display. Smaller
 /// outputs constrain this size to their work area before showing a window.
@@ -30,8 +31,8 @@ pub(crate) fn native(title: &str, symbol: &str, modal: bool) -> gtk::HeaderBar {
         ":minimize,maximize,close"
     }));
     bar.set_has_subtitle(false);
-    // GTK otherwise repeats the application name in the center in addition
-    // to the brand. Lumen replaces this space with its tab strip.
+    // Leave the center free for dragging. GTK would otherwise repeat the
+    // application name beside the brand and Lumen's tab controls.
     bar.set_custom_title(Some(&hbox(0)));
     bar.pack_start(&brand(title, symbol));
     bar
@@ -79,15 +80,30 @@ pub(crate) fn header(title: &str, symbol: &str, close_hint: &str) -> gtk::Box {
     handle.connect_button_release_event(|handle, event| {
         if event.button() == 1 {
             if let Some(group) = handle.action_group("aster-frame") {
+                // GDK can coalesce the last motion event when a fast drag
+                // leaves the title bar between frames. The release still
+                // carries the final pointer coordinates.
+                group.activate_action("move", Some(&event.root().to_variant()));
                 group.activate_action("move-end", None);
             }
         }
         glib::Propagation::Stop
     });
+    handle.connect_grab_broken_event(|handle, _| {
+        // A system popup or device removal can consume the button release.
+        // End the visual drag too, so the window never stays transparent.
+        if let Some(group) = handle.action_group("aster-frame") {
+            group.activate_action("move-end", None);
+        }
+        glib::Propagation::Proceed
+    });
     row.pack_start(&handle, true, true, 0);
     let controls = hbox(6);
     controls.style_context().add_class("window-controls");
-    let minimize = icon_button("window-minimize-symbolic", &format!("Minimize {title}"));
+    let minimize = icon_button(
+        "window-minimize-symbolic",
+        &tr("Minimize {title}").replace("{title}", title),
+    );
     minimize.style_context().add_class("titlebutton");
     minimize.set_widget_name("frame-minimize");
     minimize.set_action_name(Some("aster-frame.minimize"));
@@ -99,9 +115,10 @@ pub(crate) fn header(title: &str, symbol: &str, close_hint: &str) -> gtk::Box {
     maximize.add(&glyph);
     let assistant = title == "Assistant";
     let name = if assistant { "assistant" } else { title };
-    let restore = format!("Restore {name} size");
-    let expand = format!("Expand {name}");
+    let restore = tr("Restore {name} size").replace("{name}", name);
+    let expand = tr("Expand {name}").replace("{name}", name);
     maximize.set_tooltip_text(Some(&expand));
+    accessible_name(&maximize, &expand);
     maximize.connect_toggled(move |button| {
         let full = button.is_active();
         glyph.set_icon_name(Some(if full {
@@ -109,7 +126,9 @@ pub(crate) fn header(title: &str, symbol: &str, close_hint: &str) -> gtk::Box {
         } else {
             "window-maximize-symbolic"
         }));
-        button.set_tooltip_text(Some(if full { &restore } else { &expand }));
+        let hint = if full { &restore } else { &expand };
+        button.set_tooltip_text(Some(hint));
+        accessible_name(button, hint);
     });
     maximize.set_action_name(Some("aster-frame.maximize"));
     controls.add(&maximize);
