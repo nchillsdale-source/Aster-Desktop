@@ -4,22 +4,22 @@ Aster’s tray is shared across [project workspaces](workspaces.md). Drag a butt
 
 ## System and notifications
 
-Click **System and notifications** or press **Ctrl+Alt+N**. Unread messages open **Notifications** first. Otherwise the panel opens **System**. Use the tabs to switch. Opening System leaves unread counts intact.
+Click **System and Notifications** or press **Ctrl+Alt+N**. Unread messages open **Notifications** first. Otherwise the panel opens **System**. Use the tabs to switch. Opening System leaves unread counts intact.
 
 ### Notifications
 
-- **Notifications** marks messages read while the inbox is open. Use **×** to dismiss one or **Clear all** to empty the inbox. Aster keeps up to 32 messages in memory for this session. Transient messages disappear on expiry.
+- **Notifications** marks messages read while the inbox is open. Use **×** to dismiss one or **Clear All** to empty the inbox. Aster keeps up to 32 messages in memory for this session. Transient messages disappear on expiry.
 - **Do Not Disturb** silences Aster banners and calendar sounds for this session. Messages still arrive. Open the clock to snooze or dismiss a reminder. Clearing a notification leaves the reminder itself alone.
 - Calendar notices work in both modes. In the ordinary `./run` preview Plasma handles application notifications independently. In `./run --nested`, Aster accepts app messages on the private session bus when the notification service name is free. It never replaces another owner or imports Plasma history.
 - Treat app names and messages as untrusted text. Aster omits images and app actions. Banners take no input and are suppressed while an Aster popup is open.
 
 ### System
 
-**Aster Settings → System → System monitor** opens the same device snapshot. Use **Refresh** to sample again. The page shows processor use over a short interval, RAM, free space on `/`, local network link status and available power information. Aster does not poll in the background or contact a server to test internet access.
+**Aster Settings → System → System Monitor** opens the same device snapshot. Use **Refresh** to sample again. The page shows processor use over a short interval, RAM, free space on `/`, local network link status and available power information. Aster does not poll in the background or contact a server to test internet access.
 
-**Memory by app** groups resident RAM by short Linux process name. Ollama is highlighted when detected. The initial five groups expand with **Show more**, up to 64 groups from the first 4,096 visible processes. Aster reads process names and resident counts without inspecting command lines or environment variables. Shared pages can count more than once, similar names can merge and GPU memory is excluded. Bars compare groups with the largest group.
+**Memory by App** groups resident RAM by short Linux process name. Ollama is highlighted when detected. The initial five groups expand with **Show More**, up to 64 groups from the first 4,096 visible processes. Aster reads process names and resident counts without inspecting command lines or environment variables. Shared pages can count more than once, similar names can merge and GPU memory is excluded. Bars compare groups with the largest group.
 
-**Shared output → Load controls** queries the desktop’s default audio output through a local `pactl` or `wpctl` connection when available. Move the slider and press **Set** to apply 0–100% equally to all channels. **Mute** and **Unmute** take effect immediately. **These changes can affect Plasma and other apps even in nested mode.**
+**Shared Output → Load Controls** queries the desktop’s default audio output through a local `pactl` or `wpctl` connection when available. Move the slider and press **Set** to apply 0–100% equally to all channels. **Mute** and **Unmute** take effect immediately. **These changes can affect Plasma and other apps even in nested mode.**
 
 Aster checks the default output, level and mute state again before sending a change to that device. If any of them changed, reload the controls and review the current settings. Closing the tray cancels pending local work. The audio service may already have accepted a change.
 
@@ -29,8 +29,8 @@ Click the clipboard icon or press **Ctrl+Shift+V** while Aster has focus. In the
 
 - Type to narrow the list. Click a result or press **Enter** to copy the first match and close the popup. Paste in the destination application as usual.
 - Use **×** beside one item to forget it. The clear button removes the entire Aster history. The current system clipboard and Klipper history are independent.
-- Pause before handling sensitive data. Resume with the play button. **Aster Settings → Clipboard & trash → Keep clipboard history** controls the same preference. Pausing leaves existing entries intact. Only the preference is saved in `tray.json` in the [profile root](usage.md#files-and-limitations).
-- On KDE, **Plasma history** asks [Klipper](https://github.com/KDE/plasma-workspace/blob/master/klipper/klipper.h) to show its own menu. This helps with copies made while Aster lacked focus. The button never downloads, edits or clears the Klipper database.
+- Pause before handling sensitive data. Resume with the play button. **Aster Settings → Clipboard & Trash → Keep Clipboard History** controls the same preference. Pausing leaves existing entries intact. Only the preference is saved in `tray.json` in the [profile root](usage.md#files-and-limitations).
+- On KDE, **Plasma History** asks [Klipper](https://github.com/KDE/plasma-workspace/blob/master/klipper/klipper.h) to show its own menu. This helps with copies made while Aster lacked focus. The button never downloads, edits or clears the Klipper database.
 
 Aster receives ordinary clipboard offers from GTK while the Wayland compositor makes them available. Switching back from another application can expose just the most recent copy. Aster does not watch mouse selections, poll another process or request privileged clipboard access. An isolated nested compositor may have a different clipboard from its parent desktop.
 
@@ -38,13 +38,27 @@ The session history holds up to 24 distinct entries and 4 MiB of payloads. Text 
 
 Aster skips offers with recognized password-manager or sensitivity hints. Unmarked secrets can still enter memory. Aster never writes its history to a file, logs it or sends it to a model. [Agent Center](agents.md) and [Local MCP](mcp-clients.md) cannot browse it. Other clipboard managers maintain their own storage policies.
 
-## Recycle bin
+## Recycle Bin
 
-Click the bin icon to see up to 12 recent items from the home volume. The full or empty indicator reflects that volume. **Open bin** opens [Lumen’s Recycle bin](lumen.md) directly, including when a different file manager is the default. The tray and Lumen both show the home volume. For other volumes use a file manager with multi-volume Trash support.
+Click or right-click the bin icon to see up to 12 recent items from the home volume. With the icon focused, press **Shift+F10** or the **Menu** key. The full or empty indicator reflects that volume. **Open Bin** opens [Lumen’s Recycle Bin](lumen.md) directly, including when a different file manager is the default. The tray and Lumen both show the home volume. For other volumes use a file manager with multi-volume Trash support.
 
-Use the curved arrow beside an item to see its original location. Choose **Cancel** to leave the item in place, or **Restore** to ask KDE’s `ktrash6` helper to recover it. Aster first checks that the entry still matches the preview, the parent directory exists and no file or dangling symlink occupies the destination. KDE applies its own [restore checks](https://github.com/KDE/kio/blob/master/src/kioworkers/trash/kio_trash.cpp). Resolve name conflicts before restoring. If the helper is missing or metadata is incomplete, try a file manager with its own recovery tools. The tray offers no permanent deletion or empty-bin operation.
+Use the curved arrow beside an item to see its original location. Choose **Cancel** to leave the item in place, or **Restore** to ask KDE’s `ktrash6` helper to recover it. Aster first checks that the entry still matches the preview, the parent directory exists and no file or dangling symlink occupies the destination. KDE applies its own [restore checks](https://github.com/KDE/kio/blob/master/src/kioworkers/trash/kio_trash.cpp). Resolve name conflicts before restoring. If the helper is missing or metadata is incomplete, try a file manager with its own recovery tools.
 
-The file monitor listens for changes in `$XDG_DATA_HOME/Trash/files`, normally `~/.local/share/Trash/files`. A manual refresh and every opening also update the list. One background scan at a time counts directory entries and keeps the newest metadata records. Changes during a scan trigger one follow-up scan. Incoming updates leave an open restore confirmation in place. **Cancel** removes the Restore button immediately. Aster reads no trashed file contents and never walks deleted directories.
+### Empty the home bin
+
+Choose **Empty Recycle Bin…** in the tray or at the bottom right of Lumen’s Recycle Bin. If you hide the tray icon, search Settings for **empty recycle bin** and choose **Clipboard & Trash → Manage Bin**.
+
+Check the count before confirming. The action permanently removes **all items in the home drive’s Recycle Bin**, including hidden items and the contents of folders. The count includes items beyond the tray preview, current page and search results. Each top-level folder counts once. **Cancel** is the default. Emptying the bin requires no KDE helper. Other drives keep their own trash.
+
+Aster checks the complete list before showing a count. A review can include up to 50,000 top-level items and 8 MiB of combined filename bytes. If either limit is exceeded, Aster stops without offering a partial deletion.
+
+Lumen and the tray coordinate restores and emptying across Aster windows and processes. If the bin is busy, let that operation finish, then review again. The confirmation screen itself holds no lock. Other file managers can still change the bin.
+
+If the list changes during review, check the refreshed bin and start again. New top-level items that arrive during deletion stay in the bin. Aster removes the contents of approved folders as it finds them, so avoid editing or restoring those folders while it runs. A changed or inaccessible item can remain after other items have been removed. Check any warning before retrying. Stopping an operation cannot bring back items already removed.
+
+### How the preview works
+
+The file monitor listens for changes in `$XDG_DATA_HOME/Trash/files`, normally `~/.local/share/Trash/files`. A manual refresh and every opening also update the list. One background scan at a time counts directory entries and keeps the newest metadata records. Changes during a scan trigger one follow-up scan. Incoming updates leave an open restore confirmation in place. **Cancel** removes the Restore button immediately. The tray preview reads metadata only. After confirmation, Aster handles the [home trash](https://specifications.freedesktop.org/trash/latest/) in a background worker. It checks the reviewed names and identities again, removes links without following them, leaves mounted directories alone, and removes a matching restore record only after removing the item. Directory traversal uses Linux [openat2](https://man7.org/linux/man-pages/man2/openat2.2.html). If it is unavailable, Aster leaves the bin alone.
 
 ## Source map
 
@@ -59,6 +73,8 @@ The file monitor listens for changes in `$XDG_DATA_HOME/Trash/files`, normally `
 | `src/tray/clipboard/history.rs` | Limits, de-duplication and display text |
 | `src/tray/trash.rs` | Change notifications, preview, confirmation and helper calls |
 | `src/tray/trash/files.rs` | Home trash parsing, entry identity and restore validation |
+| `src/tray/trash/empty.rs` | Shared home-bin review, identity checks and confirmed removal |
+| `src/tray/trash/empty/tests.rs` | Temporary bins, moved folders, hard links and stale confirmations |
 | `assets/tray.css` | Scoped popup styling |
 | `src/tray/integration.rs` | Native GTK, Wayland clipboard and KDE restore fixture |
 
@@ -82,4 +98,4 @@ The `--nested` tests start `dist/aster-comp` with the winit backend inside that 
 
 `tests/wayland/pulse.c` sends synthetic input to the private KWin socket. Clipboard writes need a recent Wayland input serial, which emitting a GTK signal alone does not provide. The [upstream test protocol and license](../tests/wayland/vendor/README.md) apply to this fixture.
 
-The tray check uses synthetic text, a file list and an image. It checks recall, search, sensitive hints, pause, clear, icon updates, cancellation and restoration of a disposable file. Inspect `results/wayland/tray-kwin.png` or `results/wayland/tray-cosmic.png` for the two popups rendered side by side. The normal UI opens one popup at a time.
+The tray check uses synthetic text, a file list and an image. It checks recall, search, sensitive hints, pause, clear, icon updates, cancellation and restoration of a disposable file. It also checks emptying a bin larger than the preview and preserving an item edited during confirmation. Inspect `results/wayland/tray-kwin.png` or `results/wayland/tray-cosmic.png` for the two popups rendered side by side. The normal UI opens one popup at a time.
