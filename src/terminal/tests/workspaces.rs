@@ -98,7 +98,7 @@ pub(super) fn exercise(terminal: &Terminal) {
         .filter_map(|widget| widget.downcast::<gtk::Box>().ok())
         .flat_map(|row| row.children())
         .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
-        .find(|button| button.label().as_deref() == Some("Close tab"))
+        .find(|button| button.label().as_deref() == Some("Close Tab"))
         .unwrap();
     terminal.switch_workspace(1, Some(&a));
     inner.notebook.disconnect(listener);
