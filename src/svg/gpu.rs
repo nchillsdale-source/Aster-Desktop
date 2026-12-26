@@ -219,7 +219,9 @@ fn scissor([x, y, w, h]: [f32; 4], width: i32, height: i32, scale: i32) -> [i32;
     ]
 }
 
-fn software(name: &str) -> bool {
+/// Shared with Desktop Effects. Only label recognized software drivers.
+/// An unfamiliar OpenGL driver name alone cannot prove GPU acceleration.
+pub(crate) fn software(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     [
         "llvmpipe",
