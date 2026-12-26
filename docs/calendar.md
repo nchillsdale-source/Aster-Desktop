@@ -6,9 +6,9 @@ Click the **clock** in the taskbar or Dock. If you have hidden the clock, open t
 
 ## Choose 12-hour or 24-hour time
 
-Open **Aster Settings → Input & access → [Language & time](language.md) → Clock**. This is the same setting as **Taskbar & Dock → Items → 24-hour clock**. The calendar uses the selected format for event starts and ends, tasks, alarms, the agenda and notification times. Changing it preserves your schedule.
+Open **Aster Settings → Input & Access → [Language & time](language.md) → Clock**. This is the same setting as **Taskbar & Dock → Items → 24-Hour Clock**. The calendar uses the selected format for event starts and ends, tasks, alarms, the agenda and notification times. Changing it preserves your schedule.
 
-In 12-hour mode enter a time such as `6:45`, then select **PM**. You can also press **A** or **P** while typing the time, or paste a complete time such as `6:45 PM`. **12:00 AM** is midnight and **12:00 PM** is noon. In 24-hour mode enter `18:45`. All-day events and tasks with **No due time** stay untimed.
+In 12-hour mode enter a time such as `6:45`, then select **PM**. You can also press **A** or **P** while typing the time, or paste a complete time such as `6:45 PM`. **12:00 AM** is midnight and **12:00 PM** is noon. In 24-hour mode enter `18:45`. All-day events and tasks with **No Due Time** stay untimed.
 
 | Starting late and ending after midnight | The same event in 24-hour time |
 | --- | --- |
@@ -17,15 +17,15 @@ In 12-hour mode enter a time such as `6:45`, then select **PM**. You can also pr
 ## Plan a trip
 
 1. Choose the month heading, set the year and choose **February**. Click **1**, then **+ Event**.
-2. Give the event a name and a color. Turn on **All day** and choose **February 28** in **Ends**. The editor shows **28 days**. Both dates count.
-3. For a trip with specific times, leave **All day** off. For example, enter `2027-02-01` at `9:15 AM` and `2027-02-28` at `6:45 PM` (or `09:15` and `18:45`). Use each calendar icon to choose a date or type it directly.
+2. Give the event a name and a color. Turn on **All Day** and choose **February 28** in **Ends**. The editor shows **28 days**. Both dates count.
+3. For a trip with specific times, leave **All Day** off. For example, enter `2027-02-01` at `9:15 AM` and `2027-02-28` at `6:45 PM` (or `09:15` and `18:45`). Use each calendar icon to choose a date or type it directly.
 4. Leave **Repeat** on **Once**. Add an optional note. Choose **Add**. Select a day along the trip to see when the event starts, continues or ends.
 
 | Set the dates | Set the times and color |
 | --- | --- |
 | [![Vacation from February 1 through February 28](media/calendar-vacation.png)](media/calendar-vacation.png) | [![Event editor with seven color choices, a custom color and duration presets](media/calendar-swatches.png)](media/calendar-swatches.png) |
 
-A timed event ends at the instant you enter. A trip ending at `00:00` on March 1 occupies February through its last day. For short appointments choose **30 min**, **1 hour**, **2 hours** or **24 hours**. A preset follows the start time until you edit the end directly. The duration shows elapsed time, which can change when the clocks move. Aster flags a local time that does not exist. If a preset lands in a repeated hour that cannot be displayed unambiguously, enter the end time manually.
+A timed event ends at the instant you enter. A trip ending at `00:00` on March 1 occupies February through its last day. For short appointments choose **30 min**, **1 Hour**, **2 Hours** or **24 Hours**. A preset follows the start time until you edit the end directly. The duration shows elapsed time, which can change when the clocks move. Aster flags a local time that does not exist. If a preset lands in a repeated hour that cannot be displayed unambiguously, enter the end time manually.
 
 ## Read the dots
 
@@ -37,10 +37,10 @@ Choose **Sunday** or **Monday** under [Language & time](language.md) to move the
 
 ## Alarms, tasks and reminders
 
-- Choose **+ Alarm**, enter a name, date and local time, then choose **Once**, **Every day**, **Weekdays** or **Every week**. Use **Enabled** and **Play alarm sound** independently. The bell in the agenda turns an alarm on or off. Give an expired one-time alarm a future time before enabling it again.
-- Choose **+ Task** to make a checklist entry for a date. Clear **No due time** to add a time and an optional reminder. Click the checkbox to complete or reopen a task. Completing a task clears its pending reminder or snooze. The checkbox stays beside the bell during a snooze.
-- For a timed event or task, **Remind me** offers a reminder at the start or 5, 10, 15, 60 or 1,440 minutes earlier. A multi-day event has one reminder for its start. To ring each morning of a trip, create a separate alarm and turn off its repetition at the end of the trip.
-- Click an entry to edit it. **Delete** asks for confirmation and removes the whole series for repeating entries. **All items** lists saved events, alarms and tasks even when their dots are hidden.
+- Choose **+ Alarm**, enter a name, date and local time, then choose **Once**, **Every Day**, **Weekdays** or **Every Week**. Use **Enabled** and **Play Alarm Sound** independently. The bell in the agenda turns an alarm on or off. Give an expired one-time alarm a future time before enabling it again.
+- Choose **+ Task** to make a checklist entry for a date. Clear **No Due Time** to add a time and an optional reminder. Click the checkbox to complete or reopen a task. Completing a task clears its pending reminder or snooze. The checkbox stays beside the bell during a snooze.
+- For a timed event or task, **Remind Me** offers a reminder at the start or 5, 10, 15, 60 or 1,440 minutes earlier. A multi-day event has one reminder for its start. To ring each morning of a trip, create a separate alarm and turn off its repetition at the end of the trip.
+- Click an entry to edit it. **Delete** asks for confirmation and removes the whole series for repeating entries. **All Items** lists saved events, alarms and tasks even when their dots are hidden.
 
 ### When a reminder is due
 
