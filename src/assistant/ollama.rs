@@ -264,40 +264,63 @@ pub(crate) fn answer(response: &Value) -> Result<String, String> {
     Ok(reply)
 }
 
-/// One bounded subprocess per request. -q must come first to bypass personal
-/// curl configuration. Neither proxy settings nor redirects may move a request
-/// off the loopback endpoint. The server controls its own model configuration.
 pub(crate) fn request(
     body: Option<Value>,
     finished: impl FnOnce(Result<Value, String>) + 'static,
 ) -> Result<gio::Subprocess, String> {
-    let mut args = vec![
-        "/usr/bin/curl",
-        "-q",
-        "--silent",
-        "--noproxy",
-        "*",
-        "--connect-timeout",
-        "2",
-        "--max-filesize",
-        "2097152",
-        "--max-time",
-    ];
-    let mut flags = Flags::STDOUT_PIPE | Flags::STDERR_SILENCE;
-    if body.is_some() {
-        flags |= Flags::STDIN_PIPE;
-        args.extend(["180", "--json", "@-", "http://127.0.0.1:11434/api/chat"]);
-    } else {
-        args.extend(["4", "http://127.0.0.1:11434/api/tags"]);
+    body.map_or(Query::Tags, Query::Chat).send(finished)
+}
+
+/// Restrict the transport to three fixed local endpoints. A status read
+/// cannot contain a prompt, start a model or enumerate installed models.
+pub(super) enum Query {
+    Running,
+    Tags,
+    Chat(Value),
+}
+
+impl Query {
+    /// -q must come first to bypass personal curl configuration. Neither
+    /// proxies nor redirects may move a request off the loopback endpoint.
+    pub(super) fn arguments(&self) -> Vec<&'static str> {
+        let mut args = vec![
+            "/usr/bin/curl",
+            "-q",
+            "--silent",
+            "--noproxy",
+            "*",
+            "--connect-timeout",
+            "2",
+            "--max-filesize",
+            "2097152",
+            "--max-time",
+        ];
+        match self {
+            Self::Running => args.extend(["4", "http://127.0.0.1:11434/api/ps"]),
+            Self::Tags => args.extend(["4", "http://127.0.0.1:11434/api/tags"]),
+            Self::Chat(_) => {
+                args.extend(["180", "--json", "@-", "http://127.0.0.1:11434/api/chat"])
+            }
+        }
+        args
     }
-    let argv: Vec<_> = args.into_iter().map(OsStr::new).collect();
-    let process =
-        gio::Subprocess::newv(&argv, flags).map_err(|_| "Install curl to talk to Ollama.")?;
-    let task = process.clone();
-    process.communicate_utf8_async(
-        body.map(|v| v.to_string()),
-        gio::Cancellable::NONE,
-        move |reply| {
+
+    pub(super) fn send(
+        self,
+        finished: impl FnOnce(Result<Value, String>) + 'static,
+    ) -> Result<gio::Subprocess, String> {
+        let argv: Vec<_> = self.arguments().into_iter().map(OsStr::new).collect();
+        let mut flags = Flags::STDOUT_PIPE | Flags::STDERR_SILENCE;
+        let body = if let Self::Chat(body) = self {
+            flags |= Flags::STDIN_PIPE;
+            Some(body.to_string())
+        } else {
+            None
+        };
+        let process =
+            gio::Subprocess::newv(&argv, flags).map_err(|_| "Install curl to talk to Ollama.")?;
+        let task = process.clone();
+        process.communicate_utf8_async(body, gio::Cancellable::NONE, move |reply| {
             let result = (|| {
                 let (out, _) = reply.map_err(|_| "Ollama request interrupted.")?;
                 if !task.is_successful() {
@@ -313,7 +336,7 @@ pub(crate) fn request(
                 Ok(value)
             })();
             finished(result);
-        },
-    );
-    Ok(process)
+        });
+        Ok(process)
+    }
 }
