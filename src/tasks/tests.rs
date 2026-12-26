@@ -6,6 +6,7 @@
 //! Use only the disposable application catalog and virtual input device
 //! provided by the Wayland test harness.
 
+mod launches;
 mod projects;
 use super::*;
 use std::{
@@ -102,6 +103,154 @@ fn fixture(name: &str) -> gtk::Window {
     window
 }
 
+/// A GtkViewport keeps offscreen tiles mapped. Check their actual position,
+/// not just is_mapped(), while feeding deterministic compositor snapshots.
+#[test]
+#[ignore = "private Wayland fixture via scripts/test-wayland [--nested] task_overflow"]
+fn task_overflow() {
+    assert_eq!(
+        env::var("XDG_DATA_HOME").as_deref(),
+        Ok("/case/fixture/data")
+    );
+    assert_eq!(
+        env::var("XDG_CONFIG_HOME").as_deref(),
+        Ok("/case/fixture/config")
+    );
+    let apps = Path::new("/case/fixture/data/applications");
+    fs::create_dir_all(apps).unwrap();
+    fs::write(
+        apps.join("overflow-editor.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Editor\nIcon=text-editor\nExec=/usr/bin/true\n",
+    )
+    .unwrap();
+    gtk::init().unwrap();
+    crate::install_styles();
+    let launcher = Launcher::new();
+    for id in launcher.pins() {
+        launcher.set_pin(&id, false);
+    }
+    assert!(launcher.set_pin("overflow-editor.desktop", true));
+    let host = gtk::Window::new(gtk::WindowType::Toplevel);
+    host.set_default_size(650, 180);
+    let bar = ui::hbox(0);
+    // Keep the viewport narrow even if the compositor gives this first
+    // top-level the full output while negotiating its initial size.
+    bar.set_halign(gtk::Align::Start);
+    bar.set_valign(gtk::Align::Start);
+    bar.style_context().add_class("desktop-panel");
+    host.add(&bar);
+    let strip = Tasks::new(&launcher, Rc::new(Windows::default()));
+    bar.add(&strip.widget());
+    let visible = |id| {
+        strip.tiles.borrow().iter().any(|tile| {
+            let width = tile.cell.allocated_width();
+            tile.contains(id)
+                && tile.cell.is_mapped()
+                && width > 1
+                && tile
+                    .cell
+                    .translate_coordinates(&strip.scroll, 0, 0)
+                    .is_some_and(|(x, _)| x >= 0 && x + width <= strip.scroll.allocated_width())
+        })
+    };
+    let window = |id| Window {
+        id,
+        app_id: format!("unknown-{id}"),
+        title: format!("App {id}"),
+        active: false,
+        minimized: false,
+    };
+
+    for labels in [true, false] {
+        host.hide();
+        if !labels {
+            bar.style_context().add_class("dock");
+        }
+        strip.style(21, labels, true, !labels, 198);
+        let mut live: Vec<_> = (1..=8).map(window).collect();
+        live[0].app_id = "overflow-editor".into();
+        live[7].active = true;
+        strip.set_windows(live.clone());
+        pump(40);
+        host.show_all();
+        until(|| host.allocated_width() >= 400 && strip.root.is_mapped());
+        pump(200);
+        let scroll = strip.scroll.hadjustment();
+        assert!(strip.root.allocated_width() <= 198);
+        assert!(scroll.upper() > scroll.page_size());
+        until(|| visible(8));
+        assert!(!visible(1));
+
+        // Scrolling back to older tasks sticks through ordinary title edits.
+        strip.shift(-20.);
+        until(|| visible(1) && !visible(8));
+        assert_eq!(scroll.value(), scroll.lower());
+        live[7].title = "Updated".into();
+        strip.set_windows(live.clone());
+        pump(130);
+        assert!(
+            visible(1) && !visible(8),
+            "title edit moved the strip: labels={labels}, offset={}, page={}, total={}",
+            scroll.value(),
+            scroll.page_size(),
+            scroll.upper()
+        );
+
+        // Window creation and activation can arrive in separate messages.
+        live.push(window(9));
+        strip.set_windows(live.clone());
+        until(|| visible(9));
+        live.push(Window {
+            app_id: live[0].app_id.clone(),
+            ..window(10)
+        });
+        strip.set_windows(live.clone());
+        until(|| visible(10));
+        assert!(visible(1), "the new editor shares its existing pin");
+        live[7].active = false;
+        live[8].active = true;
+        strip.set_windows(live);
+        until(|| visible(9));
+        assert!(!visible(1));
+        strip.set_windows(Vec::new());
+    }
+
+    // Keep Start accessible on a crowded row. Moving it out of the
+    // leading slot intentionally makes it part of the scrolling order.
+    use crate::launcher::Shortcut;
+    let start = gtk::Button::with_label("Aster");
+    let search = gtk::Button::with_label("Search");
+    start.show();
+    search.show();
+    strip.style(19, true, true, false, 350);
+    strip.tools(
+        vec![("start", start.clone()), ("search", search)],
+        gtk::Separator::new(gtk::Orientation::Vertical),
+    );
+    strip.set_windows((1..=8).map(window).collect());
+    until(|| visible(8));
+    let pos = || start.translate_coordinates(&strip.root, 0, 0).unwrap().0;
+    let origin = pos();
+    assert!(start.is_mapped() && origin >= 0 && start.is_ancestor(&strip.start));
+    strip.shift(-20.);
+    until(|| !visible(8));
+    assert_eq!(pos(), origin);
+    // Each right-arrow click must fully reveal the next clipped task.
+    let first_hidden = (1..=8).find(|id| !visible(*id)).unwrap();
+    strip.next.clicked();
+    until(|| visible(first_hidden));
+    assert_eq!(pos(), origin);
+    let tools = ["start", "search"];
+    let first = Shortcut::Tool("start".into());
+    let second = Shortcut::Tool("search".into());
+    assert!(launcher.move_shortcut(&tools, &first, &second));
+    until(|| start.is_ancestor(&strip.scroll));
+    assert!(launcher.move_shortcut(&tools, &first, &second));
+    until(|| start.is_ancestor(&strip.start));
+    assert_eq!(pos(), origin);
+    host.close();
+}
+
 #[test]
 #[ignore = "private task strip test via scripts/test-wayland [--cosmic] task_strip"]
 fn task_strip() {
@@ -147,6 +296,7 @@ fn task_strip() {
     let background = gtk::Window::new(gtk::WindowType::Toplevel);
     let layers = cosmic.then(|| crate::nested::Layers::new(&background).unwrap());
     let host = layers.as_ref().map_or(&background, |layers| &layers.panel);
+    strip.bind_panel_context(host);
     if !cosmic {
         host.fullscreen();
     }
@@ -242,16 +392,33 @@ fn task_strip() {
             .contains(gtk::StateFlags::PRELIGHT)
     });
     pointer(b"s");
+    // KWin delivers two synthetic button transitions to the nested
+    // compositor. Distinguish a delayed press from an immediately
+    // dismissed popover before checking the menu's final allocation.
+    until(|| menu_events.get() > 0);
+    assert_eq!(
+        menu_events.get(),
+        1,
+        "the right-click dismissed its own menu"
+    );
     let menu = popup(&strip);
     assert!(strip.menu_open());
-    action(&menu, "Move right");
+    let anchor = buttons(&strip.content)[0].clone();
+    gio::AppInfoMonitor::get().emit_by_name::<()>("changed", &[]);
+    pump(90);
+    assert_eq!(buttons(&strip.content)[0], anchor);
+    assert!(
+        strip.menu_open(),
+        "an unchanged catalog closed the pin menu"
+    );
+    action(&menu, "Move Right");
     assert!(!strip.menu_open());
-    action(&menu, "Unpin from taskbar");
+    action(&menu, "Unpin from Taskbar");
     assert_eq!(launcher.pins().len(), 4, "closed menu cannot act twice");
     assert_eq!(menu_events.get(), 2);
     assert_eq!(Launcher::new().pins()[0], "tests.desktop");
     let menu = context(&strip, &buttons(&strip.content)[1]);
-    action(&menu, "Unpin from taskbar");
+    action(&menu, "Unpin from Taskbar");
     assert_eq!(buttons(&strip.content).len(), 3);
     strip.style(20, true, true, false, 630);
     pump(100);
@@ -274,8 +441,22 @@ fn task_strip() {
         // Its Activate command must not turn into a Minimize on delivery.
         windows.activate(windows.list()[0].id);
         until(|| windows.list()[0].active);
-        action(&group, "Source editor");
+        action(&group, "Activate Window · Source editor");
         assert!(windows.list()[0].active && !windows.list()[0].minimized);
+        // A grouped menu must never offer a stale action after an app
+        // closes a member itself. The strip is stable, its buttons are not.
+        let third = fixture("Temporary window");
+        until(|| windows.list().len() == 3);
+        let stale = context(&strip, &buttons(&strip.content)[0]);
+        // Unmap the surface directly. A GTK close request within the
+        // same fixture process would be blocked by the modal popover.
+        third.hide();
+        until(|| windows.list().len() == 2);
+        until(|| !strip.menu_open());
+        assert!(!stale.is_sensitive());
+        third.close();
+        windows.activate(windows.list()[0].id);
+        until(|| windows.list()[0].active);
         strip.style(20, true, false, false, 630);
         assert_eq!(buttons(&strip.content).len(), 4);
         pump(140);
@@ -291,7 +472,7 @@ fn task_strip() {
         until(|| windows.list()[0].active && !windows.list()[0].minimized);
         assert!(tile.is_mapped());
         let menu = context(&strip, &buttons(&strip.content)[0]);
-        action(&menu, "Close window · New source");
+        action(&menu, "Close Window · New source");
         until(|| windows.list().len() == 1);
         assert!(!first.is_mapped());
         second.close();
@@ -306,7 +487,7 @@ fn task_strip() {
     pointer(b"Ms");
     let menu = popup(&strip);
     assert_eq!(menu.position(), gtk::PositionType::Bottom);
-    action(&menu, "Unpin from taskbar");
+    action(&menu, "Unpin from Taskbar");
     assert_eq!(buttons(&strip.content).len(), 2);
     for id in launcher.pins() {
         launcher.set_pin(&id, false);
