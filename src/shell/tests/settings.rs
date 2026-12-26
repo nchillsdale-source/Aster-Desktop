@@ -22,10 +22,15 @@ fn search(shell: &Shell) -> gtk::SearchEntry {
 fn fits(shell: &Shell) {
     let popup = shell.popup.borrow();
     let surface = &popup.as_ref().unwrap().surface;
-    let parent = shell.controls();
+    let host = shell.focus_host();
+    let parent = &host;
     let (x, y) = surface.translate_coordinates(parent, 0, 0).unwrap();
     assert!(x >= 0 && x + surface.allocated_width() <= parent.allocated_width());
-    let inset = shell.taskbar().height();
+    let inset = if shell.nested {
+        0
+    } else {
+        shell.taskbar().height()
+    };
     assert!(y >= if shell.taskbar().top() { inset } else { 0 });
     assert!(
         y + surface.allocated_height()
@@ -43,6 +48,329 @@ fn navigation_fits(shell: &Shell) {
 }
 
 #[test]
+#[ignore = "scripts/test-wayland [--nested] desktop_effect_preferences_compact"]
+fn desktop_effect_preferences_compact() {
+    let shell = private_shell("renderer-compact");
+    config::save(
+        "settings-window",
+        &serde_json::json!({"width":700,"height":450}),
+    )
+    .unwrap();
+    shell.show_setting("accessibility");
+    pump(150);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    click(&shell, "access-motion");
+    assert!(crate::accessibility::reduce_motion());
+
+    press(&shell, Mod::CONTROL_MASK, key::f);
+    let input = search(&shell);
+    input.set_text("window renderer");
+    input.emit_activate();
+    let label = named(&shell, "effects-renderer")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    until("readable rendering path", || label.text().contains(" · "));
+    pump(135);
+    assert!(!label.text().contains("Unavailable"), "{}", label.text());
+    assert_eq!(
+        label.accessible().unwrap().name().as_deref(),
+        Some(label.text().as_str())
+    );
+    // The last controls can be disabled by Reduce Motion, leaving no
+    // keyboard path to scroll to information below them. The renderer
+    // must be visible when arriving from search, even at 125% text size.
+    let viewport = label.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+    let (x, y) = label.translate_coordinates(&viewport, 0, 0).unwrap();
+    assert!(x >= 0 && x + label.allocated_width() <= viewport.allocated_width());
+    assert!(y >= 0 && y + label.allocated_height() <= viewport.allocated_height());
+    assert!(button(&shell, "effects-enabled").is_focus());
+    fits(&shell);
+    screenshot(&shell, "settings-renderer-compact");
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--nested] desktop_effect_preferences"]
+fn desktop_effect_preferences() {
+    use crate::effects::{self, Effects, Maximize, Minimize};
+    use std::fs;
+
+    let shell = private_shell("desktop-effects");
+    let file = config::directory().join("desktop-effects.json");
+    shell.show(Page::Settings);
+    pump(150);
+    press(&shell, Mod::CONTROL_MASK, key::f);
+    let input = search(&shell);
+    input.set_text("wobbly windows");
+    input.emit_activate();
+    pump(130);
+    let slider = |id| named(&shell, id).unwrap().downcast::<gtk::Scale>().unwrap();
+    let enabled = button(&shell, "effects-enabled");
+    let renderer = named(&shell, "effects-renderer")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    until("window renderer reply", || renderer.text() != "Loading…");
+    let path = renderer.text();
+    println!("Reported {path}");
+    if shell.nested {
+        // An OpenGL context exists with Mesa software rendering too.
+        // Distinguish the two paths without depending on a GPU vendor.
+        let hardware = env::var("ASTER_TEST_GPU").as_deref() == Ok("1");
+        let prefix = if hardware {
+            "Window Renderer · OpenGL ES · "
+        } else {
+            "Window Renderer · Software Rendering · "
+        };
+        assert!(
+            path.starts_with(prefix) && path.len() > prefix.len(),
+            "{path}"
+        );
+        assert!(effects::synced());
+    } else {
+        assert_eq!(path, "Window Renderer · Cairo · Software Rendering");
+    }
+    assert!(enabled.is_focus());
+    assert!(!file.exists(), "Opening Effects must not write defaults");
+    assert!(!button(&shell, "effects-reset").is_sensitive());
+    for (id, name) in [
+        ("effects-enabled", "Enable Desktop Effects"),
+        ("effects-opacity", "Drag Opacity"),
+        ("effects-wobble", "Wobbly Windows"),
+        ("effects-strength", "Strength"),
+        ("effects-damping", "Damping"),
+        ("effects-minimize-zoom", "Minimize, Zoom"),
+        ("effects-maximize-zoom", "Maximize, Zoom"),
+        ("effects-duration", "Duration"),
+    ] {
+        let w = named(&shell, id).unwrap();
+        assert!(w.can_focus() && w.is_sensitive(), "{id}");
+        assert!(w.allocated_height() >= 44, "{id} {}", w.allocated_height());
+        assert_eq!(w.accessible().unwrap().name().as_deref(), Some(name));
+    }
+    fits(&shell);
+    screenshot(&shell, "settings-effects");
+
+    assert!(shell.focus_host().activate_focus());
+    until("master switch", || !effects::preferences().enabled);
+    assert!(!slider("effects-opacity").is_sensitive());
+    assert_eq!(effects::current().opacity, 100);
+    click(&shell, "effects-enabled");
+    click(&shell, "effects-wobble");
+    assert!(!slider("effects-damping").is_sensitive());
+    assert!(slider("effects-opacity").is_sensitive());
+    click(&shell, "effects-wobble");
+    let opacity = slider("effects-opacity");
+    opacity.grab_focus();
+    send_key(&shell, key::Left);
+    until("keyboard drag opacity", || {
+        effects::preferences().opacity == Effects::default().opacity - 1
+    });
+    let zoom = button(&shell, "effects-minimize-zoom");
+    zoom.grab_focus();
+    assert!(zoom
+        .parent()
+        .unwrap()
+        .child_focus(gtk::DirectionType::Right));
+    assert!(button(&shell, "effects-minimize-fade").is_focus());
+    assert_eq!(effects::preferences().minimize, Minimize::Zoom);
+    assert!(shell.focus_host().activate_focus());
+    until("keyboard animation style", || {
+        effects::preferences().minimize == Minimize::Fade
+    });
+
+    // A flurry of pointer changes should cause one deferred commit. A style
+    // selection before the deadline commits all the current values at once.
+    let before = effects::preferences();
+    opacity.set_value(70.);
+    opacity.set_value(80.);
+    slider("effects-strength").set_value(76.);
+    slider("effects-damping").set_value(50.);
+    slider("effects-duration").set_value(320.);
+    assert_eq!(effects::preferences(), before);
+    click(&shell, "effects-minimize-off");
+    click(&shell, "effects-maximize-off");
+    assert!(!slider("effects-duration").is_sensitive());
+    click(&shell, "effects-minimize-slide");
+    click(&shell, "effects-maximize-spring");
+    button(&shell, "effects-maximize-spring").grab_focus();
+    assert!(slider("effects-duration").is_sensitive());
+    let saved = Effects {
+        opacity: 80,
+        strength: 76,
+        damping: 50,
+        duration_ms: 320,
+        minimize: Minimize::Slide,
+        maximize: Maximize::Spring,
+        ..Effects::default()
+    };
+    assert_eq!(effects::preferences(), saved);
+    assert_eq!(config::load::<Effects>("desktop-effects"), saved);
+    screenshot(&shell, "settings-effects-custom");
+
+    // Don't let a failed write claim success, drop keyboard focus or
+    // leave a stale timer that overwrites the next successful change.
+    let blocked = file.with_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir(&blocked).unwrap();
+    opacity.grab_focus();
+    opacity.set_value(40.);
+    until("blocked write reverted", || opacity.value() == 80.);
+    assert!(opacity.is_focus());
+    assert_eq!(effects::preferences(), saved);
+    assert!(named(&shell, "effects-warning").is_some());
+    fs::remove_dir(blocked).unwrap();
+    opacity.set_value(75.);
+    // Retain the detached form as a whole. GTK disposes the adjustment
+    // of a scale when the surrounding container is destroyed.
+    let detached = opacity
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap();
+    shell.show_setting("accessibility");
+    assert_eq!(effects::preferences().opacity, 75, "flush on navigation");
+    assert!(!detached.is_mapped());
+    opacity.set_value(35.);
+    drop(detached);
+    click(&shell, "access-motion");
+    shell.show_setting("effects");
+    pump(150);
+    assert!(named(&shell, "effects-reduced").is_some());
+    assert!(!button(&shell, "effects-wobble").is_sensitive());
+    assert!(!button(&shell, "effects-maximize-spring").is_sensitive());
+    assert!(slider("effects-opacity").is_sensitive());
+    assert_eq!(effects::current().opacity, 75);
+    assert_eq!(effects::current().maximize, Maximize::Off);
+    assert_eq!(effects::preferences().maximize, Maximize::Spring);
+    screenshot(&shell, "settings-effects-reduced");
+    click(&shell, "effects-accessibility");
+    click(&shell, "access-motion");
+    click(&shell, "settings-back");
+    assert_eq!(effects::current().maximize, Maximize::Spring);
+    assert_eq!(effects::current().minimize, Minimize::Slide);
+    click(&shell, "effects-reset");
+    assert!(!button(&shell, "effects-reset").is_sensitive());
+    assert_eq!(effects::current(), Effects::default());
+    assert_eq!(
+        config::load::<Effects>("desktop-effects"),
+        Effects::default()
+    );
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--nested] lumen_thumbnail_preferences"]
+fn lumen_thumbnail_preferences() {
+    use crate::lumen::thumbnail_settings;
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    let shell = private_shell("lumen-thumbnail-settings");
+    let path = config::directory().join("lumen-thumbnails.json");
+    let window = serde_json::json!({"preview_width": 321, "unrelated": "keep"});
+    config::save("lumen", &window).unwrap();
+    config::save(
+        "settings-window",
+        &serde_json::json!({"width":700,"height":450}),
+    )
+    .unwrap();
+    shell.show_setting("accessibility");
+    pump(130);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    press(&shell, Mod::CONTROL_MASK, key::f);
+    let input = search(&shell);
+    input.set_text("miniaturas de archivos");
+    assert!(named(&shell, "settings-nav-lumen").is_some());
+    input.emit_activate();
+    pump(140);
+    let toggle = named(&shell, "settings-lumen-thumbnails")
+        .unwrap()
+        .downcast::<gtk::CheckButton>()
+        .unwrap();
+    assert!(toggle.is_focus() && toggle.is_active());
+    assert!(!path.exists(), "Opening the page must not save defaults");
+    let info = toggle.accessible().unwrap();
+    assert_eq!(info.name().as_deref(), Some("Show File Thumbnails"));
+    assert!(info.description().unwrap().contains("visible local"));
+    fits(&shell);
+    screenshot(&shell, "settings-lumen-compact");
+
+    // Activate the focused checkbox, then simulate Lumen's F10 menu
+    // replacing the same file while this Settings page remains open.
+    assert!(shell.focus_host().activate_focus());
+    until("thumbnail setting saved", || !toggle.is_active());
+    assert!(!thumbnail_settings::enabled());
+    thumbnail_settings::set_enabled(true).unwrap();
+    let saved = File::open(&path).unwrap();
+    until("F10 reflected in Settings", || toggle.is_active());
+    assert_eq!(
+        saved.metadata().unwrap().ino(),
+        fs::metadata(&path).unwrap().ino()
+    );
+
+    // Force an atomic write failure in the fixture. Restoring the check
+    // must keep focus, report the error and avoid writing a second time.
+    let blocked = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir(&blocked).unwrap();
+    toggle.set_active(false);
+    assert!(toggle.is_active() && toggle.is_focus());
+    assert!(named(&shell, "settings-lumen-error").is_some());
+    fs::remove_dir(blocked).unwrap();
+    toggle.set_active(false);
+    assert!(named(&shell, "settings-lumen-error").is_none());
+    click(&shell, "frame-minimize");
+    if shell.nested {
+        // Wayland can leave a minimized window mapped. Check the
+        // compositor's actual state instead of a GTK implementation detail.
+        until("Settings iconified", || {
+            shell
+                .taskbar()
+                .windows()
+                .list()
+                .iter()
+                .any(|w| w.title == "Aster Settings" && w.minimized)
+        });
+    } else {
+        assert!(!toggle.is_mapped());
+    }
+    thumbnail_settings::set_enabled(true).unwrap();
+    shell.show(Page::Settings);
+    until("saved choice on remap", || {
+        toggle.is_mapped() && toggle.is_active()
+    });
+    // Layout, size and spacing remain reachable below the thumbnails card
+    // on a small screen. Their writes must leave window geometry alone.
+    let combo = |name| {
+        named(&shell, name)
+            .unwrap()
+            .downcast::<gtk::ComboBoxText>()
+            .unwrap()
+    };
+    let layout = combo("lumen-layout");
+    let size = combo("lumen-icon-size");
+    let spacing = combo("lumen-spacing");
+    assert!(!config::directory().join("lumen-views.json").exists());
+    assert_eq!(layout.active_text().as_deref(), Some("Details"));
+    layout.set_active(Some(2));
+    assert_eq!(layout.active_text().as_deref(), Some("Compact"));
+    size.set_active(Some(0));
+    spacing.set_active(Some(2));
+    assert_eq!(size.active_text().as_deref(), Some("16 px"));
+    assert_eq!(spacing.active_text().as_deref(), Some("Roomy"));
+    let reset = button(&shell, "lumen-reset-view");
+    reset.grab_focus();
+    pump(300);
+    screenshot(&shell, "settings-lumen-views");
+    assert!(shell.focus_host().activate_focus());
+    until("reset layout options", || size.active() == Some(1));
+    assert_eq!(spacing.active(), Some(1));
+    assert_eq!(layout.active(), Some(2));
+    fits(&shell);
+    assert_eq!(config::load::<serde_json::Value>("lumen"), window);
+    shell.window.close();
+}
+
+#[test]
 #[ignore = "scripts/test-wayland [--cosmic] shortcut_capture_lifecycle"]
 fn shortcut_capture_lifecycle() {
     let shell = private_shell("shortcuts-surface");
@@ -54,7 +382,7 @@ fn shortcut_capture_lifecycle() {
     shell.show_setting("keyboard");
     pump(130);
     let action = button(&shell, "shortcut-capture");
-    assert_eq!(action.label().as_deref(), Some("Release shortcuts"));
+    assert_eq!(action.label().as_deref(), Some("Release Shortcuts"));
     // Replace just the private test surface, never a monitor or user setting.
     shell.window.hide();
     shell.window.unrealize();
@@ -64,7 +392,7 @@ fn shortcut_capture_lifecycle() {
     shell.window.show();
     pump(180);
     assert!(shell.window.is_mapped() && action.is_mapped());
-    assert_eq!(action.label().as_deref(), Some("Capture shortcuts"));
+    assert_eq!(action.label().as_deref(), Some("Capture Shortcuts"));
     assert!(shell.capture.borrow().is_none());
     click(&shell, "shortcut-capture");
     assert!(shell.capture.borrow().is_some());
@@ -113,7 +441,7 @@ fn preferences_keyboard() {
     press(&shell, shortcut_mods, key::k);
     assert!(shell.capture.borrow().is_some());
     press(&shell, shortcut_mods, key::s);
-    assert_eq!(action.label().as_deref(), Some("Release shortcuts"));
+    assert_eq!(action.label().as_deref(), Some("Release Shortcuts"));
     assert!(shortcut.is_focus());
     assert_eq!(shortcut.selection_bounds(), Some((11, 12)));
     // The GTK clipboard here belongs to the disposable Wayland seat.
@@ -126,7 +454,7 @@ fn preferences_keyboard() {
     press(&shell, shortcut_mods, key::k);
     press(&shell, shortcut_mods, key::s);
     assert!(shell.capture.borrow().is_none());
-    assert_eq!(action.label().as_deref(), Some("Capture shortcuts"));
+    assert_eq!(action.label().as_deref(), Some("Capture Shortcuts"));
     press(&shell, Mod::empty(), key::Escape);
     assert!(shortcut.text().is_empty() && shortcut.is_focus());
 
@@ -143,7 +471,7 @@ fn preferences_keyboard() {
     send_key(&shell, key::Down);
     let remaps = Rc::new(Cell::new(0));
     shortcut.connect_map(glib::clone!(@strong remaps => move |_| remaps.set(remaps.get()+1)));
-    assert!(shell.controls().activate_focus());
+    assert!(shell.focus_host().activate_focus());
     until("open first matched setting", || {
         named(&shell, "settings-page-power").is_some()
     });
@@ -177,8 +505,8 @@ fn preferences_keyboard() {
     ] {
         let mut visited_link = false;
         for _ in 0..100 {
-            assert!(shell.controls().child_focus(direction));
-            let focused = shell.controls().focused_widget().unwrap();
+            assert!(shell.focus_host().child_focus(direction));
+            let focused = shell.focus_host().focused_widget().unwrap();
             assert!(
                 focused.is_mapped() && focused.is_ancestor(&frame),
                 "focus escaped to {}",
@@ -355,7 +683,7 @@ fn central_preferences() {
     click(&shell, "Taskbar");
     assert!(!shell.taskbar().is_dock());
 
-    // Searching stays in Settings and never invokes Quick Launch or a model.
+    // Searching stays in Settings and never invokes Quick Launcher or a model.
     press(&shell, Mod::CONTROL_MASK, key::f);
     assert!(search(&shell).has_focus() || search(&shell).is_focus());
     search(&shell).set_text("terminal opacity");
@@ -374,18 +702,18 @@ fn central_preferences() {
     visit(&shell, "start");
     click(&shell, "Grid");
     visit(&shell, "widgets");
-    assert!(button(&shell, "Create widget").is_sensitive());
+    assert!(button(&shell, "Create Widget").is_sensitive());
     visit(&shell, "wallpaper");
     click(&shell, "Choose SVG…");
-    assert!(shell.controls().action_group("aster-picker").is_some());
+    assert!(shell.picker_actions().is_some());
     press(&shell, no_mod, key::Escape);
-    assert!(shell.controls().action_group("aster-picker").is_none());
+    assert!(shell.picker_actions().is_none());
     assert!(named(&shell, "wallpaper-done").is_none());
     assert!(button(&shell, "settings-back").is_sensitive());
     click(&shell, "Choose SVG…");
     visit(&shell, "keyboard");
-    assert!(shell.controls().action_group("aster-picker").is_none());
-    assert!(button(&shell, "Capture shortcuts").is_sensitive());
+    assert!(shell.picker_actions().is_none());
+    assert!(button(&shell, "Capture Shortcuts").is_sensitive());
     visit(&shell, "graphics");
     let status = named(&shell, "graphics-backend")
         .unwrap()
@@ -394,9 +722,15 @@ fn central_preferences() {
     click(&shell, "frame-minimize");
     pump(810);
     status.set_text("Stale while hidden");
-    click(&shell, "panel-restore-windows");
+    if shell.nested {
+        shell.show(Page::Settings);
+    } else {
+        click(&shell, "panel-restore-windows");
+    }
     assert!(status.is_mapped());
-    assert_ne!(status.text(), "Stale while hidden");
+    until("graphics status resumed", || {
+        status.text() != "Stale while hidden"
+    });
     status.set_text("Awaiting next update");
     until("restored graphics observer", || {
         status.text() != "Awaiting next update"
@@ -447,7 +781,7 @@ fn central_preferences() {
     // The old contextual entry points still share the same stored values.
     shell.show(Page::Clipboard);
     pump(100);
-    assert!(button(&shell, "Resume clipboard history").is_sensitive());
+    assert!(button(&shell, "Resume Clipboard History").is_sensitive());
     shell.show(Page::Menu);
     pump(150);
     click(&shell, "start-aster-settings");
@@ -475,6 +809,8 @@ fn central_preferences() {
             "system",
             "keyboard",
             "widgets",
+            "effects",
+            "lumen",
             "clipboard",
         ] {
             visit(&shell, entry);
@@ -515,7 +851,7 @@ fn tray_system_status() {
     assert!(named(&shell, "notification-banner").is_none());
     press(&shell, shortcut, key::n);
     assert_eq!(opened(&shell), None);
-    shell.banner("Plain text", "<b>This must not be markup</b>", 1600);
+    shell.banner("Plain Text", "<b>This must not be markup</b>", 1600);
     pump(120);
     assert!(named(&shell, "notification-banner").is_some());
     shell.banner("", "", 0);
@@ -550,7 +886,7 @@ fn shortcut_reference() {
             .map(|w| w.downcast::<gtk::Label>().unwrap().text().to_string())
             .collect::<Vec<_>>()
     };
-    click(&shell, "Keyboard shortcuts · Capture with Ctrl+Alt+K");
+    click(&shell, "Keyboard Shortcuts · Capture with Ctrl+Alt+K");
     let input = search_keys();
     assert!(input.has_focus() || input.is_focus());
     let height = shell
@@ -565,7 +901,7 @@ fn shortcut_reference() {
     fits(&shell);
     input.set_text("start+a");
     pump(80);
-    assert_eq!(labels(), ["Quick launcher"]);
+    assert_eq!(labels(), ["Quick Launcher"]);
     assert_eq!(
         height,
         shell
@@ -578,7 +914,7 @@ fn shortcut_reference() {
     );
     input.set_text("ctrl shift v");
     pump(80);
-    assert_eq!(labels(), ["Clipboard history", "Paste clipboard"]);
+    assert_eq!(labels(), ["Clipboard History", "Paste Clipboard"]);
     input.set_text("Ctrl+A");
     pump(80);
     assert!(labels().is_empty());
@@ -587,7 +923,7 @@ fn shortcut_reference() {
     assert_eq!(
         labels().as_slice(),
         if shell.nested {
-            &["Move left"][..]
+            &["Move Left"][..]
         } else {
             &[]
         }
@@ -607,7 +943,7 @@ fn shortcut_reference() {
     let field = search_keys();
     field.set_text("lumen");
     pump(100);
-    assert!(labels().iter().any(|label| label == "New file"));
+    assert!(labels().iter().any(|label| label == "New File"));
     screenshot(&shell, "shortcut-lumen");
     fits(&shell);
     click(&shell, "frame-minimize");
@@ -669,10 +1005,10 @@ fn preferences_navigation() {
     screenshot(&shell, "settings-clipboard");
     visit("widgets");
     screenshot(&shell, "settings-widgets");
-    click(&shell, "Create widget");
+    click(&shell, "Create Widget");
     click(&shell, "Cancel");
     here("widgets");
-    assert!(button(&shell, "Create widget").is_sensitive());
+    assert!(button(&shell, "Create Widget").is_sensitive());
     visit("workspace");
     click(&shell, "workspace-external-ai");
     let draft = named(&shell, "workspace-external-ai").unwrap();
@@ -689,6 +1025,22 @@ fn preferences_navigation() {
     assert_eq!(remaps.get(), 1);
     assert_eq!(draft, named(&shell, "workspace-external-ai").unwrap());
     assert!(!shell.project().access.external_ai);
+    // Searching for a destructive action should only show its Settings
+    // page. Even the management button opens the normal bin, without
+    // beginning a review or granting permission to remove anything.
+    search(&shell).set_text("empty recycle bin");
+    pump(100);
+    assert_eq!(opened(&shell), Some(Page::Settings));
+    assert!(named(&shell, "settings-page-clipboard").is_none());
+    click(&shell, "settings-nav-clipboard");
+    here("clipboard");
+    click(&shell, "Manage Bin");
+    assert_eq!(opened(&shell), Some(Page::Trash));
+    assert!(button(&shell, "Open Bin").is_mapped());
+    assert!(button(&shell, "Empty Recycle Bin…").is_mapped());
+    shell.close();
+    shell.show(Page::Settings);
+    pump(130);
     click(&shell, "settings-close");
     shell.window.close();
 }
@@ -756,11 +1108,11 @@ fn startup_and_window_preferences() {
     let zone = button(&shell, "window-position-5");
     assert_eq!(
         zone.accessible().unwrap().name().as_deref(),
-        Some("Right half")
+        Some("Right Half")
     );
     zone.grab_focus();
     assert!(shell
-        .controls()
+        .focus_host()
         .focused_widget()
         .is_some_and(|w| w.widget_name() == "window-position-5"));
     send_key(&shell, key::space);
@@ -775,7 +1127,7 @@ fn startup_and_window_preferences() {
     click(&shell, "window-remember");
     check("windows-snap").set_active(false);
     assert!(!crate::shell::settings::windows::snap_enabled());
-    click(&shell, "Saved layouts");
+    click(&shell, "Saved Layouts");
     field("window-layout-name").set_text("Development");
     click(&shell, "window-save");
     until("saved layout", || named(&shell, "window-restore").is_some());
@@ -792,7 +1144,7 @@ fn startup_and_window_preferences() {
     click(&shell, "window-remove-layout");
     assert!(button(&shell, "window-cancel-remove").has_focus());
     click(&shell, "window-cancel-remove");
-    click(&shell, "App rules");
+    click(&shell, "App Rules");
     let state: serde_json::Value = config::load("window-management");
     assert_eq!(state["options"]["rules"][0]["zone"], "right");
     assert_eq!(state["layouts"][0]["name"], "Development");
@@ -827,7 +1179,7 @@ fn startup_and_window_preferences() {
         named(&shell, "window-move").is_some_and(|b| b.is_sensitive())
     });
     assert!(!check("windows-snap").is_active());
-    click(&shell, "Saved layouts");
+    click(&shell, "Saved Layouts");
     click(&shell, "window-remove-layout");
     click(&shell, "window-confirm-remove");
     assert!(field("window-layout-name").has_focus());
