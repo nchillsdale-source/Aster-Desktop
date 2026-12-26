@@ -8,6 +8,45 @@ use glib::clone;
 use gtk::prelude::*;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
+/// Resolve an inline chooser to its own tool. All the preview windows
+/// share one GtkWindow, so registering on that toplevel lets an unrelated
+/// editor steal or clear the foreground window's Escape handler.
+fn owner(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Widget> {
+    let mut current = widget.as_ref().clone();
+    loop {
+        if current.widget_name() == "aster-tool-layer" || current.is::<gtk::Window>() {
+            return Some(current);
+        }
+        current = current.parent()?;
+    }
+}
+
+pub(crate) fn actions(widget: &impl IsA<gtk::Widget>) -> Option<gio::ActionGroup> {
+    owner(widget)?.action_group("aster-picker")
+}
+
+pub(crate) fn bind_cancel(cancel: &gtk::Button) {
+    let group = gio::SimpleActionGroup::new();
+    let back = gio::SimpleAction::new("cancel", None);
+    back.connect_activate(clone!(@weak cancel => move |_, _| {
+        if cancel.is_mapped() && cancel.is_sensitive() { cancel.clicked(); }
+    }));
+    group.add_action(&back);
+    cancel.connect_map(clone!(@strong group => move |button| {
+        if let Some(tool) = owner(button) {
+            tool.insert_action_group("aster-picker", Some(&group));
+        }
+    }));
+    cancel.connect_unmap(move |button| {
+        if let Some(tool) = owner(button) {
+            // An earlier request may unmap after its successor has appeared.
+            if tool.action_group("aster-picker").as_ref() == Some(group.upcast_ref()) {
+                tool.insert_action_group("aster-picker", gio::ActionGroup::NONE);
+            }
+        }
+    });
+}
+
 /// A selection on a removable volume or FUSE mount may take time to stat.
 /// Keep the operation on GIO's workers and bind its reply to the exact
 /// selection. Double-clicking while it is pending still opens that item.
@@ -64,14 +103,14 @@ pub fn browser(
 ) -> gtk::Box {
     let (title, action, verb) = match kind {
         Kind::Project => (
-            "Choose a project folder",
+            "Choose a Project Folder",
             gtk::FileChooserAction::SelectFolder,
-            "Choose folder",
+            "Choose Folder",
         ),
         Kind::WindowWallpaper | Kind::Wallpaper { .. } => (
-            "Choose an SVG wallpaper",
+            "Choose an SVG Wallpaper",
             gtk::FileChooserAction::Open,
-            "Use wallpaper",
+            "Use Wallpaper",
         ),
         Kind::LocalFile { title, .. } => (title, gtk::FileChooserAction::Open, tr("Choose")),
     };
@@ -79,7 +118,7 @@ pub fn browser(
     root.set_widget_name("aster-file-picker");
     let standalone = matches!(kind, Kind::Project | Kind::WindowWallpaper);
     let header = if standalone {
-        super::window::header(title, "folder-open-symbolic", "Close file picker")
+        super::window::header(title, "folder-open-symbolic", "Close File Picker")
     } else {
         let head = hbox(10);
         let caption = label(title, "title");
@@ -115,13 +154,13 @@ pub fn browser(
         }
         files.add_filter(filter);
         let all = gtk::FileFilter::new();
-        all.set_name(Some(tr("All files")));
+        all.set_name(Some(tr("All Files")));
         all.add_pattern("*");
         files.add_filter(all);
         frame.set_size_request(310, 280);
     } else if !matches!(kind, Kind::Project) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("SVG images"));
+        filter.set_name(Some("SVG Images"));
         filter.add_pattern("*.[sS][vV][gG]");
         filter.add_mime_type("image/svg+xml");
         files.add_filter(filter);
@@ -208,24 +247,9 @@ pub fn browser(
         }
     });
 
-    // Escape belongs to the file browser while it is open. Register the
-    // action only on this window and drop it on every exit path, including
-    // a workspace switch. No dialog or callback survives a discarded page.
-    root.connect_map(clone!(@weak cancel, @weak files => move |page| {
-        let Some(window) = page.toplevel() else { return };
-        let group = gio::SimpleActionGroup::new();
-        let back = gio::SimpleAction::new("cancel", None);
-        back.connect_activate(clone!(@weak cancel => move |_, _| cancel.clicked()));
-        group.add_action(&back);
-        window.insert_action_group("aster-picker", Some(&group));
-        files.grab_focus();
-    }));
-    root.connect_unmap(move |page| {
-        choice.borrow_mut().activated = false;
-        if let Some(window) = page.toplevel() {
-            window.insert_action_group("aster-picker", gio::ActionGroup::NONE);
-        }
-    });
+    bind_cancel(&cancel);
+    root.connect_map(clone!(@weak files => move |_| { files.grab_focus(); }));
+    root.connect_unmap(move |_| choice.borrow_mut().activated = false);
     if standalone {
         super::window::wrap(&header, &root)
     } else {
