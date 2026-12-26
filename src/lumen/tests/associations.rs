@@ -138,7 +138,7 @@ fn lumen_associations() {
     let bin_window = Browser::open(None, bin.clone());
     ready(&bin_window);
     let window = bin_window.window.upgrade().unwrap();
-    assert_eq!(window.title().as_deref(), Some("Recycle bin — Lumen"));
+    assert_eq!(window.title().as_deref(), Some("Recycle Bin — Lumen"));
     assert!(bin_window.trash());
     assert_eq!(
         bin_window.listing.borrow().entries[0].path,
@@ -147,7 +147,7 @@ fn lumen_associations() {
     bin_window.change(trash.clone());
     ready(&bin_window);
     assert!(bin_window.trash());
-    assert_eq!(window.title().as_deref(), Some("Recycle bin — Lumen"));
+    assert_eq!(window.title().as_deref(), Some("Recycle Bin — Lumen"));
     assert!(!bin_window.view.add.is_sensitive());
     assert!(!bin_window.view.below.is_sensitive());
     assert_eq!(bin_window.physical(&trash), bin);
