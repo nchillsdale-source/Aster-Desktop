@@ -99,7 +99,7 @@ fn reading_and_motion() {
     assert!(named(&shell, "wallpaper-rate").is_some());
     assert!(!all_widgets(&shell).iter().any(|w| w.is_mapped()
         && w.downcast_ref::<gtk::Button>()
-            .is_some_and(|b| b.label().as_deref() == Some("Resume animation"))));
+            .is_some_and(|b| b.label().as_deref() == Some("Resume Animation"))));
     shell.show_setting("accessibility");
     pump(140);
     click(&shell, "access-reset");
@@ -119,7 +119,7 @@ fn reading_and_motion() {
     // A pause already selected by the user must survive a policy cycle.
     shell.show_setting("wallpaper");
     pump(180);
-    click(&shell, "Pause animation");
+    click(&shell, "Pause Animation");
     let saved_pause = fs::read(&wallpaper).unwrap();
     shell.show_setting("accessibility");
     pump(120);
@@ -145,7 +145,13 @@ fn scaled_preferences_spanish() {
 }
 
 fn check_scaled_preferences(spanish: bool) {
-    let shell = private_shell("readable-settings");
+    // Both languages can run on one disposable display. Keep their
+    // contrast and motion toggles independent when the runner reuses HOME.
+    let shell = private_shell(if spanish {
+        "readable-settings-es"
+    } else {
+        "readable-settings"
+    });
     let prefix = if spanish {
         config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
         crate::locale::initialize();
@@ -167,6 +173,7 @@ fn check_scaled_preferences(spanish: bool) {
     click(&shell, "access-size-125");
     click(&shell, "access-contrast");
     click(&shell, "access-motion");
+    assert!(accessibility::reduce_motion());
     click(&shell, "settings-home");
     pump(100);
     screenshot(&shell, &format!("{prefix}-home"));
@@ -192,11 +199,20 @@ fn check_scaled_preferences(spanish: bool) {
                 overflow,
             ));
         }
-        if !shell.nested || matches!(entry.id, "accessibility" | "panel" | "network") {
+        if !shell.nested || matches!(entry.id, "accessibility" | "panel" | "network" | "effects") {
             screenshot(&shell, &format!("{prefix}-{}", entry.id));
         }
+        if entry.id == "effects" {
+            let scroll = tree(&page)
+                .into_iter()
+                .find_map(|w| w.downcast::<gtk::ScrolledWindow>().ok())
+                .unwrap();
+            let a = scroll.vadjustment();
+            a.set_value(a.upper() - a.page_size());
+            screenshot(&shell, &format!("{prefix}-animations"));
+        }
         if entry.id == "windows" {
-            for name in ["Saved layouts", "App rules"] {
+            for name in ["Saved Layouts", "App Rules"] {
                 click(&shell, crate::locale::tr(name));
                 pump(95);
                 assert!(frame.allocated_width() <= 700, "{name}");
