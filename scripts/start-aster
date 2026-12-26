@@ -1,0 +1,189 @@
+#!/usr/bin/bash
+# This entry point belongs to the display manager. ./run never calls it.
+# Keep the compositor alive across shell failures, but yield the seat to
+# the greeter if the compositor itself fails or the user signs out.
+set -euo pipefail
+umask 077
+base=/usr/libexec/aster-desktop
+shell=$base/dist/aster-desktop
+user_path=$PATH
+# shellcheck source=scripts/session-environment
+source "$base/scripts/session-environment"
+export PATH=/usr/bin:/usr/sbin
+# Optional provider credentials go only to the shell. In particular, never
+# import the whole environment into systemd, D-Bus or the compositor.
+export -n CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+
+refuse() { printf 'Aster login: %s\n' "$*" >&2; exit 1; }
+(( EUID != 0 && UID == EUID )) || refuse "Use your own display-manager login."
+[[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} && -z ${WAYLAND_SOCKET:-} &&
+   ${XDG_SESSION_TYPE:-} == wayland && ${XDG_CURRENT_DESKTOP:-} == Aster &&
+   ${XDG_SESSION_ID:-} =~ ^[a-zA-Z0-9_]+$ &&
+   ${XDG_RUNTIME_DIR:-} == /run/user/"$UID" && ! -L $XDG_RUNTIME_DIR &&
+   -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR && $(stat -c %a "$XDG_RUNTIME_DIR") == 700 &&
+   -S $XDG_RUNTIME_DIR/bus && -O $XDG_RUNTIME_DIR/bus ]] ||
+    refuse "Start Aster from a fresh Wayland login."
+if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} && $DBUS_SESSION_BUS_ADDRESS != "unix:path=$XDG_RUNTIME_DIR/bus" ]]; then
+    refuse "A different session bus is already present."
+fi
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+seat=$(loginctl show-session "$XDG_SESSION_ID" -p User -p Active -p Seat -p Type -p Remote -p Class)
+for property in "User=$UID" Active=yes Remote=no Type=wayland Class=user; do
+    grep -Fxq "$property" <<<"$seat" || refuse "No local, active graphical login."
+done
+grep -Eq '^Seat=.+$' <<<"$seat" || refuse "No local seat."
+# A per-user bus cannot safely serve two unrelated graphical sessions.
+if systemctl --user is-active --quiet graphical-session.target || ! aster_only_graphical_login; then
+    refuse "Another graphical session is active for this account."
+fi
+for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+    # The previous compositor may have crashed. Leave stale files for
+    # Wayland's normal lock-aware bind process to reclaim.
+    [[ ! -S $socket ]] || "$shell" --stale-display "$socket" ||
+        refuse "Another Wayland socket is active for this account."
+done
+for program in "$shell" /usr/bin/{aster-comp,swaylock,swayidle,systemd-notify,dbus-update-activation-environment}; do
+    [[ -x $program ]] || refuse "Missing $program."
+done
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY ASTER_HOST_RUNTIME_DIR ASTER_PRIVATE_BUS ASTER_TEST_MODE ASTER_RECOVERY ASTER_SAFE_MODE ASTER_SESSION_DIR XAUTHORITY
+export XDG_SESSION_DESKTOP=Aster
+export XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+# Ignore relative XDG base directories as required by the XDG specification.
+[[ ${XDG_CONFIG_HOME:-} == /* ]] || unset XDG_CONFIG_HOME
+profile=${XDG_CONFIG_HOME:-$HOME/.config}
+state=${XDG_STATE_HOME:-$HOME/.local/state}
+[[ $state == /* ]] || state=$HOME/.local/state
+if (( $# == 0 )); then
+    mode=$("$shell" --consume-startup)
+elif (( $# == 1 )) && [[ $1 == --safe ]]; then
+    mode=safe
+else
+    refuse 'Unknown session option.'
+fi
+ASTER_SESSION_DIR=$(mktemp -d "$XDG_RUNTIME_DIR/aster.session.XXXXXXXX")
+export ASTER_SESSION_DIR
+cleanup_runtime() { rm -rf --one-file-system -- "$ASTER_SESSION_DIR" || :; }
+trap cleanup_runtime EXIT
+if [[ $mode == safe ]]; then
+    profile="$ASTER_SESSION_DIR/safe"
+    state="$ASTER_SESSION_DIR/state"
+    unset CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+    export ASTER_SAFE_MODE=1 ASTER_WALLPAPER_RENDERER=cairo XDG_CONFIG_HOME="$profile"
+fi
+aster_compositor_options "$mode"
+config="$profile/aster-desktop/compositor"
+"$base/scripts/compositor-settings" "$config" login
+
+# Do not pass the shell as an aster-comp child. That would enable kiosk mode,
+# preventing global keys, session locking and normal desktop management.
+# A regular COSMIC desktop and Aster must also have separate outputs.ron
+# files. These overrides apply only to the compositor, never user apps.
+COSMIC_BACKEND=kms XDG_CONFIG_HOME="$config" XDG_STATE_HOME="$state/aster-desktop/compositor" \
+    ASTER_SHELL_EXE="$shell" XDG_DATA_DIRS="$base/assets:$XDG_DATA_DIRS" \
+    /usr/bin/aster-comp "${aster_options[@]}" &
+compositor=$!
+client=
+imported=no
+
+# An already reaped child's PID might be reused. Only signal a direct
+# child that still belongs to this supervisor, including on escalation.
+own_child() {
+    [[ -n $1 ]] && grep -Eq "^PPid:[[:space:]]+$$\$" "/proc/$1/status" 2>/dev/null
+}
+
+stop_child() {
+    local child=$1
+    [[ -n $child ]] || return 0
+    if own_child "$child" && kill -TERM "$child" 2>/dev/null; then
+        for _ in {1..30}; do
+            kill -0 "$child" 2>/dev/null || break
+            sleep .1
+        done
+        if own_child "$child"; then
+            # A stalled compositor must not hang the greeter indefinitely.
+            kill -KILL "$child" 2>/dev/null || :
+            return 0
+        fi
+    fi
+    if ! kill -0 "$child" 2>/dev/null; then wait "$child" 2>/dev/null || :; fi
+}
+
+# Called on sign-out and installed as the EXIT trap for startup errors,
+# exhausted retries and signals. Disarm the trap before doing any work.
+cleanup_session() {
+    trap - EXIT
+    trap '' HUP INT TERM
+    stop_child "$client"
+    # Every service we start is tied to this target. Leave seats, system
+    # services and unrelated applications outside its lifetime untouched.
+    if [[ $imported == yes ]]; then
+        # A portal can hold graphical-session.target via Requisite= even
+        # when its last desktop has exited. Stopping both together lets
+        # PartOf= services release their old display before a repeat login.
+        if aster_only_graphical_login; then
+            timeout --kill-after=1s 8s systemctl --user stop aster-session.target graphical-session.target || :
+            # D-Bus can replace variables but cannot unset them. Erase
+            # stale display addresses on the bus, then remove the entries
+            # entirely from the user manager.
+            timeout 3s dbus-update-activation-environment WAYLAND_DISPLAY= DISPLAY= XAUTHORITY= \
+                XDG_SESSION_DESKTOP= XDG_SESSION_TYPE= XDG_CURRENT_DESKTOP= || :
+            timeout --kill-after=1s 3s systemctl --user unset-environment \
+                WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY XAUTHORITY XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
+                XDG_CURRENT_DESKTOP ASTER_IDLE_CONFIG_HOME || :
+        else
+            timeout --kill-after=1s 8s systemctl --user stop aster-session.target || :
+            timeout 3s systemctl --user unset-environment ASTER_IDLE_CONFIG_HOME || :
+        fi
+    fi
+    stop_child "$compositor"
+    cleanup_runtime
+}
+trap cleanup_session EXIT
+trap 'exit 1' HUP INT TERM
+
+# Only the supervisor and shell require the mode markers. They never
+# authorize a power operation. logind and polkit remain authoritative.
+export ASTER_LOGIN_SESSION=1 ASTER_NESTED=1 COSMIC_BACKEND=kms ASTER_COMPOSITOR_PID=$compositor
+aster_read_displays "$compositor" "$ASTER_SESSION_DIR" "$mode" || refuse "No valid compositor display."
+"$shell" --check-login || refuse "No verified compositor connected."
+# A user manager may have started before the greeter selected this profile.
+# Give the idle script an Aster-specific config path, without overriding the
+# manager's XDG_CONFIG_HOME for other services.
+ASTER_IDLE_CONFIG_HOME="$profile" systemctl --user import-environment ASTER_IDLE_CONFIG_HOME
+imported=yes
+# Prevent services activated by a lingering user manager from inheriting
+# another desktop's display or Xauthority when native Wayland is selected.
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY "DISPLAY=${DISPLAY:-}" XAUTHORITY= \
+    XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
+systemctl --user unset-environment XAUTHORITY WAYLAND_SOCKET
+if [[ -z ${DISPLAY:-} ]]; then systemctl --user unset-environment DISPLAY; fi
+systemctl --user start aster-session.target
+
+# Exit 0 is the explicit sign-out path. A transient shell fault preserves
+# the compositor, lock and other applications. The final attempt uses the
+# low-cost renderer and a still wallpaper, without overwriting preferences.
+for attempt in 1 2 3; do
+    (
+        export PATH="$user_path" CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+        if (( attempt == 3 )); then
+            export ASTER_RECOVERY=1 ASTER_WALLPAPER_RENDERER=cairo
+        fi
+        export GDK_BACKEND=wayland
+        exec "$shell"
+    ) &
+    client=$!
+    ended=
+    status=0
+    wait -n -p ended "$client" "$compositor" || status=$?
+    if [[ ${ended:-} != "$client" ]]; then
+        refuse "The compositor stopped. Returning to the login screen."
+    fi
+    client=
+    if (( status == 0 )); then
+        cleanup_session
+        exit 0
+    fi
+    printf 'Aster shell exited with status %d on attempt %d.\n' "$status" "$attempt" >&2
+    (( attempt == 3 )) || sleep "$attempt"
+done
+refuse "Shell recovery exhausted. Returning to the login screen."
