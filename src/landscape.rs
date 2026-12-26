@@ -1,14 +1,19 @@
 //! Draw Aster's built-in backgrounds in a 1600 × 940 design space. Scaling
 //! each axis to the drawing area keeps the sun between the default cards.
 //!
-//! Each area owns one Cairo surface sized in physical pixels. A widget repaint
-//! can reuse it, while a resize or a change in display scale can require a new
-//! surface even when the wallpaper choice stays the same.
+//! Keep landscape generation off GTK's drawing path. Each area owns an
+//! opaque image in physical pixels and at most one pending render. Resizing
+//! scales the last image until the new allocation settles.
 
 use cairo::{Context, Format, ImageSurface, LinearGradient, RadialGradient};
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::{cell::RefCell, f64::consts::TAU};
+use std::{
+    cell::{Cell, RefCell},
+    f64::consts::TAU,
+    rc::Rc,
+    time::Duration,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,28 +28,176 @@ pub fn wallpaper(style: Wallpaper) -> gtk::DrawingArea {
     let view = gtk::DrawingArea::new();
     view.set_hexpand(true);
     view.set_vexpand(true);
-    let cache: RefCell<Option<ImageSurface>> = RefCell::new(None);
-    view.connect_draw(move |area, cr| {
-        let scale = area.scale_factor().max(1);
-        let (w, h) = (
-            area.allocated_width() * scale,
-            area.allocated_height() * scale,
-        );
-        let mut cached = cache.borrow_mut();
-        if cached.as_ref().map(|s| (s.width(), s.height())) != Some((w, h)) {
-            // Reuse this surface for partial redraws of the transparent widgets.
-            // Throw away the previous allocation before making a larger one.
-            cached.take();
-            *cached = render(w, h, style).ok();
-        }
-        if let Some(image) = cached.as_ref() {
-            image.set_device_scale(scale.into(), scale.into());
-            let _ = cr.set_source_surface(image, 0., 0.);
-            let _ = cr.paint();
-        }
-        glib::Propagation::Stop
-    });
+    // Plain is just one gradient. It doubles as the short-lived backdrop
+    // while an existing SVG is prepared, so it needs no full-size bitmap.
+    if style == Wallpaper::Plain {
+        view.connect_draw(|area, cr| {
+            let _ = plain(cr, area.allocated_height().into());
+            glib::Propagation::Stop
+        });
+    } else {
+        Landscape::new(style).bind(&view);
+    }
     view
+}
+
+/// Other displays share the parsed SVG scene but do not need another
+/// animation clock or GL texture set. Render just one frame per resolution,
+/// using the same device-pixel limit and resize debounce as a built-in still.
+type Renderer =
+    std::sync::Arc<dyn Fn((i32, i32)) -> Option<cairo::ImageSurfaceDataOwned> + Send + Sync>;
+
+pub(crate) fn snapshot(
+    render: impl Fn((i32, i32)) -> Option<cairo::ImageSurfaceDataOwned> + Send + Sync + 'static,
+) -> gtk::DrawingArea {
+    let view = gtk::DrawingArea::new();
+    view.set_hexpand(true);
+    view.set_vexpand(true);
+    Landscape::with_renderer(std::sync::Arc::new(render)).bind(&view);
+    view
+}
+
+struct Landscape {
+    renderer: Renderer,
+    image: RefCell<Option<ImageSurface>>,
+    target: Cell<Option<(i32, i32)>>,
+    delay: RefCell<Option<glib::SourceId>>,
+    busy: Cell<bool>,
+}
+
+impl Landscape {
+    fn new(style: Wallpaper) -> Rc<Self> {
+        Self::with_renderer(std::sync::Arc::new(move |(w, h)| {
+            render(w, h, style).ok()?.take_data().ok()
+        }))
+    }
+
+    fn with_renderer(renderer: Renderer) -> Rc<Self> {
+        Rc::new(Self {
+            renderer,
+            image: RefCell::default(),
+            target: Cell::default(),
+            delay: RefCell::default(),
+            busy: Cell::new(false),
+        })
+    }
+
+    fn bind(self: Rc<Self>, view: &gtk::DrawingArea) {
+        view.connect_unmap(glib::clone!(@weak self as cache => move |_| cache.cancel()));
+        view.connect_draw(move |area, cr| {
+            if area.is_mapped() {
+                self.request(area, crate::svg::canvas_size(area));
+            }
+            let _ = self.paint(cr, area.allocated_width(), area.allocated_height());
+            glib::Propagation::Stop
+        });
+    }
+
+    fn size(&self) -> Option<(i32, i32)> {
+        self.image
+            .borrow()
+            .as_ref()
+            .map(|s| (s.width(), s.height()))
+    }
+
+    fn cancel(&self) {
+        self.target.set(None);
+        if let Some(source) = self.delay.take() {
+            source.remove();
+        }
+    }
+
+    /// GTK can redraw unrelated widgets over the wallpaper on every frame.
+    /// Only a distinct physical size resets the timer. Returning to the
+    /// current bitmap size during a drag requires no new work at all.
+    fn request(self: &Rc<Self>, area: &gtk::DrawingArea, size: (i32, i32)) {
+        if self.target.get() == Some(size) {
+            return;
+        }
+        self.cancel();
+        self.target.set(Some(size));
+        let current = self.size();
+        if current == Some(size) {
+            return;
+        }
+        if current.is_none() && !self.busy.get() {
+            self.start(area);
+            return;
+        }
+        let delay = glib::timeout_add_local_once(
+            Duration::from_millis(120),
+            glib::clone!(@weak self as cache, @weak area => move || {
+                cache.delay.take();
+                cache.start(&area);
+            }),
+        );
+        self.delay.replace(Some(delay));
+    }
+
+    /// Only owned Cairo pixels cross the worker boundary. A different
+    /// wallpaper has its own view and cache. Closing this one immediately
+    /// releases the displayed image, even if a worker is finishing a render.
+    fn start(self: &Rc<Self>, area: &gtk::DrawingArea) {
+        if self.busy.replace(true) {
+            return;
+        }
+        let owner = Rc::downgrade(self);
+        let area = area.downgrade();
+        let renderer = self.renderer.clone();
+        glib::spawn_future_local(async move {
+            let size = {
+                let Some(cache) = owner.upgrade() else { return };
+                let Some(size) = cache.target.get().filter(|target| {
+                    cache.delay.borrow().is_none() && cache.size() != Some(*target)
+                }) else {
+                    cache.busy.set(false);
+                    return;
+                };
+                size
+            };
+            let result = gio::spawn_blocking(move || renderer(size)).await;
+            let (Some(cache), Some(area)) = (owner.upgrade(), area.upgrade()) else {
+                return;
+            };
+            cache.busy.set(false);
+            let Some(target) = cache.target.get() else {
+                return;
+            };
+            if let Ok(Some(pixels)) = result {
+                if size == target || cache.image.borrow().is_none() {
+                    cache.image.replace(Some(pixels.into_inner()));
+                    area.queue_draw();
+                }
+            }
+            // A long render can outlast the debounce timer. Start exactly
+            // the last requested size if that timer has already fired.
+            if target != size && cache.delay.borrow().is_none() && cache.size() != Some(target) {
+                cache.start(&area);
+            }
+        });
+    }
+
+    fn paint(&self, cr: &Context, width: i32, height: i32) -> Result<(), cairo::Error> {
+        let current = self.image.borrow();
+        let Some(image) = current.as_ref() else {
+            return plain(cr, height.into());
+        };
+        cr.save()?;
+        cr.scale(
+            f64::from(width) / f64::from(image.width()),
+            f64::from(height) / f64::from(image.height()),
+        );
+        cr.set_source_surface(image, 0., 0.)?;
+        cr.source().set_extend(cairo::Extend::Pad);
+        cr.source().set_filter(cairo::Filter::Bilinear);
+        cr.paint()?;
+        cr.restore()
+    }
+}
+
+fn plain(cr: &Context, height: f64) -> Result<(), cairo::Error> {
+    gradient(cr, 0., height, &[(0., 0x252b3d), (1., 0x151822)])?;
+    cr.paint()
 }
 
 /// Use a seeded generator so stars, ridges and pines stay in precisely the
@@ -220,8 +373,7 @@ pub fn render(width: i32, height: i32, style: Wallpaper) -> Result<ImageSurface,
     let mut rng = Seed(1847);
     cr.scale(width as f64 / 1600., height as f64 / 940.);
     if style == Wallpaper::Plain {
-        gradient(&cr, 0., 940., &[(0., 0x252b3d), (1., 0x151822)])?;
-        cr.paint()?;
+        plain(&cr, 940.)?;
         return Ok(image);
     }
 
@@ -478,4 +630,111 @@ pub fn render(width: i32, height: i32, style: Wallpaper) -> Result<ImageSurface,
         0x0b1629,
     )?;
     Ok(image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_still_preserves_hidpi_pixels_and_opaque_scaled_edges() {
+        let cache = Landscape::new(Wallpaper::Dusk);
+        cache
+            .image
+            .replace(Some(render(320, 188, Wallpaper::Dusk).unwrap()));
+        let paint = |width, height| {
+            let target = ImageSurface::create(Format::ARgb32, width, height).unwrap();
+            target.set_device_scale(2., 2.);
+            let cr = Context::new(&target).unwrap();
+            cache.paint(&cr, width / 2, height / 2).unwrap();
+            drop(cr);
+            target.take_data().unwrap()
+        };
+        let native = paint(320, 188);
+        let scaled = paint(486, 310);
+        let color = |pixel: &[u8; 4]| u32::from_ne_bytes(*pixel);
+        cache
+            .image
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .with_data(|bytes| {
+                assert!(bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(native.as_chunks::<4>().0)
+                    .all(|(a, b)| color(a) | 0xff000000 == color(b)));
+            })
+            .unwrap();
+        assert!(scaled
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| color(p) >> 24 == 255));
+    }
+
+    #[test]
+    #[ignore = "run scripts/test-wayland still_resize in a private Wayland session"]
+    fn still_resize_reuses_pixels_and_cancels_when_hidden() {
+        assert_eq!(std::env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+        gtk::init().unwrap();
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        window.set_default_size(600, 420);
+        let canvas = gtk::Fixed::new();
+        window.add(&canvas);
+        let area = gtk::DrawingArea::new();
+        area.set_size_request(240, 160);
+        let cache = Landscape::new(Wallpaper::Night);
+        cache.clone().bind(&area);
+        canvas.put(&area, 0, 0);
+        window.show_all();
+        let wait = |ready: &dyn Fn() -> bool| {
+            let start = std::time::Instant::now();
+            while !ready() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait(&|| cache.size() == Some(crate::svg::canvas_size(&area)));
+        let size = cache.size().unwrap();
+        // Simulate a rapid drag without depending on the outer compositor's
+        // resize policy or the precise frame cadence of the test machine.
+        for delta in 1..80 {
+            cache.request(&area, (size.0 + delta, size.1));
+            assert!(cache.delay.borrow().is_some());
+            assert!(!cache.busy.get());
+            assert_eq!(cache.size(), Some(size));
+        }
+        cache.request(&area, size);
+        assert!(cache.delay.borrow().is_none());
+        assert!(!cache.busy.get());
+
+        // A settled allocation eventually gets its own sharp bitmap.
+        area.set_size_request(420, 280);
+        wait(&|| {
+            cache.size() != Some(size) && cache.size() == Some(crate::svg::canvas_size(&area))
+        });
+        let settled = cache.size();
+        cache.request(&area, size);
+        assert!(cache.delay.borrow().is_some());
+        canvas.remove(&area);
+        assert!(cache.delay.borrow().is_none());
+        assert!(cache.target.get().is_none());
+        assert_eq!(cache.size(), settled);
+
+        // A workspace change can also occur between requesting the first
+        // frame and GTK dispatching the worker. Never revive a retired area.
+        cache.image.take();
+        canvas.put(&area, 0, 0);
+        area.show();
+        cache.request(&area, size);
+        assert!(cache.busy.get());
+        canvas.remove(&area);
+        wait(&|| !cache.busy.get());
+        assert!(cache.size().is_none());
+        assert!(cache.target.get().is_none());
+        window.close();
+    }
 }
