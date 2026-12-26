@@ -1,16 +1,18 @@
-# Aster Desktop 1.0 Alpha guides
+# Aster Desktop guides
 
 [Project home](../README.md) · [Demo and screenshots](preview.md) · [Verified configurations](verification.md)
 
-Start with [Using Aster](usage.md) for keyboard shortcuts and everyday tasks. Press **F1** inside Aster for the [offline guide](aster-guide.md).
+Start with [Using Aster](usage.md) for keyboard shortcuts and everyday tasks. Press **F1** in the shell to search the [Aster User Guide](aster-guide.md) offline. Reopen [Quick Setup](settings.md#help-and-quick-setup) in **Aster Settings → System → Help & Setup**.
+
+These guides cover **Aster Desktop 1.0 Alpha 2**. Explore the [new features and screenshots](preview.md#current-source), then check [what was tested](verification.md#current-source) before choosing a session.
 
 ## Try the Alpha
 
-Choose a download from the [1.0 Alpha release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.1). The [file list](packaging.md#release-files) explains the checksums and offline build inputs.
+Choose a download from the [1.0 Alpha 2 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.2). The [file list](packaging.md#release-files) explains the checksums and offline build inputs.
 
 | Goal | First step |
 | --- | --- |
-| Explore without installing | Extract `Aster-Desktop-1.0-Alpha.zip` and open [Preview.html](../Preview.html) locally. |
+| Explore without installing | Extract `Aster-Desktop-1.0-Alpha-2.zip` and open [Preview.html](../Preview.html) locally. |
 | Run inside Plasma | On Fedora 45 x86-64, [build a windowed preview](../README.md#try-it-on-plasma). Your current desktop keeps managing applications. |
 | Test a separate login | Read the [installation](packaging.md#try-the-package-in-a-test-machine) and [recovery](packaging.md#recover-a-session) steps first. The Fedora RPM is unsigned. Use a disposable VM and keep a working fallback desktop. |
 
@@ -19,12 +21,14 @@ Choose a download from the [1.0 Alpha release](https://github.com/nchillsdale-so
 | Guide | What you can do |
 | --- | --- |
 | [Project Workspaces](workspaces.md) | Open a folder, switch projects, choose startup apps and manage per-project access. |
+| [Troubleshooting](agents.md#troubleshoot-an-error) | Start an editable error report from any app or review output from the built-in terminal. |
+| [AI Tools](settings.md#find-ai-tools) | Check loaded local models, keep a project handoff note and find the troubleshooting shortcuts. |
 | [Agent Center](agents.md) | Review the task and destination, run it, inspect activity, cancel work and undo eligible edits. |
-| [Files and commands](agent-context.md) | Choose the exact file context, review a proposed change and understand which checks can run. |
+| [Files and commands](agent-context.md) | [Search eligible files](agent-context.md#search-project-files), choose excerpts, review a proposed change and understand which checks can run. |
 | [Local MCP](mcp-clients.md) | Connect a compatible local client, select the information it can read and disconnect it. |
 | [External clients](client-integrations.md) | Identify the programs Aster can call directly, what leaves the computer and which integrations remain limited. |
 | [Terminal](terminal.md) | Use the drop-down terminal, keep tabs by workspace and adjust placement, opacity and font. |
-| [Lumen](lumen.md) | Search in folders, preview files, manage tabs and work with removable storage and the Recycle Bin. |
+| [Lumen](lumen.md) | Choose a view, adjust spacing, preview files, manage tabs and work with removable storage and the Recycle Bin. |
 
 ## Personalize the desktop
 
@@ -32,8 +36,9 @@ Choose a download from the [1.0 Alpha release](https://github.com/nchillsdale-so
 | --- | --- |
 | [Aster Settings](settings.md) | Search all seven groups and distinguish session, profile, workspace and computer settings. |
 | [Taskbar and Dock](taskbar.md) | Change layout, visibility and tray placement, and reorder pinned shortcuts. |
-| [Start and Quick Launch](launcher.md) | Choose a Start layout, organize favorites and search installed apps. |
+| [Start and Quick Launcher](launcher.md) | Choose a Start layout, organize favorites and search installed apps. |
 | [Widgets](widgets.md) | Add project information or build a custom widget from a template. |
+| [Desktop Effects](windows.md#desktop-effects) | Set wobble, drag opacity and transition styles, or use Reduce Motion. |
 | [Window management](windows.md) | Snap, move and restore windows, set app rules and opt into XWayland. |
 | [Window overview](overview.md) | Find an existing window and switch with the keyboard. |
 | [Calendar](calendar.md) | Plan a multi-day event, choose its marker color and manage tasks, alarms and reminders. |
