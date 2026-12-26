@@ -8,6 +8,11 @@
     border-top: 1px solid rgba(218,227,254,.12);
 }
 .desktop-panel button { padding: 6px 10px; min-height: 30px; border-radius: 10px; }
+/* GTK can retain pointer focus after release. Keep the focus target for
+ * Tab traversal, but paint its ring only on press or keyboard navigation. */
+.desktop-panel button:focus { box-shadow: none; }
+.desktop-panel button:active,
+.desktop-panel.keyboard-focus button:focus { box-shadow: inset 0 0 0 1px #ffb38b; }
 .desktop-panel .tool-text { font-size: 13px; font-weight: 500; }
 .desktop-panel .start { padding: 6px 15px 6px 8px; }
 .desktop-panel .start .tool-text { font-size: 16px; font-weight: 600; }
