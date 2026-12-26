@@ -88,7 +88,7 @@ pub(super) fn agenda_dot(color: Color) -> gtk::DrawingArea {
     dot.set_size_request(32, 24);
     let hint = format!(
         "{} · {} · {}",
-        crate::locale::tr("Event color"),
+        crate::locale::tr("Event Color"),
         color.label(),
         color.hex()
     );
@@ -164,9 +164,9 @@ pub(super) fn choices(input: &gtk::Entry) -> gtk::Box {
     input.set_width_chars(7);
     input.set_max_width_chars(7);
     input.style_context().add_class("calendar-hex");
-    input.set_tooltip_text(Some("Custom event color · #RRGGBB"));
+    input.set_tooltip_text(Some("Custom Event Color · #RRGGBB"));
     if let Some(accessible) = input.accessible() {
-        accessible.set_name("Event color in hexadecimal");
+        accessible.set_name("Event Color in Hexadecimal");
     }
     input.connect_changed(clone!(@weak row=>move |entry|{
         style(entry,"invalid",entry.text().parse::<Color>().is_err());
