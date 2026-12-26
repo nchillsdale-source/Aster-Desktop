@@ -1,252 +1,450 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'">
-<title>Aster Desktop · Offline screenshot gallery and video tours</title>
-<meta name="description" content="Explore project workspaces, Agent Center, local MCP and the Wayland shell in 30 screenshots and two video tours.">
-<style>
-  :root { color-scheme: dark; font: 16px/1.45 Inter, "Noto Sans", sans-serif; background: #10131c; color: #f5f5fc; }
-  * { box-sizing: border-box; }
-  body { margin: 0 auto; max-width: 1650px; padding: 22px clamp(12px,4vw,54px); }
-  header { display: flex; align-items: center; gap: 12px; }
-  header img { width: 35px; }
-  h1 { font-size: 20px; margin: 0; font-weight: 600; }
-  header span { color: #b4bacb; margin-left: auto; font-size: 14px; }
-  a { color: #ffc5a2; text-underline-offset: 3px; }
-  nav { display: flex; margin: 12px 0; flex-wrap: wrap; gap: 6px; align-items: center; }
-  nav span { color: #abb1bf; font-size: 13px; min-width: 56px; }
-  nav a { white-space: nowrap; }
-  nav a { background: #1f2330; border-radius: 9px; padding: 8px 13px; font-size: 14px; text-decoration: none; color: #d1d6e6; }
-  nav a:hover { background: #323848; }
-  a:focus-visible { outline: 3px solid #ffb38b; outline-offset: 3px; }
-  main { display: flex; flex-direction: column; }
-  figure { margin: 0; display: none; }
-  figure:target, main:not(:has(:target)) figure:first-child { display: block; }
-  figure > a { display: grid; justify-items: center; background: #0b0e15; border-radius: 13px; overflow: hidden; }
-  figure img, figure video { display: block; width: 100%; height: auto; max-height: 67vh; object-fit: contain; }
-  figcaption { padding: 14px 0 4px; color: #c5cede; }
-  b { color: #ffbb92; padding-right: 9px; font-weight: 600; }
-  footer { border-top: 1px solid #2d3343; padding-top: 15px; margin-top: 16px; color: #a5aec4; font-size: 14px; }
-  code { color: #eeeef8; background: #222736; padding: 2px 6px; border-radius: 4px; }
-  figure video { border-radius: 13px; background: #080a10; }
-  #tray img { max-width: 880px; }
-  :target { scroll-margin-top: 212px; }
-  body:not(:has(figure:target)) a[href="#workspaces"], body:has(#workspaces:target) a[href="#workspaces"] { background: #463833; color: #ffbb92; }
-  body:has(#project-tour:target) a[href="#project-tour"] { background: #463833; color: #ffbb92; }
-  body:has(#project-folder:target) a[href="#project-folder"] { background: #463833; color: #ffbb92; }
-  body:has(#workspace-settings:target) a[href="#workspace-settings"] { background: #463833; color: #ffbb92; }
-  body:has(#agents:target) a[href="#agents"] { background: #463833; color: #ffbb92; }
-  body:has(#agent-overview:target) a[href="#agent-overview"] { background: #463833; color: #ffbb92; }
-  body:has(#agent-review:target) a[href="#agent-review"] { background: #463833; color: #ffbb92; }
-  body:has(#agent-result:target) a[href="#agent-result"] { background: #463833; color: #ffbb92; }
-  body:has(#aster-guide:target) a[href="#aster-guide"] { background: #463833; color: #ffbb92; }
-  body:has(#local-mcp:target) a[href="#local-mcp"] { background: #463833; color: #ffbb92; }
-  body:has(#mcp-approval:target) a[href="#mcp-approval"] { background: #463833; color: #ffbb92; }
-  body:has(#svg-picker:target) a[href="#svg-picker"] { background: #463833; color: #ffbb92; }
-  body:has(#workspace:target) a[href="#workspace"] { background: #463833; color: #ffbb92; }
-  body:has(#desktop:target) a[href="#desktop"] { background: #463833; color: #ffbb92; }
-  body:has(#tour:target) a[href="#tour"] { background: #463833; color: #ffbb92; }
-  body:has(#dock:target) a[href="#dock"] { background: #463833; color: #ffbb92; }
-  body:has(#appearance:target) a[href="#appearance"] { background: #463833; color: #ffbb92; }
-  body:has(#behavior:target) a[href="#behavior"] { background: #463833; color: #ffbb92; }
-  body:has(#items:target) a[href="#items"] { background: #463833; color: #ffbb92; }
-  body:has(#start:target) a[href="#start"] { background: #463833; color: #ffbb92; }
-  body:has(#settings:target) a[href="#settings"] { background: #463833; color: #ffbb92; }
-  body:has(#search:target) a[href="#search"] { background: #463833; color: #ffbb92; }
-  body:has(#terminal:target) a[href="#terminal"] { background: #463833; color: #ffbb92; }
-  body:has(#widgets:target) a[href="#widgets"] { background: #463833; color: #ffbb92; }
-  body:has(#tray:target) a[href="#tray"] { background: #463833; color: #ffbb92; }
-  body:has(#assistant:target) a[href="#assistant"] { background: #463833; color: #ffbb92; }
-  body:has(#wide:target) a[href="#wide"] { background: #463833; color: #ffbb92; }
-  body:has(#terminal-options:target) a[href="#terminal-options"] { background: #463833; color: #ffbb92; }
-  body:has(#wallpaper:target) a[href="#wallpaper"] { background: #463833; color: #ffbb92; }
-  body:has(#motion:target) a[href="#motion"] { background: #463833; color: #ffbb92; }
-  body:has(#calendar:target) a[href="#calendar"] { background: #463833; color: #ffbb92; }
-  body:has(#hint:target) a[href="#hint"] { background: #463833; color: #ffbb92; }
-  @supports not selector(:has(*)) { figure { display: block; margin-bottom: 25px; } }
-  @media (max-width: 760px) { header span { display: none; } nav a { padding: 6px 9px; } :target { scroll-margin-top: 20px; } }
-</style>
-<header>
-  <img src="assets/aster.svg" alt="">
-  <h1>Aster Desktop</h1>
-  <span>Rust · Wayland · Phase 2 alpha</span>
-</header>
-<nav aria-label="Phase 2 preview">
-  <span>Phase 2</span>
-  <a href="#workspaces">Projects</a>
-  <a href="#project-tour">Play tour</a>
-  <a href="#project-folder">Browse</a>
-  <a href="#workspace-settings">Permissions</a>
-  <a href="#agents">Agent Center</a>
-  <a href="#agent-overview">Overview</a>
-  <a href="#agent-review">Review task</a>
-  <a href="#agent-result">Result</a>
-  <a href="#aster-guide">Aster guide</a>
-  <a href="#local-mcp">Local MCP</a>
-  <a href="#mcp-approval">Approval</a>
-  <a href="#svg-picker">Import SVG</a>
-</nav>
-<nav aria-label="Phase 1 recording and screenshots">
-  <span>Phase 1</span>
-  <a href="#workspace">Workspace</a>
-  <a href="#tour">Play tour</a>
-  <a href="#desktop">Taskbar</a>
-  <a href="#dock">Dock</a>
-  <a href="#appearance">Appearance</a>
-  <a href="#behavior">Behavior</a>
-  <a href="#items">Tray items</a>
-  <a href="#start">Start</a>
-  <a href="#settings">Start settings</a>
-  <a href="#search">Quick Launch</a>
-  <a href="#terminal">Terminal</a>
-  <a href="#widgets">Widget editor</a>
-  <a href="#tray">Clipboard and bin</a>
-  <a href="#assistant">Local AI</a>
-  <a href="#wide">Resize chat</a>
-  <a href="#terminal-options">Terminal settings</a>
-  <a href="#wallpaper">Wallpaper</a>
-  <a href="#motion">Motion</a>
-  <a href="#calendar">Calendar</a>
-  <a href="#hint">Hover labels</a>
-</nav>
-<main>
-  <figure id="workspaces">
-    <a href="docs/media/workspaces.png" aria-label="Open the full Projects screenshot"><img src="docs/media/workspaces.png" alt="Dataset tools is selected, Embedding Lab has work running and Inference server is archived."></a>
-    <figcaption><b>Project workspaces</b>Press Ctrl+Alt+W to switch projects. Each one keeps its own widgets, terminal tabs and AI work. Select Restore to bring an archived folder back.</figcaption>
-  </figure>
-  <figure id="project-tour">
-    <video controls playsinline preload="metadata" poster="docs/media/agent-result.png" aria-label="Silent 39-second tour of a project review and a local MCP approval">
-      <source src="docs/media/phase-2-tour.mp4" type="video/mp4">
-    </video>
-    <figcaption><b>39 seconds in Aster · Phase 2</b>Open a workspace, review a file with a sample model and approve a Dock change from a local MCP client. <a href="docs/media/phase-2-tour.mp4">Play the MP4 separately</a></figcaption>
-  </figure>
-  <figure id="project-folder">
-    <a href="docs/media/project-folder.png" aria-label="Open the full Browse screenshot"><img src="docs/media/project-folder.png" alt="The folder browser highlights embedding lab and shows the full selected path."></a>
-    <figcaption><b>Choose a folder</b>Browse stays inside Aster. Check the path, choose the folder and return to the form. Escape keeps your draft.</figcaption>
-  </figure>
-  <figure id="workspace-settings">
-    <a href="docs/media/workspace-settings.png" aria-label="Open the full Permissions screenshot"><img src="docs/media/workspace-settings.png" alt="Project access switches for metadata, file previews, local AI and saved responses."></a>
-    <figcaption><b>Workspace permissions</b>Choose what this project can share. File previews and saved history start off.</figcaption>
-  </figure>
-  <figure id="agents">
-    <a href="docs/media/agents.png" aria-label="Open the full Agent Center screenshot"><img src="docs/media/agents.png" alt="A Reviewer drafts a request about a Rust function in Iterator Lab."></a>
-    <figcaption><b>Agent Center</b>Press Ctrl+Alt+A and choose Planner, Reviewer or Debugger. Here the Reviewer is preparing to check a Rust iterator.</figcaption>
-  </figure>
-  <figure id="agent-overview">
-    <a href="docs/media/agent-overview.png" aria-label="Open the full Overview screenshot"><img src="docs/media/agent-overview.png" alt="Iterator Lab’s Rust source and build files in the project overview."></a>
-    <figcaption><b>Offline project overview</b>Check which languages and build files are present without sending a prompt to a model.</figcaption>
-  </figure>
-  <figure id="agent-review">
-    <a href="docs/media/agent-review.png" aria-label="Open the full Review task screenshot"><img src="docs/media/agent-review.png" alt="The proposed review request includes the selected Rust function."></a>
-    <figcaption><b>Review before sending</b>Check exactly which source text you are sharing. Edit the task or send it to the selected local model.</figcaption>
-  </figure>
-  <figure id="agent-result">
-    <a href="docs/media/agent-result.png" aria-label="Open the full Result screenshot"><img src="docs/media/agent-result.png" alt="The reviewed sum_even function has two suggested Rust tests, each with a copy button."></a>
-    <figcaption><b>Reviewer response</b>The sample Reviewer suggests testing empty and odd-only inputs. A test fixture supplies the reply. You decide which tests to run.</figcaption>
-  </figure>
-  <figure id="aster-guide">
-    <a href="docs/media/aster-guide.png" aria-label="Open the full Aster guide screenshot"><img src="docs/media/aster-guide.png" alt="The guide displayed in Aster explains project and desktop controls."></a>
-    <figcaption><b>Built-in instructions</b>Press F1 to read the operating instructions included with every Assistant or Agent Center request.</figcaption>
-  </figure>
-  <figure id="local-mcp">
-    <a href="docs/media/local-mcp.png" aria-label="Open the full Local MCP screenshot"><img src="docs/media/local-mcp.png" alt="The Local MCP page shows its access switch and local launch command."></a>
-    <figcaption><b>Connect a local client</b>Press Ctrl+Alt+M to enable a connection for this session. Aster uses a local socket and standard input and output.</figcaption>
-  </figure>
-  <figure id="mcp-approval">
-    <a href="docs/media/mcp-approval.png" aria-label="Open the full Approval screenshot"><img src="docs/media/mcp-approval.png" alt="A pending request asks to change the taskbar to a Dock."></a>
-    <figcaption><b>One-time permission</b>Review a proposed change on the desktop. Approve once, decline or disconnect the client.</figcaption>
-  </figure>
-  <figure id="svg-picker">
-    <a href="docs/media/svg-picker.png" aria-label="Open the full Import SVG screenshot"><img src="docs/media/svg-picker.png" alt="The shared file browser shows Drift.svg selected for import."></a>
-    <figcaption><b>Wallpaper browser</b>Choose a self-contained SVG in wallpaper settings. Aster renders a first frame before replacing the current background.</figcaption>
-  </figure>
-  <figure id="workspace">
-    <a href="docs/media/phase-1/workspace.png" aria-label="Open the full workspace screenshot"><img src="docs/media/phase-1/workspace.png" alt="Aster showing three passing Rust tests in the terminal next to a sample assistant response."></a>
-    <figcaption><b>Working with AI</b>Keep a conversation beside the terminal. The developer runs the test command. <a href="#tour">Play the tour</a></figcaption>
-  </figure>
-  <figure id="desktop">
-    <a href="docs/media/phase-1/taskbar.png" aria-label="Open the full Taskbar screenshot"><img src="docs/media/phase-1/taskbar.png" alt="The widget canvas opens with a clock, live system readings and a quick note. Right-click the bar for settings."></a>
-    <figcaption><b>Taskbar</b>The widget canvas opens with a clock, live system readings and a quick note. Right-click the bar for settings.</figcaption>
-  </figure>
-  <figure id="tour">
-    <video controls playsinline preload="metadata" poster="docs/media/phase-1/workspace.png" aria-label="Silent 26-second recording of Aster running on a private test display">
-      <source src="docs/media/phase-1/aster-tour.mp4" type="video/mp4">
-    </video>
-    <figcaption><b>26 seconds in Aster · Phase 1</b>Follow a sample Rust question from the assistant to three passing tests in a terminal tab. <a href="docs/media/phase-1/aster-tour.mp4">Play the MP4 separately</a></figcaption>
-  </figure>
-  <figure id="dock">
-    <a href="docs/media/phase-1/dock.png" aria-label="Open the full Dock screenshot"><img src="docs/media/phase-1/dock.png" alt="Switch to a floating icon row. The bar and Dock remember separate appearance choices."></a>
-    <figcaption><b>Dock</b>Switch to a floating icon row. The bar and Dock remember separate appearance choices.</figcaption>
-  </figure>
-  <figure id="appearance">
-    <a href="docs/media/phase-1/appearance.png" aria-label="Open the full Appearance screenshot"><img src="docs/media/phase-1/appearance.png" alt="Choose the edge, alignment, icon size, spacing, opacity, screen gap and hover effect."></a>
-    <figcaption><b>Appearance</b>Choose the edge, alignment, icon size, spacing, opacity, screen gap and hover effect.</figcaption>
-  </figure>
-  <figure id="behavior">
-    <a href="docs/media/phase-1/behavior.png" aria-label="Open the full Behavior screenshot"><img src="docs/media/phase-1/behavior.png" alt="Select auto-hide or have the bar move out of the way when covered by an application."></a>
-    <figcaption><b>Behavior</b>Select auto-hide or have the bar move out of the way when covered by an application.</figcaption>
-  </figure>
-  <figure id="items">
-    <a href="docs/media/phase-1/items.png" aria-label="Open the full Tray items screenshot"><img src="docs/media/phase-1/items.png" alt="Decide which shortcuts and clock details belong on the bar."></a>
-    <figcaption><b>Tray items</b>Decide which shortcuts and clock details belong on the bar.</figcaption>
-  </figure>
-  <figure id="start">
-    <a href="docs/media/phase-1/start.png" aria-label="Open the full Start screenshot"><img src="docs/media/phase-1/start.png" alt="Pin apps, mark favorites and launch installed applications."></a>
-    <figcaption><b>Start</b>Pin apps, mark favorites and launch installed applications.</figcaption>
-  </figure>
-  <figure id="settings">
-    <a href="docs/media/phase-1/start-settings.png" aria-label="Open the full Start settings screenshot"><img src="docs/media/phase-1/start-settings.png" alt="Right-click the Aster symbol to customize the menu in place."></a>
-    <figcaption><b>Start settings</b>Right-click the Aster symbol to customize the menu in place.</figcaption>
-  </figure>
-  <figure id="search">
-    <a href="docs/media/phase-1/quick-launch.png" aria-label="Open the full Super+A screenshot"><img src="docs/media/phase-1/quick-launch.png" alt="Type part of an app name to narrow the list. Here, “kon” brings up matching apps in the center of the workspace."></a>
-    <figcaption><b>Super+A</b>Type part of an app name to narrow the list. Here, “kon” brings up matching apps in the center of the workspace.</figcaption>
-  </figure>
-  <figure id="terminal">
-    <a href="docs/media/phase-1/terminal.png" aria-label="Open the full F12 screenshot"><img src="docs/media/phase-1/terminal.png" alt="Two live terminal tabs. The gear adjusts size and position. Hiding the drawer keeps sessions running."></a>
-    <figcaption><b>F12</b>Two live terminal tabs. The gear adjusts size and position. Hiding the drawer keeps sessions running.</figcaption>
-  </figure>
-  <figure id="widgets">
-    <a href="docs/media/phase-1/widget-editor.png" aria-label="Open the full Create a widget screenshot"><img src="docs/media/phase-1/widget-editor.png" alt="Insert live fields and save a reusable template. No code is required."></a>
-    <figcaption><b>Create a widget</b>Insert live fields and save a reusable template. No code is required.</figcaption>
-  </figure>
-  <figure id="tray">
-    <a href="docs/media/phase-1/tray.png" aria-label="Open the full Tray screenshot"><img src="docs/media/phase-1/tray.png" alt="The clipboard and recycle bin shown side by side with disposable test data. In Aster, open one at a time."></a>
-    <figcaption><b>Tray</b>The clipboard and recycle bin shown side by side with disposable test data. In Aster, open one at a time.</figcaption>
-  </figure>
-  <figure id="assistant">
-    <a href="docs/media/phase-1/assistant.png" aria-label="Open the full Local assistant screenshot"><img src="docs/media/phase-1/assistant.png" alt="Local assistant. Read a sample reply with selectable code, lists and a table. Copy the code block or the full Markdown reply."></a>
-    <figcaption><b>Local assistant</b>Read a sample reply with selectable code, lists and a table. Copy the code block or the full Markdown reply.</figcaption>
-  </figure>
-  <figure id="wide">
-    <a href="docs/media/phase-1/assistant-resized.png" aria-label="Open the full Resize chat screenshot"><img src="docs/media/phase-1/assistant-resized.png" alt="Resize chat. Drag the lower-left corner or either handle. The sidebar remembers its size. Use the square button to expand and restore."></a>
-    <figcaption><b>Resize chat</b>Drag the lower-left corner or either handle. The sidebar remembers its size. Use the square button to expand and restore.</figcaption>
-  </figure>
-  <figure id="terminal-options">
-    <a href="docs/media/phase-1/terminal-settings.png" aria-label="Open the full Terminal settings screenshot"><img src="docs/media/phase-1/terminal-settings.png" alt="Terminal settings. Adjust the font, size and opacity while the terminal is running. This test used Adwaita Mono at 13 pt and 80% opacity."></a>
-    <figcaption><b>Terminal settings</b>Adjust the font, size and opacity while the terminal is running. This test used Adwaita Mono at 13 pt and 80% opacity.</figcaption>
-  </figure>
-  <figure id="wallpaper">
-    <a href="docs/media/phase-1/canvas.png" aria-label="Open the full Northlight screenshot"><img src="docs/media/phase-1/canvas.png" alt="Northlight. Open Widgets and choose Change wallpaper. Play Northlight or import an animated SVG."></a>
-    <figcaption><b>Northlight</b>Open Widgets and choose Change wallpaper. Play Northlight or import an animated SVG.</figcaption>
-  </figure>
-  <figure id="motion">
-    <a href="docs/media/phase-1/motion.png" aria-label="Open the full Motion screenshot"><img src="docs/media/phase-1/motion.png" alt="Motion. The live counter shows how many frames Aster draws. Smooth motion fills the gaps at low frame rates. Turn it off for a strict cap."></a>
-    <figcaption><b>Motion</b>The live counter shows how many frames Aster draws. Smooth motion fills the gaps at low frame rates. Turn it off for a strict cap.</figcaption>
-  </figure>
-  <figure id="calendar">
-    <a href="docs/media/phase-1/calendar.png" aria-label="Open the full Calendar screenshot"><img src="docs/media/phase-1/calendar.png" alt="Calendar. The calendar follows the clock and opens toward the workspace on either edge."></a>
-    <figcaption><b>Calendar</b>The calendar follows the clock and opens toward the workspace on either edge.</figcaption>
-  </figure>
-  <figure id="hint">
-    <a href="docs/media/phase-1/hover.png" aria-label="Open the full Hover labels screenshot"><img src="docs/media/phase-1/hover.png" alt="Hover labels. The clipboard shortcut stays in front of the calendar without stealing focus."></a>
-    <figcaption><b>Hover labels</b>The clipboard shortcut stays in front of the calendar without stealing focus.</figcaption>
-  </figure>
-</main>
-<footer>
-  Both tours play offline. Click an image for full resolution.
-  To try the controls, run <code>./run --cosmic</code> in the project folder or <code>./run</code> for a lighter window.
-  <a href="README.md">Open the project overview</a> · <a href="docs/preview.md">Read the tour walkthrough</a>
-</footer>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Aster Desktop · 1.0 Alpha gallery</title>
+  <link rel="icon" href="assets/aster.svg">
+  <style>
+    :root {
+      color-scheme: dark;
+      --ground: #101219; --side: #191c24; --inset: #242833; --rule: #353b48;
+      --text: #f5f5f9; --muted: #b7bfce; --accent: #ffb38b; --selected: #3c302e;
+      --focus: #92caff; --edge: clamp(1rem, 3.8vw, 4.5rem);
+      font: 100%/1.55 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body, figure, h1, h2, p { margin: 0; }
+    body { background: var(--ground); color: var(--text); }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    button, summary, input { font: inherit; color: inherit; }
+    button, summary { cursor: pointer; }
+    button { background: var(--inset); border: 1px solid var(--rule); border-radius: .6rem; }
+    button:disabled { opacity: .55; cursor: default; }
+    button:enabled:hover, nav a:hover { background: var(--rule); }
+    [hidden] { display: none !important; }
+    .skip { position: absolute; z-index: 2; top: 1rem; left: 1rem; padding: .5rem; background: var(--ground); }
+    .skip:not(:focus) { transform: translateY(-200%); }
+    .frame { display: grid; grid-template-columns: clamp(15.6rem, 21vw, 20rem) minmax(0, 1fr); }
+    aside {
+      position: sticky; top: 0; height: 100vh; height: 100dvh; display: flex;
+      flex-direction: column; background: var(--side); border-right: 1px solid var(--rule);
+    }
+    .brand { display: flex; gap: .65rem; align-items: center; padding: 1.2rem .95rem; }
+    .brand strong { font-size: 1.06rem; line-height: 1.3; }
+    .brand small { display: block; font-size: .81rem; color: var(--accent); font-weight: 600; }
+    #toggle { margin-left: auto; padding: .45rem .75rem; display: none; }
+    nav { overflow-y: auto; overscroll-behavior: contain; padding: 0 .9rem 1rem; scrollbar-width: thin; }
+    nav h2, .eyebrow {
+      color: var(--muted); font-size: .75rem; font-weight: 700;
+      letter-spacing: .085em; text-transform: uppercase;
+    }
+    nav h2 { margin: 1.25rem .65rem .35rem; }
+    nav a {
+      display: block; margin-bottom: .15rem; text-decoration: none; color: var(--text);
+      border-radius: .5rem; padding: .48rem .7rem; font-size: .91rem;
+    }
+    nav a[aria-current] { background: var(--selected); color: var(--accent); font-weight: 650; }
+    nav a[aria-current]::before { content: '•'; margin-right: .45em; }
+    #filter { background: var(--side); padding: .3rem .1rem .5rem; }
+    #find {
+      width: 100%; padding: .5rem .75rem; background: var(--ground); border-radius: .55rem;
+      border: 1px solid #737e92; color: var(--text); font-size: .9rem;
+    }
+    #find::placeholder { color: var(--muted); }
+    #matches { display: block; font-size: .85rem; padding: .25rem .2rem 0; color: var(--muted); }
+    #matches:empty { padding: 0; }
+    main { padding: 0 var(--edge) 2rem; width: 100%; max-width: 106rem; margin: auto; margin-top: 0; }
+    header { display: flex; gap: .8rem; justify-content: space-between; align-items: center; margin: 1.6rem 0 1.3rem; }
+    h1 { font-size: clamp(1.42rem, 2.25vw, 2.45rem); line-height: 1.24; letter-spacing: -.02em; margin-top: .28rem; }
+    .arrows { display: flex; gap: .4rem; align-items: center; }
+    .arrows button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; }
+    .arrows svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.7; }
+    #counter, time { font-variant-numeric: tabular-nums; }
+    #counter { color: var(--muted); font-size: .88rem; white-space: nowrap; margin-right: .55rem; }
+    .stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
+    .stage video, .stage img {
+      display: block; max-width: 100%; max-height: max(15rem, 66vh);
+      border-radius: .85rem; box-shadow: 0 0 0 1px var(--rule); background: #08090d;
+    }
+    .stage video { width: 100%; object-fit: contain; }
+    .stage img { margin-inline: auto; }
+    #tour-film { aspect-ratio: 1440/976; width: min(100%, max(22.13rem, 97.38vh)); }
+    #scenes-film { aspect-ratio: 3440/1440; width: min(100%, max(35.84rem, 157.67vh)); }
+    figcaption {
+      margin-top: 1.1rem; display: flex; align-items: baseline;
+      gap: .6rem 1.7rem; justify-content: space-between; color: var(--muted);
+    }
+    figcaption p { max-width: 72ch; }
+    #original { font-size: .93rem; white-space: nowrap; }
+    details { border-top: 1px solid var(--rule); margin-top: 1.35rem; padding-top: .4rem; }
+    summary { padding: .65rem 0; font-weight: 650; }
+    .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: .6rem; }
+    #scenes-chapters .times { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+    .times button { display: flex; align-items: baseline; gap: .8rem; text-align: left; font-size: .9rem; padding: .75rem; }
+    time { color: var(--accent); }
+    footer { margin-top: 1.3rem; font-size: .86rem; color: var(--muted); }
+    @media (max-width: 56rem) {
+      .frame { display: block; }
+      aside { position: static; height: auto; border: 0; border-bottom: 1px solid var(--rule); }
+      .brand { padding: .72rem var(--edge); }
+      .enhanced #toggle { display: block; }
+      nav { max-height: 60vh; padding: 0 var(--edge) 1rem; }
+      .enhanced nav.collapsed { display: none; }
+      header { margin: 1.2rem 0; }
+      figcaption { display: grid; }
+    }
+    @media (max-width: 37rem) {
+      header { flex-wrap: wrap; }
+      .arrows { flex: 1 0 100%; }
+      #counter { margin-right: auto; }
+      .stage video, .stage img { border-radius: .5rem; }
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light; --ground: #fbfaf8; --side: #f2f1ee; --inset: #fff;
+        --rule: #d9dce2; --text: #191c24; --muted: #4c566a; --accent: #8e390f;
+        --selected: #f7e2d6; --focus: #005eb0;
+      }
+    }
+    @media (forced-colors: active) {
+      nav a[aria-current] { outline: 1px solid LinkText; }
+    }
+  </style>
+</head>
+<body>
+<a class="skip" href="#viewer">Skip to viewer</a>
+<div class="frame">
+  <aside>
+    <div class="brand">
+      <img src="assets/aster.svg" width="40" height="40" alt="">
+      <div><strong>Aster Desktop</strong><small>1.0 Alpha</small></div>
+      <button type="button" id="toggle" aria-controls="library" aria-expanded="false">Browse</button>
+    </div>
+    <nav id="library" aria-label="Gallery">
+      <div id="filter" hidden>
+        <input id="find" type="search" placeholder="Find a preview" aria-label="Find a preview" autocomplete="off">
+        <output id="matches" for="find"></output>
+      </div>
+      <section>
+        <h2>Films</h2>
+        <a href="docs/media/aster-desktop.mp4" data-slide="tour" data-caption="Follow Signal Lab from Lumen to a reviewed request in Agent Center. Captured in a Fedora 45 virtual session with a simulated AI reply.">Desktop walkthrough</a>
+        <a href="docs/media/aster-wallpapers.mp4" data-slide="scenes" data-caption="See all four skies and landscapes in a silent 60 fps render of the bundled SVG layers.">Animated wallpapers</a>
+      </section>
+      <section>
+        <h2>On the desktop</h2>
+        <a href="docs/media/dock.png" data-slide="dock" data-caption="Starveil behind a project note, clock, system monitor and centered Dock.">Widget desktop</a>
+        <a href="docs/media/taskbar.png" data-slide="taskbar" data-caption="Start and apps sit on the left. Tray controls and the clock sit on the right.">Full-width Taskbar</a>
+        <a href="docs/media/quick.png" data-slide="quick" data-caption="Press Super+A and type part of a name to narrow the list of applications.">Quick launcher</a>
+        <a href="docs/media/start-editor-grid.png" data-slide="start-editor-grid" data-caption="Try the compact grid and choose the search position, menu behavior and accent.">Customize Start</a>
+        <a href="docs/media/palette.png" data-slide="palette" data-caption="Search for an agent action while a Lumen window is open on the right.">Command palette</a>
+        <a href="docs/media/widgets.png" data-slide="widgets" data-caption="Add a clock, a system monitor or a quick note without putting files on the desktop.">Widget library</a>
+        <a href="docs/media/development-live.png" data-slide="development-live" data-caption="Watch a running agent task, the Git branch and recent file changes in a project.">Development widgets</a>
+        <a href="docs/media/wallpaper-gallery.png" data-slide="wallpaper-gallery" data-caption="Choose a scene, set the frame limit or switch to a still background.">Wallpaper gallery</a>
+        <a href="docs/media/inbox-open.png" data-slide="inbox-open" data-caption="Open the tray to see messages from applications and toggle Do Not Disturb.">Notifications</a>
+        <a href="docs/media/trash.png" data-slide="trash" data-caption="See the bin status and open its contents in Lumen.">Recycle Bin</a>
+      </section>
+      <section>
+        <h2>Windows and files</h2>
+        <a href="docs/media/windows-active.png" data-slide="windows-active" data-caption="A terminal window with title bar controls on the nested desktop.">Konsole on Aster</a>
+        <a href="docs/media/window-management.png" data-slide="window-management" data-caption="Select Lumen and use the position grid to place it in the right half of the display.">Position a window</a>
+        <a href="docs/media/saved-layouts.png" data-slide="saved-layouts" data-caption="Name a group of window positions and restore it later.">Saved layouts</a>
+        <a href="docs/media/settings-app-rules.png" data-slide="settings-app-rules" data-caption="Choose where windows of an application should appear.">Application rules</a>
+        <a href="docs/media/terminal.png" data-slide="terminal" data-caption="Adjust the font, opacity, size and position from the top-right terminal controls.">Drop-down terminal</a>
+        <a href="docs/media/lumen-image.png" data-slide="lumen-image" data-caption="Inspect an image and its file properties without leaving the folder.">Image preview</a>
+        <a href="docs/media/lumen-text.png" data-slide="lumen-text" data-caption="Read a project README beside the file list.">Text preview</a>
+        <a href="docs/media/lumen-file-icons.png" data-slide="lumen-file-icons" data-caption="Folders, documents, code, archives and media have distinct SVG icons.">Lumen icon grid</a>
+        <a href="docs/media/lumen-wide-csv.png" data-slide="lumen-wide-csv" data-caption="A wide CSV row wraps inside the preview pane and leaves room for files.">Fixed preview width</a>
+      </section>
+      <section>
+        <h2>Projects and agents</h2>
+        <a href="docs/media/workspaces.png" data-slide="workspaces" data-caption="Return to a recent project or show archived workspaces.">Project Workspaces</a>
+        <a href="docs/media/project-folder.png" data-slide="project-folder" data-caption="Select the embedding lab directory in Aster’s folder picker.">Choose a folder</a>
+        <a href="docs/media/workspace-settings.png" data-slide="workspace-settings" data-caption="Decide which files and actions a project can offer to agents.">Project permissions</a>
+        <a href="docs/media/assistant.png" data-slide="assistant" data-caption="A formatted example reply with headings, lists and a copyable code sample.">Assistant</a>
+        <a href="docs/media/agents.png" data-slide="agents" data-caption="Choose Reviewer for a task in the sample Iterator Lab workspace.">Agent Center</a>
+        <a href="docs/media/agent-review.png" data-slide="agent-review" data-caption="Inspect the request and the selected Rust function before contacting a model.">Review before sending</a>
+        <a href="docs/media/agent-result.png" data-slide="agent-result" data-caption="A simulated response suggests two tests for an iterator.">Review result</a>
+        <a href="docs/media/agent-split.png" data-slide="agent-split" data-caption="Read a simulated review beside Signal Lab’s sample files.">Work side by side</a>
+        <a href="docs/media/action-edit.png" data-slide="action-edit" data-caption="Compare the old and new lines before allowing a one-time change.">Approve an edit</a>
+        <a href="docs/media/action-check.png" data-slide="action-check" data-caption="Inspect the command, files and resource limits for a proposed check.">Approve a check</a>
+        <a href="docs/media/action-activity.png" data-slide="action-activity" data-caption="Review completed actions and inspect an eligible undo.">Agent activity</a>
+        <a href="docs/media/client-review.png" data-slide="client-review" data-caption="Check the destination and prompt before sending a task to a test client.">External client</a>
+        <a href="docs/media/local-mcp.png" data-slide="local-mcp" data-caption="Enable local access and choose whether to share workspace names or accept desktop requests.">Local MCP</a>
+        <a href="docs/media/mcp-approval.png" data-slide="mcp-approval" data-caption="Decide whether to let a local client switch the Taskbar to a Dock.">Confirm a request</a>
+      </section>
+      <section>
+        <h2>Calendar and reminders</h2>
+        <a href="docs/media/calendar-colors.png" data-slide="calendar-colors" data-caption="Colored dots mark a vacation, a snowshoe tour and lunch on the same day.">Agenda for a day</a>
+        <a href="docs/media/calendar-vacation.png" data-slide="calendar-vacation" data-caption="Schedule a vacation from February 1 through February 28.">Multi-day event</a>
+        <a href="docs/media/calendar-swatches.png" data-slide="calendar-swatches" data-caption="Pick a preset or enter a custom event color.">Choose a color</a>
+        <a href="docs/media/calendar-12h.png" data-slide="calendar-12h" data-caption="An event spans midnight from 11:45 PM to 12:15 AM.">12-hour clock</a>
+        <a href="docs/media/calendar-24h.png" data-slide="calendar-24h" data-caption="The same event uses 23:45 and 00:15 in the 24-hour format.">24-hour clock</a>
+        <a href="docs/media/calendar-alarm.png" data-slide="calendar-alarm" data-caption="Snooze the airport reminder for five minutes or dismiss it from the calendar.">Snooze an alarm</a>
+        <a href="docs/media/calendar-agenda.png" data-slide="calendar-agenda" data-caption="Check off a task or edit an entry from the day’s agenda.">Tasks and events</a>
+      </section>
+      <section>
+        <h2>Aster Settings</h2>
+        <a href="docs/media/aster-settings.png" data-slide="aster-settings" data-caption="Seven groups organize controls for the desktop, apps, devices, access and projects.">Settings home</a>
+        <a href="docs/media/settings-search.png" data-slide="settings-search" data-caption="Search for power to find battery, brightness and lock settings.">Find a setting</a>
+        <a href="docs/media/settings-taskbar.png" data-slide="settings-taskbar" data-caption="Preview the layout and adjust the panel size, edge and alignment.">Taskbar and Dock</a>
+        <a href="docs/media/settings-terminal.png" data-slide="settings-terminal" data-caption="See how the font and placement will look before returning to a shell.">Terminal defaults</a>
+        <a href="docs/media/accessibility-contrast.png" data-slide="accessibility-contrast" data-caption="Change text size, contrast and motion from one page.">High contrast</a>
+        <a href="docs/media/language-compact.png" data-slide="language-compact" data-caption="Set the language and clock format in a compact Spanish interface.">Language and time</a>
+        <a href="docs/media/devices-network.png" data-slide="devices-network" data-caption="Inspect connections in a test environment with simulated devices.">Network and Wi-Fi</a>
+        <a href="docs/media/settings-compatibility.png" data-slide="settings-compatibility" data-caption="Review the optional XWayland setting and its effect on older applications.">App compatibility</a>
+        <a href="docs/media/workspace-context.png" data-slide="workspace-context" data-caption="Choose 8K, 16K, 32K tokens or the server default for the guide, conversation, attachments and model response.">Ollama context</a>
+        <a href="docs/media/settings-agent-activity.png" data-slide="settings-agent-activity" data-caption="Manage session records and the option to retain undo copies.">Activity controls</a>
+        <a href="docs/media/backups.png" data-slide="backups" data-caption="Choose which groups of saved preferences to export.">Backup and restore</a>
+        <a href="docs/media/settings-updates.png" data-slide="settings-updates" data-caption="Choose a package and inspect its signature before installation.">Updates and recovery</a>
+      </section>
+    </nav>
+  </aside>
+  <main id="viewer" tabindex="-1">
+    <header>
+      <div aria-live="polite" aria-atomic="true">
+        <p class="eyebrow" id="group">Films</p>
+        <h1 id="title">Desktop walkthrough</h1>
+      </div>
+      <div class="arrows" hidden>
+        <span id="counter"></span>
+        <button type="button" id="prev" aria-label="Previous preview" title="Previous preview (left arrow)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>
+        </button>
+        <button type="button" id="next" aria-label="Next preview" title="Next preview (right arrow)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+      </div>
+    </header>
+    <figure>
+      <div class="stage">
+        <video id="tour-film" controls playsinline preload="metadata" width="1440" poster="docs/media/tour-cover.webp"
+               aria-label="Silent Aster Desktop walkthrough" src="docs/media/aster-desktop.mp4">
+          <track kind="chapters" src="docs/media/aster-desktop.vtt" srclang="en" label="Tour chapters">
+          <a href="docs/media/aster-desktop.mp4">Open the MP4</a>
+        </video>
+        <video id="scenes-film" controls playsinline preload="none" width="3440" poster="docs/media/scenes-cover.webp"
+               aria-label="Four animated SVG scenes, silent" src="docs/media/aster-wallpapers.mp4" hidden>
+          <a href="docs/media/aster-wallpapers.mp4">Open the wallpaper video</a>
+        </video>
+        <img id="shot" alt="" hidden>
+      </div>
+      <figcaption>
+        <p id="caption">A sample Rust project and a simulated reply in a Fedora 45 virtual session.</p>
+        <a id="original" href="docs/media/aster-desktop.mp4">Open MP4</a>
+      </figcaption>
+    </figure>
+    <details id="tour-chapters" open hidden>
+      <summary>Walkthrough chapters</summary>
+      <div class="times">
+          <button type="button" data-time="0"><time datetime="PT0S">0:00</time> A widget desktop built around projects</button>
+          <button type="button" data-time="2.33333"><time datetime="PT2.33333S">0:02</time> Switch workspaces</button>
+          <button type="button" data-time="6.13333"><time datetime="PT6.13333S">0:06</time> Return to Signal Lab</button>
+          <button type="button" data-time="8.33333"><time datetime="PT8.33333S">0:08</time> Browse the project in Lumen</button>
+          <button type="button" data-time="11.1333"><time datetime="PT11.1333S">0:11</time> Preview files without opening another app</button>
+          <button type="button" data-time="16.2667"><time datetime="PT16.2667S">0:16</time> Open a terminal in the project</button>
+          <button type="button" data-time="19.4667"><time datetime="PT19.4667S">0:19</time> Set the font, opacity and size</button>
+          <button type="button" data-time="22.8"><time datetime="PT22.8S">0:22</time> Find a setting</button>
+          <button type="button" data-time="26.9333"><time datetime="PT26.9333S">0:26</time> Move Lumen to the right half</button>
+          <button type="button" data-time="29.7333"><time datetime="PT29.7333S">0:29</time> Save the layout for next time</button>
+          <button type="button" data-time="35.1"><time datetime="PT35.1S">0:35</time> Find Agent Center in the command palette</button>
+          <button type="button" data-time="38.0667"><time datetime="PT38.0667S">0:38</time> Ask a review question</button>
+          <button type="button" data-time="44.2667"><time datetime="PT44.2667S">0:44</time> Review the exact request before sending</button>
+          <button type="button" data-time="48.0667"><time datetime="PT48.0667S">0:48</time> Read the reply beside your files</button>
+          <button type="button" data-time="52.5333"><time datetime="PT52.5333S">0:52</time> Check approved actions for this project</button>
+          <button type="button" data-time="55.7"><time datetime="PT55.7S">0:55</time> Choose what a local client can access</button>
+          <button type="button" data-time="60.3"><time datetime="PT60.3S">1:00</time> Pick an animated SVG background</button>
+          <button type="button" data-time="66.3667"><time datetime="PT66.3667S">1:06</time> Try it in Plasma or sign in to Aster</button>
+      </div>
+    </details>
+    <details id="scenes-chapters" open hidden>
+      <summary>Jump to a scene</summary>
+      <div class="times">
+          <button type="button" data-time="0"><time datetime="PT0S">0:00</time> Northlight</button>
+          <button type="button" data-time="8"><time datetime="PT8S">0:08</time> Emberfall</button>
+          <button type="button" data-time="16"><time datetime="PT16S">0:16</time> Tidelight</button>
+          <button type="button" data-time="24"><time datetime="PT24S">0:24</time> Starveil</button>
+      </div>
+    </details>
+    <footer>
+      <span id="hint" hidden>Use the arrow keys to browse. </span>
+      <a href="docs/preview.md">Text guide</a> · <a href="README.md">Install Aster</a>
+    </footer>
+  </main>
+</div>
+<script>
+  // Every entry links directly to local media so the index still works with
+  // scripts disabled. With scripts enabled, load only the selected screenshot.
+  const byId = id => document.getElementById(id);
+  const links = Array.from(document.querySelectorAll('[data-slide]'));
+  const films = ['tour', 'scenes'];
+  const compact = window.matchMedia('(max-width: 56rem)');
+  const toggle = byId('toggle');
+  const field = byId('find');
+  const library = byId('library');
+  let current = links[0];
+  let visible = links;
+
+  function menu(open) {
+    // When the index is folded away, an invisible query must never trap
+    // the viewer in a single result or leave both navigation buttons inert.
+    if (!open && field.value) {
+      field.value = '';
+      filterLibrary();
+    }
+    library.classList.toggle('collapsed', !open);
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? 'Close' : 'Browse';
+  }
+
+  function updateCounter() {
+    const pos = visible.indexOf(current);
+    byId('counter').textContent = pos < 0 ? '' : (pos + 1) + ' / ' + visible.length;
+    const locked = !visible.length || (visible.length === 1 && pos === 0);
+    for (const id of ['prev', 'next']) byId(id).disabled = locked;
+  }
+
+  function show(item) {
+    const id = item.dataset.slide;
+    const isFilm = films.includes(id);
+    current.removeAttribute('aria-current');
+    item.setAttribute('aria-current', 'page');
+    current = item;
+    updateCounter();
+    for (const name of films) {
+      const player = byId(name + '-film');
+      if (name !== id) player.pause();
+      player.hidden = name !== id;
+      byId(name + '-chapters').hidden = player.hidden;
+      if (!player.hidden) player.preload = 'metadata';
+    }
+    const shot = byId('shot');
+    shot.hidden = isFilm;
+    if (!isFilm) {
+      shot.alt = item.dataset.caption;
+      shot.src = item.href;
+    }
+    byId('group').textContent = item.parentElement.querySelector('h2').textContent;
+    byId('title').textContent = item.textContent;
+    byId('caption').textContent = item.dataset.caption;
+    byId('original').textContent = isFilm ? 'Open MP4' : 'Full size';
+    byId('original').href = item.href;
+    document.title = item.textContent + ' · Aster Desktop 1.0 Alpha';
+    // Keep the selected row visible without scrolling the viewer with it.
+    if (!compact.matches && !item.hidden) {
+      if (document.activeElement.matches('[data-slide]')) {
+        item.focus({ preventScroll: true });
+      }
+      const bounds = library.getBoundingClientRect();
+      const row = item.getBoundingClientRect();
+      if (row.top < bounds.top || row.bottom > bounds.bottom) {
+        library.scrollTop += row.top - bounds.top - (bounds.height - row.height) / 2;
+      }
+    }
+  }
+
+  // Only known gallery IDs may select a file. Browser back/forward and
+  // bookmarked fragments keep working without a router or a web server.
+  function fromLocation() {
+    const id = location.hash.slice(1);
+    if (id === 'viewer') return;
+    show(links.find(link => link.dataset.slide === id) || links[0]);
+  }
+
+  function choose(item) {
+    if (!item) return;
+    if (location.hash === '#' + item.dataset.slide) show(item);
+    else location.hash = item.dataset.slide;
+    if (compact.matches && !library.classList.contains('collapsed')) {
+      menu(false);
+      byId('viewer').focus();
+    }
+  }
+
+  function advance(step) {
+    const i = visible.indexOf(current);
+    const n = visible.length;
+    if (!n) return;
+    choose(visible[i < 0 ? (step < 0 ? n - 1 : 0) : (i + step + n) % n]);
+  }
+
+  function filterLibrary() {
+    const q = field.value.toLowerCase().trim();
+    visible = links.filter(link => {
+      const text = link.textContent + ' ' + link.dataset.caption;
+      link.hidden = !text.toLowerCase().includes(q);
+      return !link.hidden;
+    });
+    for (const section of library.querySelectorAll('section')) {
+      section.hidden = !section.querySelector('a:not([hidden])');
+    }
+    const n = visible.length;
+    byId('matches').textContent = q ? (n === 1 ? '1 match' : n + ' matches') : '';
+    updateCounter();
+  }
+  field.addEventListener('input', filterLibrary);
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && visible.length > 0) {
+      event.preventDefault();
+      choose(visible[0]);
+    }
+  });
+  for (const link of links) {
+    link.addEventListener('click', event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      choose(link);
+    });
+  }
+
+  // Seek only on a deliberate chapter choice. Leave Play and Pause to the
+  // native player, including its own arrow keys and full-screen controls.
+  for (const name of films) {
+    const player = byId(name + '-film');
+    for (const button of byId(name + '-chapters').querySelectorAll('button')) {
+      button.addEventListener('click', () => {
+        player.removeAttribute('poster');
+        player.currentTime = Number(button.dataset.time);
+        player.focus();
+        player.scrollIntoView({ block: 'nearest' });
+      });
+    }
+  }
+  byId('prev').addEventListener('click', () => advance(-1));
+  byId('next').addEventListener('click', () => advance(1));
+  toggle.addEventListener('click', () => {
+    const opening = library.classList.contains('collapsed');
+    menu(opening);
+    if (opening) {
+      library.scrollTop = 0;
+      field.focus();
+    }
+  });
+  window.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === 'Escape' && compact.matches && !library.classList.contains('collapsed')) {
+      menu(false);
+      toggle.focus();
+      return;
+    }
+    if (event.target.closest('input, video') || event.defaultPrevented) return;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      advance(event.key === 'ArrowRight' ? 1 : -1);
+    }
+  });
+  compact.addEventListener('change', () => {
+    menu(false);
+    if (compact.matches && library.contains(document.activeElement)) toggle.focus();
+  });
+  window.addEventListener('hashchange', fromLocation);
+  document.documentElement.classList.add('enhanced');
+  menu(false);
+  document.querySelector('.arrows').hidden = false;
+  byId('hint').hidden = byId('filter').hidden = false;
+  fromLocation();
+</script>
+</body>
 </html>
