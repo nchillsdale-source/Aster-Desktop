@@ -146,6 +146,13 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
         ("open" | "show", "projects" | "workspaces" | "project workspaces") => "projects",
         ("open" | "show", "agents" | "agent center" | "agent centre") => "agents",
         ("open" | "show", "settings" | "aster settings" | "desktop settings") => "settings",
+        ("open" | "show", "user guide" | "guide" | "aster guide" | "aster user guide") => "guide",
+        ("open" | "show", "quick setup" | "first run setup") => "setup",
+        ("open" | "show", "effects" | "desktop effects" | "window effects") => "effects",
+        ("open" | "show", "ai tools" | "ai settings") => "ai-tools",
+        ("open" | "show", "help and setup" | "help & setup") => "help",
+        ("open" | "show", "model monitor" | "ollama monitor") => "model-monitor",
+        ("open" | "show", "session handoff" | "handoff") => "handoff",
         ("open" | "show", "taskbar settings" | "panel settings" | "dock settings") => "panel",
         ("open" | "show", "start settings" | "start menu settings") => "start",
         (
@@ -186,6 +193,10 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
         }
         ("open" | "show", "language & time" | "language settings" | "date settings") => "language",
         ("open" | "show", "default apps" | "default applications") => "default-apps",
+        ("open" | "show", "lumen settings" | "file thumbnail settings" | "thumbnail settings") => {
+            "lumen-settings"
+        }
+        ("open" | "show", "launched apps settings" | "running apps settings") => "panel",
         ("open" | "show", "terminal settings" | "terminal preferences") => "terminal",
         (
             "open" | "show",
@@ -392,16 +403,18 @@ mod tests {
             check(action.label, Intent::Action(action.tag));
         }
         for (phrase, tag) in [
-            ("Open workspaces", "projects"),
+            ("Open Workspaces", "projects"),
             ("Open the agent center", "agents"),
             ("Show my panel settings", "panel"),
             ("Open Start menu settings", "start"),
+            ("Show thumbnail settings", "lumen-settings"),
+            ("Open running apps settings", "panel"),
             ("Open the widget library", "widgets"),
             ("Open the app launcher", "apps"),
             ("Show keyboard shortcuts", "keys"),
             ("Show the calendar", "calendar"),
             ("Show the Wi-Fi settings", "network"),
-            ("Open keyboard layouts", "layouts"),
+            ("Open Keyboard Layouts", "layouts"),
             ("Show the sound settings", "audio"),
             ("Open the window overview", "overview"),
             ("Show window snapping", "windows"),
@@ -428,7 +441,7 @@ mod tests {
 
     #[test]
     fn opening_preferences_never_grants_access_or_applies_changes() {
-        check("Open Agent activity", Intent::AgentActivity);
+        check("Open Agent Activity", Intent::AgentActivity);
         for phrase in [
             "Enable XWayland",
             "Start safe mode",
