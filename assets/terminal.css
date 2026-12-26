@@ -12,8 +12,9 @@ notebook.terminal-drawer > stack,
 .terminal-drawer .terminal-screen,
 .terminal-drawer vte-terminal { background: transparent; }
 notebook.terminal-drawer > header {
-    padding: 6px 9px 6px 7px;
-    background: #20242e;
+    padding: 7px 9px 7px 7px;
+    min-height: 36px;
+    background: #1d212b;
     border-radius: 13px 13px 0 0;
     border-bottom: 1px solid rgba(224,232,255,.09);
 }
@@ -41,8 +42,8 @@ notebook.terminal-drawer > header tab:hover {
     color: #f6f6f7;
 }
 notebook.terminal-drawer > header tab:checked {
-    background: rgba(255,179,139,.14);
-    color: #ffc5a5;
+    background: #2c323f;
+    color: #f4f5fb;
 }
 .terminal-drawer .terminal-controls { margin-left: 7px; }
 .terminal-drawer button.terminal-tab-close { padding: 4px; }
@@ -74,3 +75,9 @@ notebook.terminal-drawer > header tab:checked {
     border-radius: 50%;
     box-shadow: 0 1px 3px rgba(0,0,0,.3);
 }
+/* The full form previews the drawer without opening a shell. The gear
+ * remains compact so it fits below or above the real drawer header. */
+.terminal-form .terminal-example { color: #f4f6fc; }
+.terminal-form combobox button { min-height: 34px; padding: 0 12px; background: #303746; }
+.terminal-form combobox button:hover { background: #3a4254; }
+.terminal-form scale.pref-adjustment { padding: 14px 6px; }
