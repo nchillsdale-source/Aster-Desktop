@@ -3,6 +3,7 @@
 use super::*;
 use actions::Action;
 use gdk::{keys::constants as key, ModifierType as M};
+use views::{Change, Mode};
 
 impl Browser {
     pub(super) fn connect(self: &Rc<Self>, window: &gtk::Window) {
@@ -79,8 +80,10 @@ impl Browser {
             (&v.toggle, Action::Sidebar),
             (&v.preview, Action::Preview),
             (&v.add, Action::NewFolder),
-            (&v.list, Action::Grid(false)),
-            (&v.grid, Action::Grid(true)),
+            (&v.empty_bin, Action::EmptyBin),
+            (&v.list, Action::Layout(Mode::Details)),
+            (&v.grid, Action::Layout(Mode::Icons)),
+            (&v.options, Action::ViewOptions),
         ] {
             button.connect_clicked(glib::clone!(@weak self as browser => move |_|browser.act(act)));
         }
@@ -127,6 +130,9 @@ impl Browser {
                 self.offer_files(&widget);
             }
         }
+        self.operations.connect_busy_changed(
+            glib::clone!(@weak self as browser => move || browser.update_bin_action()),
+        );
         self.operations
             .connect_completed(glib::clone!(@weak self as browser => move |report| {
                 if !report.changed { return; }
@@ -210,16 +216,31 @@ impl Browser {
         let v = &self.view;
         // Copying text in a read-only preview must not replace the clipboard
         // with a file URI. Delete there must never trash the selected file.
-        let text = self
+        let focus = self
             .window
             .upgrade()
-            .and_then(|window| window.focused_widget())
-            .is_some_and(|focus| focus.is::<gtk::Entry>() || focus.is::<gtk::TextView>());
+            .and_then(|window| window.focused_widget());
+        // While a menu is open, Escape and navigation belong to it. File
+        // operations such as Delete must not run underneath a focused menu.
+        if focus
+            .as_ref()
+            .is_some_and(|widget| widget.ancestor(gtk::Popover::static_type()).is_some())
+        {
+            return false;
+        }
+        let text =
+            focus.is_some_and(|focus| focus.is::<gtk::Entry>() || focus.is::<gtk::TextView>());
         if state.intersects(M::SUPER_MASK | M::META_MASK) {
             return false;
         }
         if ctrl && !alt && matches!(k, key::Tab | key::ISO_Left_Tab) {
             self.cycle(!shift);
+            return true;
+        }
+        // Producing '+' requires Shift on many keyboard layouts. Handle it
+        // before Ctrl+Shift's file actions, and keep text editing untouched.
+        if ctrl && !alt && !text && matches!(k, key::plus | key::KP_Add | key::equal) {
+            self.change_view(Change::Zoom(1));
             return true;
         }
         if ctrl && shift && !alt {
@@ -243,11 +264,16 @@ impl Browser {
                 key::r => self.act(Action::Refresh),
                 key::h => self.act(Action::Hidden),
                 key::d => self.toggle_bookmark(),
-                key::_1 => self.act(Action::Grid(false)),
-                key::_2 => self.act(Action::Grid(true)),
+                key::_1 => self.act(Action::Layout(Mode::Details)),
+                key::_2 => self.act(Action::Layout(Mode::Icons)),
+                key::_3 => self.act(Action::Layout(Mode::Compact)),
+                key::_4 => self.act(Action::Layout(Mode::Tiles)),
+                key::_5 => self.act(Action::Layout(Mode::Gallery)),
                 key::Page_Down => self.page_by(true),
                 key::Page_Up => self.page_by(false),
                 _ if text => return false,
+                key::minus | key::KP_Subtract => self.change_view(Change::Zoom(-1)),
+                key::_0 | key::KP_0 => self.change_view(Change::ResetSize),
                 key::a => {
                     if self.prefs.borrow().grid {
                         v.icons.select_all()
