@@ -19,13 +19,13 @@ args=(--fullscreen)
 client_env=()
 profile="$XDG_CONFIG_HOME/aster-desktop"
 if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
-    args=(--cosmic)
+    args=(--nested)
     profile="$profile/nested/aster-desktop"
 else
     # Reproduce a stdio host that strips XDG_RUNTIME_DIR. Our private
     # namespace has a fresh /run so this never touches the user's login.
     export XDG_RUNTIME_DIR="/run/user/$UID" WAYLAND_DISPLAY="$display_socket"
-    mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+    (umask 077 && mkdir -p -- "$XDG_RUNTIME_DIR")
     client_env=(env -u XDG_RUNTIME_DIR)
 fi
 
@@ -45,8 +45,8 @@ test -d "/proc/$app"
 printf 'Idle after startup\n' > "$out-memory.txt"
 grep -E '^(Rss|Pss|Private_Dirty):' "/proc/$app/smaps_rollup" >> "$out-memory.txt"
 if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
-    compositor=$(pgrep -x cosmic-comp)
-    printf 'Separate COSMIC compositor at startup\n' >> "$out-memory.txt"
+    compositor=$(pgrep -x aster-comp)
+    printf 'Separate Aster compositor at startup\n' >> "$out-memory.txt"
     grep -E '^(Rss|Pss|Private_Dirty):' "/proc/$compositor/smaps_rollup" >> "$out-memory.txt"
 fi
 ticks() { awk '{print $14 + $15}' "/proc/$app/stat"; }
@@ -62,6 +62,7 @@ await_file() {
         sleep 0.05
     done
     echo "Expected $1 after $2" >&2
+    capture_output failure
     tail -30 "$out.log" >&2
     exit 1
 }
@@ -88,7 +89,7 @@ step q
 sleep 0.65
 jq -e '.widgets[2].text == "zxqw"' "$profile/desktop.json" >/dev/null
 echo 'Note editing passed'
-# The clipboard label must survive the native layer stack over Calendar.
+# The Recycle bin label must survive the native layer stack over Calendar.
 step c
 step b
 step u
@@ -97,9 +98,11 @@ sleep 0.55
 capture_output tooltip
 step e
 step 0
-# Right-click the bottom-left Start button, switch to grid layout.
+# Open the standalone preferences from Start and choose Grid in its
+# centered window. The JSON assertion checks the actual live control.
 step v
 step s
+capture_output start-settings
 step g
 step b
 step u
@@ -120,11 +123,12 @@ step t
 sleep 0.35
 pgrep -P "$app" -x sh >/dev/null
 # The real font picker, both appearance sliders and the Done control below
-# the drawer must all be reachable through the nested overlay's input shape.
+# the button must all be reachable through the nested overlay's input shape.
 step o
 step b
 step u
 sleep 0.25
+capture_output terminal-popup
 step f
 step b
 step u
@@ -170,14 +174,14 @@ if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     # Validate commands while a separate Wayland process holds keyboard
     # focus. The shell must not rely on GTK receiving these shortcut events.
     other_client() {
-        rm -f /tmp/other-active
+        rm -f /tmp/other-active /tmp/other-input
         XDG_RUNTIME_DIR="${socket%/*}" WAYLAND_DISPLAY="${socket##*/}" \
-            python3 -B /case/bin/other.py >>"$out.log" 2>&1 &
+            python3 -B /case/bin/other.py "$@" >>"$out.log" 2>&1 &
         other=$!
         await_file /tmp/other-active 'mapping an independent client'
         sleep 0.2
     }
-    other_client
+    other_client --verify-typing
     rm -f /tmp/launcher-passed
     step a
     sleep 0.35
@@ -185,6 +189,13 @@ if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     step q
     step r
     await_file /tmp/launcher-passed 'Super+A from an independent client'
+    # The fixture launches "touch", which never maps a window. With an app
+    # underneath, the next text and Ctrl+Space must go back to that app.
+    # The empty-desktop case earlier in this test expects the opposite.
+    sleep 0.25
+    step q
+    step p
+    await_file /tmp/other-input 'restoring typing to the independent client'
     kill "$other"
     sleep 0.3
     other_client
@@ -320,6 +331,7 @@ capture_output project-folders
 step y
 step b
 step u
+capture_output project-selection
 step Y
 if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     chosen=$(XDG_RUNTIME_DIR="${socket%/*}" WAYLAND_DISPLAY="${socket##*/}" timeout 2 wl-paste --no-newline)
