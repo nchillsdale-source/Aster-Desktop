@@ -5,12 +5,14 @@
 //! workspaces keep the same shells, jobs and terminal state alive.
 
 mod appearance;
+mod drag;
 mod geometry;
 mod settings;
+mod troubleshoot;
 mod vte;
 mod workspaces;
 
-use crate::{config, ui};
+use crate::{config, locale::tr, ui};
 use appearance::Appearance;
 use gdk::{keys::constants as key, ModifierType};
 use geometry::Geometry;
@@ -23,6 +25,7 @@ use vte::Shell;
 use workspaces::Parked;
 
 const OPEN_MICROS: i64 = 135_000;
+type Troubleshoot = Rc<dyn Fn(String)>;
 
 #[derive(Clone)]
 pub struct Terminal(Rc<Inner>);
@@ -37,10 +40,16 @@ struct Inner {
     parked: RefCell<BTreeMap<u64, Parked>>,
     next_number: Cell<u64>,
     geometry: Cell<Geometry>,
+    // The last free position is only a convenience for the toggle. The
+    // actual attachment, size and position live in the saved geometry.
+    last_floating: Cell<u8>,
+    drag: Cell<Option<drag::Drag>>,
+    troubleshoot: RefCell<Option<Troubleshoot>>,
     appearance: RefCell<Appearance>,
     // Both settings surfaces use this one checkpoint. Unmapping a cached
     // page after a popover edit must not restore an older set of values.
     saved: RefCell<(Geometry, Appearance)>,
+    form: RefCell<Option<std::rc::Weak<settings::Form>>>,
     background: gtk::CssProvider,
     insets: Cell<(i32, i32)>,
     opening_since: Cell<Option<i64>>,
@@ -77,7 +86,7 @@ impl Terminal {
             notebook,
             settings_button: ui::icon_button(
                 "preferences-system-symbolic",
-                "Terminal settings  ·  Ctrl+Shift+,",
+                tr("Terminal Settings  ·  Ctrl+Shift+,"),
             ),
             workspace: Cell::new(0),
             root: RefCell::new(None),
@@ -86,7 +95,11 @@ impl Terminal {
             next_number: Cell::new(1),
             insets: Cell::new((0, 0)),
             saved: RefCell::new((geometry, appearance.clone())),
+            form: RefCell::default(),
             geometry: Cell::new(geometry),
+            last_floating: Cell::new(50),
+            drag: Cell::new(None),
+            troubleshoot: RefCell::default(),
             appearance: RefCell::new(appearance),
             background,
             opening_since: Cell::new(None),
@@ -94,6 +107,7 @@ impl Terminal {
             popup: glib::WeakRef::new(),
             closing_page: glib::WeakRef::new(),
         });
+        inner.set_geometry(geometry);
         inner.install_controls();
         inner.install_positioning();
         Self(inner)
@@ -208,6 +222,8 @@ impl Terminal {
             // Leave Tab and Shift+Tab available to interactive programs.
             (m, key::comma | key::less) if m == shifted => inner.settings_button.clicked(),
             (m, key::t) if m == shifted => inner.new_tab(),
+            (m, key::j) if m == shifted => inner.troubleshoot_current(),
+            (m, key::d) if m == shifted => inner.toggle_attachment(),
             (m, key::w | key::c | key::v) if m == shifted => {
                 let Some(tab) = inner.current_tab() else {
                     return false;
@@ -239,25 +255,21 @@ impl Inner {
     fn install_controls(self: &Rc<Self>) {
         let controls = gtk::Box::new(gtk::Orientation::Horizontal, 3);
         controls.style_context().add_class("terminal-controls");
-        // Match Aster's other tabbed windows. On narrow drawers the tab
-        // labels and controls get all available width.
-        let brand = ui::window::brand("Terminal", "utilities-terminal-symbolic");
-        brand.show_all();
-        brand.set_no_show_all(true);
-        self.notebook
-            .set_action_widget(&brand, gtk::PackType::Start);
-        self.notebook
-            .connect_size_allocate(glib::clone!(@weak brand => move |_, area| {
-                brand.set_visible(area.width() >= 540);
-            }));
+        self.install_drag();
+        let troubleshoot = ui::icon_button(
+            "aster-troubleshoot",
+            tr("Troubleshoot Terminal  ·  Ctrl+Shift+J"),
+        );
+        troubleshoot.set_widget_name("terminal-troubleshoot");
         for (button, action) in [
             (
-                ui::icon_button("list-add-symbolic", "New tab  ·  Ctrl+Shift+T"),
+                ui::icon_button("list-add-symbolic", tr("New Tab  ·  Ctrl+Shift+T")),
                 (|inner, _| Self::new_tab(inner)) as fn(&Rc<Self>, &gtk::Button),
             ),
+            (troubleshoot, |inner, _| inner.troubleshoot_current()),
             (self.settings_button.clone(), settings::edit),
             (
-                ui::icon_button("window-minimize-symbolic", "Hide terminal  ·  F12"),
+                ui::icon_button("window-minimize-symbolic", tr("Hide Terminal  ·  F12")),
                 |inner, _| inner.hide(),
             ),
         ] {
@@ -311,10 +323,7 @@ impl Inner {
                 // grants their first size. Leave room for both 1px borders
                 // during that transient allocation to avoid negative space.
                 let space = (host.allocated_height() - top - bottom).max(2);
-                let rect = inner
-                    .geometry
-                    .get()
-                    .rectangle(host.allocated_width().max(2), space);
+                let rect = inner.drawer_rect(host.allocated_width().max(2), space);
                 let rect =
                     gdk::Rectangle::new(rect.x(), rect.y() + top, rect.width(), rect.height());
                 let Some(start) = inner.opening_since.get() else {
@@ -326,12 +335,13 @@ impl Inner {
                 // approaches from below, a free-floating one moves less.
                 let progress =
                     ((glib::monotonic_time() - start) as f64 / OPEN_MICROS as f64).clamp(0.0, 1.0);
-                let offset = if rect.y() == top {
+                let offset = if rect.y() == top && top == 0 {
                     -rect.height()
-                } else if rect.y() + rect.height() == host.allocated_height() - bottom {
+                } else if rect.y() + rect.height() == host.allocated_height() && bottom == 0 {
                     rect.height()
                 } else {
-                    -24
+                    // Never slide across a pinned panel.
+                    -(rect.y() - top).min(24)
                 };
                 let y = rect.y() + (f64::from(offset) * (1.0 - progress).powi(3)) as i32;
                 Some(gdk::Rectangle::new(
@@ -345,10 +355,12 @@ impl Inner {
     }
 
     fn slide_in(self: &Rc<Self>) {
-        if !self
-            .notebook
-            .settings()
-            .is_some_and(|s| s.is_gtk_enable_animations())
+        if crate::accessibility::reduce_motion()
+            || !crate::effects::current().enabled
+            || !self
+                .notebook
+                .settings()
+                .is_some_and(|s| s.is_gtk_enable_animations())
         {
             return;
         }
@@ -365,10 +377,12 @@ impl Inner {
                 return glib::ControlFlow::Break;
             };
             widget.queue_resize();
-            if inner
-                .opening_since
-                .get()
-                .is_some_and(|start| glib::monotonic_time() - start < OPEN_MICROS)
+            if widget.is_visible()
+                && !crate::accessibility::reduce_motion()
+                && inner
+                    .opening_since
+                    .get()
+                    .is_some_and(|start| glib::monotonic_time() - start < OPEN_MICROS)
             {
                 glib::ControlFlow::Continue
             } else {
@@ -395,6 +409,7 @@ impl Inner {
         if !self.notebook.get_visible() {
             return;
         }
+        self.end_drag(None);
         if let Some(popup) = self.popup.upgrade() {
             popup.popdown();
         }
@@ -455,7 +470,7 @@ impl Inner {
         let tab = gtk::Box::new(gtk::Orientation::Horizontal, 7);
         tab.add(&ui::icon("utilities-terminal-symbolic", 15));
         tab.add(&gtk::Label::new(Some(&format!("Shell {number}"))));
-        let close = ui::icon_button("window-close-symbolic", "Close tab  ·  Ctrl+Shift+W");
+        let close = ui::icon_button("window-close-symbolic", tr("Close Tab  ·  Ctrl+Shift+W"));
         if let Some(accessible) = close.accessible() {
             // A tab can move while a screen reader's list of controls is
             // open. Use the stable shell label rather than its position.
@@ -471,6 +486,7 @@ impl Inner {
             label: tab,
             shell: shell.clone(),
         };
+        self.attach_troubleshooting(&session);
         // A cached button (for example in accessibility tooling) must never
         // extend the PTY lifetime after its tab has closed.
         let weak = Rc::downgrade(self);
@@ -556,12 +572,12 @@ impl Inner {
         self.closing_page.set(Some(&tab.page));
         let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
         body.set_margin(14);
-        body.add(&gtk::Label::new(Some(
+        body.add(&gtk::Label::new(Some(tr(
             "Close this tab and interrupt its running job?",
-        )));
+        ))));
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let cancel = gtk::Button::with_label("Keep running");
-        let close = gtk::Button::with_label("Close tab");
+        let cancel = gtk::Button::with_label(tr("Keep Running"));
+        let close = gtk::Button::with_label(tr("Close Tab"));
         close.style_context().add_class("destructive-action");
         buttons.add(&cancel);
         buttons.add(&close);
