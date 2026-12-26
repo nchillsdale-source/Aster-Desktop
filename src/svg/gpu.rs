@@ -1,18 +1,20 @@
-//! Composite cached wallpaper layers in GTK's OpenGL context. Upload each
-//! premultiplied Cairo surface once per context, then send only transforms
-//! and opacity on each frame. GTK owns the framebuffer.
+//! Composite SVG wallpaper inside GTK's own framebuffer. Motion layers use
+//! immutable textures until output size or scale changes. Scenes that change
+//! shape or color reuse two full-frame textures, one for each end of a blend.
+//! Only newly rendered source images cross from CPU to GPU.
 //!
-//! Keep the source surfaces available across unrealize and realize. A new
-//! context needs fresh textures, and the player can reuse the same pixels
-//! for Cairo if context creation fails before the first render signal.
+//! GTK owns the context and calls this code on the main thread. The player
+//! retains its Cairo buffers and timeline throughout, including while an
+//! area is unrealized, so falling back never means reloading the artwork.
 
+use super::frames::{Blend, Frame};
 use gtk::prelude::*;
 use libloading::Library;
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_char, c_void, CStr, CString},
     ptr,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,24 +29,37 @@ pub(super) struct Pose {
     pub clip: Option<[f32; 4]>,
 }
 
-/// Provide bottom-to-top, premultiplied Cairo ARgb32 layers. Each call to
-/// queue_render() samples the current pose of each layer in the same order.
-/// Failures reach the controller on the next idle turn, outside GTK drawing.
+/// Sample on demand. A repeated draw can be caused by a resize or remap,
+/// even when the animation clock is paused.
+pub(super) enum Sample {
+    Layers(Rc<Vec<cairo::ImageSurface>>, Vec<Pose>),
+    Frames(Blend),
+}
+
+pub(super) enum State {
+    Waiting,
+    Active(String),
+    Failed(String),
+}
+
+/// Only report active acceleration after a successful draw, never just
+/// because GTK created a widget. An unrealized area loses its GL resources.
 pub(super) fn area(
-    layers: Vec<cairo::ImageSurface>,
-    frame: impl Fn(i32, i32) -> Vec<Pose> + 'static,
-    failed: impl Fn(String) + 'static,
+    frame: impl Fn(i32, i32) -> Sample + 'static,
+    report: impl Fn(&gtk::GLArea, State) + 'static,
 ) -> gtk::GLArea {
-    build(layers, frame, failed, false)
+    build(frame, report, false)
 }
 
 fn build(
-    layers: Vec<cairo::ImageSurface>,
-    frame: impl Fn(i32, i32) -> Vec<Pose> + 'static,
-    failed: impl Fn(String) + 'static,
+    frame: impl Fn(i32, i32) -> Sample + 'static,
+    report: impl Fn(&gtk::GLArea, State) + 'static,
     allow_software: bool,
 ) -> gtk::GLArea {
     let area = gtk::GLArea::new();
+    // GTK 3's Wayland backend inherits the shared window context's API.
+    // It requests ES major version 3 for an ES context. Validate the real
+    // version after activation and choose the corresponding GLSL below.
     area.set_required_version(3, 2);
     area.set_auto_render(false);
     area.set_has_alpha(false);
@@ -52,70 +67,119 @@ fn build(
     area.set_vexpand(true);
 
     let state = Rc::new(RefCell::new(None));
-    let report = {
+    let report = Rc::new(report);
+    let fail = {
         let sent = Rc::new(Cell::new(false));
-        let failed = Rc::new(failed);
-        move |message| {
+        let report = report.clone();
+        move |area: &gtk::GLArea, message| {
+            // Removing a child during GTK's draw or realize would invalidate
+            // that operation. A detached area can also disappear before idle.
             if !sent.replace(true) {
-                let failed = failed.clone();
-                glib::idle_add_local_once(move || failed(message));
+                let report = report.clone();
+                let owner = area.downgrade();
+                glib::idle_add_local_once(move || {
+                    if let Some(area) = owner.upgrade() {
+                        report(&area, State::Failed(message));
+                    }
+                });
             }
         }
     };
     // Realize is important even if render never fires. GTK can fail to
     // create a context, in which case it suppresses the render signal.
     let start = state.clone();
-    let fail = report.clone();
+    let failed = fail.clone();
     area.connect_realize(move |area| {
         area.make_current();
         if let Some(error) = area.error() {
-            fail(error.to_string());
+            failed(area, error.to_string());
             return;
         }
         let Some(context) = area.context() else {
-            fail("OpenGL context unavailable".into());
+            failed(area, "OpenGL context unavailable".into());
             return;
         };
-        match Renderer::new(context, &layers, allow_software) {
+        match Renderer::new(context, allow_software) {
             Ok(renderer) => {
                 start.replace(Some(renderer));
                 area.queue_render();
             }
-            Err(reason) => fail(reason),
+            Err(reason) => failed(area, reason),
         }
     });
     let active = state.clone();
+    let rendered = report.clone();
     area.connect_render(move |area, _| {
         let width = area.allocated_width().max(1);
         let height = area.allocated_height().max(1);
-        if active.borrow().is_some() {
-            let poses = frame(width, height);
-            let result = active
-                .borrow()
-                .as_ref()
-                .map(|renderer| renderer.draw(width, height, area.scale_factor(), &poses));
-            if let Some(Err(reason)) = result {
-                active.take();
-                report(reason);
+        let mut active = active.borrow_mut();
+        if let Some(renderer) = active.as_mut() {
+            let sample = frame(width, height);
+            match renderer.draw(width, height, area.scale_factor(), &sample) {
+                Ok(()) => {
+                    // The renderer description is needed only once per context.
+                    if let Some(description) = renderer.description.take() {
+                        rendered(area, State::Active(description));
+                    }
+                }
+                Err(reason) => {
+                    active.take();
+                    fail(area, reason);
+                }
             }
         }
         glib::Propagation::Stop
     });
     area.connect_unrealize(move |area| {
-        // GTK still owns a valid context at this point. A later realization
-        // gets a new set of objects from the same shared Cairo surfaces.
         if state.borrow().is_some() {
             area.make_current();
             state.take();
         }
+        report(area, State::Waiting);
     });
     area
+}
+
+/// Test the same context, shader and texture requirements as playback,
+/// without changing the active wallpaper or allocating a full-size canvas.
+/// GDK retains a GL paint context on the first window used for GL. Keep it
+/// off the user's settings window by realizing a tiny, never-mapped window.
+pub fn probe_graphics(widget: &impl IsA<gtk::Widget>) -> Result<String, String> {
+    let screen = widget.screen().ok_or("Graphics display unavailable")?;
+    let window = gtk::Window::new(gtk::WindowType::Popup);
+    window.set_screen(&screen);
+    window.set_default_size(1, 1);
+    window.realize();
+    let previous = gdk::GLContext::current();
+    let result = (|| {
+        let display = window.window().ok_or("Cannot prepare a graphics check")?;
+        let context = display.create_gl_context().map_err(|e| e.to_string())?;
+        context.set_required_version(3, 2);
+        context.realize().map_err(|e| e.to_string())?;
+        context.make_current();
+        let pixel =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).map_err(|e| e.to_string())?;
+        let mut renderer = Renderer::new(context, false)?;
+        renderer.upload(0, &pixel, None)?;
+        renderer
+            .description
+            .take()
+            .ok_or_else(|| "Unknown OpenGL renderer".into())
+    })();
+    if let Some(context) = previous {
+        context.make_current();
+    } else {
+        gdk::GLContext::clear_current();
+    }
+    window.close();
+    result
 }
 
 struct Texture {
     id: u32,
     width: i32,
     height: i32,
+    serial: Option<u64>,
 }
 
 impl Pose {
@@ -200,14 +264,13 @@ struct Renderer {
     transform: i32,
     opacity: i32,
     textures: Vec<Texture>,
+    uploaded: Weak<Vec<cairo::ImageSurface>>,
+    limit: i32,
+    description: Option<String>,
 }
 
 impl Renderer {
-    fn new(
-        context: gdk::GLContext,
-        layers: &[cairo::ImageSurface],
-        allow_software: bool,
-    ) -> Result<Self, String> {
+    fn new(context: gdk::GLContext, allow_software: bool) -> Result<Self, String> {
         if gdk::GLContext::current().as_ref() != Some(&context) {
             return Err("Cannot activate the wallpaper GL context".into());
         }
@@ -224,9 +287,20 @@ impl Renderer {
             return Err("No OpenGL renderer available".into());
         }
         let name = unsafe { CStr::from_ptr(name.cast()) }.to_string_lossy();
-        if !allow_software && software(&name) {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Unknown OpenGL renderer".into());
+        }
+        let (major, minor) = context.version();
+        let api = if es { "OpenGL ES" } else { "OpenGL" };
+        let description = format!("{api} {major}.{minor} · {name}");
+        if !allow_software && software(name) {
             return Err(format!("OpenGL is using a software renderer ({name})"));
         }
+
+        let mut limit = 0;
+        // SAFETY: With a current context this limit is a single GL integer.
+        unsafe { (*gl.GetIntegerv)(GL_MAX_TEXTURE_SIZE, &mut limit) };
 
         // Every handle is recorded immediately. Drop can unwind any partial
         // initialization, including shader errors and out-of-memory uploads.
@@ -237,10 +311,12 @@ impl Renderer {
             vao: 0,
             transform: -1,
             opacity: -1,
-            textures: Vec::with_capacity(layers.len()),
+            textures: Vec::new(),
+            uploaded: Weak::new(),
+            limit,
+            description: Some(description),
         };
         renderer.compile(es)?;
-        renderer.upload(layers)?;
         Ok(renderer)
     }
 
@@ -300,37 +376,40 @@ impl Renderer {
         gl.check("initialization")
     }
 
-    fn upload(&mut self, layers: &[cairo::ImageSurface]) -> Result<(), String> {
+    /// Allocate a texture slot on first use. During playback, updating an
+    /// existing slot of the same dimensions only changes its pixel data.
+    fn upload(
+        &mut self,
+        slot: usize,
+        image: &cairo::ImageSurface,
+        serial: Option<u64>,
+    ) -> Result<(), String> {
         let gl = &self.gl;
-        let mut limit = 0;
-        // SAFETY: GL_MAX_TEXTURE_SIZE writes one integer. Ensure that the CPU
-        // slice passed to TexImage2D is read as bytes and never a buffer offset.
-        unsafe {
-            (*gl.GetIntegerv)(GL_MAX_TEXTURE_SIZE, &mut limit);
-            (*gl.BindBuffer)(GL_PIXEL_UNPACK_BUFFER, 0);
-            (*gl.PixelStorei)(GL_UNPACK_ALIGNMENT, 4);
-            (*gl.PixelStorei)(GL_UNPACK_SKIP_ROWS, 0);
-            (*gl.PixelStorei)(GL_UNPACK_SKIP_PIXELS, 0);
+        let (width, height, stride) = (image.width(), image.height(), image.stride());
+        if image.format() != cairo::Format::ARgb32
+            || !(1..=self.limit).contains(&width)
+            || !(1..=self.limit).contains(&height)
+            || stride % 4 != 0
+            || stride / 4 < width
+        {
+            return Err("The wallpaper exceeds this device's texture limits".into());
         }
-        for image in layers {
-            let (width, height, stride) = (image.width(), image.height(), image.stride());
-            if image.format() != cairo::Format::ARgb32
-                || !(1..=limit).contains(&width)
-                || !(1..=limit).contains(&height)
-                || stride % 4 != 0
-                || stride / 4 < width
-            {
-                return Err("A wallpaper layer exceeds OpenGL texture limits".into());
-            }
-            let mut id = 0;
-            // SAFETY: The context is current, the id output is a single
-            // GLuint, and the validated row length is expressed in pixels.
-            unsafe {
+        // SAFETY: The context is current. Record every generated name
+        // immediately so a later failure releases even a partial allocation.
+        unsafe {
+            (*gl.ActiveTexture)(GL_TEXTURE0);
+            if slot == self.textures.len() {
+                let mut id = 0;
                 (*gl.GenTextures)(1, &mut id);
                 if id == 0 {
                     return Err("Could not allocate a wallpaper texture".into());
                 }
-                self.textures.push(Texture { id, width, height });
+                self.textures.push(Texture {
+                    id,
+                    width: 0,
+                    height: 0,
+                    serial: None,
+                });
                 (*gl.BindTexture)(GL_TEXTURE_2D, id);
                 for key in [GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER] {
                     (*gl.TexParameteri)(GL_TEXTURE_2D, key, GL_LINEAR);
@@ -338,45 +417,133 @@ impl Renderer {
                 for key in [GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T] {
                     (*gl.TexParameteri)(GL_TEXTURE_2D, key, GL_CLAMP_TO_EDGE);
                 }
-                (*gl.PixelStorei)(GL_UNPACK_ROW_LENGTH, stride / 4);
+            } else {
+                (*gl.BindTexture)(GL_TEXTURE_2D, self.textures[slot].id);
             }
-            image
-                .with_data(|bytes| {
-                    // SAFETY: Cairo lends height * stride bytes. The row length
-                    // was checked above, and GL finishes reading the slice before
-                    // returning. No CPU-side staging image or per-frame upload.
-                    unsafe {
-                        (*gl.TexImage2D)(
-                            GL_TEXTURE_2D,
-                            0,
-                            GL_RGBA8,
-                            width,
-                            height,
-                            0,
-                            GL_RGBA,
-                            GL_UNSIGNED_BYTE,
-                            bytes.as_ptr().cast(),
-                        );
-                    }
-                })
-                .map_err(|err| err.to_string())?;
-            gl.check("texture upload")?;
+            // GL must read the borrowed slice as bytes, never an offset
+            // into a pixel buffer. Row length counts pixels, including pad.
+            (*gl.BindBuffer)(GL_PIXEL_UNPACK_BUFFER, 0);
+            (*gl.PixelStorei)(GL_UNPACK_ALIGNMENT, 4);
+            (*gl.PixelStorei)(GL_UNPACK_SKIP_ROWS, 0);
+            (*gl.PixelStorei)(GL_UNPACK_SKIP_PIXELS, 0);
+            (*gl.PixelStorei)(GL_UNPACK_ROW_LENGTH, stride / 4);
         }
-        // SAFETY: Restore unpack defaults for GTK after the last upload.
+        let texture = &mut self.textures[slot];
+        let upload = image.with_data(|bytes| {
+            // SAFETY: The validated format and stride provide height rows
+            // of at least width RGBA pixels. GL finishes reading before the
+            // callback returns. Reuse storage only if both dimensions match.
+            unsafe {
+                let data = bytes.as_ptr().cast();
+                if (texture.width, texture.height) == (width, height) {
+                    (*gl.TexSubImage2D)(
+                        GL_TEXTURE_2D,
+                        0,
+                        0,
+                        0,
+                        width,
+                        height,
+                        GL_RGBA,
+                        GL_UNSIGNED_BYTE,
+                        data,
+                    );
+                } else {
+                    (*gl.TexImage2D)(
+                        GL_TEXTURE_2D,
+                        0,
+                        GL_RGBA8,
+                        width,
+                        height,
+                        0,
+                        GL_RGBA,
+                        GL_UNSIGNED_BYTE,
+                        data,
+                    );
+                }
+            }
+        });
+        // SAFETY: Leave GTK's default row length in place on every path.
         unsafe {
             (*gl.PixelStorei)(GL_UNPACK_ROW_LENGTH, 0);
             (*gl.BindTexture)(GL_TEXTURE_2D, 0);
         }
+        upload.map_err(|e| e.to_string())?;
+        gl.check("texture upload")?;
+        texture.width = width;
+        texture.height = height;
+        texture.serial = serial;
         Ok(())
     }
 
-    fn draw(&self, width: i32, height: i32, scale: i32, poses: &[Pose]) -> Result<(), String> {
+    /// Reuse the right-hand endpoint as the next left-hand endpoint. A
+    /// strict frame cap may need just slot zero. A previously allocated
+    /// second texture stays available for the next interpolated sample.
+    fn prepare_frame(&mut self, slot: usize, frame: &Frame) -> Result<(), String> {
+        let same = |texture: &Texture| texture.serial == Some(frame.serial);
+        if self.textures.get(slot).is_some_and(same) {
+            return Ok(());
+        }
+        if slot == 0 && self.textures.get(1).is_some_and(same) {
+            self.textures.swap(0, 1);
+            return Ok(());
+        }
+        self.upload(slot, &frame.image, Some(frame.serial))
+    }
+
+    fn draw(&mut self, width: i32, height: i32, scale: i32, sample: &Sample) -> Result<(), String> {
         if gdk::GLContext::current().as_ref() != Some(&self.context) {
             return Err("Wallpaper GL context is no longer current".into());
         }
-        if poses.len() != self.textures.len() {
-            return Err("Wallpaper pose count changed".into());
-        }
+        let pair;
+        let poses: &[Pose] = match sample {
+            Sample::Layers(images, poses) => {
+                if poses.len() != images.len() {
+                    return Err("Wallpaper pose count changed".into());
+                }
+                // One shared image set per completed resize. The weak
+                // identity prevents allocator address reuse without keeping
+                // the previous pixels alive. Reuse the context and shaders.
+                if self.uploaded.as_ptr() != Rc::as_ptr(images) {
+                    while self.textures.len() > images.len() {
+                        let texture = self.textures.pop().unwrap();
+                        // SAFETY: This renderer owns the texture and the
+                        // GTK render callback made its context current.
+                        unsafe { (*self.gl.DeleteTextures)(1, &texture.id) };
+                    }
+                    for (slot, image) in images.iter().enumerate() {
+                        self.upload(slot, image, None)?;
+                    }
+                    self.uploaded = Rc::downgrade(images);
+                }
+                poses
+            }
+            Sample::Frames(blend) => {
+                // The SVG worker already applied the selected fit, including
+                // any letterboxing. Scale the complete frame to the viewport.
+                let fill = |image: &Frame, opacity| Pose {
+                    matrix: [
+                        width as f32 / image.image.width() as f32,
+                        0.,
+                        0.,
+                        height as f32 / image.image.height() as f32,
+                        0.,
+                        0.,
+                    ],
+                    opacity,
+                    clip: None,
+                };
+                self.prepare_frame(0, &blend.first)?;
+                let first = fill(&blend.first, 1.);
+                if let Some((next, opacity)) = &blend.next {
+                    self.prepare_frame(1, next)?;
+                    pair = [first, fill(next, *opacity as f32)];
+                    &pair
+                } else {
+                    pair = [first, first];
+                    &pair[..1]
+                }
+            }
+        };
         let gl = &self.gl;
         let (w, h) = (width.saturating_mul(scale), height.saturating_mul(scale));
         let mut valid = true;
@@ -516,6 +683,7 @@ dispatch! {
     BindTexture(u32, u32);
     TexParameteri(u32, u32, i32);
     TexImage2D(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
+    TexSubImage2D(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
     DeleteTextures(i32, *const u32);
     ActiveTexture(u32);
     BindBuffer(u32, u32);
@@ -574,214 +742,4 @@ const GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
 const GL_TRIANGLE_STRIP: u32 = 5;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn corners_and_rotation_use_top_left_pixels() {
-        let texture = Texture {
-            id: 1,
-            width: 40,
-            height: 30,
-        };
-        let mut pose = Pose {
-            matrix: [2., 0., 0., 2., 0., 0.],
-            opacity: 1.,
-            clip: None,
-        };
-        assert_eq!(
-            pose.transform(&texture, 80, 60),
-            [2., -0., 0., 0., -2., 0., -1., 1., 1.]
-        );
-        pose.matrix = [0., 1., -1., 0., 30., 0.];
-        assert_eq!(
-            pose.transform(&texture, 30, 40),
-            [0., -2., 0., -2., 0., 0., 1., 1., 1.]
-        );
-    }
-
-    #[test]
-    fn clip_uses_physical_pixels_and_clamps_before_subtraction() {
-        assert_eq!(scissor([5., 3., 40., 20.], 200, 80, 2), [10, 34, 80, 40]);
-        assert_eq!(scissor([-30., 4., 300., 600.], 200, 80, 2), [0, 0, 200, 72]);
-        assert_eq!(scissor([30., 50., -5., 60.], 200, 80, 2), [60, 0, 0, 0]);
-    }
-
-    #[test]
-    fn software_renderers_are_never_an_acceleration_path() {
-        for name in [
-            "llvmpipe (LLVM 21)",
-            "softpipe",
-            "Google SwiftShader",
-            "Zink (lavapipe)",
-        ] {
-            assert!(software(name));
-        }
-        assert!(!software("AMD Radeon RX 7600"));
-        assert!(!software("Mesa Intel(R) Graphics"));
-    }
-
-    fn sample(area: &gtk::GLArea, x: i32, y: i32, expected: [u8; 4]) {
-        area.make_current();
-        assert!(area.error().is_none());
-        area.attach_buffers();
-        let gl = Gl::load().unwrap();
-        let scale = area.scale_factor();
-        let mut pixel = [0u8; 4];
-        // SAFETY: The GLArea owns the current framebuffer. A single RGBA8
-        // pixel needs exactly four bytes with no pack buffer or row skips.
-        unsafe {
-            type Read = unsafe extern "C" fn(i32, i32, i32, i32, u32, u32, *mut c_void);
-            let read = **gl
-                ._epoxy
-                .get::<*const Read>(b"epoxy_glReadPixels\0")
-                .unwrap();
-            (*gl.BindBuffer)(0x88eb, 0); // GL_PIXEL_PACK_BUFFER
-            (*gl.PixelStorei)(0x0d03, 0); // GL_PACK_SKIP_ROWS
-            (*gl.PixelStorei)(0x0d04, 0); // GL_PACK_SKIP_PIXELS
-            read(
-                x * scale,
-                (area.allocated_height() - y) * scale - 1,
-                1,
-                1,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                pixel.as_mut_ptr().cast(),
-            );
-        }
-        gl.check("test readback").unwrap();
-        assert!(
-            pixel.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2),
-            "pixel {x},{y} was {pixel:?}, expected {expected:?}"
-        );
-    }
-
-    #[track_caller]
-    fn wait_until(test: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !test() {
-            assert!(
-                Instant::now() < deadline,
-                "Timed out waiting for the GLArea"
-            );
-            glib::MainContext::default().iteration(false);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
-    #[test]
-    #[ignore = "Private Mesa Wayland display via scripts/test-wayland"]
-    fn gpu_composite_and_fallback() {
-        assert_eq!(std::env::var("HOME").as_deref(), Ok("/case/fixture/home"));
-        assert_eq!(std::env::var("LIBGL_ALWAYS_SOFTWARE").as_deref(), Ok("1"));
-        gtk::init().unwrap();
-        let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        window.set_default_size(400, 300);
-        window.set_decorated(false);
-
-        let failures = Rc::new(RefCell::new(Vec::new()));
-        let report = glib::clone!(@strong failures => move |s| failures.borrow_mut().push(s));
-        let fallback = area(Vec::new(), |_, _| Vec::new(), report.clone());
-        window.add(&fallback);
-        window.show_all();
-        wait_until(|| !failures.borrow().is_empty());
-        let reason = failures.borrow_mut().pop().unwrap();
-        eprintln!("Production fallback: {reason}");
-        if fallback.error().is_some() {
-            // A headless GTK build lacking GL still verifies the fallback.
-            window.hide();
-            return;
-        }
-        assert!(reason.contains("software renderer"), "{reason}");
-        window.remove(&fallback);
-
-        // Two 8×8 textures, with 8 extra bytes of row padding. The first
-        // has red and blue halves. The second is premultiplied half-green.
-        let texture = |top: u32, bottom: u32| {
-            let mut bytes = vec![0u8; 40 * 8];
-            for (y, row) in bytes.chunks_mut(40).enumerate() {
-                let color = if y < 4 { top } else { bottom };
-                for pixel in row[..32].chunks_mut(4) {
-                    pixel.copy_from_slice(&color.to_ne_bytes());
-                }
-            }
-            cairo::ImageSurface::create_for_data(bytes, cairo::Format::ARgb32, 8, 8, 40).unwrap()
-        };
-        let base = texture(0xffff0000, 0xff0000ff);
-        let overlay = texture(0x80008000, 0x80008000);
-        let count = Rc::new(Cell::new(0));
-        let step = Rc::new(Cell::new(0));
-        // Only this test bypasses the software check. This exercises the
-        // actual shader and texture path on Mesa without using a host GPU.
-        let sample_frame = {
-            let step = step.clone();
-            let count = count.clone();
-            move |_, _| {
-                count.set(count.get() + 1);
-                if step.get() == 2 {
-                    return Vec::new();
-                }
-                let rotate = step.get() == 1;
-                vec![
-                    Pose {
-                        matrix: if rotate {
-                            [0., 10., -10., 0., 90., 20.]
-                        } else {
-                            [10., 0., 0., 10., 20., 10.]
-                        },
-                        opacity: 1.,
-                        clip: (!rotate).then_some([25., 10., 70., 60.]),
-                    },
-                    Pose {
-                        matrix: [5., 0., 0., 5., 50., 10.],
-                        opacity: if rotate { 0. } else { 0.5 },
-                        clip: None,
-                    },
-                ]
-            }
-        };
-        let accelerated = build(vec![base.clone(), overlay], sample_frame, report, true);
-        window.add(&accelerated);
-        accelerated.show();
-        wait_until(|| count.get() > 0 || !failures.borrow().is_empty());
-        assert!(failures.borrow().is_empty(), "{:?}", failures.borrow());
-        let context = accelerated.context().unwrap();
-        eprintln!(
-            "GPU test GL {:?}, ES {}, scale {}",
-            context.version(),
-            context.uses_es(),
-            accelerated.scale_factor()
-        );
-        drop(context);
-        sample(&accelerated, 21, 20, [12, 20, 37, 255]);
-        sample(&accelerated, 30, 20, [255, 0, 0, 255]);
-        sample(&accelerated, 30, 60, [0, 0, 255, 255]);
-        sample(&accelerated, 30, 80, [12, 20, 37, 255]);
-        sample(&accelerated, 70, 25, [191, 64, 0, 255]);
-
-        // Repainting the Cairo original should not change an uploaded
-        // texture until GTK tears down and recreates the GL context.
-        cairo::Context::new(&base).unwrap().paint().unwrap();
-        let before = count.get();
-        step.set(1);
-        accelerated.queue_render();
-        wait_until(|| count.get() > before);
-        sample(&accelerated, 20, 45, [0, 0, 255, 255]);
-        sample(&accelerated, 70, 45, [255, 0, 0, 255]);
-
-        let before = count.get();
-        window.remove(&accelerated);
-        window.add(&accelerated);
-        accelerated.show();
-        wait_until(|| count.get() > before || !failures.borrow().is_empty());
-        assert!(failures.borrow().is_empty(), "{:?}", failures.borrow());
-        sample(&accelerated, 70, 45, [0, 0, 0, 255]);
-
-        step.set(2);
-        accelerated.queue_render();
-        wait_until(|| !failures.borrow().is_empty());
-        assert_eq!(failures.borrow().len(), 1);
-        window.hide();
-    }
-}
+mod tests;
