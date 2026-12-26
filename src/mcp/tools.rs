@@ -21,7 +21,7 @@ pub(super) enum Destination {
 // Preserve all existing Assistant tags. In particular, "trash" opens the
 // tray and "terminal" opens preferences. Neither starts an application.
 const VIEWS: &[(&str, &str, Destination)] = &[
-    ("menu", "Open Start menu", Destination::Page(Page::Menu)),
+    ("menu", "Open Start Menu", Destination::Page(Page::Menu)),
     (
         "assistant",
         "Open Assistant",
@@ -29,22 +29,17 @@ const VIEWS: &[(&str, &str, Destination)] = &[
     ),
     (
         "notifications",
-        "Open notifications",
+        "Open Notifications",
         Destination::Page(Page::Status(true)),
     ),
     (
-        "guide",
-        "Open desktop guide",
-        Destination::Page(Page::Guide(false)),
-    ),
-    (
         "agent-activity",
-        "Open Agent activity",
+        "Open Agent Activity",
         Destination::Activity,
     ),
     (
         "lumen",
-        "Open workspace folder in Lumen",
+        "Open Workspace Folder in Lumen",
         Destination::Lumen,
     ),
     ("lumen-bin", "Open Recycle Bin in Lumen", Destination::Bin),
