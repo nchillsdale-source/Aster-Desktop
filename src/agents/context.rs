@@ -1,7 +1,7 @@
 //! Offline project context. Discovery looks only at directory entries and
 //! metadata. Reading a particular file is a separate, user-requested action.
 
-mod files;
+pub(crate) mod files;
 mod report;
 
 use std::{
@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const MAX_FILE: u64 = 16 * 1024;
+pub(super) const MAX_FILE: u64 = 16 * 1024;
 const MAX_PATH: usize = 240;
 const MAX_DEPTH: usize = 5;
 const MAX_ENTRIES: usize = 4096;
@@ -94,7 +94,7 @@ fn ignored_folder(name: &str) -> bool {
         || name.ends_with(".egg-info")
 }
 
-fn allowed_path(relative: &str) -> bool {
+pub(crate) fn allowed_path(relative: &str) -> bool {
     if relative.len() > MAX_PATH {
         return false;
     }
@@ -117,7 +117,7 @@ fn allowed_path(relative: &str) -> bool {
 
 /// Fail closed on obvious credential material inside otherwise ordinary
 /// source files. The preview and the user's decision are still essential.
-fn suspicious(text: &str) -> bool {
+pub(super) fn suspicious(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     if [
         "private key-----",
@@ -173,9 +173,9 @@ pub(super) fn attachment(root: &Path, relative: &str) -> Result<String, String> 
     Ok(text)
 }
 
-fn check(cancelled: &AtomicBool) -> Result<(), String> {
-    if cancelled.load(Ordering::Relaxed) {
-        Err("Project scan cancelled.".into())
+pub(super) fn check(cancelled: &AtomicBool) -> Result<(), String> {
+    if cancelled.load(Ordering::Acquire) {
+        Err("Project read cancelled.".into())
     } else {
         Ok(())
     }
