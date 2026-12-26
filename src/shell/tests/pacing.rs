@@ -72,13 +72,13 @@ fn wallpaper_pacing() {
     };
     let sync = measure("sync");
     click(&shell, "Widgets");
-    click(&shell, "Change wallpaper");
+    click(&shell, "Change Wallpaper");
     click(&shell, "12 fps");
     click(&shell, "Done");
     let smooth = measure("12 + smoothing");
     click(&shell, "Widgets");
-    click(&shell, "Change wallpaper");
-    click(&shell, "Smooth motion between frames");
+    click(&shell, "Change Wallpaper");
+    click(&shell, "Smooth Motion Between Frames");
     pump(1350);
     let label = super::wallpaper::readout(&shell);
     let measured: f64 = label.split_whitespace().next().unwrap().parse().unwrap();
