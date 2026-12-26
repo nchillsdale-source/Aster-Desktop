@@ -1,6 +1,38 @@
 //! Aster's small form controls keep the same spacing, focus order and
 //! accessibility in the Settings page and in standalone tool windows.
 use super::*;
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
+
+/// Shared by editors of the same settings. A form owns its callback, so a
+/// long-lived model never keeps closed windows alive. Hidden forms catch
+/// up when mapped, with no polling or background work on their controls.
+#[derive(Default)]
+pub(crate) struct Observers(RefCell<Vec<Weak<dyn Fn()>>>);
+
+impl Observers {
+    pub(crate) fn observe(&self, owner: &impl IsA<gtk::Widget>, update: impl Fn() + 'static) {
+        let owner = owner.as_ref();
+        let update: Rc<dyn Fn()> = Rc::new(glib::clone!(@weak owner => move || {
+            if owner.is_mapped() { update(); }
+        }));
+        let mut observers = self.0.borrow_mut();
+        observers.retain(|observer| observer.strong_count() > 0);
+        observers.push(Rc::downgrade(&update));
+        owner.connect_map(move |_| update());
+    }
+
+    pub(crate) fn notify(&self) {
+        // A GTK callback can switch pages synchronously. Release the borrow
+        // before calling any observers, even when a second form is opened.
+        let updates: Vec<_> = self.0.borrow().iter().filter_map(Weak::upgrade).collect();
+        for update in updates {
+            update();
+        }
+    }
+}
 
 /// Labels use standard GTK text so changes to the desktop font or scale
 /// factor apply to both the page and any standalone version of the form.
@@ -34,6 +66,18 @@ pub(crate) fn choice_row(
     selected: usize,
     change: impl Fn(usize) + 'static,
 ) -> (gtk::Box, gtk::RadioButton) {
+    let (row, buttons) = choice_buttons(name, names, selected, change);
+    (row, buttons[selected].clone())
+}
+
+/// Keep the buttons in option order for live updates. GTK radio groups
+/// need not preserve insertion order and labels may be translated.
+pub(crate) fn choice_buttons(
+    name: &str,
+    names: &[&str],
+    selected: usize,
+    change: impl Fn(usize) + 'static,
+) -> (gtk::Box, Vec<gtk::RadioButton>) {
     let row = hbox(10);
     let group = hbox(2);
     group.set_homogeneous(true);
@@ -44,22 +88,16 @@ pub(crate) fn choice_row(
         row.add(&caption);
     }
     row.pack_start(&group, true, true, 0);
-    let change = std::rc::Rc::new(change);
-    let mut first: Option<gtk::RadioButton> = None;
-    let mut active = None;
+    let change = Rc::new(change);
+    let mut buttons = Vec::with_capacity(names.len());
     for (index, text) in names.iter().enumerate() {
         let button = gtk::RadioButton::with_label(text);
-        if let Some(leader) = &first {
+        if let Some(leader) = buttons.first() {
             button.join_group(Some(leader));
-        } else {
-            first = Some(button.clone());
         }
         button.set_widget_name(text);
         button.set_mode(false);
         button.set_active(index == selected);
-        if index == selected {
-            active = Some(button.clone());
-        }
         if !name.is_empty() {
             if let Some(accessible) = button.accessible() {
                 accessible.set_name(&format!("{name}, {text}"));
@@ -71,8 +109,9 @@ pub(crate) fn choice_row(
             }
         }));
         group.add(&button);
+        buttons.push(button);
     }
-    (row, active.expect("A choice row needs a selected option"))
+    (row, buttons)
 }
 
 /// A small vector diagram instead of a second live desktop, app launcher
