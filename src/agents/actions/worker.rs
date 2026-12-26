@@ -238,7 +238,7 @@ impl Desk {
             .then(|| self.actions.borrow().undo.epoch());
         self.journal.borrow_mut().record(
             Origin::Project,
-            "Project actions",
+            "Project Actions",
             summary,
             Status::Running,
         );
