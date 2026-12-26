@@ -202,14 +202,14 @@ impl Page {
         let head = ui::hbox(10);
         head.add(&ui::icon(role.icon, 22));
         head.pack_start(&ui::label(role.name, "pref-title"), true, true, 0);
-        let back = ui::button("All defaults", "secondary");
+        let back = ui::button("All Defaults", "secondary");
         back.set_widget_name("default-apps-back");
         back.connect_clicked(clone!(@weak self as page => move |button| {
             if button.is_mapped() { page.start(Work::Overview); }
         }));
         head.add(&back);
         self.content.add(&head);
-        let current = ui::preferences::group("Current defaults");
+        let current = ui::preferences::group("Current Defaults");
         for (i, &(label, _)) in role.types.iter().enumerate() {
             let row = ui::hbox(8);
             row.pack_start(&ui::label(label, "pref-help"), true, true, 0);
@@ -218,7 +218,7 @@ impl Page {
         }
         self.content.add(&current);
 
-        let list = ui::preferences::group("Compatible apps");
+        let list = ui::preferences::group("Compatible Apps");
         if choices.apps.is_empty() {
             let missing = ui::paragraph("No compatible app is registered. Install an app that supports this type, then refresh.", "pref-help");
             missing.set_widget_name("default-apps-empty");
@@ -267,7 +267,7 @@ impl Page {
         let defaults = &choices.defaults;
         let role = defaults.role;
         let target = &choices.apps[index];
-        let plan = ui::preferences::group("Review default app");
+        let plan = ui::preferences::group("Review Default App");
         let heading = ui::hbox(10);
         heading.add(&ui::icon(role.icon, 22));
         let identity = ui::vbox(3);
@@ -308,7 +308,7 @@ impl Page {
                 if button.is_mapped() { page.choose(choices.clone()); }
             }),
         );
-        let confirm = ui::button("Set default", "primary");
+        let confirm = ui::button("Set Default", "primary");
         confirm.set_widget_name("default-apps-confirm");
         let checks = Rc::new(checks);
         confirm.set_sensitive(checks.iter().any(|(_, b)| b.is_active()));
