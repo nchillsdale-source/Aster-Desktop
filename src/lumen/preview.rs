@@ -1,0 +1,264 @@
+//! Lumen's preview pane is a consumer of one explicit selection. Listing a
+//! folder never creates a decoder, follows a link or preloads its children.
+mod decode;
+mod detail;
+mod inspect;
+mod player;
+mod process;
+mod stage;
+#[cfg(test)]
+mod tests;
+
+use crate::{lumen::icons, ui};
+use gtk::prelude::*;
+use inspect::{Item, Visual};
+use std::{
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+
+type Result<T> = std::result::Result<T, &'static str>;
+
+/// Each selection, seek and playback session gets its own token. A worker
+/// can finish after cancellation, but its result can never replace a newer
+/// selection (even if the user has selected that same path again).
+#[derive(Clone, Default)]
+struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    fn stop(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+    fn stopped(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+pub(super) struct Preview {
+    pub(super) root: gtk::Box,
+    body: gtk::Box,
+    icons: Rc<RefCell<icons::Cache>>,
+    selected: RefCell<Option<PathBuf>>,
+    delay: Cell<Option<glib::SourceId>>,
+    load: Cell<Cancel>,
+    player: RefCell<Option<Rc<player::Transport>>>,
+    detail: RefCell<Option<Rc<detail::Detail>>>,
+}
+
+impl Preview {
+    pub(super) fn new(icons: Rc<RefCell<icons::Cache>>) -> Rc<Self> {
+        let root = ui::vbox(16);
+        root.set_widget_name("lumen-preview");
+        root.style_context().add_class("lumen-preview");
+        root.set_width_request(super::model::PREVIEW_MIN);
+        root.add(&ui::label("Preview", "lumen-preview-heading"));
+        let body = ui::vbox(14);
+        // Keep right-aligned metadata away from the high-contrast thumb.
+        body.set_margin_end(4);
+        let scroll = ui::scroll(&body);
+        // Reserve the vertical gutter even when the last metadata row just
+        // fits. Poster height depends on its width. An automatic bar could
+        // narrow the photo enough to hide the bar again on the next frame,
+        // making the photo and the labels jump forever. CSS leaves this
+        // gutter inside the right inset, so the user's divider stays put.
+        // Keep horizontal overflow local for long lines and unusual scripts.
+        scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Always);
+        scroll.set_propagate_natural_width(false);
+        root.pack_start(&scroll, true, true, 0);
+        let pane = Rc::new(Self {
+            root,
+            body,
+            icons,
+            selected: RefCell::default(),
+            delay: Cell::default(),
+            load: Cell::default(),
+            player: RefCell::default(),
+            detail: RefCell::default(),
+        });
+        pane.root
+            .connect_map(glib::clone!(@weak pane => move |_| pane.refresh()));
+        pane.root
+            .connect_unmap(glib::clone!(@weak pane => move |_| pane.clear()));
+        pane
+    }
+
+    pub(super) fn show(self: &Rc<Self>, path: Option<&Path>) {
+        // A directory monitor can repopulate the list without changing
+        // this item. Keep its stream and seek position in that case. The
+        // owner calls stop() first to invalidate an updated file in place.
+        if path.is_some() && self.selected.borrow().as_deref() == path {
+            return;
+        }
+        self.selected.replace(path.map(Path::to_owned));
+        self.refresh();
+    }
+
+    /// The directory monitor supplies both sides of a move. Keep unrelated
+    /// files playing, but release a changed or removed file immediately.
+    /// The next listing refresh reopens it if it is still selected.
+    pub(super) fn invalidate(&self, path: &Path) {
+        if self.selected.borrow().as_deref() == Some(path) {
+            self.stop();
+        }
+    }
+
+    pub(super) fn stop(&self) {
+        self.selected.take();
+        self.clear();
+    }
+
+    fn clear(&self) {
+        if let Some(timer) = self.delay.take() {
+            timer.remove();
+        }
+        self.load.take().stop();
+        self.player.take();
+        self.detail.take();
+        for widget in self.body.children() {
+            self.body.remove(&widget);
+        }
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        self.clear();
+        if !self.root.is_mapped() {
+            return;
+        }
+        let Some(path) = self.selected.borrow().clone() else {
+            self.hint(
+                "view-reveal-symbolic",
+                "Select one item to preview it here.",
+            );
+            return;
+        };
+        // Keyboard navigation often crosses dozens of files. Wait for a
+        // settled selection before touching the filesystem or a codec.
+        let weak = Rc::downgrade(self);
+        let delay = glib::timeout_add_local_once(Duration::from_millis(145), move || {
+            let Some(pane) = weak.upgrade() else { return };
+            pane.delay.take();
+            let cancel = Cancel::default();
+            pane.load.set(cancel.clone());
+            let spinner = gtk::Spinner::new();
+            spinner.set_margin_top(52);
+            pane.body.add(&spinner);
+            spinner.show();
+            spinner.start();
+            glib::MainContext::default().spawn_local(async move {
+                let token = cancel.clone();
+                let item = gio::spawn_blocking(move || inspect::load(&path, &token))
+                    .await
+                    .unwrap_or(Err("Unable to load this preview."));
+                if cancel.stopped() {
+                    return;
+                }
+                let Some(pane) = weak.upgrade() else { return };
+                pane.body.remove(&spinner);
+                match item {
+                    Ok(item) => pane.display(item),
+                    Err(reason) => pane.hint("dialog-information-symbolic", reason),
+                }
+            });
+        });
+        self.delay.set(Some(delay));
+    }
+
+    fn hint(&self, name: &str, message: &str) {
+        let icon = ui::icon(name, 38);
+        icon.set_margin_top(55);
+        icon.style_context().add_class("lumen-preview-idle");
+        let label = ui::paragraph(message, "muted");
+        label.set_xalign(0.5);
+        label.set_justify(gtk::Justification::Center);
+        self.body.add(&icon);
+        self.body.add(&label);
+        self.body.show_all();
+    }
+
+    fn display(&self, item: Item) {
+        let mut image = None;
+        match item.visual {
+            Visual::Icon(symbol) => {
+                // Use the same surface as the grid, without a second
+                // rendering or access to the selected file's contents.
+                let pixels = self.icons.borrow_mut().get(symbol, icons::Size::Grid);
+                let icon = gtk::Image::from_pixbuf(pixels.as_ref());
+                icon.set_widget_name("lumen-preview-symbol");
+                icon.style_context().add_class("lumen-preview-icon");
+                self.body.add(&icon);
+            }
+            Visual::Picture(pixels) => {
+                let poster = stage::Poster::new(pixels);
+                if let Some(still) = item.still {
+                    let detail = detail::Detail::new(poster, still, &item.name);
+                    self.body.add(&detail.root);
+                    self.detail.replace(Some(detail));
+                } else {
+                    self.body.add(&poster.area);
+                    image = Some(poster);
+                }
+            }
+            Visual::Wave(peaks) => self.body.add(&stage::waveform(peaks)),
+            Visual::Text(text) => self.body.add(&stage::text(&text)),
+        }
+        if let Some(clip) = item.playback {
+            let transport = player::Transport::new(clip, image);
+            self.body.add(&transport.root);
+            self.player.replace(Some(transport));
+        }
+        let title = ui::vbox(4);
+        let name = ui::short(&item.name, "lumen-preview-name", 26);
+        name.set_widget_name("lumen-preview-name");
+        name.set_ellipsize(pango::EllipsizeMode::Middle);
+        title.add(&name);
+        title.add(&ui::short(&item.kind, "muted", 24));
+        self.body.add(&title);
+        if !item.rows.is_empty() {
+            self.body
+                .add(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let details = ui::vbox(9);
+            for (key, value) in item.rows {
+                let row = ui::hbox(8);
+                row.add(&ui::label(key, "lumen-preview-key"));
+                let value = ui::short(&value, "lumen-preview-value", 18);
+                value.set_xalign(1.);
+                row.pack_end(&value, true, true, 0);
+                details.add(&row);
+            }
+            self.body.add(&details);
+        }
+        if let Some(note) = item.note {
+            self.body.add(&ui::paragraph(note, "caption"));
+        }
+        self.body.show_all();
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.load.take().stop();
+        if let Some(timer) = self.delay.take() {
+            timer.remove();
+        }
+    }
+}
+
+fn clock(seconds: f64) -> String {
+    let seconds = seconds as u64;
+    if seconds < 3600 {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    } else {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    }
+}
