@@ -17,6 +17,7 @@ mod scene;
 mod validate;
 
 pub use gpu::probe_graphics;
+pub(crate) use gpu::software as software_renderer;
 pub use player::{canvas_size, forced_cairo, GraphicsStatus, Motion, Player};
 pub(crate) use raster::icon;
 use scene::{Scene, MAX_BYTES};
