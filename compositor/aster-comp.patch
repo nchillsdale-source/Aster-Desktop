@@ -38,6 +38,15 @@
  }
 --- a/src/backend/winit.rs
 +++ b/src/backend/winit.rs
+@@ -15,7 +15,7 @@
+         drm::NodeType,
+         egl::EGLDevice,
+         renderer::{
+-            ImportDma,
++            Frame, ImportDma, Renderer,
+             damage::{OutputDamageTracker, RenderOutputResult},
+             glow::GlowRenderer,
+         },
 @@ -27,7 +27,10 @@
          calloop::{EventLoop, ping},
          wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
@@ -50,8 +59,11 @@
      },
      utils::Transform,
      wayland::{dmabuf::DmabufFeedbackBuilder, presentation::Refresh},
-@@ -43,13 +46,24 @@
+@@ -41,15 +44,30 @@
+ pub struct WinitState {
+     // The winit backend currently has no notion of multiple windows
      pub backend: WinitGraphicsBackend<GlowRenderer>,
++    pub(crate) renderer_name: Option<String>,
      output: Output,
      damage_tracker: OutputDamageTracker,
 +    // There is no valid prior backbuffer until the first successful
@@ -65,10 +77,13 @@
      pub fn render_output(&mut self, state: &mut Common) -> Result<()> {
 -        let age = self.backend.buffer_age().unwrap_or(0);
 +        let size = self.backend.window_size();
-+        // EGL_EXT_buffer_age may only query the current draw surface.
-+        // On a new or resized target force a full repaint. Taking the
-+        // marker also invalidates it if binding or rendering fails.
-+        let age = if self.submitted_size.take() == Some(size) {
++        // Only query the age of a current draw surface. A resize, first
++        // frame, or a client buffer imported on a surfaceless context
++        // requires a full repaint. Taking the marker also invalidates it
++        // when binding, rendering or presentation fails.
++        let age = if self.submitted_size.take() == Some(size)
++            && self.backend.egl_surface().is_current()
++        {
 +            self.backend.buffer_age().unwrap_or(0)
 +        } else {
 +            0
@@ -76,7 +91,20 @@
          let (renderer, mut fb) = self
              .backend
              .bind()
-@@ -72,6 +86,7 @@
+@@ -69,9 +87,20 @@
+         ) {
+             Ok(RenderOutputResult { damage, states, .. }) => {
+                 std::mem::drop(fb);
++                // A hidden client may upload a texture without damaging
++                // the output. The damage tracker then skips the draw that
++                // normally restores this EGL target. Bind alone only wraps
++                // it. Start and finish an empty frame to restore the target
++                // without clearing pixels or losing the host's swap pacing.
++                if !self.backend.egl_surface().is_current() {
++                    let (renderer, mut target) = self.backend.bind()?;
++                    let frame = renderer.render(&mut target, size, Transform::Normal)?;
++                    let _ = frame.finish()?;
++                }
                  self.backend
                      .submit(damage.map(|x| x.as_slice()))
                      .with_context(|| "Failed to submit buffer for display")?;
@@ -84,7 +112,7 @@
                  state.send_frames(&self.output, None);
                  state.update_primary_output(&self.output, &states);
                  state.send_dmabuf_feedback(&self.output, &states, |_| None);
-@@ -138,8 +153,20 @@
+@@ -138,10 +167,24 @@
      event_loop: &mut EventLoop<State>,
      state: &mut State,
  ) -> Result<()> {
@@ -95,8 +123,7 @@
 +        .with_surface_size(LogicalSize::new(1280.0, 800.0))
 +        .with_title("Aster Desktop")
 +        .with_platform_attributes(Box::new(
-+            WindowAttributesWayland::default()
-+                .with_name("io.asterdesktop.Nested", "aster-comp"),
++            WindowAttributesWayland::default().with_name("io.asterdesktop.Nested", "aster-comp"),
 +        ))
 +        .with_visible(true);
      let (mut backend, mut input): (WinitGraphicsBackend<GlowRenderer>, _) =
@@ -105,8 +132,13 @@
 +            .map_err(|e| anyhow!("Failed to initialize the Aster preview: {e:?}"))?;
      init_shaders(backend.renderer().borrow_mut()).context("Failed to initialize renderer")?;
  
++    // Read the driver string once, before any frame is submitted. Binding
++    // a surfaceless context later would invalidate the buffer-age query.
++    let renderer_name = crate::shell::aster::renderer_name(backend.renderer().borrow_mut());
      init_egl_client_side(dh, state, &mut backend)?;
-@@ -149,7 +176,7 @@
+ 
+     let name = "WINIT-0".to_string();
+@@ -149,7 +192,7 @@
      let props = PhysicalProperties {
          size: (0, 0).into(),
          subpixel: Subpixel::Unknown,
@@ -115,14 +147,47 @@
          model: name.clone(),
          serial_number: "Unknown".to_string(),
      };
-@@ -219,6 +246,7 @@
+@@ -217,8 +260,10 @@
+ 
+     state.backend = BackendData::Winit(WinitState {
          backend,
++        renderer_name,
          output: output.clone(),
          damage_tracker: OutputDamageTracker::from_output(&output),
 +        submitted_size: None,
          screen_filter_state: ScreenFilterStorage::default(),
      });
  
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -174,12 +174,21 @@
+ impl Config {
+     pub fn load(loop_handle: &LoopHandle<'_, State>, kiosk_mode: bool) -> Config {
+         let config = cosmic_config::Config::new("com.system76.CosmicComp", 1).unwrap();
+-        let source = cosmic_config::calloop::ConfigWatchSource::new(&config).unwrap();
+-        loop_handle
+-            .insert_source(source, |(config, keys), (), state| {
+-                config_changed(config, keys, state);
+-            })
+-            .expect("Failed to add cosmic-config to the event loop");
++        // Aster Desktop, 2026-12-26. inotify instances are shared across
++        // an account. Keep the initial settings and the session usable if
++        // another desktop or IDE has consumed the last available watcher.
++        match cosmic_config::calloop::ConfigWatchSource::new(&config) {
++            Ok(source) => {
++                if let Err(err) = loop_handle.insert_source(source, |(config, keys), (), state| {
++                    config_changed(config, keys, state);
++                }) {
++                    warn!(?err, "Aster cannot apply live compositor settings. Restart to reload.");
++                }
++            }
++            Err(err) => {
++                warn!(?err, "Aster cannot watch compositor settings. Restart to reload.");
++            }
++        }
+         let xdg = xdg::BaseDirectories::new();
+ 
+         let mut cosmic_comp_config =
 --- a/src/dbus/logind.rs
 +++ b/src/dbus/logind.rs
 @@ -12,7 +12,8 @@
@@ -251,23 +316,52 @@
  pub mod element;
  pub mod focus;
  pub mod grabs;
-@@ -312,6 +314,7 @@
+@@ -312,6 +314,8 @@
      zoom_state: Option<ZoomState>,
      appearance_conf: AppearanceConfig,
      tiling_exceptions: TilingExceptions,
 +    aster: aster::Options,
++    drag_animating: bool,
      pending_focus_overrides: Vec<PendingFocusOverride>,
  
      #[cfg(feature = "debug")]
-@@ -1756,6 +1759,7 @@
+@@ -1756,6 +1760,8 @@
              appearance_conf: config.cosmic_conf.appearance_settings,
              zoom_state: None,
              tiling_exceptions,
 +            aster: aster::Options::default(),
++            drag_animating: false,
              pending_focus_overrides: Vec::new(),
  
              #[cfg(feature = "debug")]
-@@ -3024,6 +3028,7 @@
+@@ -2422,6 +2428,9 @@
+     }
+ 
+     pub fn animations_going(&self) -> bool {
++        if self.drag_animating {
++            return true;
++        }
+         self.workspaces.sets.values().any(|set| {
+             set.previously_active
+                 .as_ref()
+@@ -2452,6 +2461,16 @@
+     }
+ 
+     pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {
++        // Aster Desktop, 2026-12-26. Release the frame clock as soon as
++        // each seat's grab settles. KMS threads read only the cached flag.
++        self.drag_animating = false;
++        for seat in self.seats.iter() {
++            if let Some(slot) = seat.user_data().get::<SeatMoveGrabState>()
++                && let Some(grab) = slot.lock().unwrap().as_mut()
++            {
++                self.drag_animating |= grab.advance_drag();
++            }
++        }
+         let mut clients = HashMap::new();
+         for set in self.workspaces.sets.values_mut() {
+             set.sticky_layer.update_animation_state();
+@@ -3024,6 +3043,7 @@
                  .any(|set| set.sticky_layer.mapped().any(|m| m == elem));
          };
  
@@ -275,7 +369,7 @@
          let pending_activation = self.pending_activations.remove(&(&window).into());
          let should_be_fullscreen = output.is_some();
          let parent_placement = (!should_be_fullscreen)
-@@ -3141,6 +3146,10 @@
+@@ -3141,6 +3161,10 @@
                  workspace
                      .floating_layer
                      .map_centered_on(mapped.clone(), anchor);
@@ -286,6 +380,28 @@
              } else {
                  workspace.floating_layer.map(mapped.clone(), None);
              }
+@@ -4706,17 +4730,11 @@
+                 {
+                     minimized.unmaximize(state.original_geometry, state.original_snapped);
+                 } else {
+-                    mapped.set_maximized(false);
+-                    set.sticky_layer.map_internal(
+-                        mapped.clone(),
+-                        Some(state.original_geometry.loc),
+-                        Some(state.original_geometry.size.as_logical()),
+-                        None,
++                    set.sticky_layer.unmaximize(
++                        mapped,
++                        Some(state.original_geometry),
++                        state.original_snapped,
+                     );
+-                    // Re-apply the snap if the window was snapped when it was maximized.
+-                    if let Some(corners) = state.original_snapped {
+-                        set.sticky_layer.snap_to_corner(mapped, &corners);
+-                    }
+                 }
+                 Some(state.original_geometry.size.as_logical())
+             } else {
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
 @@ -621,7 +621,9 @@
@@ -301,7 +417,593 @@
                      size
 --- a/src/shell/layout/floating/mod.rs
 +++ b/src/shell/layout/floating/mod.rs
-@@ -1045,14 +1045,18 @@
+@@ -33,10 +33,11 @@
+     shell::{
+         CosmicSurface, Direction, ManagedLayer, MoveResult, ResizeMode,
+         element::{
+-            CosmicMapped, CosmicMappedRenderElement, CosmicWindow, MaximizedState,
++            CosmicMapped, CosmicMappedKey, CosmicMappedRenderElement, CosmicWindow, MaximizedState,
+             resize_indicator::ResizeIndicator,
+             stack::{CosmicStackRenderElement, MoveResult as StackMoveResult, TAB_HEIGHT},
+             window::CosmicWindowRenderElement,
++            wobble,
+         },
+         focus::{
+             FocusStackMut,
+@@ -49,11 +50,12 @@
+     wayland::handlers::xdg_shell::popup::get_popup_toplevel,
+ };
+ 
++use super::transition;
++use crate::shell::aster::effects;
+ mod grabs;
+ pub use self::grabs::*;
+ 
+ pub const ANIMATION_DURATION: Duration = Duration::from_millis(200);
+-pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+ const SHAKE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+ const SHAKE_AMPLITUDE: f32 = 10.0;
+ 
+@@ -63,12 +65,24 @@
+     last_output_size: Size<i32, Local>,
+     spawn_order: Vec<CosmicMapped>,
+     animations: HashMap<CosmicMapped, Animation>,
++    settling: Option<Box<DropSpring>>,
+     hovered_stack: Option<(CosmicMapped, Rectangle<i32, Local>)>,
+     dirty: AtomicBool,
+     pub theme: cosmic::Theme,
+     pub appearance: AppearanceConfig,
+ }
+ 
++// Aster Desktop, 2026-12-26. Keep one transient spring per layout. A
++// weak key lets a client disappear without keeping its buffers alive.
++#[derive(Debug)]
++pub(in crate::shell) struct DropSpring {
++    pub(in crate::shell) key: CosmicMappedKey,
++    pub(in crate::shell) spring: effects::Spring,
++    pub(in crate::shell) point: (f64, f64),
++    pub(in crate::shell) grip_y: i32,
++    pub(in crate::shell) lag: (f64, f64),
++}
++
+ #[derive(Debug)]
+ enum Animation {
+     Tiled {
+@@ -77,13 +91,16 @@
+     },
+     Minimize {
+         start: Instant,
+-        previous_geometry: Rectangle<i32, Local>,
+-        target_geometry: Rectangle<i32, Local>,
++        window: Rectangle<i32, Local>,
++        icon: Rectangle<i32, Local>,
++        restoring: bool,
+     },
+-    Unminimize {
++    Maximize {
+         start: Instant,
+         previous_geometry: Rectangle<i32, Local>,
+         target_geometry: Rectangle<i32, Local>,
++        // Returning to auto-tiling removes the floating element immediately.
++        detached: bool,
+     },
+     Shake {
+         start: Instant,
+@@ -96,101 +113,94 @@
+         match self {
+             Animation::Tiled { start, .. } => start,
+             Animation::Minimize { start, .. } => start,
+-            Animation::Unminimize { start, .. } => start,
++            Animation::Maximize { start, .. } => start,
+             Animation::Shake { start, .. } => start,
+         }
+     }
+ 
+-    fn alpha(&self) -> f32 {
++    fn duration(&self) -> Duration {
+         match self {
+-            Animation::Tiled { .. } | Animation::Shake { .. } => 1.0,
+-            Animation::Minimize { start, .. } => {
+-                let percentage = Instant::now()
+-                    .duration_since(*start)
+-                    .min(MINIMIZE_ANIMATION_DURATION)
+-                    .as_secs_f32()
+-                    / MINIMIZE_ANIMATION_DURATION.as_secs_f32();
+-                1.0 - ((percentage - 0.5).max(0.0) * 2.0)
+-            }
+-            Animation::Unminimize { start, .. } => {
+-                let percentage = Instant::now()
+-                    .duration_since(*start)
+-                    .min(MINIMIZE_ANIMATION_DURATION)
+-                    .as_secs_f32()
+-                    / MINIMIZE_ANIMATION_DURATION.as_secs_f32();
+-                (percentage * 2.0).min(1.0)
+-            }
++            Self::Tiled { .. } => ANIMATION_DURATION,
++            Self::Shake { .. } => SHAKE_ANIMATION_DURATION,
++            Self::Minimize { .. } => transition::minimize_duration(),
++            Self::Maximize { .. } => transition::maximize_duration(),
+         }
+     }
+ 
++    fn detached(&self) -> bool {
++        matches!(
++            self,
++            Self::Minimize {
++                restoring: false,
++                ..
++            } | Self::Maximize { detached: true, .. }
++        )
++    }
++
+     fn previous_geometry(&self) -> &Rectangle<i32, Local> {
+         match self {
+             Animation::Tiled {
+                 previous_geometry, ..
+             } => previous_geometry,
+-            Animation::Minimize {
+-                previous_geometry, ..
+-            } => previous_geometry,
+-            Animation::Unminimize {
++            Animation::Minimize { window, .. } => window,
++            Animation::Maximize {
+                 previous_geometry, ..
+             } => previous_geometry,
+             Animation::Shake { geometry, .. } => geometry,
+         }
+     }
+ 
+-    fn geometry(
++    // Sample position and opacity together. No timer runs between frames.
++    fn sample(
+         &self,
+         output_geometry: Rectangle<i32, Logical>,
+         current_geometry: Rectangle<i32, Local>,
+         tiled_state: Option<&TiledCorners>,
+         gaps: (i32, i32),
+-    ) -> Rectangle<i32, Local> {
+-        let (duration, target_rect) = match self {
+-            Animation::Shake { start, geometry } => {
+-                let progress = Instant::now()
+-                    .duration_since(*start)
+-                    .min(SHAKE_ANIMATION_DURATION)
+-                    .as_secs_f32()
+-                    / SHAKE_ANIMATION_DURATION.as_secs_f32();
+-                let envelope: f32 = ease(EaseOutCubic, 1.0, 0.0, progress);
++    ) -> (Rectangle<i32, Local>, f32) {
++        let t = transition::progress(*self.start(), self.duration());
++        let snapped = || tiled_state.map(|state| state.relative_geometry(output_geometry, gaps));
++        match self {
++            Animation::Shake { geometry, .. } => {
++                let envelope: f32 = ease(EaseOutCubic, 1.0, 0.0, t);
+                 let offset =
+-                    (SHAKE_AMPLITUDE * envelope * (progress * 3.0 * std::f32::consts::TAU).sin())
+-                        .round() as i32;
+-
++                    SHAKE_AMPLITUDE * envelope * (t as f32 * 3.0 * std::f32::consts::TAU).sin();
+                 let mut geometry = *geometry;
+-                geometry.loc.x += offset;
+-                return geometry;
++                geometry.loc.x += offset.round() as i32;
++                (geometry, 1.)
+             }
+             Animation::Minimize {
+-                target_geometry, ..
+-            }
+-            | Animation::Unminimize {
+-                target_geometry, ..
+-            } => (MINIMIZE_ANIMATION_DURATION, *target_geometry),
+-            Animation::Tiled { .. } => {
+-                let target_geometry = if let Some(target_rect) =
+-                    tiled_state.map(|state| state.relative_geometry(output_geometry, gaps))
+-                {
+-                    target_rect
++                window,
++                icon,
++                restoring,
++                ..
++            } => {
++                let window = if *restoring {
++                    snapped().unwrap_or(*window)
+                 } else {
+-                    current_geometry
++                    *window
+                 };
+-                (ANIMATION_DURATION, target_geometry)
++                let visible = effects::ease(if *restoring { t } else { 1. - t });
++                transition::minimize(window, *icon, visible, *restoring)
+             }
+-        };
+-        let previous_rect = *self.previous_geometry();
+-        let start = *self.start();
+-        let now = Instant::now();
+-        let progress =
+-            now.duration_since(start).min(duration).as_secs_f64() / duration.as_secs_f64();
+-
+-        ease(
+-            EaseInOutCubic,
+-            EaseRectangle(previous_rect),
+-            EaseRectangle(target_rect),
+-            progress,
+-        )
+-        .unwrap()
++            Animation::Maximize {
++                previous_geometry,
++                target_geometry,
++                ..
++            } => transition::maximize(*previous_geometry, *target_geometry, t),
++            Animation::Tiled {
++                previous_geometry, ..
++            } => {
++                let target = snapped().unwrap_or(current_geometry);
++                let rect = ease(
++                    EaseInOutCubic,
++                    EaseRectangle(*previous_geometry),
++                    EaseRectangle(target),
++                    t,
++                );
++                (rect.0, 1.)
++            }
++        }
+     }
+ }
+ 
+@@ -291,6 +301,14 @@
+     }
+ }
+ 
++// A maximized window restored from the Dock is still an unminimize.
++// Keep the two choices independent even on rapid minimize/restore clicks.
++enum ExpandFrom {
++    Instant,
++    Window(Rectangle<i32, Local>),
++    Task(Rectangle<i32, Local>),
++}
++
+ impl FloatingLayout {
+     pub fn new(
+         theme: cosmic::Theme,
+@@ -385,6 +403,23 @@
+         previous_geometry: Rectangle<i32, Local>,
+         animate: bool,
+     ) {
++        let source = if animate {
++            ExpandFrom::Window(previous_geometry)
++        } else {
++            ExpandFrom::Instant
++        };
++        self.expand(mapped, source);
++    }
++
++    pub(in crate::shell) fn restore_maximized(
++        &mut self,
++        mapped: CosmicMapped,
++        from: Rectangle<i32, Local>,
++    ) {
++        self.expand(mapped, ExpandFrom::Task(from));
++    }
++
++    fn expand(&mut self, mapped: CosmicMapped, source: ExpandFrom) {
+         let output = self.space.outputs().next().unwrap().clone();
+         let layers = layer_map_for_output(&output);
+         let geometry = layers.non_exclusive_zone().as_local();
+@@ -401,29 +436,15 @@
+ 
+         mapped.moved_since_mapped.store(true, Ordering::SeqCst);
+ 
+-        if animate {
+-            if let Some(existing_anim) = self.animations.get_mut(&mapped) {
+-                match existing_anim {
+-                    Animation::Unminimize {
+-                        target_geometry, ..
+-                    } => {
+-                        *target_geometry = geometry;
+-                    }
+-                    Animation::Minimize { .. }
+-                    | Animation::Tiled { .. }
+-                    | Animation::Shake { .. } => {}
+-                }
+-            } else {
+-                self.animations.insert(
+-                    mapped.clone(),
+-                    Animation::Tiled {
+-                        start: Instant::now(),
+-                        previous_geometry,
+-                    },
+-                );
++        match source {
++            ExpandFrom::Instant => {
++                self.animations.remove(&mapped);
++            }
++            ExpandFrom::Window(previous) => {
++                let from = self.resize_origin(&mapped, previous);
++                self.animate_maximize(&mapped, from, geometry, false);
+             }
+-        } else {
+-            self.animations.remove(&mapped);
++            ExpandFrom::Task(icon) => self.animate_minimize(&mapped, geometry, icon, true),
+         }
+         // Restore to the corner this was snapped to if any
+         let snapped = mapped.floating_tiled.lock().unwrap().take();
+@@ -438,6 +459,96 @@
+         self.space.refresh();
+     }
+ 
++    // Reversing a maximize should start at the rectangle currently on
++    // screen, even if the client has already committed its final buffer.
++    fn resize_origin(
++        &self,
++        mapped: &CosmicMapped,
++        fallback: Rectangle<i32, Local>,
++    ) -> Rectangle<i32, Local> {
++        if let Some(Animation::Maximize {
++            start,
++            previous_geometry,
++            target_geometry,
++            ..
++        }) = self.animations.get(mapped)
++        {
++            let t = transition::progress(*start, transition::maximize_duration());
++            transition::maximize(*previous_geometry, *target_geometry, t).0
++        } else {
++            fallback
++        }
++    }
++
++    fn animate_maximize(
++        &mut self,
++        mapped: &CosmicMapped,
++        from: Rectangle<i32, Local>,
++        to: Rectangle<i32, Local>,
++        detached: bool,
++    ) {
++        self.animations.remove(mapped);
++        if from != to && !transition::maximize_duration().is_zero() {
++            self.animations.insert(
++                mapped.clone(),
++                Animation::Maximize {
++                    start: Instant::now(),
++                    previous_geometry: from,
++                    target_geometry: to,
++                    detached,
++                },
++            );
++        } else {
++            self.dirty.store(true, Ordering::SeqCst);
++        }
++    }
++
++    pub(in crate::shell) fn unmaximize(
++        &mut self,
++        mapped: &CosmicMapped,
++        original: Option<Rectangle<i32, Local>>,
++        snapped: Option<TiledCorners>,
++    ) {
++        let previous = self
++            .element_geometry(mapped)
++            .map(|rect| self.resize_origin(mapped, rect));
++        mapped.set_maximized(false);
++        self.map_internal(
++            mapped.clone(),
++            original.map(|r| r.loc),
++            original.map(|r| r.size.as_logical()),
++            None,
++        );
++        let target = if let Some(corner) = snapped {
++            self.snap_to_corner(mapped, &corner);
++            Some(self.snapped_geometry(&corner))
++        } else {
++            original.or_else(|| self.element_geometry(mapped))
++        };
++        if let (Some(from), Some(to)) = (previous, target) {
++            self.animate_maximize(mapped, from, to, false);
++        }
++    }
++
++    pub(in crate::shell) fn return_to_tile(
++        &mut self,
++        mapped: &CosmicMapped,
++        tile: Option<Rectangle<i32, Local>>,
++    ) {
++        if let (Some(from), Some(to)) = (self.unmap(mapped, None), tile) {
++            self.animate_maximize(mapped, from, to, true);
++        }
++    }
++
++    /// Maximized tiles retain their nodes for layout. Their floating copy
++    /// owns both window and popup painting until the last detached frame.
++    /// A client's configure acknowledgement may arrive on either side of
++    /// that handoff, so its committed maximize flag cannot decide ownership.
++    pub(super) fn paints_tile(&self, mapped: &CosmicMapped) -> bool {
++        self.animations.get(mapped).is_some_and(Animation::detached)
++            || mapped.maximized_state.lock().unwrap().is_some()
++    }
++
+     pub(in crate::shell) fn map_internal(
+         &mut self,
+         mapped: CosmicMapped,
+@@ -472,46 +583,18 @@
+         {
+             win_geo.size = size;
+         } else {
+-            let max_size = mapped.max_size().unwrap_or(
+-                (
+-                    min_size.w.max(output_geometry.size.w / 3 * 2),
+-                    min_size.h.max(output_geometry.size.h / 3 * 2),
+-                )
+-                    .into(),
+-            );
+-
+-            // if the current geometry is too large
+-            if win_geo.size.w > max_size.w {
+-                // try a more reasonable size
+-                let mut width = output_geometry.size.w / 3 * 2;
+-                if max_size.w != 0 {
+-                    // don't go larger then the max_size ...
+-                    width = std::cmp::min(max_size.w, width);
+-                }
+-                if min_size.w != 0 {
+-                    // ... but also don't go smaller than the min_size
+-                    width = std::cmp::max(min_size.w, width);
+-                }
+-                win_geo.size.w = width;
+-            }
+-            // but no matter the supported sizes, don't be larger than our non-exclusive-zone
+-            win_geo.size.w = std::cmp::min(win_geo.size.w, output_geometry.size.w);
+-
+-            if win_geo.size.h > max_size.h {
+-                // try a more reasonable size
+-                let mut height = output_geometry.size.h / 3 * 2;
+-                if max_size.h != 0 {
+-                    // don't go larger then the max_size ...
+-                    height = std::cmp::min(max_size.h, height);
+-                }
+-                if min_size.h != 0 {
+-                    // ... but also don't go smaller than the min_size
+-                    height = std::cmp::max(min_size.h, height);
+-                }
+-                win_geo.size.h = height;
+-            }
+-            // but no matter the supported sizes, don't be larger than our non-exclusive-zone
+-            win_geo.size.h = std::cmp::min(win_geo.size.h, output_geometry.size.h);
++            // Aster clients remember their last usable size. Respect a
++            // request that fits the work area, including a large editor
++            // reopened on a laptop. In xdg-shell a zero maximum is
++            // unbounded on that axis. Preserve application limits and
++            // always leave reserved panel space outside the window.
++            let max_size = mapped.max_size().unwrap_or((0, 0).into());
++            let fit = |requested: i32, min: i32, max: i32, room: i32| {
++                let cap = if max > 0 { max } else { room };
++                requested.min(cap).max(min).min(room)
++            };
++            win_geo.size.w = fit(win_geo.size.w, min_size.w, max_size.w, output_geometry.size.w);
++            win_geo.size.h = fit(win_geo.size.h, min_size.h, max_size.h, output_geometry.size.h);
+         }
+ 
+         let position = position
+@@ -662,6 +745,10 @@
+                     previous_geometry,
+                 },
+             );
++        } else {
++            // Switching a returning tile to floating before its animation
++            // finishes must not leave a second copy in the detached pass.
++            self.animations.remove(&mapped);
+         }
+         self.space.map_element(mapped, position.as_logical(), false);
+         self.space.refresh();
+@@ -698,12 +785,41 @@
+         self.space.refresh();
+         let target_geometry = self.space.element_geometry(&mapped).unwrap().as_local();
+ 
++        self.animate_minimize(&mapped, target_geometry, from, true);
++    }
++
++    fn animate_minimize(
++        &mut self,
++        mapped: &CosmicMapped,
++        window: Rectangle<i32, Local>,
++        icon: Rectangle<i32, Local>,
++        restoring: bool,
++    ) {
++        let old = self.animations.remove(mapped);
++        let duration = transition::minimize_duration();
++        if duration.is_zero() {
++            self.dirty.store(true, Ordering::SeqCst);
++            return;
++        }
++        // Reverse an interrupted minimize in place on rapid Dock clicks.
++        let now = Instant::now();
++        let start = match old {
++            Some(Animation::Minimize {
++                start,
++                restoring: was_restoring,
++                ..
++            }) if restoring != was_restoring => now
++                .checked_sub(duration.saturating_sub(now.duration_since(start)))
++                .unwrap_or(now),
++            _ => now,
++        };
+         self.animations.insert(
+-            mapped,
+-            Animation::Unminimize {
+-                start: Instant::now(),
+-                previous_geometry: from,
+-                target_geometry,
++            mapped.clone(),
++            Animation::Minimize {
++                start,
++                window,
++                icon,
++                restoring,
+             },
+         );
+     }
+@@ -714,23 +830,24 @@
+         to: Option<Rectangle<i32, Local>>,
+     ) -> Option<Rectangle<i32, Local>> {
+         let mut mapped_geometry = self.space.element_geometry(window).map(RectExt::as_local)?;
+-        let _ = self.animations.remove(window);
+-
++        if self
++            .settling
++            .as_ref()
++            .is_some_and(|drop| window == &drop.key)
++        {
++            self.settling = None;
++            self.dirty.store(true, Ordering::SeqCst);
++        }
+         if let Some(to) = to {
+-            self.animations.insert(
+-                window.clone(),
+-                Animation::Minimize {
+-                    start: Instant::now(),
+-                    previous_geometry: if window.is_maximized(false) {
+-                        let output = self.space.outputs().next().unwrap();
+-                        let layers = layer_map_for_output(output);
+-                        layers.non_exclusive_zone().as_local()
+-                    } else {
+-                        mapped_geometry
+-                    },
+-                    target_geometry: to,
+-                },
+-            );
++            let from = if window.is_maximized(false) {
++                let output = self.space.outputs().next().unwrap();
++                layer_map_for_output(output).non_exclusive_zone().as_local()
++            } else {
++                mapped_geometry
++            };
++            self.animate_minimize(window, self.resize_origin(window, from), to, false);
++        } else {
++            self.animations.remove(window);
+         }
+ 
+         if window.floating_tiled.lock().unwrap().take().is_some() {
+@@ -760,10 +877,11 @@
+         Some(mapped_geometry)
+     }
+ 
+-    pub fn drop_window(
++    pub(in crate::shell) fn drop_window(
+         &mut self,
+         window: CosmicMapped,
+         position: Point<i32, Local>,
++        spring: Option<Box<DropSpring>>,
+     ) -> (CosmicMapped, Point<i32, Local>) {
+         if self
+             .hovered_stack
+@@ -781,6 +899,9 @@
+             (mapped, geo.loc)
+         } else {
+             self.map_internal(window.clone(), Some(position), None, None);
++            if spring.is_some() {
++                self.settling = spring;
++            }
+             (window, position)
+         }
+     }
+@@ -1045,14 +1166,18 @@
              .output_geometry(self.space.outputs().next().unwrap())
              .unwrap();
          let (min_size, max_size) = (mapped.min_size(), mapped.max_size());
@@ -325,7 +1027,218 @@
  
          *mapped.resize_state.lock().unwrap() = Some(ResizeState::Resizing(ResizeData {
              edges: edge,
-@@ -1744,7 +1748,8 @@
+@@ -1217,12 +1342,13 @@
+                     .map(RectExt::as_local)
+                     .unwrap();
+                 let start_rectangle = if let Some(anim) = self.animations.remove(element) {
+-                    anim.geometry(
++                    anim.sample(
+                         output_geometry,
+                         current_geometry,
+                         tiled_state.as_ref(),
+                         self.gaps(),
+                     )
++                    .0
+                 } else {
+                     current_geometry
+                 };
+@@ -1455,19 +1581,46 @@
+     }
+ 
+     pub fn animations_going(&self) -> bool {
+-        self.dirty.swap(false, Ordering::SeqCst) || !self.animations.is_empty()
++        self.dirty.swap(false, Ordering::SeqCst)
++            || !self.animations.is_empty()
++            || self.settling.is_some()
++    }
++
++    fn drop_curve(
++        &self,
++        window: &CosmicMapped,
++        geometry: Rectangle<i32, Local>,
++        scale: f64,
++    ) -> Option<wobble::Curve> {
++        let drop = self.settling.as_ref()?;
++        if window != &drop.key || self.animations.contains_key(window) {
++            return None;
++        }
++        let grip = f64::from(geometry.loc.y + drop.grip_y) * scale;
++        wobble::Curve::new(
++            geometry.as_logical().to_physical_precise_round(scale),
++            grip.round() as i32,
++            drop.lag,
++            scale,
++        )
+     }
+ 
+     pub fn update_animation_state(&mut self) {
++        if let Some(drop) = self.settling.as_mut() {
++            drop.lag = drop
++                .spring
++                .step(Instant::now(), drop.point, effects::current());
++            if !drop.spring.active()
++                || !drop.key.alive()
++                || self.animations.keys().any(|w| w == &drop.key)
++            {
++                self.settling = None;
++                self.dirty.store(true, Ordering::SeqCst);
++            }
++        }
+         let was_empty = self.animations.is_empty();
+-        self.animations.retain(|_, anim| {
+-            let duration = match anim {
+-                Animation::Tiled { .. } => ANIMATION_DURATION,
+-                Animation::Shake { .. } => SHAKE_ANIMATION_DURATION,
+-                _ => MINIMIZE_ANIMATION_DURATION,
+-            };
+-            Instant::now().duration_since(*anim.start()) < duration
+-        });
++        self.animations
++            .retain(|_, anim| anim.start().elapsed() < anim.duration());
+         if self.animations.is_empty() != was_empty {
+             self.dirty.store(true, Ordering::SeqCst);
+         }
+@@ -1504,6 +1657,30 @@
+         }
+         self.refresh(); //fixup any out of bounds elements
+     }
++
++    fn frame(
++        &self,
++        elem: &CosmicMapped,
++        animation: Option<&Animation>,
++        output: Rectangle<i32, Logical>,
++        alpha: f32,
++    ) -> (Rectangle<i32, Local>, f32) {
++        if let Some(anim) = animation {
++            let current = self
++                .element_geometry(elem)
++                .unwrap_or(*anim.previous_geometry());
++            let (rect, opacity) = anim.sample(
++                output,
++                current,
++                elem.floating_tiled.lock().unwrap().as_ref(),
++                self.gaps(),
++            );
++            (rect, alpha * opacity)
++        } else {
++            (self.element_geometry(elem).unwrap(), alpha)
++        }
++    }
++
+     #[profiling::function]
+     pub fn render_popups<R>(
+         &self,
+@@ -1520,21 +1697,22 @@
+     {
+         let output = self.space.outputs().next().unwrap();
+         let output_scale = output.current_scale().fractional_scale();
++        let output_geometry = layer_map_for_output(output).non_exclusive_zone();
+ 
+         for elem in self
+             .animations
+             .iter()
+-            .filter(|(_, anim)| matches!(anim, Animation::Minimize { .. }))
++            .filter(|(_, anim)| anim.detached())
+             .map(|(elem, _)| elem)
+             .chain(self.space.elements().rev())
+         {
+-            let (geometry, alpha) = self
+-                .animations
+-                .get(elem)
+-                .map(|anim| (*anim.previous_geometry(), alpha * anim.alpha()))
+-                .unwrap_or_else(|| (self.space.element_geometry(elem).unwrap().as_local(), alpha));
+-
++            let (geometry, alpha) =
++                self.frame(elem, self.animations.get(elem), output_geometry, alpha);
++            if alpha <= 0. {
++                continue;
++            }
+             let render_location = geometry.loc - elem.geometry().loc.as_local();
++            let curve = self.drop_curve(elem, geometry, output_scale);
+             elem.push_popup_render_elements(
+                 renderer,
+                 render_location
+@@ -1543,7 +1721,7 @@
+                 output_scale.into(),
+                 alpha,
+                 scanout_node,
+-                push,
++                &mut |item| push(wobble::bend(item, curve, output_scale.into())),
+             );
+         }
+     }
+@@ -1577,30 +1755,24 @@
+         for elem in self
+             .animations
+             .iter()
+-            .filter(|(_, anim)| matches!(anim, Animation::Minimize { .. }))
++            .filter(|(_, anim)| anim.detached())
+             .map(|(elem, _)| elem)
+             .chain(self.space.elements().rev())
+         {
+-            let (mut geometry, alpha) = self
+-                .animations
+-                .get(elem)
+-                .map(|anim| (*anim.previous_geometry(), alpha * anim.alpha()))
+-                .unwrap_or_else(|| (self.space.element_geometry(elem).unwrap().as_local(), alpha));
+-            let render_location = geometry.loc - elem.geometry().loc.as_local();
++            let animation = self.animations.get(elem);
++            let (geometry, alpha) = self.frame(elem, animation, output_geometry, alpha);
++            let buffer = elem.geometry();
++            if alpha <= 0. || buffer.size.is_empty() {
++                continue;
++            }
++            let origin = animation
++                .map(|a| a.previous_geometry().loc)
++                .unwrap_or(geometry.loc);
++            let render_location = origin - buffer.loc.as_local();
+ 
+-            let maybe_map = if let Some(anim) = self.animations.get(elem) {
++            let maybe_map = if let Some(anim) = animation {
+                 let original_geo = anim.previous_geometry();
+-                geometry = anim.geometry(
+-                    output_geometry,
+-                    self.space
+-                        .element_geometry(elem)
+-                        .map(RectExt::as_local)
+-                        .unwrap_or(geometry),
+-                    elem.floating_tiled.lock().unwrap().as_ref(),
+-                    self.gaps(),
+-                );
+-
+-                let buffer_size = elem.geometry().size;
++                let buffer_size = buffer.size;
+                 let scale = Scale {
+                     x: geometry.size.w as f64 / buffer_size.w as f64,
+                     y: geometry.size.h as f64 / buffer_size.h as f64,
+@@ -1653,6 +1825,7 @@
+                 None
+             };
+ 
++            let curve = self.drop_curve(elem, geometry, output_scale);
+             if focused == Some(elem) && !elem.is_maximized(false) {
+                 let active_window_hint = crate::theme::active_window_hint(theme);
+                 let radius = elem.corner_radius(geometry.size.as_logical(), indicator_thickness);
+@@ -1692,7 +1865,7 @@
+                             active_window_hint.blue,
+                         ],
+                     );
+-                    push(element.into());
++                    push(wobble::bend(element.into(), curve, output_scale.into()));
+                 }
+             }
+ 
+@@ -1700,7 +1873,7 @@
+                 if let Some(map) = maybe_map {
+                     map(elem)
+                 } else {
+-                    elem
++                    wobble::bend(elem, curve, output_scale.into())
+                 }
+             };
+ 
+@@ -1744,7 +1917,8 @@
          mapped.configure();
      }
  
@@ -356,7 +1269,146 @@
          new_window_height = new_window_height.max(min_height).min(max_height);
 --- a/src/shell/grabs/moving.rs
 +++ b/src/shell/grabs/moving.rs
-@@ -482,7 +482,11 @@
+@@ -6,10 +6,11 @@
+     },
+     shell::{
+         CosmicMapped, CosmicSurface, Direction, ManagedLayer, ModalBehavior,
+-        element::{CosmicMappedRenderElement, stack_hover::StackHover},
++        aster::effects,
++        element::{CosmicMappedRenderElement, stack_hover::StackHover, wobble},
+         focus::target::{KeyboardFocusTarget, PointerFocusTarget},
+         grabs::GrabType,
+-        layout::floating::TiledCorners,
++        layout::floating::{DropSpring, TiledCorners},
+     },
+     utils::prelude::*,
+     wayland::protocols::toplevel_info::{toplevel_enter_output, toplevel_enter_workspace},
+@@ -76,11 +77,27 @@
+     previous: ManagedLayer,
+     snapping_zone: Option<SnappingZone>,
+     stacking_indicator: Option<(StackHover, Point<i32, Logical>)>,
++    spring: effects::Spring,
++    lag: (f64, f64),
++    opacity: u8,
+     location: Point<f64, Logical>,
+     cursor_output: Output,
+ }
+ 
+ impl MoveGrabState {
++    // Aster Desktop, 2026-12-26. Advance on the compositor's event loop,
++    // once per dispatch rather than once per output or screencast. Use the
++    // same logical positions as snapping, before fractional output scaling.
++    pub(in crate::shell) fn advance_drag(&mut self) -> bool {
++        let prefs = effects::current();
++        let previous = (self.lag, self.opacity);
++        self.lag = self
++            .spring
++            .step(Instant::now(), (self.location.x, self.location.y), prefs);
++        self.opacity = prefs.opacity;
++        self.spring.active() || previous != (self.lag, self.opacity)
++    }
++
+     #[profiling::function]
+     pub fn render<R>(
+         &self,
+@@ -103,18 +120,26 @@
+         } else {
+             1.0
+         };
+-        let alpha = if &self.cursor_output == output {
+-            1.0
+-        } else {
+-            0.4
+-        };
++        // A window straddling two screens needs one continuous opacity.
++        // The pointer's output still owns the snap guide below.
++        let alpha = f32::from(self.opacity) / 100.;
+ 
+         let mut window_geo = self.window.geometry();
+         window_geo.loc += self.location.to_i32_round() + self.window_offset;
+         if output
+             .geometry()
+             .as_logical()
+-            .intersection(window_geo)
++            .intersection({
++                // The trailing edge can cross to another monitor before
++                // the logical rectangle does. Never change output-enter
++                // notifications or hit testing to account for a paint effect.
++                let mut painted = window_geo;
++                if self.lag != (0., 0.) {
++                    painted.loc -= (64, 64).into();
++                    painted.size += (128, 128).into();
++                }
++                painted
++            })
+             .is_none()
+         {
+             return;
+@@ -138,13 +163,31 @@
+             );
+         }
+ 
++        // Only the moving window deforms. Snap guides, stacking targets,
++        // workspace overlays and the pointer keep their exact geometry.
++        let curve = if self.lag == (0., 0.) {
++            None
++        } else {
++            let area = Rectangle::new(
++                render_location,
++                window_geo.size.to_f64().upscale(scale).to_i32_round(),
++            );
++            let pointer_y = (self.location.y - f64::from(output.geometry().loc.y)) * output_scale.y;
++            wobble::Curve::new(
++                area.to_physical_precise_round(output_scale),
++                pointer_y.round() as i32,
++                self.lag,
++                output_scale.x,
++            )
++        };
++        let mut paint = |elem| push(wobble::bend(elem, curve, output_scale));
+         self.window.push_popup_render_elements::<R>(
+             renderer,
+             (render_location - self.window.geometry().loc).to_physical_precise_round(output_scale),
+             output_scale,
+             alpha,
+             scanout_node,
+-            push,
++            &mut paint,
+         );
+ 
+         let active_window_hint = crate::theme::active_window_hint(theme);
+@@ -153,7 +196,7 @@
+             .corner_radius(window_geo.size, self.indicator_thickness);
+ 
+         if self.indicator_thickness > 0 {
+-            push(
++            paint(
+                 IndicatorShader::focus_element(
+                     renderer,
+                     Key::Window(Usage::MoveGrabIndicator, self.window.key()),
+@@ -210,7 +253,7 @@
+             alpha,
+             Some(false),
+             scanout_node,
+-            &mut |elem| push(map_window_element(elem)),
++            &mut |elem| paint(map_window_element(elem)),
+             &mut |elem| lower_elements.push(map_window_element(elem)),
+         );
+         if let Some(shadow_element) = self.window.shadow_render_element(
+@@ -221,10 +264,10 @@
+             scale,
+             alpha,
+         ) {
+-            push(shadow_element);
++            paint(shadow_element);
+         }
+         for elem in lower_elements.into_iter() {
+-            push(elem);
++            paint(elem);
+         }
+ 
+         let non_exclusive_geometry = {
+@@ -482,7 +525,11 @@
              }
  
              // Check for overlapping with zones
@@ -369,6 +1421,65 @@
                  let output_geometry = current_output.geometry().to_local(&current_output);
                  grab_state.snapping_zone = [
                      SnappingZone::Maximize,
+@@ -842,7 +889,14 @@
+         window.output_enter(&cursor_output, window.geometry()); // not accurate but...
+         window.moved_since_mapped.store(true, Ordering::SeqCst);
+ 
++        let prefs = effects::current();
++        let at = start_data.location();
++        let mut spring = effects::Spring::default();
++        spring.step(Instant::now(), (at.x, at.y), prefs);
+         let grab_state = MoveGrabState {
++            spring,
++            lag: (0., 0.),
++            opacity: prefs.opacity,
+             window: window.clone(),
+             window_offset: (initial_window_location
+                 - start_data.location().as_global().to_i32_round())
+@@ -934,6 +988,20 @@
+                         }
+                     }
+ 
++                    // Restore opacity and input immediately. Only unsnapped
++                    // floating windows carry their spring through release.
++                    let spring = (grab_state.spring.active()
++                        && grab_state.snapping_zone.is_none()
++                        && matches!(previous, ManagedLayer::Floating | ManagedLayer::Sticky))
++                    .then(|| {
++                        Box::new(DropSpring {
++                            key: grab_state.window.key(),
++                            spring: grab_state.spring,
++                            point: (grab_state.location.x, grab_state.location.y),
++                            grip_y: -grab_state.window_offset.y,
++                            lag: grab_state.lag,
++                        })
++                    });
+                     match previous {
+                         ManagedLayer::Sticky => {
+                             grab_state.window.set_geometry(Rectangle::new(
+@@ -941,9 +1009,11 @@
+                                 grab_state.window.geometry().size.as_global(),
+                             ));
+                             let set = shell.workspaces.sets.get_mut(&output).unwrap();
+-                            let (window, location) = set
+-                                .sticky_layer
+-                                .drop_window(grab_state.window, window_location.to_local(&output));
++                            let (window, location) = set.sticky_layer.drop_window(
++                                grab_state.window,
++                                window_location.to_local(&output),
++                                spring,
++                            );
+ 
+                             Some((window, location.to_global(&output)))
+                         }
+@@ -967,6 +1037,7 @@
+                             let (window, location) = workspace.floating_layer.drop_window(
+                                 grab_state.window,
+                                 window_location.to_local(&workspace.output),
++                                spring,
+                             );
+ 
+                             if matches!(previous, ManagedLayer::Floating)
 --- a/src/wayland/handlers/layer_shell.rs
 +++ b/src/wayland/handlers/layer_shell.rs
 @@ -1,6 +1,9 @@
@@ -462,3 +1573,887 @@
              Err(err) => {
                  error!(?err, "Failed to listen for Xwayland");
                  self.notify_ready();
+--- a/src/shell/element/mod.rs
++++ b/src/shell/element/mod.rs
+@@ -54,6 +54,7 @@
+ pub mod stack;
+ pub use self::stack::CosmicStack;
+ pub mod window;
++pub(crate) mod wobble;
+ pub use self::window::CosmicWindow;
+ pub mod resize_indicator;
+ pub mod stack_hover;
+@@ -1129,6 +1130,8 @@
+     MovingWindow(
+         RelocateRenderElement<RescaleRenderElement<self::window::CosmicWindowRenderElement<R>>>,
+     ),
++    // Aster Desktop, 2026-12-26. Only a deformed surface needs indirection.
++    Bent(Box<wobble::Bent<Self>>),
+     GrabbedStack(RescaleRenderElement<self::stack::CosmicStackRenderElement<R>>),
+     GrabbedWindow(RescaleRenderElement<self::window::CosmicWindowRenderElement<R>>),
+     FocusIndicator(PixelShaderElement),
+@@ -1154,6 +1157,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.id(),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.id(),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.id(),
++            CosmicMappedRenderElement::Bent(elem) => elem.id(),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.id(),
+             CosmicMappedRenderElement::Overlay(elem) => elem.id(),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.id(),
+@@ -1173,6 +1177,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.current_commit(),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.current_commit(),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.current_commit(),
++            CosmicMappedRenderElement::Bent(elem) => elem.current_commit(),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.current_commit(),
+             CosmicMappedRenderElement::Overlay(elem) => elem.current_commit(),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.current_commit(),
+@@ -1192,6 +1197,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.src(),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.src(),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.src(),
++            CosmicMappedRenderElement::Bent(elem) => elem.src(),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.src(),
+             CosmicMappedRenderElement::Overlay(elem) => elem.src(),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.src(),
+@@ -1211,6 +1217,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.geometry(scale),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.geometry(scale),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.geometry(scale),
++            CosmicMappedRenderElement::Bent(elem) => elem.geometry(scale),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.geometry(scale),
+             CosmicMappedRenderElement::Overlay(elem) => elem.geometry(scale),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.geometry(scale),
+@@ -1230,6 +1237,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.location(scale),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.location(scale),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.location(scale),
++            CosmicMappedRenderElement::Bent(elem) => elem.location(scale),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.location(scale),
+             CosmicMappedRenderElement::Overlay(elem) => elem.location(scale),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.location(scale),
+@@ -1249,6 +1257,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.transform(),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.transform(),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.transform(),
++            CosmicMappedRenderElement::Bent(elem) => elem.transform(),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.transform(),
+             CosmicMappedRenderElement::Overlay(elem) => elem.transform(),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.transform(),
+@@ -1272,6 +1281,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.damage_since(scale, commit),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.damage_since(scale, commit),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.damage_since(scale, commit),
++            CosmicMappedRenderElement::Bent(elem) => elem.damage_since(scale, commit),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.damage_since(scale, commit),
+             CosmicMappedRenderElement::Overlay(elem) => elem.damage_since(scale, commit),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => {
+@@ -1293,6 +1303,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.opaque_regions(scale),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.opaque_regions(scale),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.opaque_regions(scale),
++            CosmicMappedRenderElement::Bent(elem) => elem.opaque_regions(scale),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.opaque_regions(scale),
+             CosmicMappedRenderElement::Overlay(elem) => elem.opaque_regions(scale),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.opaque_regions(scale),
+@@ -1312,6 +1323,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.alpha(),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.alpha(),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.alpha(),
++            CosmicMappedRenderElement::Bent(elem) => elem.alpha(),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.alpha(),
+             CosmicMappedRenderElement::Overlay(elem) => elem.alpha(),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.alpha(),
+@@ -1331,6 +1343,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.kind(),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.kind(),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.kind(),
++            CosmicMappedRenderElement::Bent(elem) => elem.kind(),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.kind(),
+             CosmicMappedRenderElement::Overlay(elem) => elem.kind(),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.kind(),
+@@ -1350,6 +1363,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.is_framebuffer_effect(),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.is_framebuffer_effect(),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.is_framebuffer_effect(),
++            CosmicMappedRenderElement::Bent(elem) => elem.is_framebuffer_effect(),
+             CosmicMappedRenderElement::FocusIndicator(elem) => elem.is_framebuffer_effect(),
+             CosmicMappedRenderElement::Overlay(elem) => elem.is_framebuffer_effect(),
+             CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.is_framebuffer_effect(),
+@@ -1408,6 +1422,9 @@
+             CosmicMappedRenderElement::GrabbedWindow(elem) => {
+                 elem.draw(frame, src, dst, damage, opaque_regions, cache)
+             }
++            CosmicMappedRenderElement::Bent(elem) => {
++                RenderElement::<R>::draw(&**elem, frame, src, dst, damage, opaque_regions, cache)
++            }
+             CosmicMappedRenderElement::FocusIndicator(elem) => RenderElement::<GlowRenderer>::draw(
+                 elem,
+                 R::glow_frame_mut(frame),
+@@ -1461,6 +1478,7 @@
+             CosmicMappedRenderElement::MovingWindow(elem) => elem.underlying_storage(renderer),
+             CosmicMappedRenderElement::GrabbedStack(elem) => elem.underlying_storage(renderer),
+             CosmicMappedRenderElement::GrabbedWindow(elem) => elem.underlying_storage(renderer),
++            CosmicMappedRenderElement::Bent(_) => None,
+             CosmicMappedRenderElement::FocusIndicator(elem) => {
+                 elem.underlying_storage(renderer.glow_renderer_mut())
+             }
+@@ -1520,6 +1538,7 @@
+             CosmicMappedRenderElement::GrabbedWindow(elem) => {
+                 elem.capture_framebuffer(frame, src, dst, cache)
+             }
++            CosmicMappedRenderElement::Bent(_) => Ok(()),
+             CosmicMappedRenderElement::FocusIndicator(elem) => {
+                 RenderElement::<GlowRenderer>::capture_framebuffer(
+                     elem,
+--- a/src/shell/layout/mod.rs
++++ b/src/shell/layout/mod.rs
+@@ -16,6 +16,7 @@
+ 
+ pub mod floating;
+ pub mod tiling;
++pub(super) mod transition;
+ 
+ pub fn is_dialog(window: &CosmicSurface) -> bool {
+     // Check "window type"
+--- a/src/shell/layout/tiling/mod.rs
++++ b/src/shell/layout/tiling/mod.rs
+@@ -74,13 +74,13 @@
+ use tracing::trace;
+ use wayland_backend::server::ClientId;
+ 
++use super::{floating::FloatingLayout, transition};
+ mod blocker;
+ mod grabs;
+ pub use self::blocker::*;
+ pub use self::grabs::*;
+ 
+ pub const ANIMATION_DURATION: Duration = Duration::from_millis(200);
+-pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+ pub const MOUSE_ANIMATION_DELAY: Duration = Duration::from_millis(150);
+ pub const INITIAL_MOUSE_ANIMATION_DELAY: Duration = Duration::from_millis(500);
+ 
+@@ -418,7 +418,7 @@
+             .and_then(|focus_stack| TilingLayout::last_active_window(&tree, focus_stack))
+             .map(|(node_id, _)| node_id);
+         let duration = if minimize_rect.is_some() {
+-            MINIMIZE_ANIMATION_DURATION
++            transition::minimize_duration()
+         } else {
+             ANIMATION_DURATION
+         };
+@@ -501,7 +501,7 @@
+ 
+                 let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
+                 self.queue
+-                    .push_tree(tree, MINIMIZE_ANIMATION_DURATION, blocker);
++                    .push_tree(tree, transition::minimize_duration(), blocker);
+                 return;
+             }
+ 
+@@ -539,7 +539,7 @@
+ 
+                 let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
+                 self.queue
+-                    .push_tree(tree, MINIMIZE_ANIMATION_DURATION, blocker);
++                    .push_tree(tree, transition::minimize_duration(), blocker);
+                 return;
+             }
+         }
+@@ -1433,7 +1433,7 @@
+             TilingLayout::unmap_internal(&mut tree, &node_id);
+ 
+             let duration = if minimizing {
+-                MINIMIZE_ANIMATION_DURATION
++                transition::minimize_duration()
+             } else {
+                 ANIMATION_DURATION
+             };
+@@ -3903,6 +3903,7 @@
+     #[profiling::function]
+     pub fn render<R>(
+         &self,
++        floating: &FloatingLayout,
+         renderer: &mut R,
+         seat: Option<&Seat<State>>,
+         focused: Option<&CosmicMapped>,
+@@ -3937,17 +3938,12 @@
+             .then(|| &self.queue.trees.front().unwrap().0);
+ 
+         let percentage = if let Some(animation_start) = self.queue.animation_start {
+-            if *duration == Duration::ZERO {
+-                1.0
+-            } else {
+-                let now = Instant::now();
+-                let total = duration.as_millis() as f32;
+-                let since = now.duration_since(animation_start).as_millis() as f32;
+-                let percentage = since / total;
+-                debug_assert!(!percentage.is_nan());
+-                debug_assert!(!percentage.is_infinite());
+-                ease(EaseInOutCubic, 0.0, 1.0, percentage)
+-            }
++            ease(
++                EaseInOutCubic,
++                0.0,
++                1.0,
++                transition::progress(animation_start, *duration),
++            )
+         } else {
+             1.0
+         };
+@@ -3990,6 +3986,7 @@
+ 
+             // all old windows we want to fade out
+             render_old_tree_windows(
++                floating,
+                 reference_tree,
+                 target_tree,
+                 renderer,
+@@ -4031,6 +4028,7 @@
+ 
+         // all alive windows
+         render_new_tree_windows(
++            floating,
+             target_tree,
+             reference_tree,
+             renderer,
+@@ -4072,6 +4070,7 @@
+     #[profiling::function]
+     pub fn render_popups<R>(
+         &self,
++        floating: &FloatingLayout,
+         renderer: &mut R,
+         seat: Option<&Seat<State>>,
+         non_exclusive_zone: Rectangle<i32, Local>,
+@@ -4102,10 +4101,15 @@
+             .is_some()
+             .then(|| &self.queue.trees.front().unwrap().0);
+ 
++        // Zero duration is a real, immediate tree swap. Avoid a zero
++        // denominator in the popup path when animations are disabled.
+         let percentage = if let Some(animation_start) = self.queue.animation_start {
+-            let percentage = Instant::now().duration_since(animation_start).as_millis() as f32
+-                / duration.as_millis() as f32;
+-            ease(EaseInOutCubic, 0.0, 1.0, percentage)
++            ease(
++                EaseInOutCubic,
++                0.0,
++                1.0,
++                transition::progress(animation_start, *duration),
++            )
+         } else {
+             1.0
+         };
+@@ -4147,6 +4151,7 @@
+ 
+             // all old windows we want to fade out
+             render_old_tree_popups(
++                floating,
+                 reference_tree,
+                 target_tree,
+                 renderer,
+@@ -4185,6 +4190,7 @@
+ 
+         // all alive windows
+         render_new_tree_popups(
++            floating,
+             target_tree,
+             reference_tree,
+             renderer,
+@@ -4865,6 +4871,7 @@
+ }
+ 
+ fn render_old_tree_popups<R>(
++    floating: &FloatingLayout,
+     reference_tree: &Tree<Data>,
+     target_tree: &Tree<Data>,
+     renderer: &mut R,
+@@ -4882,6 +4889,7 @@
+     CosmicStackRenderElement<R>: RenderElement<R>,
+ {
+     render_old_tree(
++        floating,
+         reference_tree,
+         target_tree,
+         geometries,
+@@ -4902,6 +4910,7 @@
+ }
+ 
+ fn render_old_tree_windows<R>(
++    floating: &FloatingLayout,
+     reference_tree: &Tree<Data>,
+     target_tree: &Tree<Data>,
+     renderer: &mut R,
+@@ -4952,6 +4961,7 @@
+         };
+ 
+     render_old_tree(
++        floating,
+         reference_tree,
+         target_tree,
+         geometries,
+@@ -5015,6 +5025,7 @@
+ }
+ 
+ fn render_old_tree(
++    floating: &FloatingLayout,
+     reference_tree: &Tree<Data>,
+     target_tree: &Tree<Data>,
+     geometries: Option<HashMap<NodeId, Rectangle<i32, Local>>>,
+@@ -5045,7 +5056,7 @@
+                     _ => unreachable!(),
+                 },
+             )
+-            .filter(|(mapped, _, _, _)| !mapped.is_maximized(false))
++            .filter(|(mapped, _, _, _)| !floating.paints_tile(mapped))
+             .filter(|(mapped, _, _, _)| {
+                 if let Some(root) = target_tree.root_node_id() {
+                     is_swap_mode
+@@ -5057,17 +5068,19 @@
+                     true
+                 }
+             })
+-            .for_each(|(mapped, original_geo, mut scaled_geo, minimize_geo)| {
+-                if let Some(minimize_geo) = minimize_geo {
+-                    scaled_geo = Some(
+-                        ease(
+-                            EaseInOutCubic,
+-                            EaseRectangle(*original_geo),
+-                            EaseRectangle(*minimize_geo),
+-                            percentage,
+-                        )
+-                        .unwrap(),
++            .for_each(|(mapped, original_geo, scaled_geo, minimize_geo)| {
++                let elem_geometry = mapped.geometry().to_physical_precise_round(output_scale);
++                if let Some(icon) = minimize_geo {
++                    let (geo, alpha) = transition::minimize(
++                        *original_geo,
++                        *icon,
++                        1. - f64::from(percentage),
++                        false,
+                     );
++                    if alpha > 0. {
++                        processor(mapped, elem_geometry, geo, alpha, true);
++                    }
++                    return;
+                 }
+ 
+                 let (scale, offset) = scaled_geo
+@@ -5082,20 +5095,13 @@
+                     })
+                     .unwrap_or(*original_geo);
+ 
+-                let alpha = if minimize_geo.is_some() {
+-                    1.0 - ((percentage - 0.5).max(0.0) * 2.0)
+-                } else {
+-                    1.0 - percentage
+-                };
+-
+-                let elem_geometry = mapped.geometry().to_physical_precise_round(output_scale);
+-
+-                processor(mapped, elem_geometry, geo, alpha, minimize_geo.is_some())
++                processor(mapped, elem_geometry, geo, 1. - percentage, false)
+             });
+     }
+ }
+ 
+ fn render_new_tree_popups<R>(
++    floating: &FloatingLayout,
+     target_tree: &Tree<Data>,
+     reference_tree: Option<&Tree<Data>>,
+     renderer: &mut R,
+@@ -5124,6 +5130,7 @@
+     let swap_tree = swap_tree.flatten().filter(|_| is_active_output);
+ 
+     render_new_tree(
++        floating,
+         target_tree,
+         reference_tree,
+         geometries,
+@@ -5150,6 +5157,7 @@
+ }
+ 
+ fn render_new_tree_windows<R>(
++    floating: &FloatingLayout,
+     target_tree: &Tree<Data>,
+     reference_tree: Option<&Tree<Data>>,
+     renderer: &mut R,
+@@ -5326,6 +5334,7 @@
+ 
+     // render actual tree nodes
+     render_new_tree(
++        floating,
+         target_tree,
+         reference_tree,
+         geometries,
+@@ -5636,6 +5645,7 @@
+ }
+ 
+ fn render_new_tree(
++    floating: &FloatingLayout,
+     target_tree: &Tree<Data>,
+     reference_tree: Option<&Tree<Data>>,
+     geometries: Option<HashMap<NodeId, Rectangle<i32, Local>>>,
+@@ -5693,7 +5703,7 @@
+                     None
+                 }
+                 .unzip();
+-            let mut old_geo = old_original_geo.map(|original_geo| {
++            let old_geo = old_original_geo.map(|original_geo| {
+                 let (scale, offset) = old_scaled_geo
+                     .unwrap()
+                     .map(|adapted_geo| scale_to_center(original_geo, adapted_geo))
+@@ -5712,17 +5722,6 @@
+                 )
+             });
+ 
+-            let was_minimized = if let Data::Mapped {
+-                minimize_rect: Some(minimize_rect),
+-                ..
+-            } = &data
+-            {
+-                old_geo = Some((*minimize_rect, (percentage * 2.0).min(1.0)));
+-                true
+-            } else {
+-                false
+-            };
+-
+             let (scale, offset) = scaled_geo
+                 .map(|adapted_geo| scale_to_center(original_geo, adapted_geo))
+                 .unwrap_or_else(|| (1.0, (0, 0).into()));
+@@ -5739,27 +5738,25 @@
+                 })
+                 .unwrap_or(*original_geo);
+ 
+-            let (geo, alpha, animating) = if let Some((old_geo, alpha)) = old_geo.filter(|_| {
++            let (geo, alpha, animating) = if let Data::Mapped {
++                minimize_rect: Some(icon),
++                ..
++            } = data
++            {
++                let (geo, alpha) =
++                    transition::minimize(new_geo, *icon, f64::from(percentage), true);
++                (geo, alpha, geo != new_geo)
++            } else if let Some((old_geo, alpha)) = old_geo.filter(|_| {
+                 swap_desc.is_none_or(|desc| desc.node != node_id && desc.stack_window.is_none())
+             }) {
+                 (
+-                    if was_minimized {
+-                        ease(
+-                            EaseInOutCubic,
+-                            EaseRectangle(old_geo),
+-                            EaseRectangle(new_geo),
+-                            percentage,
+-                        )
+-                        .unwrap()
+-                    } else {
+-                        ease(
+-                            Linear,
+-                            EaseRectangle(old_geo),
+-                            EaseRectangle(new_geo),
+-                            percentage,
+-                        )
+-                        .unwrap()
+-                    },
++                    ease(
++                        Linear,
++                        EaseRectangle(old_geo),
++                        EaseRectangle(new_geo),
++                        percentage,
++                    )
++                    .unwrap(),
+                     alpha,
+                     old_geo != new_geo,
+                 )
+@@ -5768,7 +5765,7 @@
+             };
+ 
+             if let Data::Mapped { mapped, .. } = data
+-                && mapped.is_maximized(false)
++                && floating.paints_tile(mapped)
+             {
+                 return;
+             }
+--- a/src/shell/workspace.rs
++++ b/src/shell/workspace.rs
+@@ -59,6 +59,7 @@
+ 
+ use super::{
+     CosmicMappedRenderElement, CosmicSurface, ResizeDirection, ResizeMode,
++    aster::effects,
+     element::{
+         CosmicMapped, CosmicMappedKey, MaximizedState, resize_indicator::ResizeIndicator,
+         stack::CosmicStackRenderElement, swap_indicator::SwapIndicator,
+@@ -69,7 +70,10 @@
+         target::{KeyboardFocusTarget, PointerFocusTarget, WindowGroup},
+     },
+     grabs::ResizeEdge,
+-    layout::tiling::{Data, NodeDesc},
++    layout::{
++        tiling::{Data, NodeDesc},
++        transition,
++    },
+ };
+ 
+ const FULLSCREEN_ANIMATION_DURATION: Duration = Duration::from_millis(200);
+@@ -215,6 +219,8 @@
+     pub previous_geometry: Option<Rectangle<i32, Local>>,
+     start_at: Option<Instant>,
+     pub ended_at: Option<Instant>,
++    // Keep the icon separate from the saved unfullscreen rectangle.
++    minimize_icon: Option<Rectangle<i32, Local>>,
+ }
+ 
+ impl PartialEq for FullscreenSurface {
+@@ -224,6 +230,37 @@
+ }
+ 
+ impl FullscreenSurface {
++    fn duration(&self) -> Duration {
++        if self.minimize_icon.is_some() {
++            transition::minimize_duration()
++        } else {
++            FULLSCREEN_ANIMATION_DURATION
++        }
++    }
++
++    fn frame(&self, fullscreen: Rectangle<i32, Local>) -> (Rectangle<i32, Local>, f32) {
++        let (start, entering) = match (self.start_at, self.ended_at) {
++            (Some(start), _) => (start, true),
++            (_, Some(end)) => (end, false),
++            _ => return (fullscreen, 1.),
++        };
++        let t = transition::progress(start, self.duration());
++        let visible = if entering { t } else { 1. - t };
++        if let Some(icon) = self.minimize_icon {
++            transition::minimize(fullscreen, icon, effects::ease(visible), entering)
++        } else {
++            let previous = self.previous_geometry.unwrap_or(fullscreen);
++            let target = ease(
++                EaseInOutCubic,
++                EaseRectangle(previous),
++                EaseRectangle(fullscreen),
++                visible,
++            )
++            .0;
++            (target, ease(EaseInOutCubic, 0.0, 1.0, visible))
++        }
++    }
++
+     pub fn is_animating(&self) -> bool {
+         self.start_at.is_some() || self.ended_at.is_some()
+     }
+@@ -551,8 +588,9 @@
+         for f in self.fullscreen_surfaces.iter_mut() {
+             if let Some(start) = f.start_at.as_ref() {
+                 let duration_since = Instant::now().duration_since(*start);
+-                if duration_since > FULLSCREEN_ANIMATION_DURATION {
++                if duration_since >= f.duration() {
+                     f.start_at.take();
++                    f.minimize_icon.take();
+                     self.dirty.store(true, Ordering::SeqCst);
+                 }
+             }
+@@ -560,7 +598,7 @@
+ 
+         self.fullscreen_surfaces.retain(|f| {
+             if let Some(end) = f.ended_at
+-                && Instant::now().duration_since(end) >= FULLSCREEN_ANIMATION_DURATION
++                && Instant::now().duration_since(end) >= f.duration()
+             {
+                 self.dirty.store(true, Ordering::SeqCst);
+                 return false;
+@@ -1010,7 +1048,7 @@
+                     ManagedLayer::Tiling if self.tiling_enabled => {
+                         // should still be mapped in tiling
+                         let geo = self.tiling_layer.element_geometry(elem);
+-                        self.floating_layer.unmap(elem, geo);
++                        self.floating_layer.return_to_tile(elem, geo);
+                         elem.output_enter(&self.output, elem.bbox());
+                         elem.set_maximized(false);
+                         elem.set_geometry(state.original_geometry.to_global(&self.output));
+@@ -1022,17 +1060,11 @@
+ 
+                     x => {
+                         let use_geometry = !matches!(x, ManagedLayer::Tiling);
+-                        elem.set_maximized(false);
+-                        self.floating_layer.map_internal(
+-                            elem.clone(),
+-                            use_geometry.then_some(state.original_geometry.loc),
+-                            use_geometry.then_some(state.original_geometry.size.as_logical()),
+-                            None,
++                        self.floating_layer.unmaximize(
++                            elem,
++                            use_geometry.then_some(state.original_geometry),
++                            state.original_snapped,
+                         );
+-                        // Re-apply the snap if the window was snapped before maximizing
+-                        if let Some(corners) = state.original_snapped {
+-                            self.floating_layer.snap_to_corner(elem, &corners);
+-                        }
+                         Some(state.original_geometry)
+                     }
+                 }
+@@ -1052,21 +1084,14 @@
+             .position(|f| f.ended_at.is_none() && &f.surface == surface)
+         {
+             let fullscreen_state = self.fullscreen_surfaces.get(idx)?.clone();
+-            {
++            if transition::minimize_duration().is_zero() {
++                self.fullscreen_surfaces.remove(idx);
++                self.dirty.store(true, Ordering::SeqCst);
++            } else {
+                 let f = self.fullscreen_surfaces.get_mut(idx)?;
+-                f.previous_geometry = Some(to);
+-                f.ended_at = Some(
+-                    Instant::now()
+-                        - (FULLSCREEN_ANIMATION_DURATION
+-                            - f.start_at
+-                                .take()
+-                                .map(|earlier| {
+-                                    Instant::now()
+-                                        .duration_since(earlier)
+-                                        .min(FULLSCREEN_ANIMATION_DURATION)
+-                                })
+-                                .unwrap_or(FULLSCREEN_ANIMATION_DURATION)),
+-                );
++                f.minimize_icon = Some(to);
++                f.start_at = None;
++                f.ended_at = Some(Instant::now());
+             }
+ 
+             fullscreen_state.surface.set_minimized(true);
+@@ -1162,12 +1187,17 @@
+                 self.focus_stack
+                     .get_mut(seat)
+                     .append(FocusTarget::Fullscreen(surface.clone()));
++                // A rapid restore must replace the outgoing frame rather
++                // than showing two copies of the same fullscreen surface.
++                self.fullscreen_surfaces.retain(|f| f.surface != surface);
++                let animate = !transition::minimize_duration().is_zero();
+                 self.fullscreen_surfaces.push(FullscreenSurface {
+                     surface,
+                     previous_state: previous.clone().map(|p| p.previous_state),
+                     previous_geometry: previous.map(|p| p.previous_geometry),
+-                    start_at: None,
++                    start_at: animate.then(Instant::now),
+                     ended_at: None,
++                    minimize_icon: animate.then_some(from),
+                 });
+                 self.dirty.store(true, Ordering::SeqCst);
+                 None
+@@ -1176,22 +1206,26 @@
+                 let current_output_size = self.output.geometry().size.as_logical();
+                 let previous_position = previous.position_relative(current_output_size);
+ 
++                if !window.alive() {
++                    return None;
++                }
+                 window.set_minimized(false);
+-                self.floating_layer
+-                    .remap_minimized(window.clone(), from, previous_position);
+-
+                 if previous.was_maximized {
+-                    let geometry = self.floating_layer.element_geometry(&window).unwrap();
+-                    let mut state = window.maximized_state.lock().unwrap();
+-                    *state = Some(MaximizedState {
+-                        original_geometry: geometry,
++                    // A sleeping client may still have a maximized buffer.
++                    // Restore the saved rectangle directly, without an
++                    // intermediate configure at the wrong size.
++                    *window.maximized_state.lock().unwrap() = Some(MaximizedState {
++                        original_geometry: Rectangle::new(previous_position, previous.geometry.size),
+                         original_layer: ManagedLayer::Floating,
+                         original_snapped: previous.was_snapped,
+                     });
+-                    std::mem::drop(state);
+-                    self.floating_layer.map_maximized(window, geometry, true);
+-                } else if let Some(corners) = previous.was_snapped {
+-                    self.floating_layer.snap_to_corner(&window, &corners);
++                    self.floating_layer.restore_maximized(window, from);
++                } else {
++                    self.floating_layer
++                        .remap_minimized(window.clone(), from, previous_position);
++                    if let Some(corners) = previous.was_snapped {
++                        self.floating_layer.snap_to_corner(&window, &corners);
++                    }
+                 }
+ 
+                 None
+@@ -1223,7 +1257,7 @@
+                             original_snapped: None,
+                         });
+                         std::mem::drop(state);
+-                        self.floating_layer.map_maximized(window, from, true);
++                        self.floating_layer.restore_maximized(window, from);
+                     }
+                 } else {
+                     self.floating_layer.map(window.clone(), None);
+@@ -1240,7 +1274,7 @@
+                             original_snapped: None,
+                         });
+                         std::mem::drop(state);
+-                        self.floating_layer.map_maximized(window, from, true);
++                        self.floating_layer.restore_maximized(window, from);
+                     } else {
+                         // get the right animation
+                         self.floating_layer
+@@ -1278,6 +1312,7 @@
+             previous_geometry,
+             start_at: Some(Instant::now()),
+             ended_at: None,
++            minimize_icon: None,
+         });
+     }
+ 
+@@ -1337,6 +1372,7 @@
+             focus_stack.retain(|t| t != &surface.surface);
+         }
+ 
++        surface.minimize_icon = None;
+         surface.ended_at = Some(
+             Instant::now()
+                 - (FULLSCREEN_ANIMATION_DURATION
+@@ -1649,42 +1685,10 @@
+         let mut render_fullscreen =
+             |fullscreen: &FullscreenSurface, renderer: &mut R, output_scale: f64| {
+                 let fullscreen_geo = self.fullscreen_geometry_for(fullscreen);
+-                let previous_geo = fullscreen
+-                    .previous_geometry
+-                    .as_ref()
+-                    .unwrap_or(&fullscreen_geo);
+-
+-                let (target_geo, alpha) = match (fullscreen.start_at, fullscreen.ended_at) {
+-                    (Some(started), _) => {
+-                        let duration = Instant::now().duration_since(started).as_secs_f64()
+-                            / FULLSCREEN_ANIMATION_DURATION.as_secs_f64();
+-                        (
+-                            ease(
+-                                EaseInOutCubic,
+-                                EaseRectangle(*previous_geo),
+-                                EaseRectangle(fullscreen_geo),
+-                                duration,
+-                            )
+-                            .0,
+-                            ease(EaseInOutCubic, 0.0, 1.0, duration),
+-                        )
+-                    }
+-                    (_, Some(ended)) => {
+-                        let duration = Instant::now().duration_since(ended).as_secs_f64()
+-                            / FULLSCREEN_ANIMATION_DURATION.as_secs_f64();
+-                        (
+-                            ease(
+-                                EaseInOutCubic,
+-                                EaseRectangle(fullscreen_geo),
+-                                EaseRectangle(*previous_geo),
+-                                duration,
+-                            )
+-                            .0,
+-                            ease(EaseInOutCubic, 1.0, 0.0, duration),
+-                        )
+-                    }
+-                    (None, None) => (fullscreen_geo, 1.0),
+-                };
++                let (target_geo, alpha) = fullscreen.frame(fullscreen_geo);
++                if alpha <= 0. || fullscreen.surface.0.geometry().size.is_empty() {
++                    return;
++                }
+ 
+                 let render_loc = target_geo
+                     .loc
+@@ -1806,6 +1810,7 @@
+ 
+             //tiling surfaces
+             self.tiling_layer.render(
++                &self.floating_layer,
+                 renderer,
+                 render_focus.then_some(last_active_seat),
+                 render_focus
+@@ -1878,42 +1883,7 @@
+ 
+         if let Some(fullscreen) = top_fullscreen {
+             let fullscreen_geo = self.fullscreen_geometry_for(fullscreen);
+-            let previous_geo = fullscreen
+-                .previous_geometry
+-                .as_ref()
+-                .unwrap_or(&fullscreen_geo);
+-
+-            let (target_geo, alpha) = match (fullscreen.start_at, fullscreen.ended_at) {
+-                (Some(started), _) => {
+-                    let duration = Instant::now().duration_since(started).as_secs_f64()
+-                        / FULLSCREEN_ANIMATION_DURATION.as_secs_f64();
+-                    (
+-                        ease(
+-                            EaseInOutCubic,
+-                            EaseRectangle(*previous_geo),
+-                            EaseRectangle(fullscreen_geo),
+-                            duration,
+-                        )
+-                        .0,
+-                        ease(EaseInOutCubic, 0.0, 1.0, duration),
+-                    )
+-                }
+-                (_, Some(ended)) => {
+-                    let duration = Instant::now().duration_since(ended).as_secs_f64()
+-                        / FULLSCREEN_ANIMATION_DURATION.as_secs_f64();
+-                    (
+-                        ease(
+-                            EaseInOutCubic,
+-                            EaseRectangle(fullscreen_geo),
+-                            EaseRectangle(*previous_geo),
+-                            duration,
+-                        )
+-                        .0,
+-                        ease(EaseInOutCubic, 1.0, 0.0, duration),
+-                    )
+-                }
+-                (None, None) => (fullscreen_geo, 1.0),
+-            };
++            let (target_geo, alpha) = fullscreen.frame(fullscreen_geo);
+ 
+             let render_loc = target_geo
+                 .loc
+@@ -1966,6 +1936,7 @@
+ 
+             //tiling surfaces
+             self.tiling_layer.render_popups(
++                &self.floating_layer,
+                 renderer,
+                 render_focus.then_some(last_active_seat),
+                 zone,
+--- a/src/wayland/handlers/toplevel_management.rs
++++ b/src/wayland/handlers/toplevel_management.rs
+@@ -296,13 +296,28 @@
+             })
+         })
+         .unwrap_or_else(|| {
++            // The panel's layer-shell anchor remains accurate even while
++            // auto-hide or dodge removes its exclusive work-area margin.
++            use smithay::wayland::shell::wlr_layer::Anchor;
+             let output_size = output.geometry().size;
++            let map = layer_map_for_output(output);
++            let top = map
++                .layers()
++                .find(|layer| layer.namespace() == "aster-panel")
++                .map(|panel| panel.cached_state().anchor.contains(Anchor::TOP))
++                .unwrap_or_else(|| {
++                    let work = map.non_exclusive_zone();
++                    work.loc.y > output_size.h - work.loc.y - work.size.h
++                });
++            let extent = 40.min(output_size.w).min(output_size.h).max(1);
++            let y = if top {
++                0
++            } else {
++                (output_size.h - extent).max(0)
++            };
+             Rectangle::new(
+-                Point::from((
+-                    (output_size.w / 2) - 100,
+-                    output_size.h - (output_size.h / 3) - 50,
+-                )),
+-                Size::from((200, 100)),
++                Point::from(((output_size.w - extent).max(0) / 2, y)),
++                Size::from((extent, extent)),
+             )
+         })
+         .as_local()
