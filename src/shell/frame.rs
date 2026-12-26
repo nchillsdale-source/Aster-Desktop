@@ -1,6 +1,8 @@
 //! Window geometry for Aster tools drawn on an overlay. Layer-shell windows
 //! cannot ask a compositor to move a child inside their surface. Keep a single
 //! work area in logical pixels and use it for placement, drag and resize.
+pub(super) mod animation;
+mod native;
 use super::*;
 use crate::{
     config,
@@ -28,18 +30,26 @@ impl Page {
         let dialog = (840, 630);
         let editor = (700, 610);
         let (key, title, initial, minimum) = match self {
+            Self::Handoff => ("handoff-window", "Session Handoff", (720, 602), (470, 385)),
+            Self::Welcome => ("welcome-window", "Quick Setup", (710, 625), (500, 406)),
+            Self::ModelMonitor => (
+                "model-monitor-window",
+                "Model Monitor",
+                (680, 560),
+                (440, 340),
+            ),
             Self::Agents => ("agents-window", "Agent Center", app, (700, 455)),
             Self::Settings => ("settings-window", "Aster Settings", app, (700, 450)),
             Self::Workspaces => ("projects-window", "Project Workspaces", dialog, (610, 428)),
             Self::WorkspaceSettings(..) => {
-                ("access-window", "Workspace settings", dialog, (610, 428))
+                ("access-window", "Workspace Settings", dialog, (610, 428))
             }
-            Self::Guide(_) => ("guide-window", "Aster guide", dialog, (520, 400)),
+            Self::Guide(_) => ("guide-window", "Aster User Guide", dialog, (520, 400)),
             Self::LocalMcp => ("mcp-window", "Local MCP", dialog, (600, 442)),
             Self::Assistant => ("assistant-window", "Assistant", (520, 0), (420, 424)),
             Self::Taskbar => ("taskbar-window", "Taskbar & Dock", editor, (524, 400)),
             Self::Widgets(_) => ("widgets-window", "Widgets", editor, (472, 400)),
-            Self::MenuSettings => ("start-window", "Start menu", (560, 446), (484, 400)),
+            Self::MenuSettings => ("start-window", "Start Menu", (560, 446), (484, 400)),
             _ => return None,
         };
         Some(Spec {
@@ -164,6 +174,7 @@ enum Snap {
 /// gesture state, including any half-finished pointer operation.
 struct Frame {
     spec: Spec,
+    shell: Weak<Shell>,
     surface: glib::WeakRef<gtk::Box>,
     layer: glib::WeakRef<gtk::Overlay>,
     panel: Weak<Panel>,
@@ -218,6 +229,9 @@ impl Frame {
     }
 
     fn begin(&self, origin: (f64, f64), edge: (i32, i32)) {
+        if let Some(shell) = self.shell.upgrade() {
+            shell.cancel_flight();
+        }
         if let Some(rect) = self.area() {
             self.motion.set(Some(Motion {
                 origin,
@@ -323,11 +337,39 @@ impl Frame {
             (rect.x - room.x).clamp(0, (room.w - rect.w).max(0)),
             (rect.y - room.y).clamp(0, (room.h - rect.h).max(0)),
         ));
+        if target == self.placement.get() {
+            return;
+        }
+        if motion.edge == (0, 0) {
+            if let (Some(shell), Some(tool)) = (self.shell.upgrade(), self.surface.upgrade()) {
+                let (left, top) = target.position.unwrap();
+                let to = Rect {
+                    x: room.x + left,
+                    y: room.y + top,
+                    ..rect
+                };
+                let (x, y) = tool
+                    .translate_coordinates(&shell.stage, 0, 0)
+                    .unwrap_or((rect.x, rect.y));
+                let from = Rect {
+                    x,
+                    y,
+                    w: tool.allocated_width(),
+                    h: tool.allocated_height(),
+                };
+                shell.drag_flight(&tool, from, to);
+            }
+        }
         self.apply(target, false);
     }
 
     fn end(&self) {
         if let Some(motion) = self.motion.take() {
+            if motion.edge == (0, 0) {
+                if let (Some(shell), Some(tool)) = (self.shell.upgrade(), self.surface.upgrade()) {
+                    shell.drop_flight(&tool, self.preview.get().is_some());
+                }
+            }
             let mut placement = self.placement.get();
             if let Some(zone) = self.preview.get() {
                 placement = motion.before;
@@ -433,8 +475,16 @@ impl Frame {
         let maximize = self.maximize.clone();
         maximize.connect_activate(glib::clone!(@weak self as frame=>move|_,_|{
             frame.motion.take();
+            frame.preview_snap(None);
             let mut p=frame.placement.get();
             p.expanded = !p.expanded;
+            if let (Some(shell), Some(tool), Some(room)) = (frame.shell.upgrade(), frame.surface.upgrade(), frame.room()) {
+                shell.cancel_flight();
+                tool.set_opacity(1.);
+                if let (Some(from),Some(to)) = (frame.area(),frame.measure(p, room)) {
+                    shell.resize_flight(&tool,from,to);
+                }
+            }
             frame.apply(p,true);
         }));
         group.add_action(&maximize);
@@ -458,9 +508,11 @@ impl Frame {
                     "move-start"=> if let Some(p)=point {frame.begin(p,(0,0));},
                     "move"=>if let Some(p)=point{frame.drag(p);},
                     "move-end"=>frame.end(),
-                    "minimize"=>shell.minimize(),
+                    "minimize"=>shell.minimize_animated(),
+                    "close" if shell.active_page()==Some(Page::Welcome) => shell.skip_welcome(),
                     "close"=>shell.close(),
                     _=>{
+                        shell.cancel_flight();
                         let mut p=frame.placement.get();
                         p.expanded=false;
                         p.snapped=match name {"snap-left"=>Some(Side::Left),"snap-right"=>Some(Side::Right),_=>None};
@@ -484,6 +536,7 @@ impl Shell {
         let placement: Placement = config::load(spec.key);
         let frame = Rc::new(Frame {
             spec,
+            shell: Rc::downgrade(self),
             layer: layer.downgrade(),
             surface: surface.downgrade(),
             panel: Rc::downgrade(self.taskbar()),
@@ -497,12 +550,26 @@ impl Shell {
             ),
         });
         surface.style_context().add_class("aster-window");
-        surface.connect_unmap(glib::clone!(@weak frame => move |_| {
+        surface.connect_unmap(glib::clone!(@weak frame => move |tool| {
+            tool.set_opacity(1.);
             if let Some(motion) = frame.motion.take() {
                 frame.preview_snap(None);
                 frame.apply(motion.before, false);
             }
         }));
+        // Each GtkOverlay child has a private GDK parent window that
+        // normally consumes clicks across its entire allocation. Restrict
+        // that window to this frame, including its grips. Setting the whole
+        // layer pass-through also loses the GTK 3 titlebar's input window.
+        let shape = glib::clone!(@weak layer => move |tool:&gtk::Box| {
+            let Some(parent) = layer.parent_window() else {return;};
+            let Some((x,y)) = tool.translate_coordinates(&layer,0,0) else {return;};
+            let r = cairo::RectangleInt::new(x - EDGE, y - EDGE,
+                tool.allocated_width() + 2*EDGE, tool.allocated_height() + 2*EDGE);
+            parent.input_shape_combine_region(&cairo::Region::create_rectangle(&r),0,0);
+        });
+        surface.connect_map(shape.clone());
+        surface.connect_size_allocate(move |tool, _| shape(tool));
         frame.bind(self, surface);
         for (id, x, y, cursor) in GRIPS {
             frame.grip(layer, id, x, y, cursor);
@@ -510,13 +577,41 @@ impl Shell {
         layer.connect_get_child_position(move |_, child| frame.position(child));
     }
 
+    // Only a user-initiated minimize gets an animation. An automatic switch
+    // to a new tool, overview or session lock must retire old content now.
+    fn minimize_animated(self: &Rc<Self>) {
+        let surface = self.popup.borrow().as_ref().map(|p| p.surface.clone());
+        if let Some(surface) = surface {
+            self.taskbar()
+                .restore_count(self.minimized.borrow().len() + 1);
+            self.minimize_flight(&surface, false);
+            self.stow();
+        }
+    }
+
     /// Keep a minimized form in memory only for this workspace. Unmapping
     /// invalidates file reviews exactly as closing would. The original taskbar
     /// icon, keyboard shortcut and restore menu all lead to the same view.
     pub(super) fn minimize(self: &Rc<Self>) {
+        self.cancel_flight();
+        self.stow();
+    }
+
+    fn stow(self: &Rc<Self>) {
         let Some(popup) = self.popup.take() else {
             return;
         };
+        if let Some(host) = &popup.host {
+            popup.remember_focus(host);
+            if popup.page == Page::Agents {
+                self.agents.minimized(self.project().id);
+            }
+            host.iconify();
+            self.background.borrow_mut().push(popup);
+            self.taskbar().refresh();
+            return;
+        }
+        popup.remember_focus(self.controls());
         if popup.page == Page::Settings {
             if let Some(browser) = self.settings_browser.borrow().upgrade() {
                 browser.remember_input(self.controls(), &popup.surface);
@@ -525,6 +620,7 @@ impl Shell {
         self.hide_hint();
         self.stage.remove(&popup.layer);
         self.minimized.borrow_mut().push(popup);
+        self.uncover_preview();
         self.update_overlays();
         self.taskbar().restore_count(self.minimized.borrow().len());
         self.taskbar().refresh();
@@ -563,7 +659,11 @@ impl Shell {
         menu.popup();
     }
 
-    pub(super) fn restore_tool(&self, page: Page, setting: settings::Destination) -> bool {
+    pub(super) fn restore_tool(
+        self: &Rc<Self>,
+        page: Page,
+        setting: settings::Destination,
+    ) -> bool {
         let mut saved = self.minimized.borrow_mut();
         let Some(index) = saved
             .iter()
@@ -574,10 +674,10 @@ impl Shell {
         let popup = saved.remove(index);
         let count = saved.len();
         drop(saved);
-        self.taskbar().restore_count(count);
         // A different widget editor needs new content. Settings deep links
         // can navigate in place, keeping a pending permissions draft.
         if popup.page != page {
+            self.taskbar().restore_count(count);
             return false;
         }
         popup
@@ -593,21 +693,30 @@ impl Shell {
         }
         self.stage.add_overlay(&popup.layer);
         let layer = popup.layer.clone();
+        let tool = popup.surface.clone();
+        let focus = popup.focus.upgrade();
         self.popup.replace(Some(popup));
         // Content was already shown. Preserve intentionally hidden controls
         // (e.g. a canceled review) when reattaching this window.
         layer.show();
         self.update_overlays();
+        self.minimize_flight(&tool, true);
+        self.taskbar().restore_count(count);
         if page == Page::Settings {
             if let Some(browser) = self.settings_browser.borrow().upgrade() {
                 browser.restore_input(self.controls());
             }
+        } else if let Some(widget) = focus.filter(|w| w.is_mapped() && w.is_sensitive()) {
+            super::stack::focus_control(&widget);
+        } else {
+            tool.child_focus(gtk::DirectionType::TabForward);
         }
         self.taskbar().refresh();
         true
     }
 
     pub(super) fn clear_minimized(&self) {
+        self.cancel_flight();
         self.minimized.take();
         self.taskbar().restore_count(0);
     }
