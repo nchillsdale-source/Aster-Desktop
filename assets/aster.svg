@@ -1,9 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
   <title>Aster Desktop</title>
-  <desc>An eight-point peach star on a dark rounded tile, used by the desktop launcher.</desc>
-  <rect x="1" y="1" width="62" height="62" rx="17" fill="#191c24"/>
-  <g stroke="#ffb38b" stroke-width="8" stroke-linecap="round" fill="none">
-    <path d="M32 12v14M32 38v14M12 32h14M38 32h14"/>
-    <path transform="rotate(45 32 32)" d="M32 12v14M32 38v14M12 32h14M38 32h14"/>
+  <desc>Overlapping lilac and violet aster petals with peach tips around a golden center.</desc>
+  <defs>
+    <linearGradient id="shade" x1=".4" y1="0" x2=".63" y2="1">
+      <stop stop-color="#9537bc"/><stop offset=".48" stop-color="#521878"/><stop offset="1" stop-color="#381754"/>
+    </linearGradient>
+    <linearGradient id="ray" x1=".3" y1="0" x2=".57" y2=".95">
+      <stop stop-color="#ffb9a2"/><stop offset=".15" stop-color="#e6a0ef"/>
+      <stop offset=".53" stop-color="#9561f3"/><stop offset=".82" stop-color="#5525ae"/>
+      <stop offset="1" stop-color="#35104e"/>
+    </linearGradient>
+    <linearGradient id="light" x1=".57" y1=".02" x2=".47" y2=".98">
+      <stop stop-color="#ffc5b9"/><stop offset=".21" stop-color="#edb8fa"/>
+      <stop offset=".63" stop-color="#a68aff"/><stop offset="1" stop-color="#6b36ba"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".54" y1="0" x2=".46" y2="1">
+      <stop stop-color="#cb76f6"/><stop offset=".52" stop-color="#a147d9"/>
+      <stop offset="1" stop-color="#60117e"/>
+    </linearGradient>
+    <linearGradient id="glint" x1=".52" y1="0" x2=".38" y2="1">
+      <stop stop-color="#f6baff"/><stop offset=".55" stop-color="#ca93ff"/>
+      <stop offset="1" stop-color="#9233c8"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".43" cy=".22" r=".79">
+      <stop stop-color="#ffe054"/><stop offset=".52" stop-color="#ffb103"/><stop offset="1" stop-color="#f47300"/>
+    </radialGradient>
+    <path id="rear" d="M-4-13C-16-22-16-43-1-48 12-43 12-26 4-13Z" fill="url(#shade)"/>
+    <g id="petal">
+      <path d="M0-60C-1-50-15-43-10-20L-3-6C12-18 16-44 0-60Z" fill="url(#ray)"/>
+      <path d="M0-60C-1-50-15-43-10-20L-8-16C-2-24 9-40 0-60Z" fill="url(#light)"/>
+    </g>
+    <g id="floret">
+      <path d="M0-28C-10-19-8-10-3-4 5-9 6-19 0-28Z" fill="url(#fold)"/>
+      <path d="M0-28C-10-19-8-10-3-4-4-15 1-21 0-28Z" fill="url(#glint)"/>
+    </g>
+  </defs>
+  <g transform="translate(64 64)">
+    <circle r="42" fill="#521878"/>
+    <use xlink:href="#rear" transform="rotate(18.5)"/>
+    <use xlink:href="#rear" transform="rotate(51.227)"/>
+    <use xlink:href="#rear" transform="rotate(83.955)"/>
+    <use xlink:href="#rear" transform="rotate(116.682)"/>
+    <use xlink:href="#rear" transform="rotate(149.409)"/>
+    <use xlink:href="#rear" transform="rotate(182.136)"/>
+    <use xlink:href="#rear" transform="rotate(214.864)"/>
+    <use xlink:href="#rear" transform="rotate(247.591)"/>
+    <use xlink:href="#rear" transform="rotate(280.318)"/>
+    <use xlink:href="#rear" transform="rotate(313.045)"/>
+    <use xlink:href="#rear" transform="rotate(345.773)"/>
+    <use xlink:href="#petal" transform="rotate(2)"/>
+    <use xlink:href="#petal" transform="rotate(34.727)"/>
+    <use xlink:href="#petal" transform="rotate(67.455)"/>
+    <use xlink:href="#petal" transform="rotate(100.182)"/>
+    <use xlink:href="#petal" transform="rotate(132.909)"/>
+    <use xlink:href="#petal" transform="rotate(165.636)"/>
+    <use xlink:href="#petal" transform="rotate(198.364)"/>
+    <use xlink:href="#petal" transform="rotate(231.091)"/>
+    <use xlink:href="#petal" transform="rotate(263.818)"/>
+    <use xlink:href="#petal" transform="rotate(296.545)"/>
+    <use xlink:href="#petal" transform="rotate(329.273)"/>
+    <circle r="17" fill="#6b168e"/>
+    <use xlink:href="#floret" transform="rotate(12)"/>
+    <use xlink:href="#floret" transform="rotate(52)"/>
+    <use xlink:href="#floret" transform="rotate(92)"/>
+    <use xlink:href="#floret" transform="rotate(132)"/>
+    <use xlink:href="#floret" transform="rotate(172)"/>
+    <use xlink:href="#floret" transform="rotate(212)"/>
+    <use xlink:href="#floret" transform="rotate(252)"/>
+    <use xlink:href="#floret" transform="rotate(292)"/>
+    <use xlink:href="#floret" transform="rotate(332)"/>
+    <circle r="9" fill="#461066" opacity=".46"/>
+    <circle r="8.4" fill="url(#sun)"/>
   </g>
 </svg>
