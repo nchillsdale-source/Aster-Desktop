@@ -1,14 +1,15 @@
 //! Optional assistant sidebar. The shell has no background model process and
 //! the client never receives a reference to a file, terminal, note or clip.
 //! Drafts stay in memory. Saved conversations are an explicit per-workspace
-//! preference. Only the display formatter and local transport are shared with
-//! the Agent Center, never the sidebar's context or conversation.
+//! preference. Agent Center shares formatting, transport and completed
+//! output speeds. The sidebar keeps its context and conversations separate.
 mod actions;
 pub(crate) mod markdown;
+pub(crate) mod monitor;
 pub(crate) mod ollama;
 mod workspace;
 
-use crate::ui;
+use crate::{locale::tr, ui};
 use gtk::prelude::*;
 use ollama::Message;
 use std::{
@@ -102,7 +103,8 @@ impl Chat {
                 Ok(names) => {
                     if names.is_empty() {
                         chat.warning.replace(Some(
-                            "No local models found. Add a model in Ollama, then refresh.".into(),
+                            tr("No local models found. Add a model in Ollama, then refresh.")
+                                .into(),
                         ));
                     }
                     let mut selected = chat.selected.borrow_mut();
@@ -130,7 +132,7 @@ impl Chat {
         }
         if prompt.len() > 32768 {
             self.warning
-                .replace(Some("Shorten the message to 32 KiB or less.".into()));
+                .replace(Some(tr("Shorten the message to 32 KiB or less.").into()));
             self.render();
             return;
         }
@@ -148,9 +150,10 @@ impl Chat {
             return;
         }
         let guide = crate::guidance::Guide::new(&project, shell.nested);
+        let model = self.selected.borrow().clone();
         let body = ollama::question(
             guide.system(),
-            &self.selected.borrow(),
+            &model,
             project.access.local_context,
             &self.messages.borrow(),
             &prompt,
@@ -162,7 +165,11 @@ impl Chat {
                 return;
             };
             chat.request.take();
-            match result.and_then(|value| ollama::answer(&value)) {
+            match result.and_then(|value| {
+                let answer = ollama::answer(&value)?;
+                monitor::record(chat.workspace, monitor::measurement(model, &value));
+                Ok(answer)
+            }) {
                 Ok(answer) => {
                     chat.draft.take();
                     let mut history = chat.messages.borrow_mut();
@@ -216,8 +223,12 @@ impl Chat {
         let busy = self.request.borrow().is_some();
         let available = !self.models.borrow().is_empty();
         let offline = self.offline();
-        let head = ui::window::header("Assistant", "system-users-symbolic", "Close assistant");
-        let clear = ui::icon_button("edit-clear-all-symbolic", "Clear this chat");
+        let head = ui::window::header(
+            tr("Assistant"),
+            "system-users-symbolic",
+            tr("Close Assistant"),
+        );
+        let clear = ui::icon_button("edit-clear-all-symbolic", tr("Clear This Chat"));
         clear.set_sensitive(
             !busy && (!self.messages.borrow().is_empty() || !self.draft.borrow().is_empty()),
         );
@@ -225,19 +236,19 @@ impl Chat {
             chat.clear_history();
             chat.render();
         }));
-        let guide = ui::icon_button("help-browser-symbolic", "Aster guide · F1");
-        guide.connect_clicked(glib::clone!(@weak self as chat=>move |_| if let Some(shell)=chat.shell.upgrade(){shell.show(crate::shell::Page::Guide(false))}));
+        let guide = ui::icon_button("help-browser-symbolic", tr("Aster User Guide · F1"));
+        guide.connect_clicked(glib::clone!(@weak self as chat=>move |_| if let Some(shell)=chat.shell.upgrade(){shell.show(crate::shell::Page::Guide(crate::shell::GuideOrigin::Assistant))}));
         head.add(&guide);
         head.add(&clear);
         let root = ui::window::body(&root, &head, 13);
         let controls = ui::hbox(4);
         let selector = gtk::ComboBoxText::new();
         selector.set_widget_name("assistant-destination");
-        selector.set_tooltip_text(Some(
+        selector.set_tooltip_text(Some(tr(
             "Use only desktop actions or choose a local chat model",
-        ));
+        )));
         if let Some(accessible) = selector.accessible() {
-            accessible.set_name("Assistant destination");
+            accessible.set_name(tr("Assistant Destination"));
         }
         // An unusually long model tag must not set a minimum sidebar width.
         for cell in selector.cells() {
@@ -248,7 +259,7 @@ impl Chat {
         }
         // This row has no model ID, even if Ollama itself has a model
         // whose name happens to resemble the label.
-        selector.append_text("Desktop only");
+        selector.append_text(tr("Desktop Only"));
         if self.local_ai() {
             for name in self.models.borrow().iter() {
                 selector.append(Some(name), name);
@@ -267,19 +278,20 @@ impl Chat {
             if let Some(name)=list.active_id(){
                 chat.selected.replace(name.to_string());
                 if crate::config::save_for(chat.workspace,"assistant-model",name.as_str()).is_err() {
-                    chat.warning.replace(Some("Could not remember this model.".into()));
+                    chat.warning.replace(Some(tr("Could not remember this model.").into()));
                 }
             }
             chat.render();
         }));
         controls.pack_start(&selector, true, true, 0);
         if self.local_ai() {
-            let refresh = ui::icon_button("view-refresh-symbolic", "Refresh local models");
+            let refresh = ui::icon_button("view-refresh-symbolic", tr("Refresh Local Models"));
             refresh.set_sensitive(!busy);
             refresh.connect_clicked(glib::clone!(@weak self as chat=>move |_|chat.discover()));
             controls.add(&refresh);
         } else {
-            let settings = ui::icon_button("preferences-system-symbolic", "Workspace permissions");
+            let settings =
+                ui::icon_button("preferences-system-symbolic", tr("Workspace Permissions"));
             settings.connect_clicked(glib::clone!(@weak self as chat=>move |_|{
                 if let Some(shell) = chat.shell.upgrade() {
                     shell.show(crate::shell::Page::WorkspaceSettings(chat.workspace,false));
@@ -287,18 +299,18 @@ impl Chat {
             }));
             controls.add(&settings);
         }
-        let examples = ui::button("Actions", "secondary");
-        examples.set_tooltip_text(Some("Examples of local desktop requests"));
+        let examples = ui::button(tr("Actions"), "secondary");
+        examples.set_tooltip_text(Some(tr("Examples of local desktop requests")));
         examples.set_widget_name("assistant-actions");
         examples.set_sensitive(!busy);
         examples.connect_clicked(glib::clone!(@weak self as chat=>move |_|chat.examples()));
         controls.add(&examples);
         root.add(&controls);
-        root.add(&ui::label(
+        root.add(&ui::paragraph(
             if offline {
-                "Desktop commands stay on this device"
+                tr("Desktop commands stay on this device")
             } else {
-                "Ollama   ·   127.0.0.1:11434   ·   Last 8 exchanges"
+                tr("Ollama   ·   127.0.0.1:11434   ·   Last 8 exchanges")
             },
             "caption",
         ));
@@ -309,17 +321,17 @@ impl Chat {
         let mut newest = None;
         if self.messages.borrow().is_empty() {
             log.set_valign(gtk::Align::Center);
-            log.add(&ui::label(
+            log.add(&ui::paragraph(
                 if offline {
-                    "What would you like to change?"
+                    tr("What would you like to change?")
                 } else {
-                    "Ask a question or control Aster"
+                    tr("Ask a question or control Aster")
                 },
                 "chat-heading",
             ));
-            log.add(&wrapped("Try “Change my taskbar to a centered Dock” or open Actions. Aster shows what will change before you approve it.", "muted"));
+            log.add(&wrapped(tr("Try “Change my taskbar to a centered Dock” or open Actions. Aster shows what will change before you approve it."), "muted"));
             if !offline {
-                log.add(&wrapped("Other messages go to local Ollama with this chat and the built-in guide. Start with /aster to keep a request on the desktop.", "caption"));
+                log.add(&wrapped(tr("Other messages go to local Ollama with this chat and the built-in guide. Start with /aster to keep a request on the desktop."), "caption"));
             }
         }
         for row in self.messages.borrow().iter() {
@@ -327,7 +339,7 @@ impl Chat {
             let heading = ui::hbox(8);
             heading.pack_start(
                 &ui::label(
-                    if human { "You" } else { "Assistant" },
+                    if human { tr("You") } else { tr("Assistant") },
                     if human { "accent" } else { "widget-title" },
                 ),
                 true,
@@ -340,13 +352,13 @@ impl Chat {
                 message.set_selectable(true);
                 log.add(&message);
             } else {
-                let copy = ui::icon_button("edit-copy-symbolic", "Copy reply as Markdown");
+                let copy = ui::icon_button("edit-copy-symbolic", tr("Copy Reply as Markdown"));
                 let source = crate::guidance::visible_text(&row.content).to_owned();
                 copy.connect_clicked(move |button| {
                     button.clipboard(&gdk::SELECTION_CLIPBOARD).set_text(&source);
-                    button.set_tooltip_text(Some("Copied"));
+                    button.set_tooltip_text(Some(tr("Copied")));
                     glib::timeout_add_local_once(std::time::Duration::from_secs(2),
-                        glib::clone!(@weak button => move || button.set_tooltip_text(Some("Copy reply as Markdown"))));
+                        glib::clone!(@weak button => move || button.set_tooltip_text(Some(tr("Copy Reply as Markdown")))));
                 });
                 heading.add(&copy);
                 heading.set_widget_name("assistant-reply-heading");
@@ -364,6 +376,7 @@ impl Chat {
         }
         let input = gtk::TextView::new();
         input.set_widget_name("assistant-prompt");
+        ui::accessible_name(&input, tr("Message to Assistant"));
         input.set_wrap_mode(gtk::WrapMode::WordChar);
         input.set_accepts_tab(false);
         input.set_sensitive(!busy);
@@ -380,22 +393,22 @@ impl Chat {
             (true, false) => "Checking Ollama…",
             _ => "Shift+Enter for a new line",
         };
-        foot.pack_start(&ui::short(status, "caption", 24), true, true, 0);
-        let stage = ui::button("Agent task", "secondary");
-        stage.set_tooltip_text(Some("Move this draft to Agent Center to choose a client and review it. No chat history is included."));
+        foot.pack_start(&ui::short(tr(status), "caption", 24), true, true, 0);
+        let stage = ui::button(tr("Agent Task"), "secondary");
+        stage.set_tooltip_text(Some(tr("Move this draft to Agent Center to choose a client and review it. No chat history is included.")));
         stage.set_widget_name("assistant-task");
         stage.set_sensitive(!busy);
         stage.connect_clicked(
-            glib::clone!(@weak self as chat=>move |b|if b.is_mapped(){chat.task()}),
+            glib::clone!(@weak self as chat, @weak buffer =>move |b|if b.is_mapped(){chat.task(&buffer)}),
         );
         foot.add(&stage);
         let send = ui::button(
             if busy {
-                "Stop"
+                tr("Stop")
             } else if offline || is_command(&self.draft.borrow()) {
-                "Review"
+                tr("Review")
             } else {
-                "Send"
+                tr("Send")
             },
             "primary",
         );
@@ -408,7 +421,7 @@ impl Chat {
             let draft=buf.text(&buf.start_iter(),&buf.end_iter(),true).unwrap_or_default().to_string();
             send.set_sensitive(!draft.trim().is_empty());
             // Keep "Send" distinct from a local review on the combined route.
-            send.set_label(if offline || is_command(&draft) { "Review" } else { "Send" });
+            send.set_label(if offline || is_command(&draft) { tr("Review") } else { tr("Send") });
             clear.set_sensitive(!draft.is_empty() || !chat.messages.borrow().is_empty());
             chat.draft.replace(draft);
         }));
@@ -424,26 +437,39 @@ impl Chat {
         root.show_all();
         // The panel can be built before it is attached to a toplevel.
         // Request focus after the overlay has been mapped in both modes.
-        glib::idle_add_local_once(glib::clone!(@weak input, @weak send => move || {
-            if busy {
-                send.grab_focus();
-            } else {
-                input.grab_focus();
-            }
-        }));
+        glib::idle_add_local_once(
+            glib::clone!(@weak self as chat, @weak input, @weak send => move || {
+                if !chat.shell.upgrade().is_some_and(|shell| shell.in_front(&send)) {
+                    return;
+                }
+                if busy {
+                    send.grab_focus();
+                } else {
+                    input.grab_focus();
+                }
+            }),
+        );
         // Jump to the start of the most recent answer after GTK has laid
         // out the formatted text. Scrolling to the bottom skips the opening
         // paragraphs of long replies. Later resizes leave the reader in place.
+        // A native Wayland window gets an initial unconstrained allocation
+        // before its configured size. Measuring then loses the heading when
+        // a long question reflows. Wait for the first actual draw, then set
+        // the adjustment outside the paint callback. No resize polling.
         let first = Cell::new(true);
-        log.connect_size_allocate(glib::clone!(@weak scroll => move |log,allocation| {
-            if allocation.height() <= 1 || !first.replace(false) {return;}
-            let y = newest.as_ref().and_then(|head| head.translate_coordinates(log,0,0))
-                .map_or(0., |(_,y)| y as f64);
-            glib::idle_add_local_once(glib::clone!(@weak scroll => move || {
-                let adj = scroll.vadjustment();
-                adj.set_value(if busy {adj.upper()-adj.page_size()} else {y});
-            }));
-        }));
+        log.connect_draw(
+            glib::clone!(@weak scroll => @default-return glib::Propagation::Proceed, move |log,_| {
+                if first.replace(false) {
+                    let y = newest.as_ref().and_then(|head| head.translate_coordinates(log,0,0))
+                        .map_or(0., |(_,y)| y as f64);
+                    glib::idle_add_local_once(glib::clone!(@weak scroll => move || {
+                        let adj = scroll.vadjustment();
+                        adj.set_value(if busy {adj.upper()-adj.page_size()} else {y});
+                    }));
+                }
+                glib::Propagation::Proceed
+            }),
+        );
     }
 }
 
