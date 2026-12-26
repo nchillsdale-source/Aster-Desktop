@@ -12,6 +12,130 @@ pub(super) fn readout(shell: &Shell) -> String {
         .to_string()
 }
 
+fn compact_gallery(shell: &Shell) {
+    crate::config::save(
+        "widgets-window",
+        &serde_json::json!({"width": 484, "height": 548}),
+    )
+    .unwrap();
+    click(shell, "Widgets");
+    click(shell, "Change wallpaper");
+    pump(100);
+}
+
+#[test]
+#[ignore = "private virtual Wayland display via scripts/test-wayland"]
+fn gallery_resizes() {
+    let shell = private_shell("scene-layout");
+    let rows = || {
+        let view = named(&shell, "wallpaper-scenes").unwrap();
+        let y = |name| {
+            let tile = button(&shell, name);
+            let (x, y) = tile.translate_coordinates(&view, 0, 0).unwrap();
+            assert!(x >= 0 && x + tile.allocated_width() <= view.allocated_width());
+            assert!(y >= 0 && y + tile.allocated_height() <= view.allocated_height());
+            let art = tree(&tile)
+                .into_iter()
+                .find(|w| w.is::<gtk::DrawingArea>())
+                .unwrap();
+            let expected_height = art.allocated_width() * 144 / 344;
+            assert!((art.allocated_height() - expected_height).abs() <= 1);
+            y
+        };
+        let first = y("Northlight");
+        assert_eq!(first, y("Emberfall"));
+        let last = y("Starveil");
+        assert_eq!(last, y("Tidelight"));
+        if first == last {
+            1
+        } else {
+            2
+        }
+    };
+
+    // Visiting the page needs no player or user-profile SVG. The narrow
+    // Widgets window reflows the same tiles when maximized and restored.
+    compact_gallery(&shell);
+    assert_eq!(rows(), 2);
+    assert!(shell.board.animation_state().is_none());
+    click(&shell, "frame-maximize");
+    pump(120);
+    assert_eq!(rows(), 1);
+    click(&shell, "frame-maximize");
+    pump(120);
+    assert_eq!(rows(), 2);
+
+    assert!(shell.board.animation_state().is_none());
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "private virtual Wayland display via scripts/test-wayland"]
+fn gallery_scenes() {
+    use crate::config;
+    let shell = private_shell("scene-gallery");
+    let saved = || config::load::<serde_json::Value>("wallpaper");
+    let select = |name: &str| {
+        click(&shell, name);
+        until(name, || {
+            named(&shell, name)
+                .is_some_and(|button| button.style_context().has_class("wallpaper-selected"))
+        });
+        assert_eq!(saved()["source"], name.to_ascii_lowercase());
+        assert!(shell.board.animation_state().is_some());
+    };
+    compact_gallery(&shell);
+    screenshot(&shell, "wallpaper-gallery-compact");
+    select("Emberfall");
+    click(&shell, "Done");
+    screenshot(&shell, "emberfall");
+    click(&shell, "Widgets");
+    click(&shell, "Change wallpaper");
+    click(&shell, "Contain");
+    click(&shell, "20 fps");
+    click(&shell, "Pause animation");
+    select("Tidelight");
+    assert_eq!(shell.board.animation_state(), Some((0., false)));
+    assert_eq!(saved()["playback"]["fit"], "contain");
+    assert_eq!(saved()["playback"]["fps"], 20);
+    click(&shell, "Cover");
+    click(&shell, "Done");
+    screenshot(&shell, "tidelight");
+
+    // The Settings search suggests the same gallery from a scene name.
+    // Its current selection and playback controls survive a change of page.
+    shell.show(Page::Settings);
+    pump(140);
+    let search = named(&shell, "settings-search")
+        .unwrap()
+        .downcast::<gtk::SearchEntry>()
+        .unwrap();
+    search.set_text("Starveil");
+    assert!(named(&shell, "settings-nav-wallpaper").is_some());
+    search.emit_activate();
+    search.set_text("");
+    pump(150);
+    assert!(button(&shell, "Tidelight")
+        .style_context()
+        .has_class("wallpaper-selected"));
+    select("Starveil");
+    until("paused readout", || readout(&shell) == "Paused");
+    click(&shell, "Sync");
+    click(&shell, "Resume animation");
+    until("scene playing", || {
+        shell
+            .board
+            .animation_state()
+            .is_some_and(|(t, running)| running && t > 0.)
+    });
+    until("live frame rate", || readout(&shell).contains(" fps · "));
+    screenshot(&shell, "wallpaper-gallery");
+    click(&shell, "settings-close");
+    screenshot(&shell, "starveil");
+    assert!(!config::directory().join("wallpaper.svg").exists());
+    shell.window.close();
+}
+
 #[test]
 #[ignore = "private virtual Wayland display via scripts/test-wayland"]
 fn svg_wallpaper() {
@@ -109,6 +233,14 @@ fn svg_wallpaper() {
     assert_eq!(std::fs::read_to_string(&saved_path).unwrap(), example);
     assert_eq!(saved()["source"], "imported");
     assert!(state().0 > 0.);
+    let original = button(&shell, "Emberfall");
+    original.clicked();
+    assert!(original.is_mapped() && !original.is_sensitive());
+    assert!(button(&shell, "wallpaper-back").is_sensitive());
+    assert!(button(&shell, "wallpaper-done").is_sensitive());
+    until("built-in scene", || !original.is_mapped());
+    assert_eq!(saved()["source"], "emberfall");
+    assert_eq!(std::fs::read_to_string(&saved_path).unwrap(), example);
     click(&shell, "Night");
     assert!(shell.board.animation_state().is_none());
     click(&shell, "Use saved SVG");
@@ -184,4 +316,61 @@ fn vector_interpolation_and_finite_stop() {
     assert_eq!(readout(&shell), "Finished");
     assert_eq!(shell.board.animation_state(), Some((2., false)));
     window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland --cosmic fullscreen_background"]
+fn fullscreen_background() {
+    let shell = private_shell("fullscreen-wallpaper");
+    shell.board.use_preset("Northlight").unwrap();
+    let playing = || {
+        shell
+            .board
+            .animation_state()
+            .is_some_and(|(t, active)| t > 0. && active)
+    };
+    until("initial playback", playing);
+    let file = crate::config::directory().join("wallpaper.json");
+    let original = std::fs::read(&file).unwrap();
+    let app = gtk::Window::new(gtk::WindowType::Toplevel);
+    app.set_default_size(650, 380);
+    app.set_title("Fullscreen test client");
+    app.show_all();
+    app.maximize();
+    pump(280);
+    assert!(playing(), "a maximized window can still show wallpaper");
+    app.fullscreen();
+    if !shell.nested {
+        pump(300);
+        assert!(
+            playing(),
+            "never inspect host windows in the Plasma preview"
+        );
+        app.close();
+        return;
+    }
+    until("background tick removed", || !playing());
+    let still = shell.board.animation_state().unwrap();
+    pump(320);
+    assert_eq!(shell.board.animation_state(), Some(still));
+    app.unfullscreen();
+    until("continuous resume", || {
+        shell
+            .board
+            .animation_state()
+            .is_some_and(|(t, on)| on && t > still.0)
+    });
+    assert_eq!(original, std::fs::read(&file).unwrap());
+
+    // Closing the covering window and changing scenes while it is up
+    // exercise different paths from an ordinary fullscreen toggle.
+    app.fullscreen();
+    until("second automatic pause", || !playing());
+    shell.board.use_preset("Tidelight").unwrap();
+    until("new wallpaper loaded behind app", || {
+        let prefs: serde_json::Value = crate::config::load("wallpaper");
+        prefs["source"] == "tidelight" && shell.board.animation_state().is_some_and(|(_, on)| !on)
+    });
+    app.close();
+    until("new scene resumes after window closes", playing);
 }
