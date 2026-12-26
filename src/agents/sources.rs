@@ -109,7 +109,7 @@ impl Desk {
                 return;
             }
             self.overview.borrow().as_ref().map(|o| Attachment {
-                name: "Project overview".into(),
+                name: "Project Overview".into(),
                 text: o.report.clone(),
                 source: Source::Overview,
             })
