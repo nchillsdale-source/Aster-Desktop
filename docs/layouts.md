@@ -1,16 +1,16 @@
 # Keyboard layouts
 
-Open **Aster Settings → Input & access → Keyboard layouts**. In the Plasma window and nested Aster preview you can search the installed catalog. Both previews leave keyboard configuration to the surrounding desktop. Sign in to an Aster session to apply a keymap for that login.
+Open **Aster Settings → Input & Access → Keyboard Layouts**. In the Plasma window and nested Aster preview you can search the installed catalog. Both previews leave keyboard configuration to the surrounding desktop. Sign in to an Aster session to apply a keymap for that login.
 
 ## Add a second layout
 
-1. Search under **Available layouts** by language, code or variant. Try `de` for German or `us dvorak` for an English variant. Use the arrows beside the results count to see more.
+1. Search under **Available Layouts** by language, code or variant. Try `de` for German or `us dvorak` for an English variant. Use the arrows beside the results count to see more.
 2. Click **Add**. Keep one to four entries. You can add different variants of the same language. Use the arrows beside a selected layout to change its order. The first is the starting layout at login.
-3. With at least two entries, select **Switch layouts**. The default is both Shift keys together. Alternatives depend on the installed XKB rules and can include **Alt+Shift**, **Ctrl+Shift** and **Super+Space**. Choose a combination that does not conflict with other shortcuts.
-4. Choose **Apply layouts**. **Reset draft** discards unsaved changes. Removing a row also remains a draft until you apply it.
+3. With at least two entries, select **Switch Layouts**. The default is both Shift keys together. Alternatives depend on the installed XKB rules and can include **Alt+Shift**, **Ctrl+Shift** and **Super+Space**. Choose a combination that does not conflict with other shortcuts.
+4. Choose **Apply Layouts**. **Reset Draft** discards unsaved changes. Removing a row also remains a draft until you apply it.
 5. Verify the result with harmless text in the search field. With US and German selected, type Y and Z, press both Shift keys together, then try the same keys. Their positions should swap. Check the active layout before entering a password.
 
-**Selected layouts** distinguishes the initial **Suggested** keymap from **Saved** settings and a **Draft**. The count shows how many of the four slots are in use. **Refresh** reloads the installed catalog and saved configuration. Apply or reset a draft first. Leaving the page discards unapplied edits.
+**Selected Layouts** distinguishes the initial **Suggested** keymap from **Saved** settings and a **Draft**. The count shows how many of the four slots are in use. **Refresh** reloads the installed catalog and saved configuration. Apply or reset a draft first. Leaving the page discards unapplied edits.
 
 To restore a single layout, remove the other entries and apply. Keep a familiar entry until you have tested the replacement. Aster never changes the display manager’s keyboard or Plasma’s settings.
 
