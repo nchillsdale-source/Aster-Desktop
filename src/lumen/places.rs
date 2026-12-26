@@ -125,7 +125,7 @@ impl Browser {
         let (row, b) = self.place_row(title, symbol, removable);
         self.link_folder(&b, path.clone());
         if removable {
-            let remove = view::button("forget", "window-close-symbolic", "Remove bookmark");
+            let remove = view::button("forget", "window-close-symbolic", tr("Remove Bookmark"));
             remove.connect_clicked(
                 glib::clone!(@weak self as browser => move |_| browser.bookmark(&path,false)),
             );
@@ -142,15 +142,17 @@ impl Browser {
         for child in area.children() {
             area.remove(&child);
         }
-        let heading = |name| area.add(&ui::label(name, "lumen-place-heading"));
+        let heading = |name| area.add(&ui::label(tr(name), "lumen-place-heading"));
         heading("PLACES");
-        self.link("Home", Icon::Home, glib::home_dir(), false);
+        self.link(tr("Home"), Icon::Home, glib::home_dir(), false);
         let links = self.links.borrow();
+        // Translate standard places on the UI thread only. Project names
+        // and bookmarks below come from the user and stay untouched.
         for link in links.iter().filter(|l| !l.project) {
-            self.link(&link.name, link.icon, link.path.clone(), false);
+            self.link(tr(&link.name), link.icon, link.path.clone(), false);
         }
         self.link(
-            "Recycle bin",
+            tr("Recycle Bin"),
             Icon::Recycle,
             operations::trash_root(),
             false,
@@ -169,7 +171,7 @@ impl Browser {
             }
         }
         heading("DEVICES");
-        self.link("File System", Icon::Drive, PathBuf::from("/"), false);
+        self.link(tr("File System"), Icon::Drive, PathBuf::from("/"), false);
         self.device_links();
         area.show_all();
         let star = &self.view.bookmark;
@@ -182,9 +184,9 @@ impl Browser {
             }));
         }
         star.set_tooltip_text(Some(if saved {
-            "Remove bookmark · Ctrl+D"
+            tr("Remove Bookmark · Ctrl+D")
         } else {
-            "Bookmark this folder · Ctrl+D"
+            tr("Bookmark This Folder · Ctrl+D")
         }));
         view::state(star, saved);
     }
@@ -197,14 +199,14 @@ impl Browser {
 
     fn bookmark(self: &Rc<Self>, path: &Path, add: bool) {
         if path.to_str().is_none() {
-            self.notice("The folder name cannot be saved as a UTF-8 bookmark.");
+            self.notice(tr("The folder name cannot be saved as a UTF-8 bookmark."));
             return;
         }
         // Merge the latest bookmarks from any other Lumen window.
         let mut saved = Preferences::load();
         if add {
             if saved.favorites.len() >= 128 {
-                self.notice("Remove a bookmark before adding another.");
+                self.notice(tr("Remove a bookmark before adding another."));
                 return;
             }
             if !saved.favorites.iter().any(|p| p == path) {
@@ -214,7 +216,7 @@ impl Browser {
             saved.favorites.retain(|p| p != path);
         }
         if let Err(error) = config::save("lumen", &saved) {
-            self.notice(&format!("Could not save bookmark. {error}"));
+            self.notice(&format!("{} {error}", tr("Could not save bookmark.")));
             return;
         }
         self.prefs.borrow_mut().favorites = saved.favorites;
