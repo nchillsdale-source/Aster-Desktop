@@ -1,0 +1,89 @@
+/* The clock menu uses equal columns and one fixed line box. Selection
+ * changes paint only. Dots are overlays, outside the label's centering. */
+.calendar-panel .calendar-month {
+    color: #f5f5fa;
+    font-size: 18px;
+    font-weight: 600;
+    padding: 5px 6px;
+}
+.calendar-panel .calendar-heading { font-size: 15px; font-weight: 600; }
+.calendar-panel .calendar-week {
+    color: #aeb7c9;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 0 5px;
+}
+.calendar-panel button.calendar-day {
+    color: #eef0f7;
+    min-width: 32px;
+    min-height: 36px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 10px;
+    font-weight: 500;
+    box-shadow: none;
+}
+.calendar-panel button.calendar-day.outside { color: #828ca2; }
+.calendar-panel button.calendar-day.current {
+    color: #ffbd96;
+    box-shadow: inset 0 0 0 1px rgba(255,179,139,.73);
+}
+.calendar-panel button.calendar-day:focus { box-shadow: inset 0 0 0 1px #a7c9ff; }
+.calendar-panel button.calendar-day.chosen {
+    color: #271e1f;
+    background: #ffb38b;
+    box-shadow: none;
+    font-weight: 700;
+}
+.calendar-panel button.calendar-day.chosen:hover { background: #ffc4a6; }
+.calendar-panel button.calendar-day.chosen:focus { box-shadow: inset 0 0 0 2px #ffd8c2; }
+.calendar-panel .event { color: #9abff9; }
+.calendar-panel .alarm { color: #ffbd96; }
+.calendar-panel .task { color: #8dd7c0; }
+.calendar-panel .calendar-link { color: #ffbf99; font-size: 13px; padding: 4px 7px; }
+.calendar-panel button.calendar-add { background: #252b37; padding: 9px 5px; border-radius: 9px; }
+.calendar-panel button.calendar-add:hover { background: #323b49; }
+.calendar-panel .calendar-action { font-size: 13px; font-weight: 500; }
+.calendar-panel .calendar-item { background: #1e232e; border-radius: 9px; padding: 2px 6px; }
+.calendar-panel .calendar-name { font-weight: 500; }
+.calendar-panel .calendar-done { color: #98a4bb; }
+.calendar-panel .calendar-item button { padding: 6px; }
+.calendar-panel .calendar-ringing {
+    background: rgba(255,179,139,.105);
+    border-radius: 9px;
+    padding: 10px;
+}
+.calendar-panel .calendar-field { color: #c3cad7; }
+.calendar-panel combobox button, .calendar-panel spinbutton { background: #2a303c; border-radius: 7px; color: #eef1f8; }
+.calendar-panel spinbutton button { color: #c4cde1; }
+.calendar-panel button.selected { background: rgba(255,179,139,.18); color: #ffc09d; }
+.calendar-panel button.calendar-length { background: #282d37; color: #ccd3de; padding: 6px; font-size: 12px; }
+.calendar-panel button.calendar-length:hover { background: #383d48; color: #ffbd96; }
+.calendar-panel entry.calendar-date { padding-left: 9px; padding-right: 6px; }
+.calendar-panel .calendar-field { font-size: 13px; }
+
+.calendar-panel button.calendar-swatch {
+    padding: 0;
+    min-width: 23px;
+    min-height: 28px;
+    border-radius: 7px;
+}
+.calendar-panel entry.calendar-hex {
+    padding: 6px 24px 6px 7px;
+    font-size: 12px;
+    font-family: monospace;
+}
+.calendar-panel entry.calendar-hex.invalid { border-color: #ff8aae; }
+.calendar-panel checkbutton check:checked {
+    background-image: none;
+    background-color: #ffb38b;
+    color: #181923;
+    border-color: #ffb38b;
+}
+
+/* An event puts its date, picker, time and optional period on one line.
+ * Keep the digits and arrow legible without crowding a ten-character date. */
+.calendar-panel entry.calendar-clock { padding-left: 7px; padding-right: 7px; }
+.calendar-panel combobox.calendar-period button { padding-left: 8px; padding-right: 5px; }
+.calendar-panel combobox.calendar-period button:hover { background: #383e4b; }
