@@ -326,6 +326,86 @@ fn desktop_controls(s: &Rc<Shell>, client: &mut Client, folder: &Path) {
     pump(80);
 }
 
+/// Both entry points are live tools, not mutually exclusive pages. Exercise
+/// them with a real stdio client and keep the same grants for the next case.
+fn stacked_reviews(s: &Rc<Shell>, client: &mut Client) {
+    let standalone = s.popup.borrow().as_ref().unwrap().layer.clone();
+    let names = named(s, "Share Workspace Names")
+        .unwrap()
+        .downcast::<gtk::Switch>()
+        .unwrap();
+    s.show_setting("mcp");
+    pump(150);
+    let embedded = s.popup.borrow().as_ref().unwrap().layer.clone();
+    assert!(standalone.is_mapped() && embedded.is_mapped());
+    assert!(!s.in_front(&names));
+    toggle(s, "Share Workspace Names", false);
+    assert!(!names.is_active(), "background control kept an old grant");
+    // A delayed GTK notify from an obscured switch must not grant access.
+    names.set_active(true);
+    assert!(!names.is_active());
+    click(s, "mcp-disconnect");
+    assert!(!s.bridge.enabled() && !names.is_sensitive());
+    toggle(s, "Enable Local MCP", true);
+    toggle(s, "Share Workspace Names", true);
+    toggle(s, "Allow Desktop Requests", true);
+    assert!(names.is_active() && names.is_sensitive());
+
+    // A new proposal must reach both views without taking the keyboard
+    // from an unrelated tool or accepting clicks from the covered cards.
+    s.show(Page::Palette);
+    let entry = s.palette_search.upgrade().unwrap();
+    until("palette keyboard focus", || entry.has_focus());
+    entry.set_text("unsent query");
+    client.call(60, "aster_set_do_not_disturb", json!({"enabled":true}));
+    until("background review", || s.bridge.waiting());
+    pump(110);
+    assert!(entry.has_focus());
+    assert_eq!(entry.text(), "unsent query");
+    assert!(s
+        .toast
+        .upgrade()
+        .is_some_and(|t| t.text().contains("Ctrl+Alt+M")));
+    let approvals = [&standalone, &embedded].map(|layer| {
+        tree(layer)
+            .into_iter()
+            .find(|w| w.is_mapped() && w.widget_name() == "mcp-allow-once")
+            .expect("both mapped views show the proposal")
+            .downcast::<gtk::Button>()
+            .unwrap()
+    });
+    for button in &approvals {
+        button.clicked();
+        assert!(s.bridge.waiting() && !s.do_not_disturb());
+    }
+    s.show(Page::LocalMcp);
+    until("raised approval window", || s.has_popup());
+    click(s, "mcp-decline");
+    assert!(client.result(60, false).contains("declined"));
+    assert!(approvals.iter().all(|b| !b.is_mapped()));
+
+    // Closing Settings must not unregister the still-mapped standalone
+    // window. Its next request must have a fresh token and a safe default.
+    s.show(Page::Settings);
+    until("raise Settings", || s.has_popup());
+    s.close();
+    s.show(Page::LocalMcp);
+    until("standalone review after Settings closes", || {
+        !embedded.is_mapped() && s.has_popup()
+    });
+    proposal(
+        s,
+        client,
+        61,
+        "aster_set_do_not_disturb",
+        json!({"enabled":true}),
+    );
+    until("Decline has focus", || button(s, "mcp-decline").has_focus());
+    approvals[0].clicked();
+    assert!(s.bridge.waiting() && !s.do_not_disturb());
+    decide(s, client, 61, false, false);
+}
+
 #[test]
 #[ignore = "private virtual Wayland display via scripts/test-wayland"]
 fn approvals() {
@@ -347,7 +427,7 @@ fn approvals() {
     assert!(!socket.exists());
     press(&s, shortcut, key::m);
     assert_eq!(opened(&s), Some(Page::LocalMcp));
-    toggle(&s, "Enable local MCP", true);
+    toggle(&s, "Enable Local MCP", true);
     assert!(s.bridge.enabled());
     assert_eq!(fs::metadata(&socket).unwrap().mode() & 0o777, 0o600);
     client.call(2, "aster_status", json!({}));
@@ -363,12 +443,13 @@ fn approvals() {
     client.call(4, "aster_set_panel", json!({"setting":"dock"}));
     assert!(client.result(4, false).contains("Read-only"));
     assert!(!s.bridge.waiting());
-    toggle(&s, "Share workspace names", true);
+    toggle(&s, "Share Workspace Names", true);
     client.call(5, "aster_workspaces", json!({}));
     let list = client.result(5, true);
     assert!(list.contains("Embedding Lab") && !list.contains("private-lab"));
-    toggle(&s, "Allow desktop requests", true);
+    toggle(&s, "Allow Desktop Requests", true);
     screenshot(&s, "local-mcp");
+    stacked_reviews(&s, &mut client);
 
     // The default button must never grant a request. A second client can
     // read the state while an approval is pending, but cannot replace it.
@@ -414,7 +495,7 @@ fn approvals() {
 
     client.call(7, "aster_set_panel", json!({"setting":"dock"}));
     until("new proposal after disconnect", || s.bridge.waiting());
-    click(&s, "Approve once");
+    click(&s, "Approve Once");
     assert!(client.result(7, true).contains("Dock"));
     assert_eq!(s.panel_status()["layout"], "dock");
     assert!(!s.bridge.waiting());
@@ -454,7 +535,7 @@ fn approvals() {
     client.call(9, "aster_switch_workspace", json!({"id":project}));
     until("explicit switch", || s.bridge.waiting());
     press(&s, shortcut, key::m);
-    click(&s, "Approve once");
+    click(&s, "Approve Once");
     assert!(client.result(9, true).contains("switched"));
     assert_eq!(s.project().id, project);
 
@@ -468,7 +549,7 @@ fn approvals() {
     client.call(10, "aster_prepare_task", args.clone());
     until("draft arrival", || s.bridge.waiting());
     press(&s, shortcut, key::m);
-    click(&s, "Approve once");
+    click(&s, "Approve Once");
     assert!(client.result(10, true).contains("review"));
     assert_eq!(opened(&s), Some(Page::Agents));
     assert_eq!(text_content(&s, "agent-prompt"), draft);
@@ -481,7 +562,7 @@ fn approvals() {
     client.call(11, "aster_prepare_task", args);
     until("second draft", || s.bridge.waiting());
     press(&s, shortcut, key::m);
-    click(&s, "Approve once");
+    click(&s, "Approve Once");
     assert!(client.result(11, false).contains("existing draft"));
     client.call(12, "aster_open", json!({"view":"projects"}));
     until("proposal before disconnect", || s.bridge.waiting());
@@ -490,14 +571,14 @@ fn approvals() {
     assert!(!s.bridge.enabled() && !s.bridge.waiting() && !socket.exists());
 
     // Reopening the same endpoint never restores the prior grants.
-    toggle(&s, "Enable local MCP", true);
+    toggle(&s, "Enable Local MCP", true);
     client.call(13, "aster_status", json!({}));
     let reset: Value = serde_json::from_str(&client.result(13, true)).unwrap();
     assert_eq!(reset["request_controls"], false);
     assert_eq!(reset["workspace_names"], false);
     // Test the human approval window with a real timer so that reopening
     // the popup or changing focus cannot restart the original deadline.
-    toggle(&s, "Allow desktop requests", true);
+    toggle(&s, "Allow Desktop Requests", true);
     desktop_controls(&s, &mut client, folder);
     client.call(16, "aster_set_panel", json!({"setting":"taskbar"}));
     until("proposal deadline", || s.bridge.waiting());
@@ -512,9 +593,13 @@ fn approvals() {
     assert!(start.elapsed() >= Duration::from_secs(29));
     assert!(client.result(16, false).contains("timed out"));
     assert_eq!(s.panel_status()["layout"], "dock");
-    toggle(&s, "Enable local MCP", false);
+    toggle(&s, "Enable Local MCP", false);
     assert!(!socket.exists());
-    s.close();
+    // Desktop controls opened Settings earlier. Retire that English,
+    // full-size window before loading the compact Spanish profile; merely
+    // raising a live tool keeps its previous size and translated header.
+    s.dismiss_all_tools();
+    pump(80);
 
     // Show a translated request inside the compact Settings window. The
     // original draft is plain text. Neither HTML-looking content nor UI
@@ -524,9 +609,13 @@ fn approvals() {
     crate::locale::initialize();
     s.show_setting("mcp");
     pump(180);
-    toggle(&s, "Enable local MCP", true);
-    toggle(&s, "Allow desktop requests", true);
+    toggle(&s, "Enable Local MCP", true);
+    toggle(&s, "Allow Desktop Requests", true);
     let frame = s.popup.borrow().as_ref().unwrap().surface.clone();
+    assert_eq!(
+        (frame.allocated_width(), frame.allocated_height()),
+        (700, 450)
+    );
     let end = button(&s, "mcp-disconnect")
         .translate_coordinates(&frame, 0, 0)
         .unwrap()
@@ -581,36 +670,36 @@ fn mcp_preferences() {
             .text()
     };
     assert_eq!(state(), "Off");
-    assert!(!named(&shell, "Share workspace names")
+    assert!(!named(&shell, "Share Workspace Names")
         .unwrap()
         .is_sensitive());
-    assert!(!named(&shell, "Allow desktop requests")
+    assert!(!named(&shell, "Allow Desktop Requests")
         .unwrap()
         .is_sensitive());
-    toggle(&shell, "Enable local MCP", true);
-    assert_eq!(state(), "Read only");
-    let requests = named(&shell, "Allow desktop requests").unwrap();
+    toggle(&shell, "Enable Local MCP", true);
+    assert_eq!(state(), "Read Only");
+    let requests = named(&shell, "Allow Desktop Requests").unwrap();
     requests.grab_focus();
-    toggle(&shell, "Allow desktop requests", true);
-    assert_eq!(requests, named(&shell, "Allow desktop requests").unwrap());
+    toggle(&shell, "Allow Desktop Requests", true);
+    assert_eq!(requests, named(&shell, "Allow Desktop Requests").unwrap());
     assert!(requests.has_focus() || requests.is_focus());
-    assert_eq!(state(), "Ask each time");
+    assert_eq!(state(), "Ask Each Time");
     screenshot(&shell, "mcp-preferences");
     click(&shell, "mcp-disconnect");
     assert_eq!(state(), "Off");
     assert!(!shell.bridge.enabled());
     // A late animation signal from the old control cannot silently re-enable
     // an optional grant after the user has chosen Disconnect.
-    let names = named(&shell, "Share workspace names")
+    let names = named(&shell, "Share Workspace Names")
         .unwrap()
         .downcast::<gtk::Switch>()
         .unwrap();
     names.set_active(true);
     pump(75);
     assert!(!names.is_active());
-    toggle(&shell, "Enable local MCP", true);
-    assert_eq!(state(), "Read only");
-    toggle(&shell, "Enable local MCP", false);
+    toggle(&shell, "Enable Local MCP", true);
+    assert_eq!(state(), "Read Only");
+    toggle(&shell, "Enable Local MCP", false);
     assert!(!shell.bridge.enabled());
     shell.close();
 }
