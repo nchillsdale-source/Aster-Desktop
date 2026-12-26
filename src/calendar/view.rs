@@ -117,7 +117,7 @@ impl View {
         today.connect_clicked(clone!(@weak self as view=>move |_|view.select(Day::now(),false)));
         self.month.set_widget_name("calendar-month");
         self.month
-            .set_tooltip_text(Some(tr("Choose a month and year")));
+            .set_tooltip_text(Some(tr("Choose a Month and Year")));
         self.month
             .connect_clicked(clone!(@weak self as view=>move |_|view.month_picker()));
         self.month.set_halign(gtk::Align::Start);
@@ -127,10 +127,10 @@ impl View {
             (
                 -1,
                 "go-previous-symbolic",
-                "Previous month",
+                "Previous Month",
                 "calendar-previous",
             ),
-            (1, "go-next-symbolic", "Next month", "calendar-next"),
+            (1, "go-next-symbolic", "Next Month", "calendar-next"),
         ] {
             let arrow = icon(symbol, hint, id);
             arrow.connect_clicked(clone!(@weak self as view=>move |_| {
@@ -158,9 +158,9 @@ impl View {
     fn actions(self: &Rc<Self>, body: &gtk::Box) {
         let head = ui::hbox(6);
         head.pack_start(&self.heading, true, true, 0);
-        let lists = ui::button(tr("All items"), "calendar-link");
+        let lists = ui::button(tr("All Items"), "calendar-link");
         lists.set_widget_name("calendar-all");
-        lists.set_tooltip_text(Some(tr("Browse all events, alarms and tasks")));
+        lists.set_tooltip_text(Some(tr("Browse All Events, Alarms and Tasks")));
         lists.connect_clicked(clone!(@weak self as view => move |_|view.browse()));
         head.add(&lists);
         body.add(&head);
@@ -183,11 +183,11 @@ impl View {
             button.set_sensitive(!self.store.locked);
             button.set_tooltip_text(Some(&format!(
                 "{} {}",
-                tr(&format!("Add {}", kind.id())),
+                tr(&format!("Add {}", kind.english_label())),
                 tr("on the selected date")
             )));
             if let Some(accessible) = button.accessible() {
-                accessible.set_name(tr(&format!("Add {}", kind.id())));
+                accessible.set_name(tr(&format!("Add {}", kind.english_label())));
             }
             button.connect_clicked(clone!(@weak self as view => move |_| {
                 if let Ok(now)=DateTime::now_local() {
@@ -326,7 +326,7 @@ impl View {
                 }
                 info.push(match (start_time, end_time) {
                     (Some(start), Some(finish)) => format!("{start} – {finish}"),
-                    _ => tr("All day").into(),
+                    _ => tr("All Day").into(),
                 });
             } else if dated {
                 if let (Some(start), Some(finish)) = (start_time, end_time) {
@@ -369,7 +369,7 @@ impl View {
                     (Some(_), Some(finish)) => {
                         format!("{} {end_label} {finish}", tr("Continues until"))
                     }
-                    _ => format!("{} · {start_label} – {end_label}", tr("All day")),
+                    _ => format!("{} · {start_label} – {end_label}", tr("All Day")),
                 });
             }
         } else {
@@ -400,24 +400,24 @@ impl View {
         let kind = item.kind;
         let toggle = match kind {
             Kind::Task => Some(if item.done {
-                ("checkbox-checked-symbolic", "Mark incomplete")
+                ("checkbox-checked-symbolic", "Mark Incomplete")
             } else {
-                ("checkbox-symbolic", "Mark complete")
+                ("checkbox-symbolic", "Mark Complete")
             }),
             Kind::Alarm => Some(if item.enabled {
-                ("alarm-symbolic", "Turn alarm off")
+                ("alarm-symbolic", "Turn Alarm Off")
             } else {
-                ("alarm-symbolic", "Enable alarm")
+                ("alarm-symbolic", "Enable Alarm")
             }),
             _ => None,
         };
         if item.snooze.is_some() {
             let cancel = icon(
                 "alarm-symbolic",
-                "Cancel snooze",
+                "Cancel Snooze",
                 &format!("calendar-cancel-snooze-{id}"),
             );
-            name_action(&cancel, "Cancel snooze", item);
+            name_action(&cancel, "Cancel Snooze", item);
             cancel.style_context().add_class("alarm");
             cancel.connect_clicked(clone!(@weak self as view=>move |button|{
                 if button.is_mapped() { view.change(id,|item,_|{item.snooze=None;Ok(())}); }
@@ -456,7 +456,7 @@ impl View {
         let edit = gtk::Button::new();
         edit.set_widget_name(&format!("calendar-edit-{id}"));
         let summary = self.summary(item, dated);
-        let action = format!("Edit {}", kind.id());
+        let action = format!("Edit {}", kind.english_label());
         name_action(&edit, &action, item);
         if let Some(accessible) = edit.accessible() {
             accessible.set_description(&summary);
@@ -517,10 +517,10 @@ impl View {
             let nav = ui::hbox(10);
             let previous = icon(
                 "go-previous-symbolic",
-                "Previous entries",
+                "Previous Entries",
                 "calendar-list-previous",
             );
-            let next = icon("go-next-symbolic", "Next entries", "calendar-list-next");
+            let next = icon("go-next-symbolic", "Next Entries", "calendar-list-next");
             previous.set_sensitive(page > 0);
             next.set_sensitive(page < last);
             for (button, index) in [(&previous, page.saturating_sub(1)), (&next, page + 1)] {
@@ -552,7 +552,7 @@ impl View {
 
     fn browse(self: &Rc<Self>) {
         let root = ui::vbox(10);
-        root.add(&self.secondary_heading(tr("All items")));
+        root.add(&self.secondary_heading(tr("All Items")));
         let categories = ui::hbox(6);
         categories.set_homogeneous(true);
         let kind = self.list.get().unwrap_or(Kind::Event);
@@ -596,7 +596,7 @@ impl View {
 
     fn month_picker(self: &Rc<Self>) {
         let page = ui::vbox(12);
-        page.add(&self.secondary_heading("Choose month"));
+        page.add(&self.secondary_heading("Choose Month"));
         let selected = self.selected.get();
         let year = gtk::SpinButton::with_range(1., 9999., 1.);
         year.set_numeric(true);
@@ -632,7 +632,7 @@ impl View {
 
     pub fn secondary_heading(self: &Rc<Self>, title: &str) -> gtk::Box {
         let head = ui::hbox(7);
-        let back = icon("go-previous-symbolic", "Back to calendar", "calendar-back");
+        let back = icon("go-previous-symbolic", "Back to Calendar", "calendar-back");
         back.connect_clicked(clone!(@weak self as view=>move |_|{view.back();}));
         head.add(&back);
         head.add(&ui::label(tr(title), "title"));
