@@ -40,11 +40,11 @@ impl Plan {
         match &self.intent {
             Intent::Action(tag) => native(tag).map_or(self.accept, |action| action.label),
             Intent::CenteredDock => "Center Dock",
-            Intent::SwitchProject(_) => "Switch workspace",
-            Intent::TerminalTabs(..) => "Open terminal tabs",
-            Intent::Wallpaper(_) => "Set wallpaper",
-            Intent::GitStatus => "Add Git overview",
-            Intent::AgentActivity => "Open Agent activity",
+            Intent::SwitchProject(_) => "Switch Workspace",
+            Intent::TerminalTabs(..) => "Open Terminal Tabs",
+            Intent::Wallpaper(_) => "Set Wallpaper",
+            Intent::GitStatus => "Add Git Overview",
+            Intent::AgentActivity => "Open Agent Activity",
         }
     }
 }
@@ -177,7 +177,7 @@ impl Shell {
         }
         let mut directory = None;
         let mut warning = None;
-        let mut accept = "Apply once";
+        let mut accept = "Apply Once";
         let mut detail = format!("Workspace · {}", target.name);
         let title = match &intent {
             Intent::Action(tag) => {
@@ -200,7 +200,7 @@ impl Shell {
             }
             Intent::CenteredDock => {
                 detail = GLOBAL.into();
-                "Switch to a centered Dock".into()
+                "Switch to a Centered Dock".into()
             }
             Intent::SwitchProject(_) => {
                 if target.id == origin.id {
@@ -227,7 +227,7 @@ impl Shell {
                 let scope = if target.id == origin.id {
                     "Workspace"
                 } else {
-                    "Switch to workspace"
+                    "Switch to Workspace"
                 };
                 detail = format!(
                     "{scope} · {}\nStart in {}",
@@ -236,10 +236,10 @@ impl Shell {
                 );
                 warning = Some("Each new tab starts your interactive shell with its usual startup files. Aster sends no commands.".into());
                 directory = Some(folder);
-                accept = if *count == 1 { "Open tab" } else { "Open tabs" };
+                accept = if *count == 1 { "Open Tab" } else { "Open Tabs" };
                 format!(
-                    "Open {count} new terminal {}",
-                    if *count == 1 { "tab" } else { "tabs" }
+                    "Open {count} New Terminal {}",
+                    if *count == 1 { "Tab" } else { "Tabs" }
                 )
             }
             Intent::Wallpaper(name) => {
@@ -250,7 +250,7 @@ impl Shell {
                     "Only “{}” will change. Your imported SVG stays saved.",
                     target.name
                 );
-                format!("Set wallpaper to {name}")
+                format!("Set Wallpaper to {name}")
             }
             Intent::GitStatus => {
                 self.board.can_add_git(&target)?;
@@ -260,13 +260,13 @@ impl Shell {
                     target.location()
                 );
                 warning = Some("Reads local Git metadata once, then only on Refresh. No project files are sent to a model.".into());
-                accept = "Add widget";
-                "Add Git overview".into()
+                accept = "Add Widget";
+                "Add Git Overview".into()
             }
             Intent::AgentActivity => {
                 detail = self.agents.activity();
                 accept = "Open Agent Center";
-                "Agent activity".into()
+                "Agent Activity".into()
             }
         };
         Ok(Plan {
