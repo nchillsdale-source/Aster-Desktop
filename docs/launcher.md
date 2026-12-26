@@ -2,19 +2,21 @@
 
 With Aster focused, press **Super+A** (the Start or Windows key plus A). A small centered panel opens with the search field ready for typing. Every edit updates the matches immediately. **Enter** opens the highlighted app. **Escape** dismisses the panel.
 
-If Plasma handles **Super+A** before Aster receives it, use **Ctrl+Space** or click **Search apps**. The keyboard button in the panel controls focused shortcut capture.
+If Plasma handles **Super+A** before Aster receives it, focus Aster and use **Ctrl+Space**, or click **Search apps**. In other applications **Ctrl+Space** remains available for their own shortcuts. The keyboard button in the panel controls focused shortcut capture.
 
 Click the **Aster** button at the left of the panel to open Start and browse installed applications. Click the star on an app to add it to **Favorites**. Click the pin beside the star to add a shortcut to the taskbar or Dock. Both choices keep the widget board free of icons.
 
+Beside the search field, **Window overview** opens the [window switcher](overview.md). The next button opens the **Command palette**. **Aster Settings** opens all desktop preferences. The sliders at the far right customize Start.
+
 ## Project workspaces
 
-Each project has its own favorites, ordered pins and Start preferences. For example, you can pin a notebook and profiler in a training project and keep a browser and editor in a web project. **Home** keeps your existing Phase 1 choices. A new project starts with the default menu and empty favorites and pins.
+Each project has its own favorites, ordered pins and Start preferences. For example, you can pin a notebook and profiler in a training project and keep a browser and editor in a web project. **Home** keeps your existing menu and pins. A new project starts with the default menu and empty favorites and pins.
 
 Switching projects immediately updates the taskbar or Dock. Installed applications remain searchable in every project, and switching leaves running applications open. **Reset defaults** affects only the current project’s menu settings.
 
 ## Personalize Start
 
-Right-click the **Aster** button, or use the settings button next to the Start search field. Each choice applies with a single click. Choose **Done** to see the updated menu.
+Right-click **Aster**, click **Customize Start menu** or choose **Aster Settings → Start menu**. The miniature menu previews the number of rows and columns, search position and accent as you make changes. **Done** returns to Start from the standalone editor.
 
 | Control | Choices |
 | --- | --- |
@@ -38,7 +40,7 @@ Right-click any app in Start to see **Pin to taskbar** and **Add to favorites**.
 - Scroll over the strip with a wheel or touchpad to reach additional tasks. Arrow buttons appear when the bar has room for them.
 - If a pinned app becomes unavailable, its shortcut stays in place. Right-click to remove it, or reinstall the app to restore the shortcut.
 
-The normal Plasma preview shows launch shortcuts. Inside the nested COSMIC session the strip also shows real applications on the current workspace. A short line marks an open app, an apricot line marks the active app, and a dim mark indicates minimized windows. Click a single running app to activate it, minimize it when active, or restore it. Right-click to manage it. The **×** beside a window requests that it close.
+The normal Plasma preview shows launch shortcuts. In the Aster login or nested desktop the strip also shows real applications on the current workspace. A short line marks an open app, an apricot line marks the active app, and a dim mark indicates minimized windows. Click a single running app to activate it, minimize it when active, or restore it. Right-click to manage it. The **×** beside a window requests that it close.
 
 With grouping enabled, multiple windows for one app share a button with a count. Click the button to choose a window by title. Each title has its own close action. With grouping disabled, the first window occupies its pin and the remaining windows have separate buttons. Apps without an identifiable desktop entry still support window controls. Adding a pin requires a matching installed app.
 
@@ -57,8 +59,9 @@ With the search field focused, use the following controls.
 | **Ctrl+1** or **Ctrl+2** | Switch between All apps and Favorites in Start |
 | **Ctrl+D** | Add or remove the highlighted app from Favorites in Start |
 | **Ctrl+P** | Pin or unpin the highlighted app in Start |
+| **Shift+F10** or **Menu** | Open actions for the highlighted app in Start |
 
-You can also page with the mouse wheel or the arrow buttons. Search text stays in the open panel. The launcher stores no search history or usage log.
+Use **Tab** and **Shift+Tab** to visit buttons. **Ctrl+F** returns to search and selects the query. You can also page with the mouse wheel or the arrow buttons. Search text stays in the open panel. The launcher stores no search history or usage log.
 
 ## Maintenance
 
@@ -93,23 +96,21 @@ Run the model tests without a display.
 ./dev cargo test --bin aster-desktop tasks::
 ```
 
-With a Wayland compositor and session bus available, run the opt-in GTK test.
-
-```sh
-./dev cargo test --bin aster-desktop launcher_on_wayland -- --ignored --nocapture
-```
-
-The test creates a private home and XDG app database in a temporary directory. It uses an offscreen GTK window, injects keys into its own search fields and verifies real GIO launches through harmless marker files. It checks pin notifications, favorites and settings across project switches, including failed writes and late button presses from old menus. Check the **Super+A** binding separately in the full shell.
-
-The project's private Wayland harness can also run this test in a virtual KWin session.
+Run the GTK checks on a private Wayland desktop. Add `--nested` before the filter to include the nested compositor.
 
 ```sh
 scripts/test-wayland launcher_on_wayland
+scripts/test-wayland keyboard_panel_and_start
+scripts/test-wayland live_settings_previews
 ```
 
-Verify pin controls and the task strip inside disposable compositor sessions. These tests create a private application database, use a virtual pointer to hover, launch, drag and right-click, and check popup placement on both edges. They also assert that dragging never executes the launcher. The COSMIC test adds two real GTK windows and checks grouping, activation, minimization, restoration and closing. It changes an application title during a click to verify the button remains usable.
+The launcher test uses an offscreen GTK window, a private XDG app database and harmless marker files to verify GIO launches. It checks pin notifications, favorites and settings across project switches, including failed writes and late button presses from old menus. The other checks cover keyboard focus, menu actions, live previews and compact window sizing. Check the **Super+A** binding separately in the full shell.
+
+The launcher also checks that **Ctrl+Shift+P** and **Ctrl+Alt+P** leave pins unchanged. A delayed press on an old search result cannot launch that app, change its favorite status or change its pin.
+
+Verify pin controls and the task strip inside disposable compositor sessions. These tests create a private application database, use a virtual pointer to hover, launch, drag and right-click, and check popup placement on both edges. They also assert that dragging never executes the launcher. The nested Aster test adds two real GTK windows and checks grouping, activation, minimization, restoration and closing. It changes an application title during a click to verify the button remains usable.
 
 ```sh
 scripts/test-wayland task_strip
-scripts/test-wayland --cosmic task_strip
+scripts/test-wayland --nested task_strip
 ```
