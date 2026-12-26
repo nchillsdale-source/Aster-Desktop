@@ -8,7 +8,8 @@ impl Browser {
         if self.view.body.visible_child_name().as_deref() == Some("empty") {
             return;
         }
-        let selected = self.selected();
+        let mut selected = self.selected();
+        self.prefer_cursor(&mut selected);
         let mut tabs = self.tabs.borrow_mut();
         let place = &mut tabs[self.active.get()].place;
         place.selected = selected;
@@ -18,6 +19,17 @@ impl Browser {
         } else {
             self.view.details.vadjustment().value()
         };
+    }
+
+    /// After a sort or layout change, the previous pixel offset may point
+    /// to an unrelated file. Scroll to the active selection if there is one.
+    pub(super) fn remember_for_reflow(&self) {
+        self.remember();
+        let mut tabs = self.tabs.borrow_mut();
+        let place = &mut tabs[self.active.get()].place;
+        if !place.selected.is_empty() {
+            place.scroll = 0.;
+        }
     }
 
     pub(super) fn tab_strip(self: &Rc<Self>) {
@@ -32,7 +44,7 @@ impl Browser {
             .iter()
             .map(|tab| {
                 if tab.place.folder == trash || tab.place.resolved.as_deref() == Some(&trash) {
-                    "Recycle bin".to_owned()
+                    tr("Recycle Bin").to_owned()
                 } else {
                     basename(&tab.place.folder)
                 }
@@ -44,6 +56,7 @@ impl Browser {
         if let Some(window) = self.window.upgrade() {
             window.set_title(&format!("{} — Lumen", names[self.active.get()]));
         }
+        let total = names.len().to_string();
         for (index, tab) in open.iter().enumerate() {
             let path = &tab.place.folder;
             let selected = self.active.get() == index;
@@ -58,12 +71,15 @@ impl Browser {
             // A tab and its close button share a visual container but are
             // separate keyboard stops. Include the position to distinguish
             // two folders with the same name without announcing full paths.
-            let number = index + 1;
-            let state = if selected { ", selected" } else { "" };
-            ui::accessible_name(
-                &button,
-                &format!("{title}, tab {number} of {}{state}", names.len()),
-            );
+            let number = (index + 1).to_string();
+            let position = if selected {
+                tr("tab {number} of {total}, selected")
+            } else {
+                tr("tab {number} of {total}")
+            }
+            .replace("{number}", &number)
+            .replace("{total}", &total);
+            ui::accessible_name(&button, &format!("{title}, {position}"));
             let label = ui::short(title, "lumen-tab-name", 20);
             label.set_tooltip_text(None);
             label.set_single_line_mode(true);
@@ -93,8 +109,13 @@ impl Browser {
                 if event.button() == 2 { browser.close_tab(index); return glib::Propagation::Stop; }
                 glib::Propagation::Proceed
             }));
-            let close = view::button("close-tab", "window-close-symbolic", "Close tab · Ctrl+W");
-            ui::accessible_name(&close, &format!("Close tab {number}, {title}"));
+            let close = view::button(
+                "close-tab",
+                "window-close-symbolic",
+                tr("Close Tab · Ctrl+W"),
+            );
+            let close_tab = tr("Close Tab {number}").replace("{number}", &number);
+            ui::accessible_name(&close, &format!("{close_tab}, {title}"));
             close.connect_clicked(
                 glib::clone!(@weak self as browser => move |_| browser.close_tab(index)),
             );
@@ -211,7 +232,7 @@ impl Browser {
 
     pub(super) fn new_tab(self: &Rc<Self>, folder: PathBuf) {
         if self.tabs.borrow().len() >= 40 {
-            self.notice("Close a tab before opening another.");
+            self.notice(tr("Close a tab before opening another."));
             return;
         }
         self.remember();
@@ -297,9 +318,9 @@ impl Browser {
                 area.add(&ui::icon("go-next-symbolic", 12));
             }
             let title = if path == home {
-                "Home".into()
+                tr("Home").into()
             } else if path == bin {
-                "Recycle bin".into()
+                tr("Recycle Bin").into()
             } else {
                 basename(path)
             };
@@ -323,7 +344,7 @@ impl Browser {
         let edit = view::button(
             "edit-location",
             "document-edit-symbolic",
-            "Edit path · Ctrl+L",
+            tr("Edit Path · Ctrl+L"),
         );
         edit.connect_clicked(
             glib::clone!(@weak self as browser => move |_| browser.edit_location()),
@@ -354,7 +375,7 @@ impl Browser {
         }
         let path = if text.starts_with("file://") {
             let Some(path) = model::local_uri(&text) else {
-                self.notice("Enter a local file path.");
+                self.notice(tr("Enter a local file path."));
                 return;
             };
             path
