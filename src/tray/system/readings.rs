@@ -320,8 +320,8 @@ fn fixture() -> Snapshot {
         // Let Show more exercise a real vertical scrollbar even in a
         // desktop-sized Settings window, without enumerating host apps.
         ("Calendar", 1, 46),
-        ("Image viewer", 1, 44),
-        ("System monitor", 1, 41),
+        ("Image Viewer", 1, 44),
+        ("System Monitor", 1, 41),
         ("Notifications", 1, 39),
         ("Document viewer", 1, 37),
         ("Session manager", 1, 33),
