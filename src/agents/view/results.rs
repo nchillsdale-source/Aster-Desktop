@@ -41,7 +41,7 @@ impl Desk {
                 "caption",
             ));
             foot.pack_end(
-                &self.action("Stop task", "danger", move |d| {
+                &self.action("Stop Task", "danger", move |d| {
                     if let Some(owner) = d.owner.upgrade() {
                         owner.stop(Key {
                             project: d.id(),
@@ -62,7 +62,7 @@ impl Desk {
                     // here imports a draft, never a review or a command.
                     if kind.allowed(&self.project.borrow()) {
                         let open = self
-                            .action("Inspect proposal", "primary", move |d| d.open_proposal(id));
+                            .action("Inspect Proposal", "primary", move |d| d.open_proposal(id));
                         open.set_widget_name("action-import");
                         log.add(&open);
                     }
@@ -76,23 +76,26 @@ impl Desk {
                 };
                 reply.set_widget_name("agent-answer");
                 log.add(&reply);
-                let copy = ui::icon_button("edit-copy-symbolic", "Copy task result");
+                let copy = ui::icon_button("edit-copy-symbolic", "Copy Task Result");
                 let text = if job.client.is_some() || job.proposal.is_some() {
                     job.answer.clone()
                 } else {
                     crate::guidance::visible_text(&job.answer).to_owned()
                 };
-                copy.connect_clicked(move |b| {
-                    b.clipboard(&gdk::SELECTION_CLIPBOARD).set_text(&text);
-                    b.set_tooltip_text(Some("Copied"));
-                });
+                self.bind(
+                    &copy,
+                    glib::clone!(@weak copy => move |_| {
+                        copy.clipboard(&gdk::SELECTION_CLIPBOARD).set_text(&text);
+                        copy.set_tooltip_text(Some("Copied"));
+                    }),
+                );
                 foot.add(&copy);
             } else {
                 let detail = ui::paragraph(&job.answer, "muted");
                 detail.set_selectable(true);
                 log.add(&detail);
             }
-            let remove = ui::icon_button("edit-delete-symbolic", "Remove this result");
+            let remove = ui::icon_button("edit-delete-symbolic", "Remove This Result");
             remove.set_widget_name("agent-remove-result");
             self.bind(&remove, move |d| {
                 if d.write_history(Some(id)).is_err() {
@@ -108,7 +111,7 @@ impl Desk {
             foot.add(&remove);
             // A retry never silently reattaches files or submits a request.
             // It is just an editable draft, even if the previous job failed.
-            let reuse = self.action("Reuse task", "secondary", move |d| d.reuse(id));
+            let reuse = self.action("Reuse Task", "secondary", move |d| d.reuse(id));
             let draft = self.draft.borrow();
             if !draft.prompt.is_empty() || !draft.context.is_empty() {
                 reuse.set_sensitive(false);
