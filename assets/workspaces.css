@@ -55,3 +55,16 @@
     padding: 9px 14px;
 }
 .workspace-picker button.workspace-confirm:hover { background-color: rgba(255,138,127,.21); }
+/* The label and explanation are both clickable. The footer remains
+ * reachable when the permission list needs a scrollbar. */
+.workspace-picker checkbutton.workspace-option {
+    font-weight: normal;
+    padding: 5px 6px;
+    min-height: 23px;
+    border-radius: 7px;
+}
+.workspace-picker checkbutton.workspace-option check { margin-right: 8px; }
+.workspace-picker checkbutton.workspace-option:hover { background: rgba(255,255,255,.05); }
+.workspace-picker checkbutton.workspace-option.changed .workspace-option-name,
+.workspace-picker #workspace-dirty.changed { color: #ffc39e; }
+.workspace-picker checkbutton.workspace-option:disabled .pref-help { color: #969daf; }
