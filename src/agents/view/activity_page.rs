@@ -19,7 +19,7 @@ impl Desk {
             "caption",
         ));
         top.pack_start(&heading, true, true, 0);
-        let settings = self.action(tr("Activity settings"), "secondary", |desk| {
+        let settings = self.action(tr("Activity Settings"), "secondary", |desk| {
             if let Some(shell) = desk.shell() {
                 shell.show_setting("agent-activity");
             }
@@ -94,7 +94,7 @@ impl Desk {
             );
             if run.kind == Kind::Check {
                 let token = run.cancel.clone();
-                let stop = self.action(tr("Stop check"), "danger", move |desk| {
+                let stop = self.action(tr("Stop Check"), "danger", move |desk| {
                     token.store(true, Ordering::Release);
                     desk.refresh_activity();
                 });
@@ -136,14 +136,14 @@ impl Desk {
         if !Kind::Edit.allowed(&self.project.borrow()) || state.undo.entries().next().is_none() {
             return;
         }
-        section(rows, "Undo file changes");
+        section(rows, "Undo File Changes");
         for (id, path) in state.undo.entries() {
             let row = ui::hbox(10);
             row.style_context().add_class("activity-row");
             let name = ui::short(path, "workspace-title", 24);
             name.set_ellipsize(pango::EllipsizeMode::Middle);
             row.pack_start(&name, true, true, 0);
-            let review = self.action(tr("Review undo"), "secondary", move |desk| {
+            let review = self.action(tr("Review Undo"), "secondary", move |desk| {
                 // The ordinary project action review rechecks the installed
                 // snapshot on disk now and again at explicit Undo once.
                 desk.go(Screen::Actions);
@@ -161,7 +161,7 @@ impl Desk {
 
     fn approved_actions(&self, rows: &gtk::Box) {
         let journal = self.journal.borrow();
-        section(rows, "Approved actions");
+        section(rows, "Approved Actions");
         if !journal.prefs.record {
             rows.add(&ui::paragraph(
                 tr("Activity history is off for this workspace."),
