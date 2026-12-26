@@ -7,12 +7,16 @@
 
 use crate::landscape::Wallpaper;
 use serde::{Deserialize, Serialize};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Clock,
     Monitor,
+    GitOverview,
+    AgentQueue,
+    FileChanges,
     Note,
     #[default]
     Custom,
@@ -23,6 +27,9 @@ impl Kind {
         match self {
             Self::Clock => "Clock",
             Self::Monitor => "System monitor",
+            Self::GitOverview => "Git overview",
+            Self::AgentQueue => "Agent queue",
+            Self::FileChanges => "File changes",
             Self::Note => "Quick note",
             Self::Custom => "My widget",
         }
@@ -32,9 +39,19 @@ impl Kind {
         match self {
             Self::Clock => "preferences-system-time-symbolic",
             Self::Monitor => "computer-symbolic",
+            Self::GitOverview => "folder-symbolic",
+            Self::AgentQueue => "system-run-symbolic",
+            Self::FileChanges => "document-open-recent-symbolic",
             Self::Note => "document-edit-symbolic",
             Self::Custom => "view-grid-symbolic",
         }
+    }
+
+    pub fn unique(self) -> bool {
+        matches!(
+            self,
+            Self::AgentQueue | Self::FileChanges | Self::GitOverview
+        )
     }
 }
 
@@ -77,6 +94,10 @@ pub(super) struct Recipe {
     pub tint: Tint,
     pub size: Size,
     pub twenty_four_hour: bool,
+    /// Older cards and assistant-reviewed additions keep manual refresh.
+    /// A saved preference never overrides the current project's grant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_git: bool,
 }
 
 impl Recipe {
@@ -96,6 +117,7 @@ impl Recipe {
             },
             size: Size::Medium,
             twenty_four_hour: false,
+            live_git: false,
         }
     }
 
@@ -110,7 +132,9 @@ impl Recipe {
     pub fn height(&self) -> i32 {
         let normal = match self.kind {
             Kind::Clock => 130,
-            Kind::Note | Kind::Custom => 155,
+            Kind::Note | Kind::Custom | Kind::AgentQueue => 155,
+            Kind::GitOverview => 160,
+            Kind::FileChanges => 188,
             Kind::Monitor => 165,
         };
         normal
@@ -171,6 +195,32 @@ pub(super) struct Card {
     #[serde(flatten)]
     pub recipe: Recipe,
     pub spot: Spot,
+    // A minimized editor can outlive a removal, even of an identical card.
+    // Give each installed recipe a session-local identity. Moving a card,
+    // typing a note or toggling Live leaves its editor valid.
+    #[serde(skip)]
+    pub version: Rc<()>,
+}
+
+impl Card {
+    pub fn new(recipe: Recipe, spot: Spot) -> Self {
+        Self {
+            recipe,
+            spot,
+            version: Rc::default(),
+        }
+    }
+
+    /// Only the custom editor owns a text field. Other bodies and the Git
+    /// switch remain editable on the desktop while the form is minimized.
+    pub fn edit(&mut self, mut draft: Recipe) {
+        if self.recipe.kind != Kind::Custom {
+            draft.text = std::mem::take(&mut self.recipe.text);
+        }
+        draft.live_git = self.recipe.live_git;
+        self.recipe = draft;
+        self.version = Rc::default();
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -181,6 +231,14 @@ pub(super) struct Desktop {
     pub locked: bool,
 }
 
+impl Desktop {
+    pub fn locate(&self, version: &Rc<()>) -> Option<usize> {
+        self.widgets
+            .iter()
+            .position(|card| Rc::ptr_eq(&card.version, version))
+    }
+}
+
 impl Default for Desktop {
     fn default() -> Self {
         let mut widgets = Vec::new();
@@ -189,10 +247,7 @@ impl Default for Desktop {
             (Kind::Monitor, Spot::Monitor),
             (Kind::Note, Spot::Note),
         ] {
-            widgets.push(Card {
-                recipe: Recipe::new(kind),
-                spot,
-            });
+            widgets.push(Card::new(Recipe::new(kind), spot));
         }
         Self {
             wallpaper: Wallpaper::Dusk,
@@ -205,6 +260,37 @@ impl Default for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn installed_cards_keep_identity_across_index_shifts_and_protect_live_fields() {
+        let mut desktop = Desktop::default();
+        let note = desktop.widgets[2].version.clone();
+        let mut draft = desktop.widgets[2].recipe.clone();
+        draft.tint = Tint::Lilac;
+        desktop.widgets[2].recipe.text = "Newer text".into();
+        desktop.widgets.remove(0);
+        desktop
+            .widgets
+            .push(Card::new(Recipe::new(Kind::Note), Spot::Note));
+        assert_eq!(desktop.locate(&note), Some(1));
+        desktop.widgets[1].edit(draft);
+        assert_eq!(desktop.widgets[1].recipe.text, "Newer text");
+        assert_eq!(desktop.widgets[1].recipe.tint, Tint::Lilac);
+        assert!(desktop.widgets[2].recipe.text.is_empty());
+        assert_eq!(desktop.locate(&note), None, "a competing edit is stale");
+        let git = &mut desktop.widgets[0];
+        *git = Card::new(Recipe::new(Kind::GitOverview), Spot::Monitor);
+        git.recipe.live_git = true;
+        let draft = git.recipe.clone();
+        git.recipe.live_git = false;
+        git.edit(draft);
+        assert!(!git.recipe.live_git, "the editor cannot turn Live back on");
+        let json = serde_json::to_string(&desktop).unwrap();
+        assert!(!json.contains("version"));
+        let restored: Desktop = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.locate(&desktop.widgets[1].version), None);
+        assert_eq!(restored.locate(&restored.widgets[2].version), Some(2));
+    }
+
     #[test]
     fn dragging_and_resizing_are_bounded() {
         let spot = Spot::at((2050, -50), (1200, 650), (288, 165));
@@ -220,7 +306,7 @@ mod tests {
         let spot = desktop.place(&recipe, (1280, 690));
         let (x, y) = spot.pixels((1280, 690), (288, 155));
         assert!(x > 330 || y > 175);
-        desktop.widgets.push(Card { spot, recipe });
+        desktop.widgets.push(Card::new(recipe, spot));
         let saved = serde_json::to_vec(&desktop).unwrap();
         let mut next: Desktop = serde_json::from_slice(&saved).unwrap();
         // JSON decoders can differ by a final floating-point digit. The
