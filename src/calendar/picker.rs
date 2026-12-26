@@ -96,9 +96,9 @@ impl View {
             year,
         });
         let controls = ui::hbox(5);
-        let prev = ui::icon_button("go-previous-symbolic", tr("Previous month"));
+        let prev = ui::icon_button("go-previous-symbolic", tr("Previous Month"));
         prev.connect_clicked(clone!(@weak picker=>move |_|picker.shift(-1)));
-        let next = ui::icon_button("go-next-symbolic", tr("Next month"));
+        let next = ui::icon_button("go-next-symbolic", tr("Next Month"));
         next.connect_clicked(clone!(@weak picker=>move |_|picker.shift(1)));
         controls.add(&prev);
         controls.pack_start(&picker.month, true, true, 0);
