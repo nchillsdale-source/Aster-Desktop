@@ -19,7 +19,7 @@ const SERVICES: [Endpoint; 2] = [
     (LEGACY, "/net/hadess/PowerProfiles", LEGACY),
 ];
 const PROFILES: [(&str, &str, &str); 3] = [
-    ("power-saver", "Power saver", "Reduce energy use"),
+    ("power-saver", "Power Saver", "Reduce energy use"),
     ("balanced", "Balanced", "Everyday use"),
     ("performance", "Performance", "Higher power use and heat"),
 ];
@@ -132,7 +132,7 @@ fn can_adjust(bus: &Bus) -> bool {
 }
 
 fn brightness(job: &Job, bus: Option<&Bus>) -> Card {
-    let mut card = Card::new("Display brightness", "aster-brightness");
+    let mut card = Card::new("Display Brightness", "aster-brightness");
     let lights = lights(job);
     if lights.is_empty() {
         return card
@@ -176,7 +176,7 @@ fn profiles(bus: &Bus, endpoint: Endpoint<'static>) -> Result<(String, Vec<Strin
 }
 
 fn profile_card(bus: Option<&Bus>) -> Card {
-    let mut card = Card::new("Power profile", "aster-profile");
+    let mut card = Card::new("Power Profile", "aster-profile");
     for endpoint in SERVICES {
         let Some((current, choices, degraded)) = bus.and_then(|b| profiles(b, endpoint).ok())
         else {
