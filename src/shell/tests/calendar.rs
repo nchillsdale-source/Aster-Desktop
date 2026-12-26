@@ -136,7 +136,7 @@ fn calendar_vacation() {
     click(&shell, "30 min");
     assert_eq!(entry(&shell, "calendar-end-date").text(), "2027-02-13");
     assert_eq!(entry(&shell, "calendar-end-time").text(), "00:15");
-    click(&shell, "2 hours");
+    click(&shell, "2 Hours");
     entry(&shell, "calendar-time").set_text("10:00");
     assert_eq!(entry(&shell, "calendar-end-time").text(), "12:00");
     entry(&shell, "calendar-time").set_text("09:15");
@@ -614,7 +614,7 @@ fn calendar_clock_format() {
         click(&shell, "Calendar");
         choose_february(&shell, year);
     };
-    show("12-hour");
+    show("12-Hour");
     click(&shell, "calendar-add-event");
     entry(&shell, "calendar-title").set_text("Observatory visit");
     let from = entry(&shell, "calendar-time");
@@ -680,7 +680,7 @@ fn calendar_clock_format() {
     // Toggle via Aster Settings, then revisit all three original entries.
     // Loading the same saved minutes in another format must never reschedule.
     shell.close();
-    show("24-hour");
+    show("24-Hour");
     for (id, expected) in [(1, "23:45"), (2, "12:00"), (3, "00:00")] {
         click(&shell, &format!("calendar-edit-{id}"));
         assert_eq!(entry(&shell, "calendar-time").text(), expected);
