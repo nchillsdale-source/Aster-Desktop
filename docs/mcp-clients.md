@@ -7,19 +7,19 @@ A local Model Context Protocol (MCP) client starts `aster-mcp` and communicates 
 ## Prepare Aster
 
 1. Sign in to the installed Aster session, or build from source with `scripts/build` and use `./run` for the Plasma window or `./run --nested` for the nested session.
-2. Press **Ctrl+Alt+M** or open **Aster Settings → Projects & AI → Local MCP** in that desktop. Turn on **Enable local MCP** and keep Aster running.
+2. Press **Ctrl+Alt+M** or open **Aster Settings → Projects & AI → Local MCP** in that desktop. Turn on **Enable Local MCP** and keep Aster running.
 3. Use a local client running as the same user in the same Linux session. For the installed RPM, use `/usr/libexec/aster-desktop/aster-mcp`. For a checkout, run `test -x ./aster-mcp && realpath ./aster-mcp` in the source directory. Substitute that absolute path for `/path/to/Aster-Desktop/aster-mcp` throughout. Keep the quotes around paths with spaces.
 4. Configure one entry named `aster` in your client. Let the client launch the process. For the Plasma window or dedicated Aster login pass no arguments. For a nested Aster session, pass `--nested` as a separate argument. Avoid adding a second entry if the client already has one.
 
-**Access starts off each time the desktop starts.** Enabling MCP shares [status](#what-the-client-can-request) immediately. **Share workspace names** and **Allow desktop requests** each start off. The switches cover all workspaces in that running [profile](workspaces.md#profiles) and are independent of **External AI clients**.
+**Access starts off each time the desktop starts.** Enabling MCP shares [status](#what-the-client-can-request) immediately. **Share Workspace Names** and **Allow Desktop Requests** each start off. The switches cover all workspaces in that running [profile](workspaces.md#profiles) and are independent of **External AI Clients**.
 
-Aster checks the Linux user on both ends of its socket. Any process under your account that can reach the socket can use the enabled permissions. Aster cannot verify a particular client brand or model. The footer shows **Off**, **Read only** or **Ask each time**. Changes apply immediately. **Ask each time** requires approval for desktop actions. Enabled status and name sharing remain readable without a prompt. Turn off **Enable local MCP** or choose **Disconnect** to close the socket and reset these permissions. Remove the client entry to stop it launching the helper.
+Aster checks the Linux user on both ends of its socket. Any process under your account that can reach the socket can use the enabled permissions. Aster cannot verify a particular client brand or model. The footer shows **Off**, **Read Only** or **Ask Each Time**. Changes apply immediately. **Ask Each Time** requires approval for desktop actions. Enabled status and name sharing remain readable without a prompt. Turn off **Enable Local MCP** or choose **Disconnect** to close the socket and reset these permissions. Remove the client entry to stop it launching the helper.
 
 ![Local MCP running with workspace sharing and desktop requests enabled in a test profile](media/local-mcp.png)
 
 ## ChatGPT desktop and Codex
 
-Use a local Codex host. In versions of ChatGPT desktop with **Settings → MCP servers → Add server**, name the server `aster`, choose **STDIO** and use **Copy path** from Aster for the command. Leave arguments empty for Plasma or the Aster login. Add `--nested` for the nested Aster session. Save and restart the server. A web-only client cannot launch this executable. [OpenAI’s MCP guide](https://learn.chatgpt.com/docs/extend/mcp)
+Use a local Codex host. In versions of ChatGPT desktop with **Settings → MCP servers → Add server**, name the server `aster`, choose **STDIO** and use **Copy Path** from Aster for the command. Leave arguments empty for Plasma or the Aster login. Add `--nested` for the nested Aster session. Save and restart the server. A web-only client cannot launch this executable. [OpenAI’s MCP guide](https://learn.chatgpt.com/docs/extend/mcp)
 
 For CLI setup, check for an existing registration before adding one from the Aster source directory.
 
@@ -104,7 +104,7 @@ For a nested Aster session, append ` --nested` to the first command. Use `/mcp` 
 
 ## Verify the desktop connection
 
-- Request only `aster_status` to check the live desktop. The helper can list all 13 tools and serve the bundled operating guide at `aster://guide` even when the desktop is disconnected. Restart the helper after upgrading so the client sees the current catalog.
+- Request only `aster_status` to check the live desktop. The helper can list all 13 tools and serve the [bundled guide](aster-guide.md) at `aster://guide` even when the desktop is disconnected. This resource contains public instructions without the active workspace's permission flags. Restart the helper after upgrading so the client sees the current catalog.
 - If the process fails to start, check the executable path, file permissions and JSON syntax. Update the path if you moved the source directory. A remote workspace or sandbox might lack access to the executable or the desktop socket.
 - If tools appear but status fails, check that the intended desktop is open, Local MCP is enabled there and `--nested` matches the mode. Restart the client's server after a configuration change. Keep the private socket local.
 - Some clients omit `XDG_RUNTIME_DIR` when they start a helper. Aster then checks only the current Linux user's private `/run/user/<uid>` directory. An explicitly supplied invalid directory fails the check. For a custom location, **Copy JSON** includes the verified outer runtime in the server's `env` field. Copy it again if that location changes.
@@ -122,12 +122,12 @@ Call `tools/list` for the available arguments. Aster builds the page list from t
 | Tool | Permission and effect |
 | --- | --- |
 | `aster_status` | Returns mode, version, panel layout, Home or project, current workspace’s pending task count, bridge permissions and whether approval is pending. Name and ID require name sharing. |
-| `aster_workspaces` | With **Share workspace names**, lists up to 100 non-archived names and IDs and marks the current one. No paths are sent, but a name can reveal a folder name. |
-| `aster_open` | Opens a view by name. Examples include `agents`, `agent-activity`, `assistant`, `menu`, `notifications`, `calendar`, `guide`, `lumen` for the current folder or Home, and `lumen-bin` for Lumen’s Recycle Bin. `trash` opens the tray menu and `terminal` opens preferences. The client cannot inspect the view. |
-| `aster_open_settings` | Opens a page by ID, including `windows`, `compatibility`, `updates`, `agent-activity`, `network` and `bluetooth`. You choose any changes in Settings. |
+| `aster_workspaces` | With **Share Workspace Names**, lists up to 100 non-archived names and IDs and marks the current one. No paths are sent, but a name can reveal a folder name. |
+| `aster_open` | Opens a view by name. Examples include `agents`, `agent-activity`, `assistant`, `menu`, `notifications`, `calendar`, `guide`, `setup`, `model-monitor` and `handoff`. `lumen` opens the project folder or Home, `lumen-bin` opens Lumen’s Recycle Bin, `trash` opens the tray menu and `terminal` opens preferences. The client cannot inspect the view. |
+| `aster_open_settings` | Opens a page by ID, including `ai-tools`, `help` (Help & Setup), `panel` (Taskbar & Dock), `lumen` (file thumbnails), `windows`, `effects` (Desktop Effects), `compatibility`, `updates`, `agent-activity`, `network` and `bluetooth`. You choose any changes in Settings. |
 | `aster_set_panel` | Applies one setting across workspaces. Choose `dock`, `centered-dock`, `taskbar`, `autohide`, `covered`, `visible`, `top` or `bottom`. |
 | `aster_set_wallpaper` | Chooses a built-in preset for the active workspace. Imported SVGs stay saved. The client cannot supply a file or URL. |
-| `aster_add_widget` | Adds a `clock`, `monitor`, blank `note`, `agent-queue`, `git-overview` or `file-changes` widget. The last two require **Project overview**. Git metadata refreshes manually. File changes watches local filenames. The client receives no widget content. |
+| `aster_add_widget` | Adds a `clock`, `monitor`, blank `note`, `agent-queue`, `git-overview` or `file-changes` widget. The last two require **Project Overview**. Git metadata refreshes manually. File changes watches local filenames. The client receives no widget content. |
 | `aster_open_terminal` | Starts 1–6 interactive tabs in the active workspace or Home. Normal shell startup files run. The client cannot choose another folder, send commands or read output. |
 | `aster_set_clock` | Selects `12h` or `24h` for the taskbar and calendar. |
 | `aster_set_do_not_disturb` | Pauses banners and calendar sounds for this session when `enabled` is true. False resumes them. Messages stay in the inbox. |
@@ -135,11 +135,24 @@ Call `tools/list` for the available arguments. Aster builds the page list from t
 | `aster_prepare_task` | Requires **Local AI** in the current workspace. Proposes a Planner, Reviewer or Debugger prompt up to 8 KiB. Opens an editable Ollama draft and refuses to replace existing text or attachments. |
 | `aster_prepare_calendar` | Opens a new event, alarm or task in Calendar. Only **Add** schedules it. The client cannot read, modify or delete existing entries. |
 
-Only the first two tools can return live information without a local confirmation. All other tools require **Allow desktop requests**. Press **Ctrl+Alt+M** to review the one pending proposal. Check for sensitive information before showing a private view on screen. Choose **Approve once** or **Decline** within **30 seconds**. Decline has initial focus. The MCP specification recommends giving users a chance to deny tool calls. [MCP tool interaction guidance](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#user-interaction-model)
+Only the first two tools can return live information without a local confirmation. All other tools require **Allow Desktop Requests**. Press **Ctrl+Alt+M** to review the one pending proposal. Check for sensitive information before showing a private view on screen. Choose **Approve Once** or **Decline** within **30 seconds**. Decline has initial focus. The MCP specification recommends giving users a chance to deny tool calls. [MCP tool interaction guidance](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#user-interaction-model)
 
 Switching workspaces, saving the active workspace’s access settings, canceling the request or disconnecting withdraws the proposal. Switching workspaces keeps the bridge enabled. If the reviewed folder is replaced, request a fresh review. With activity history enabled, **Agent Center → Activity** records the action label, time, source and outcome for the originating workspace during this session. The record omits paths, prompts and calendar details.
 
 ![A one-time request to change the taskbar to a Dock](media/mcp-approval.png)
+
+### Open an AI tool
+
+Use plain IDs as tool arguments. The [suggestion tags in local replies](usage.md#suggested-desktop-buttons) belong to a different interface.
+
+| Goal | Tool | Arguments |
+| --- | --- | --- |
+| Show loaded models on the desktop | `aster_open` | `{"view":"model-monitor"}` |
+| Show the current project's return note | `aster_open` | `{"view":"handoff"}` |
+| Open AI Tools preferences | `aster_open_settings` | `{"page":"ai-tools"}` |
+| Prepare a question for review | `aster_prepare_task` | `{"role":"Debugger","prompt":"What should I check if my build fails?"}` |
+
+Approval opens the requested view or stages the supplied text. The client cannot read the [handoff note](workspaces.md#session-handoff), [model readings](usage.md#model-monitor), [project search results](agent-context.md#search-project-files) or terminal selection through these tools. Opening AI Tools grants no permissions. To include error output, [paste it into the local draft](agents.md#troubleshoot-an-error) yourself and review it before running the task.
 
 ### Prepare a calendar entry
 
