@@ -25,7 +25,7 @@ pub(crate) fn relocate<K: Eq>(order: &mut Vec<K>, from: &K, to: &K) -> bool {
 /// GTK keeps offscreen buttons mapped while scrolling the strip. A clipped
 /// button can have the same screen coordinates as an arrow or tray icon,
 /// so check the viewport too. Tray buttons themselves have no viewport.
-fn hit(source: &gtk::Button, target: &gtk::Widget, x: i32, y: i32) -> bool {
+pub(crate) fn hit(source: &impl IsA<gtk::Widget>, target: &gtk::Widget, x: i32, y: i32) -> bool {
     let contains = |widget: &gtk::Widget| {
         source
             .translate_coordinates(widget, x, y)
