@@ -26,12 +26,12 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Clock => "Clock",
-            Self::Monitor => "System monitor",
-            Self::GitOverview => "Git overview",
-            Self::AgentQueue => "Agent queue",
-            Self::FileChanges => "File changes",
-            Self::Note => "Quick note",
-            Self::Custom => "My widget",
+            Self::Monitor => "System Monitor",
+            Self::GitOverview => "Git Overview",
+            Self::AgentQueue => "Agent Queue",
+            Self::FileChanges => "File Changes",
+            Self::Note => "Quick Note",
+            Self::Custom => "My Widget",
         }
     }
 
@@ -43,7 +43,7 @@ impl Kind {
             Self::AgentQueue => "system-run-symbolic",
             Self::FileChanges => "document-open-recent-symbolic",
             Self::Note => "document-edit-symbolic",
-            Self::Custom => "view-grid-symbolic",
+            Self::Custom => super::ICON,
         }
     }
 
@@ -101,6 +101,21 @@ pub(super) struct Recipe {
 }
 
 impl Recipe {
+    /// Earlier profiles saved built-in names as strings. Recognize only
+    /// the previous default for this exact kind. A user's own capitalization
+    /// or a different card named after another widget stays as entered.
+    pub fn display_title(&self) -> &str {
+        match (self.kind, self.title.as_str()) {
+            (Kind::Monitor, "System monitor")
+            | (Kind::GitOverview, "Git overview")
+            | (Kind::AgentQueue, "Agent queue")
+            | (Kind::FileChanges, "File changes")
+            | (Kind::Note, "Quick note")
+            | (Kind::Custom, "My widget") => self.kind.name(),
+            (_, name) => name,
+        }
+    }
+
     pub fn new(kind: Kind) -> Self {
         Self {
             kind,
@@ -260,6 +275,21 @@ impl Default for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_widget_headings_follow_the_preset_without_rewriting_custom_titles() {
+        let mut card = Recipe::new(Kind::Note);
+        card.title = "Quick note".into();
+        assert_eq!(card.display_title(), "Quick Note");
+        assert_eq!(card.title, "Quick note");
+        for name in ["System monitor", "Quick NOTE", "My iOS to-do list"] {
+            card.title = name.into();
+            assert_eq!(card.display_title(), name);
+        }
+        card.kind = Kind::Monitor;
+        card.title = "System monitor".into();
+        assert_eq!(card.display_title(), "System Monitor");
+    }
+
     #[test]
     fn installed_cards_keep_identity_across_index_shifts_and_protect_live_fields() {
         let mut desktop = Desktop::default();
