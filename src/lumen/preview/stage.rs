@@ -2,7 +2,7 @@
 //! the user's divider. Draw into the available width instead. No thumbnail
 //! or decoded frame is written to disk.
 use super::decode::Pixels;
-use crate::ui;
+use crate::{locale::tr, ui};
 use gdk::prelude::GdkContextExt;
 use gdk_pixbuf::{Colorspace, Pixbuf};
 use gtk::prelude::*;
@@ -97,7 +97,7 @@ pub(super) fn waveform(peaks: Vec<f64>) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_widget_name("lumen-preview-wave");
     area.set_height_request(132);
-    area.set_tooltip_text(Some("Audio levels in the first 20 seconds"));
+    area.set_tooltip_text(Some(tr("Audio levels in the first 20 seconds")));
     area.connect_draw(move |area, cr| {
         let (w, h) = backdrop(area, cr);
         let step = (w - 24.) / peaks.len().max(1) as f64;
@@ -118,7 +118,7 @@ pub(super) fn waveform(peaks: Vec<f64>) -> gtk::DrawingArea {
 
 pub(super) fn text(body: &str) -> gtk::ScrolledWindow {
     let view = gtk::TextView::new();
-    ui::accessible_name(&view, "File preview");
+    ui::accessible_name(&view, tr("File Preview"));
     view.set_widget_name("lumen-preview-text");
     view.set_editable(false);
     view.set_monospace(true);
