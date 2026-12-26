@@ -1,6 +1,7 @@
 //! A workspace switch is a transaction at the shell boundary. Save pending
 //! edits and the next registry first. Only then release UI controls and
 //! redirect each feature, without changing the process's current directory.
+mod apps;
 use super::*;
 use crate::{
     panel::Adjustment,
@@ -12,25 +13,68 @@ impl Shell {
     pub fn project(&self) -> Project {
         self.workspaces.borrow().active().clone()
     }
+
+    /// Use the workspace that authorized the action. Switching projects
+    /// can itself be the approved action, so the current ID can differ.
+    pub(crate) fn record_approval(
+        &self,
+        workspace_id: u64,
+        source: &'static str,
+        summary: &'static str,
+        succeeded: bool,
+    ) {
+        if self
+            .workspaces
+            .borrow()
+            .find(workspace_id)
+            .is_some_and(|p| !p.archived)
+        {
+            self.agents
+                .record_approval(workspace_id, source, summary, succeeded);
+        }
+    }
+
+    pub(crate) fn show_agent_activity(self: &Rc<Self>) {
+        self.agents.open_activity(&self.project());
+        self.show(Page::Agents);
+    }
+
     pub fn workspace_registry(&self) -> Registry {
         self.workspaces.borrow().clone()
     }
 
     pub fn job_count(&self, id: u64) -> usize {
-        self.agents.count(Some(id))
+        // queue() looks up this project directly. Scanning every open desk
+        // for every row would make a visible workspace picker quadratic.
+        let (running, queued) = self.agents.queue(id);
+        running + queued
     }
 
     pub fn workspace_busy(&self, id: u64) -> bool {
-        self.terminal.workspace_busy(id) || self.assistant.busy(id) || self.job_count(id) > 0
+        self.workspace_activity(id).1
+    }
+
+    pub(crate) fn workspace_activity(&self, id: u64) -> (usize, bool) {
+        let jobs = self.job_count(id);
+        let busy = jobs > 0 || self.terminal.workspace_busy(id) || self.assistant.busy(id);
+        (jobs, busy)
     }
 
     pub fn agent_progress(&self) {
+        let id = self.workspaces.borrow().active().id;
+        let (running, queued) = self.agents.queue(id);
+        self.board.agent_progress(id, running, queued);
         if let Some(panel) = self.panel.get() {
             panel.agent_progress(self.agents.count(None), self.bridge.waiting());
         }
     }
 
     pub(super) fn mount_project(&self) {
+        if !self.workspaces.borrow_mut().finish_history_cleanup() {
+            self.message(crate::locale::tr(
+                "Saved AI history cleanup is pending. Retry in Workspace & AI.",
+            ));
+        }
         let project = self.project();
         self.taskbar().dismiss_tasks();
         self.terminal
@@ -42,16 +86,23 @@ impl Shell {
     }
 
     fn identify(&self, project: &Project) {
+        // Revocation must also clear an already visible Git snapshot. This
+        // runs on permission edits even when the active ID did not change.
+        self.board.configure_git(project);
+        self.agent_progress();
         let title = if project.id == 0 {
             "Aster Desktop".into()
         } else {
             format!("Aster Desktop · {}", project.name)
         };
         self.window.set_title(&title);
+        self.taskbar()
+            .tasks()
+            .sync_projects(&self.workspaces.borrow());
         self.taskbar().workspace(project.id, &project.name);
     }
 
-    fn commit_workspace(&self, next: Registry) -> Result<(), String> {
+    fn commit_workspace(&self, mut next: Registry) -> Result<(), String> {
         let changed = next.active().id != self.project().id;
         if changed {
             self.board
@@ -61,13 +112,20 @@ impl Shell {
                 .flush_for_switch()
                 .map_err(|e| format!("Could not save the current pins. {e}"))?;
         }
-        next.save()?;
+        next.save(&self.workspaces.borrow())?;
+        self.workspace_revision
+            .set(self.workspace_revision.get().wrapping_add(1));
         self.close();
+        self.clear_minimized();
         self.workspaces.replace(next);
         if changed {
-            self.bridge.cancel_pending("The active workspace changed.");
+            self.bridge.invalidate("The active workspace changed.");
             self.mount_project();
             self.message(&format!("Workspace · {}", self.project().name));
+        } else {
+            self.taskbar()
+                .tasks()
+                .sync_projects(&self.workspaces.borrow());
         }
         Ok(())
     }
@@ -102,34 +160,59 @@ impl Shell {
 
     pub fn edit_workspace(&self, id: u64, name: &str, access: Access) -> Result<(), String> {
         let mut next = self.workspace_registry();
-        let before = next.find(id).ok_or("Workspace no longer exists.")?.access;
+        let previous = next.find(id).ok_or("Workspace no longer exists.")?;
+        let before = previous.access;
+        let context_only = before.local_context != access.local_context
+            && previous.name == name
+            && before.same_permissions(access);
         if access != before && (self.job_count(id) > 0 || self.assistant.busy(id)) {
             return Err(
-                "Stop or finish this project's AI requests before changing permissions.".into(),
+                "Stop or finish this project's AI requests before changing AI settings.".into(),
             );
         }
         next.update(id, name, access)?;
         let project = next.find(id).expect("updated workspace").clone();
-        if before.keep_results && !project.access.keep_results {
-            // The settings screen spells out this consequence. Do not tell
-            // the user stored history is off if a saved copy cannot be cleared.
-            for file in ["agent-history", "assistant-history"] {
-                let path = crate::config::directory_for(id).join(format!("{file}.json"));
-                if path.try_exists().map_err(|e| e.to_string())? {
-                    crate::config::write_bytes(&path, b"[]\n")
-                        .map_err(|e| format!("Could not clear saved history. {e}"))?;
-                }
-            }
+        // First persist the opt-out and its pending cleanup ID together.
+        // A failed validation or registry write leaves both histories intact.
+        next.save(&self.workspaces.borrow())?;
+        // The context limit does not change the targets of reviewed
+        // desktop commands. Keep minimized tools and their drafts alive.
+        // Recheck the normalized result so an implicit grant change always
+        // follows the ordinary invalidation path below.
+        if context_only && before.same_permissions(project.access) {
+            self.workspaces.replace(next);
+            self.agents.configure(&project);
+            self.retry_history_cleanup(id);
+            return Ok(());
         }
-        next.save()?;
+        self.workspace_revision
+            .set(self.workspace_revision.get().wrapping_add(1));
+        self.clear_minimized();
         self.workspaces.replace(next);
         self.agents.configure(&project);
         self.assistant.configure(&project);
+        // The in-memory writers have now stopped. A failed cleanup must
+        // leave them off and present a retry, never roll back the opt-out.
+        self.retry_history_cleanup(id);
         if self.project().id == id {
+            self.bridge
+                .invalidate("The active workspace settings changed.");
             self.assistant.select(&project);
             self.identify(&project);
+        } else {
+            self.taskbar()
+                .tasks()
+                .sync_projects(&self.workspaces.borrow());
         }
         Ok(())
+    }
+
+    pub(crate) fn retry_history_cleanup(&self, id: u64) -> bool {
+        let mut registry = self.workspaces.borrow_mut();
+        if registry.history_pending(id) {
+            registry.finish_history_cleanup();
+        }
+        !registry.history_pending(id)
     }
 
     pub(crate) fn cycle(&self, forward: bool) {
