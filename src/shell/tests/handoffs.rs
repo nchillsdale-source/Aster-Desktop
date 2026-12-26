@@ -30,7 +30,7 @@ pub(super) fn review_step(shell: &Shell, review: &str, approve: &str, back: &str
     let bounds = |id| {
         let button = button(shell, id);
         let x = button
-            .translate_coordinates(shell.controls(), 0, 0)
+            .translate_coordinates(&shell.focus_host(), 0, 0)
             .unwrap()
             .0;
         assert!(button.allocated_width() > 1);
@@ -70,7 +70,7 @@ fn desktop_commands() {
         text_content(&shell, "assistant-prompt"),
         "Keep this draft available"
     );
-    click(&shell, "Clear this chat");
+    click(&shell, "Clear This Chat");
     if let Some(toast) = shell.toast.upgrade() {
         toast.hide();
     }
@@ -121,10 +121,10 @@ fn desktop_commands() {
     assert_eq!(shell.agents.count(None), 0);
     let labels = activity_labels(&shell);
     assert_eq!(labels.iter().filter(|s| *s == "Center Dock").count(), 1);
-    assert!(labels.iter().any(|s| s == "Open Agent activity"));
+    assert!(labels.iter().any(|s| s == "Open Agent Activity"));
     assert!(!labels
         .iter()
-        .any(|s| s == "Apply once" || s.contains(example)));
+        .any(|s| s == "Apply Once" || s.contains(example)));
     shell.window.close();
 }
 
@@ -156,16 +156,18 @@ fn client_review() {
     // comes from the same project.
     shell.show(Page::Assistant);
     pump(80);
+    assert!(text_content(&shell, "assistant-prompt").is_empty());
+    assert!(!button(&shell, "assistant-send").is_sensitive());
     let other = "Keep my second draft separate";
     prompt(&shell, other);
     click(&shell, "assistant-task");
     assert_eq!(opened(&shell), Some(Page::Assistant));
     assert_eq!(text_content(&shell, "assistant-prompt"), other);
     shell.show(Page::Agents);
-    pump(80);
+    agent_center::active_center(&shell);
     assert_eq!(text_content(&shell, "agent-prompt"), question);
     select(&shell, "agent-client", "claude");
-    assert!(!button(&shell, "Review task").is_sensitive());
+    assert!(!button(&shell, "Review Task").is_sensitive());
     assert!(named(&shell, "agent-client-check").is_none());
     click(&shell, "agent-client-permissions");
     click(&shell, "workspace-external-ai");
@@ -173,25 +175,36 @@ fn client_review() {
     click(&shell, "workspace-save");
     assert!(shell.project().access.external_ai && shell.project().access.keep_results);
     assert_eq!(opened(&shell), Some(Page::Agents));
+    agent_center::active_center(&shell);
     // Copy is a separate reviewed operation. No provider or job is started
     // and the clipboard stays untouched until the second click.
     select(&shell, "agent-client", "antigravity");
     until("missing or unsupported local client", || {
         button(&shell, "agent-client-check").is_sensitive()
     });
-    assert!(!button(&shell, "Review task").is_sensitive());
+    assert!(!button(&shell, "Review Task").is_sensitive());
     let clipboard = shell.window.clipboard(&gdk::SELECTION_CLIPBOARD);
     clipboard.set_text("prior");
     review_step(
         &shell,
         "agent-review-copy",
         "agent-copy-prompt",
-        "Edit task",
+        "Edit Task",
     );
     let manual = text_content(&shell, "agent-copy-text");
     assert!(manual.contains(question) && !manual.contains("PRIVATE_CONTEXT"));
     assert_eq!(clipboard.wait_for_text().unwrap().as_str(), "prior");
     assert!(named(&shell, "agent-submit").is_none());
+    let copy = button(&shell, "agent-copy-prompt");
+    shell.show(Page::Assistant);
+    until("Assistant covers Copy Prompt", || {
+        opened(&shell) == Some(Page::Assistant) && shell.focus_host().is_active()
+    });
+    assert!(copy.is_mapped());
+    copy.clicked();
+    assert_eq!(clipboard.wait_for_text().unwrap().as_str(), "prior");
+    shell.show(Page::Agents);
+    agent_center::active_center(&shell);
     click(&shell, "agent-copy-prompt");
     assert_eq!(clipboard.wait_for_text().unwrap().as_str(), manual);
     assert_eq!(shell.agents.count(None), 0);
@@ -205,7 +218,7 @@ fn client_review() {
         button(&shell, "agent-client-check").is_sensitive()
     });
     assert!(
-        button(&shell, "Review task").is_sensitive(),
+        button(&shell, "Review Task").is_sensitive(),
         "{}",
         status(&shell)
     );
@@ -214,7 +227,7 @@ fn client_review() {
         toast.hide();
     }
     screenshot(&shell, "client-draft");
-    review_step(&shell, "Review task", "agent-submit", "Edit task");
+    review_step(&shell, "Review Task", "agent-submit", "Edit Task");
     let request = text_content(&shell, "agent-request");
     assert!(request.contains(question) && request.contains("Using Aster Desktop"));
     for forbidden in [
@@ -227,10 +240,19 @@ fn client_review() {
     }
     screenshot(&shell, "client-review");
     let stale = button(&shell, "agent-submit");
-    click(&shell, "Edit task");
+    shell.show(Page::Assistant);
+    until("Assistant covers Send", || {
+        opened(&shell) == Some(Page::Assistant) && shell.focus_host().is_active()
+    });
+    assert!(stale.is_mapped());
     stale.clicked();
     assert_eq!(shell.agents.count(None), 0);
-    click(&shell, "Review task");
+    shell.show(Page::Agents);
+    agent_center::active_center(&shell);
+    click(&shell, "Edit Task");
+    stale.clicked();
+    assert_eq!(shell.agents.count(None), 0);
+    click(&shell, "Review Task");
     assert_eq!(text_content(&shell, "agent-request"), request);
     let layout = shell.panel_status()["layout"].clone();
     click(&shell, "Send to Claude Code");
@@ -250,10 +272,10 @@ fn client_review() {
 
     // The second task waits for cancellation. A workspace switch must
     // neither redirect the request nor accidentally expose its prompt.
-    click(&shell, "Reuse task");
+    click(&shell, "Reuse Task");
     assert_eq!(text_content(&shell, "agent-prompt"), question);
     text_buffer(&shell, "agent-prompt").set_text("HOLD_TASK");
-    click(&shell, "Review task");
+    click(&shell, "Review Task");
     click(&shell, "agent-submit");
     assert_eq!(shell.agents.count(Some(id)), 1);
     let mut access = shell.project().access;
@@ -265,14 +287,14 @@ fn client_review() {
     assert_eq!(shell.agents.count(Some(0)), 0);
     shell.switch_workspace(id).unwrap();
     shell.show(Page::Agents);
-    pump(100);
-    click(&shell, "Stop task");
+    agent_center::active_center(&shell);
+    click(&shell, "Stop Task");
     until("cancelled task", || shell.agents.count(None) == 0);
     shell.edit_workspace(id, "Iterator Lab", access).unwrap();
     shell.show(Page::Agents);
-    pump(100);
+    agent_center::active_center(&shell);
     click(&shell, "agent-new");
     assert!(named(&shell, "agent-client-permissions").is_some());
-    assert!(!button(&shell, "Review task").is_sensitive());
+    assert!(!button(&shell, "Review Task").is_sensitive());
     shell.window.close();
 }
