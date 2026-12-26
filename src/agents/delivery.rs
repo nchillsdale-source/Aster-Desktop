@@ -2,6 +2,7 @@
 //! workspace or by the user's latest client preference is allowed on dequeue.
 use super::*;
 use crate::{
+    assistant::monitor,
     clients::{self, Client, Installation},
     workspaces::Access,
 };
@@ -65,9 +66,9 @@ impl Center {
         let key = request.key;
         let weak = Rc::downgrade(self);
         let origin = Rc::downgrade(desk);
-        let done = move |answer| {
+        let done = move |answer, measurement| {
             if let Some(owner) = weak.upgrade() {
-                owner.complete(key, &origin, answer);
+                owner.complete(key, &origin, answer, measurement);
             }
         };
         match request.review.destination {
@@ -91,8 +92,9 @@ impl Center {
                 } else {
                     ollama::answer
                 };
-                ollama::request(Some(body), move |response| {
-                    done(response.and_then(|v| parse(&v)));
+                ollama::request(Some(body), move |response| match response {
+                    Ok(value) => done(parse(&value), monitor::measurement(model, &value)),
+                    Err(error) => done(Err(error), None),
                 })
                 .map(Running::Local)
             }
@@ -108,14 +110,20 @@ impl Center {
                     })
                     .await
                     .unwrap_or_else(|_| Err("The client worker stopped unexpectedly.".into()));
-                    done(result);
+                    done(result, None);
                 });
                 Ok(Running::External(cancel))
             }
         }
     }
 
-    fn complete(self: &Rc<Self>, key: Key, origin: &Weak<Desk>, result: Result<String, String>) {
+    fn complete(
+        self: &Rc<Self>,
+        key: Key,
+        origin: &Weak<Desk>,
+        result: Result<String, String>,
+        measurement: Option<monitor::Measurement>,
+    ) {
         // A Stop click can advance the queue before this callback reaches
         // the main loop. Never let a late answer consume a different job.
         let Some(desk) = self.get(key.project) else {
@@ -136,7 +144,12 @@ impl Center {
                 Status::Failed,
                 "The selected client returned no text.".into(),
             ),
-            Ok(text) => (Status::Completed, text.replace('\0', "�")),
+            Ok(text) => {
+                // The same origin and cancellation checks guard timing
+                // information as the actual answer. No discarded replies.
+                monitor::record(key.project, measurement);
+                (Status::Completed, text.replace('\0', "�"))
+            }
             Err(error) => (Status::Failed, error),
         };
         desk.finish(key.job, status, text);
@@ -170,10 +183,10 @@ fn late_reply_cannot_replace_a_reopened_projects_job() {
     owner.stop(key);
     owner.forget(project.id);
     let new = start();
-    owner.complete(key, &Rc::downgrade(&old), Ok("late".into()));
+    owner.complete(key, &Rc::downgrade(&old), Ok("late".into()), None);
     assert_eq!(owner.count(None), 1);
     assert!(new.jobs.borrow()[0].status.pending());
-    owner.complete(key, &Rc::downgrade(&new), Ok("current".into()));
+    owner.complete(key, &Rc::downgrade(&new), Ok("current".into()), None);
     assert_eq!(owner.count(None), 0);
     assert_eq!(new.jobs.borrow()[0].answer, "current");
 }
