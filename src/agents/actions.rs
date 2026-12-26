@@ -13,6 +13,7 @@ mod worker;
 
 use super::{Desk, Project, Screen, Status};
 pub(super) use commands::Tool;
+pub(super) use files::check_text;
 use files::Snapshot;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -45,8 +46,8 @@ impl Kind {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Edit => "Edit file",
-            Self::Check => "Run checks",
+            Self::Edit => "Edit File",
+            Self::Check => "Run Checks",
         }
     }
 
@@ -228,10 +229,10 @@ impl Plan {
                 undo: true,
                 text: None,
                 ..
-            } => "Undo file creation",
-            Self::Edit { undo: true, .. } => "Undo file edit",
-            Self::Edit { file, .. } if file.text.is_none() => "Create file",
-            Self::Edit { .. } => "Edit file",
+            } => "Undo File Creation",
+            Self::Edit { undo: true, .. } => "Undo File Edit",
+            Self::Edit { file, .. } if file.text.is_none() => "Create File",
+            Self::Edit { .. } => "Edit File",
             Self::Check { tool, .. } => tool.label(),
         }
     }
@@ -245,18 +246,18 @@ impl Plan {
 
     pub fn title(&self) -> &'static str {
         match self {
-            Self::Edit { undo: true, .. } => "Review undo",
-            Self::Edit { file, .. } if file.text.is_none() => "Review new file",
-            Self::Edit { .. } => "Review file edit",
-            Self::Check { .. } => "Review command",
+            Self::Edit { undo: true, .. } => "Review Undo",
+            Self::Edit { file, .. } if file.text.is_none() => "Review New File",
+            Self::Edit { .. } => "Review File Edit",
+            Self::Check { .. } => "Review Command",
         }
     }
 
     pub fn approve(&self) -> &'static str {
         match self {
-            Self::Edit { undo: true, .. } => "Undo once",
-            Self::Edit { .. } => "Apply once",
-            Self::Check { .. } => "Run once",
+            Self::Edit { undo: true, .. } => "Undo Once",
+            Self::Edit { .. } => "Apply Once",
+            Self::Check { .. } => "Run Once",
         }
     }
 
