@@ -2,7 +2,7 @@
 //! Use ordinary GTK text and the existing geometry calculation. Opening
 //! the editor must never start a shell or read a real terminal's contents.
 
-use super::Inner;
+use super::{tr, Inner};
 use crate::ui::{
     self,
     preferences::{backdrop, preview, rounded},
@@ -78,22 +78,39 @@ fn percent(pointer: f64, offset: f64, span: i32, size: i32, old: u8) -> u8 {
 fn draw_position(cr: &cairo::Context, w: f64, h: f64, inner: &Inner) {
     backdrop(cr, w, h);
     let (sw, sh) = host(inner);
-    let rect = inner.geometry.get().rectangle(sw, sh);
+    let layout = inner.geometry.get();
+    let rect = layout.rectangle(sw, sh);
     let (sx, sy) = (w / f64::from(sw), h / f64::from(sh));
     let (x, y) = (f64::from(rect.x()) * sx, f64::from(rect.y()) * sy);
     let (width, height) = (f64::from(rect.width()) * sx, f64::from(rect.height()) * sy);
-    rounded(cr, x, y, width, height, 4.);
+    // Clip the upper corner arcs at the work-area edge when attached, as
+    // on the actual drawer. The pale strip follows the tabs on either side.
+    let extension = if layout.attached() { 4. } else { 0. };
+    rounded(cr, x, y - extension, width, height + extension, 4.);
     cr.set_source_rgb(0.09, 0.10, 0.14);
     let _ = cr.fill_preserve();
     cr.set_source_rgb(1., 0.70, 0.54);
     cr.set_line_width(1.7);
     let _ = cr.stroke();
+    let strip = if layout.attached() {
+        y + height - 6.
+    } else {
+        y + 3.
+    };
+    cr.set_source_rgb(0.46, 0.51, 0.62);
+    cr.rectangle(x + 4., strip, width - 8., 3.);
+    let _ = cr.fill();
+    if width < 24. || height < 20. {
+        return;
+    }
     // A small prompt glyph distinguishes the drawer from its host.
-    cr.move_to(x + 7., y + 7.);
-    cr.line_to(x + 11., y + 10.);
-    cr.line_to(x + 7., y + 13.);
-    cr.move_to(x + 13., y + 13.);
-    cr.line_to(x + 19., y + 13.);
+    let prompt = if layout.attached() { y + 6. } else { y + 10. };
+    cr.set_source_rgb(1., 0.70, 0.54);
+    cr.move_to(x + 7., prompt);
+    cr.line_to(x + 11., prompt + 3.);
+    cr.line_to(x + 7., prompt + 6.);
+    cr.move_to(x + 13., prompt + 6.);
+    cr.line_to(x + 19., prompt + 6.);
     let _ = cr.stroke();
 }
 
@@ -137,13 +154,13 @@ pub(super) fn position(
 ) -> gtk::DrawingArea {
     let area = preview(
         "terminal-position-preview",
-        "Drag to position the drawer",
+        tr("Drag to position the drawer"),
         glib::clone!(@weak inner => move |cr, w, h| draw_position(cr, w, h, &inner)),
     );
     for slider in [width, height, horizontal, vertical] {
         slider.connect_value_changed(glib::clone!(@weak area => move |_| area.queue_draw()));
     }
-    area.set_tooltip_text(Some("Drag the drawer or click the preview to move it"));
+    area.set_tooltip_text(Some(tr("Drag the drawer or click the preview to move it")));
     area.connect_realize(|a| {
         if let Some(window) = a.window().filter(|_| a.has_window()) {
             window.set_cursor(gdk::Cursor::from_name(&a.display(), "move").as_ref());
