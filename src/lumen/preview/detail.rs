@@ -2,7 +2,7 @@
 //! thumbnail is the only way to request a larger decode. Closing the viewer
 //! releases the detail surface and never leaves a thumbnail cache behind.
 use super::{decode, inspect::Still, stage, Cancel};
-use crate::{lumen::view, ui};
+use crate::{locale::tr, lumen::view, ui};
 use gdk::{keys::constants as key, prelude::GdkPixbufExt};
 use gdk_pixbuf::Pixbuf;
 use gtk::prelude::*;
@@ -26,7 +26,7 @@ impl Detail {
         root.add(&poster.area);
         let button = gtk::Button::new();
         button.set_widget_name("lumen-preview-expand");
-        button.set_tooltip_text(Some("Open larger preview"));
+        button.set_tooltip_text(Some(tr("Open Larger Preview")));
         let glyph = ui::icon("view-fullscreen-symbolic", 16);
         glyph.set_halign(gtk::Align::End);
         glyph.set_valign(gtk::Align::End);
@@ -78,14 +78,16 @@ impl Detail {
         let body = ui::vbox(0);
         let tools = ui::hbox(6);
         tools.style_context().add_class("lumen-detail-tools");
-        let resolution = ui::short("Loading detail…", "caption", 30);
+        let resolution = ui::short(tr("Loading detail…"), "caption", 30);
         resolution.set_widget_name("lumen-detail-size");
-        resolution.set_tooltip_text(Some("Preview pixels, limited to 2048 on the longest side"));
+        resolution.set_tooltip_text(Some(tr(
+            "Preview pixels, limited to 2048 on the longest side",
+        )));
         tools.pack_start(&resolution, true, true, 0);
         let view = Canvas::new(&self.thumbnail);
-        let fit = ui::button("Fit", "secondary");
+        let fit = ui::button(tr("Fit"), "secondary");
         fit.set_widget_name("lumen-detail-fit");
-        fit.set_tooltip_text(Some("Fit to window (0)"));
+        fit.set_tooltip_text(Some(tr("Fit to Window (0)")));
         fit.connect_clicked(glib::clone!(@weak view => move |_| view.zoom(1.)));
         tools.add(&fit);
         tools.add(&view.out);
@@ -139,7 +141,7 @@ impl Detail {
                     return;
                 }
             }
-            resolution.set_text("Thumbnail only");
+            resolution.set_text(tr("Thumbnail only"));
         });
     }
 }
@@ -193,15 +195,16 @@ impl Canvas {
             factor: Cell::new(1.),
             offset: Cell::new((0., 0.)),
             zoom_label: ui::label("", "caption"),
-            out: ui::icon_button("zoom-out-symbolic", "Zoom out (−)"),
-            into: ui::icon_button("zoom-in-symbolic", "Zoom in (+)"),
+            out: ui::icon_button("zoom-out-symbolic", tr("Zoom Out (−)")),
+            into: ui::icon_button("zoom-in-symbolic", tr("Zoom In (+)")),
         });
         view.area.set_widget_name("lumen-detail-image");
-        view.area
-            .set_tooltip_text(Some("Scroll to zoom. Drag to pan. Press Esc to return."));
+        view.area.set_tooltip_text(Some(tr(
+            "Scroll to zoom. Drag to pan. Press Esc to return.",
+        )));
         view.zoom_label.set_widget_name("lumen-detail-zoom");
         view.zoom_label
-            .set_tooltip_text(Some("Magnification relative to Fit"));
+            .set_tooltip_text(Some(tr("Magnification relative to Fit")));
         view.zoom_label.set_width_chars(5);
         view.zoom_label.set_xalign(0.5);
         view.out.set_widget_name("lumen-detail-minus");
