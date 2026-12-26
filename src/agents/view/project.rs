@@ -87,10 +87,10 @@ impl Desk {
                 body.add(&ui::short(&project.location(), "caption", 46));
                 body.pack_start(&plain(&overview.report, "agent-overview"), true, true, 0);
                 body.add(&ui::paragraph(
-                    "Local scan · No contents read or sent. You can attach these names to a task.",
+                    "Local scan · No contents read or sent. Only Ollama tasks can include these names.",
                     "caption",
                 ));
-                if project.access.local_ai {
+                if project.access.local_ai && self.draft.borrow().client.is_none() {
                     foot.add(&self.action("Choose file", "secondary", |d| d.choose()));
                     foot.pack_end(
                         &self.action("Attach overview", "primary", |d| d.attach(false)),
