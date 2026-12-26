@@ -29,6 +29,12 @@ impl Default for Geometry {
 }
 
 impl Geometry {
+    /// The top endpoint already means "pinned" in saved profiles and
+    /// backups. Keep one source of truth for both the title and the slider.
+    pub(super) fn attached(self) -> bool {
+        self.vertical == 0
+    }
+
     pub(super) fn normalized(mut self) -> Self {
         self.width = self.width.clamp(25, 100);
         self.height = self.height.clamp(20, 100);
@@ -45,6 +51,30 @@ impl Geometry {
         let x = (width - w) * i32::from(self.horizontal) / 100;
         let y = (height - h) * i32::from(self.vertical) / 100;
         gdk::Rectangle::new(x, y, w, h)
+    }
+
+    /// Clamp to the work area in logical pixels. A small snap zone catches
+    /// an imprecise drop near the edge, including above a pinned top panel.
+    /// Never discard an anchor when an axis has no room for movement.
+    pub(super) fn dragged(
+        self,
+        width: i32,
+        height: i32,
+        (x, y): (i32, i32),
+    ) -> (gdk::Rectangle, Self) {
+        let rect = self.rectangle(width, height);
+        let dx = width - rect.width();
+        let dy = height - rect.height();
+        let x = x.clamp(0, dx);
+        let y = if y <= 12.min(dy / 3) { 0 } else { y.min(dy) };
+        let mut next = self;
+        if dx > 0 {
+            next.horizontal = ((x * 100 + dx / 2) / dx) as u8;
+        }
+        if dy > 0 {
+            next.vertical = ((y * 100 + dy / 2) / dy).max(i32::from(y > 0)) as u8;
+        }
+        (gdk::Rectangle::new(x, y, rect.width(), rect.height()), next)
     }
 }
 
@@ -72,6 +102,23 @@ mod tests {
             bottom.rectangle(320, 120),
             gdk::Rectangle::new(0, 0, 320, 120)
         );
+    }
+
+    #[test]
+    fn drag_preserves_size_snaps_to_top_and_keeps_full_size_anchors() {
+        let original = Geometry::default();
+        let (rect, detached) = original.dragged(1000, 800, (-40, 204));
+        assert!(!detached.attached());
+        assert_eq!(rect, gdk::Rectangle::new(0, 204, 780, 400));
+        assert_eq!(detached.rectangle(1000, 800), rect);
+        let (rect, attached) = detached.dragged(1000, 800, (400, 9));
+        assert!(attached.attached());
+        assert_eq!(rect, gdk::Rectangle::new(220, 0, 780, 400));
+        let (_, unchanged) = detached.dragged(290, 120, (1000, -90));
+        assert_eq!(unchanged, detached);
+        let (_, bottom) = attached.dragged(1000, 800, (110, 500));
+        assert_eq!(bottom.vertical, 100);
+        assert_eq!(bottom.horizontal, 50);
     }
 
     #[test]
