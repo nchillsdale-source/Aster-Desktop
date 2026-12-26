@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from threading import Thread
 from typing import NamedTuple
 
 from PIL import Image, ImageChops
@@ -142,6 +143,59 @@ def check_client_environment():
     assert not any(key.encode() in names for key in KEY_NAMES), "provider key reached Konsole"
 
 
+def drag(window, active, desktop):
+    """Measure the rendered client while the private seat holds its titlebar."""
+    grip = (window.left + 185, window.top - 18)
+    point_file = PULSE.parent / "aster-window-point"
+
+    def point(dx, delay):
+        point_file.write_text(f"{grip[0] + dx} {grip[1]}")
+        step(":", delay)
+
+    # The first solid line of the dark terminal is distinct from the bright
+    # sky and shadows here. Compare it at several heights so a rigid move
+    # cannot accidentally pass the deformation check.
+    def edge(frame):
+        px = frame.load()
+        return [next(x for x in range(window.left - 110, window.left + 320)
+                     if px[x, y][2] < 70)
+                for y in range(window.top + 125, window.top + 330, 24)]
+
+    def sweep():
+        for dx in range(8, 233, 8):
+            point(dx, 0.018)
+
+    point(0, 0.15)
+    step("b", 0.12)
+    try:
+        moving = Thread(target=sweep)
+        moving.start()
+        time.sleep(0.11)
+        try:
+            mid = capture("drag")
+        finally:
+            moving.join()
+        point(100, 0.55)
+        held = capture("held")
+        print(f"Window edges before, during and after motion {edge(active)} "
+              f"{edge(mid)} {edge(held)}", flush=True)
+        assert max(edge(mid)) - min(edge(mid)) >= 2, "window did not bend during drag"
+        assert all(abs(x - window.left - 100) <= 2 for x in edge(held)), "window did not settle"
+        sample = (740, window.top + 225)
+        base = active.getpixel(sample)
+        blend = held.getpixel(sample)
+        sky = desktop.getpixel(sample)
+        print(f"Konsole {base}, held {blend}, backdrop {sky}", flush=True)
+        assert all(abs(v - (0.92 * b + 0.08 * s)) <= 3
+                   for v, b, s in zip(blend, base, sky)), "unexpected drag opacity"
+        assert max(abs(v - b) for v, b in zip(blend, base)) >= 4, "opaque during drag"
+    finally:
+        point(0, 0.15)
+        step("u", 0.55)
+    restored = capture("dropped")
+    assert edge(restored) == edge(active) and restored.getpixel(sample) == base, "stale drag"
+
+
 def check():
     time.sleep(2.2)
     step("0")
@@ -159,10 +213,12 @@ def check():
     assert 600 < inactive.width < 1500
     click("=")
     click("0")
-    focused = controls(capture("active"), toolbar=True)
+    active = capture("active")
+    focused = controls(active, toolbar=True)
     print(f"Glyph peaks {inactive.glyph_peak} to {focused.glyph_peak}", flush=True)
     assert focused.glyph_peak > inactive.glyph_peak + 25, "titlebar focus state did not change"
 
+    drag(focused, active, desktop)
     step("Q", 0.4)
     capture("hover")
     click("Q")
