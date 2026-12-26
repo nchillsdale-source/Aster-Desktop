@@ -45,6 +45,20 @@ fn open_panel(shell: &Rc<Shell>) {
     assert_eq!(opened(shell), Some(Page::Taskbar));
 }
 
+fn tray_boundary(shell: &Shell) {
+    let tools = named(shell, "panel-app-tools").expect("App buttons");
+    let tray = named(shell, "panel-system-tray").expect("Dock system tray");
+    let panel = &shell.taskbar().root;
+    let (at, _) = tools.translate_coordinates(panel, 0, 0).unwrap();
+    let (start, _) = tray.translate_coordinates(panel, 0, 0).unwrap();
+    assert!(tray.style_context().has_class("panel-tray"));
+    assert!(
+        start - at - tools.allocated_width() >= 7,
+        "gap before the tray"
+    );
+    assert!(start + tray.allocated_width() <= panel.allocated_width());
+}
+
 #[test]
 #[ignore = "requires an isolated desktop via scripts/test-wayland"]
 fn taskbar_and_dock() {
@@ -63,6 +77,10 @@ fn taskbar_and_dock() {
     assert!(panel_is_open(&shell));
     assert!(panel.reserve() >= 36);
     assert_eq!(panel.root.allocated_width(), window.allocated_width());
+    assert_eq!(
+        named(&shell, "panel-system-tray").unwrap().margin_start(),
+        0
+    );
     if let Some(layers) = &shell.layers {
         assert_eq!(
             layers.panel.allocated_height(),
@@ -86,6 +104,7 @@ fn taskbar_and_dock() {
     scale(&shell, "Screen gap", 16.);
     click(&shell, "Done");
     screenshot(&shell, "dock");
+    tray_boundary(&shell);
     assert!(panel.root.allocated_width() < window.allocated_width());
     let host = shell.layers.as_ref().map_or(&window, |l| &l.panel);
     let (left, _) = panel.root.translate_coordinates(host, 0, 0).unwrap();
@@ -132,6 +151,7 @@ fn taskbar_and_dock() {
     pump(310);
     assert!(panel_is_open(&shell));
     screenshot(&shell, "dock-top");
+    tray_boundary(&shell);
     crossing(gdk::EventType::LeaveNotify, "leave-notify-event");
     pump(350);
     assert!(!panel_is_open(&shell));
@@ -139,6 +159,10 @@ fn taskbar_and_dock() {
     open_panel(&shell);
     click(&shell, "Taskbar");
     assert!(!panel.is_dock());
+    assert_eq!(
+        named(&shell, "panel-system-tray").unwrap().margin_start(),
+        0
+    );
     click(&shell, "Behavior");
     visibility(&shell, 2);
     click(&shell, "Done");
@@ -194,6 +218,9 @@ fn taskbar_and_dock() {
         scale(&shell, "Icon spacing", 12.);
         scale(&shell, "Screen gap", 30.);
         screenshot(&shell, "taskbar-compact");
+        tray_boundary(&shell);
+        scale(&shell, "Icon spacing", 0.);
+        tray_boundary(&shell);
         let surface = shell.popup.borrow().as_ref().unwrap().surface.clone();
         let (_, y) = surface.translate_coordinates(&window, 0, 0).unwrap();
         assert!(y >= panel.height() && y + surface.allocated_height() <= window.allocated_height());
@@ -481,4 +508,459 @@ fn panel_hints_above_calendar() {
         shell.close();
     }
     window.close();
+}
+
+/// Drag the actual buttons on the private input seat. Recreate an independent
+/// Launcher from disk and switch workspaces so an in-memory order alone cannot
+/// pass. The fixture application would leave a marker if a drag became a click.
+#[test]
+#[ignore = "requires the private Wayland pointer seat"]
+fn shortcut_drag() {
+    use crate::launcher::{Launcher, Shortcut};
+    let pulse = env::var("ASTER_TEST_PULSE").unwrap();
+    assert_eq!(
+        env::var("XDG_RUNTIME_DIR").as_deref(),
+        Ok("/case/fixture/runtime")
+    );
+    assert_eq!(
+        env::var("XDG_DATA_HOME").as_deref(),
+        Ok("/case/fixture/data")
+    );
+    let apps = Path::new("/case/fixture/data/applications");
+    std::fs::create_dir_all(apps).unwrap();
+    std::fs::write(apps.join("aster-drag.desktop"),
+        "[Desktop Entry]\nName=Fixture app\nType=Application\nIcon=accessories-text-editor\nExec=/usr/bin/touch /case/fixture/home/should-not-launch\n").unwrap();
+    let shell = private_shell("shortcut-drag");
+    if !shell.nested {
+        shell.window.fullscreen();
+    }
+    pump(390);
+    assert!(shell.launcher.set_pin("aster-drag.desktop", true));
+    pump(230);
+    let x = |name: &str| {
+        let control = button(&shell, name);
+        let host = shell.layers.as_ref().map_or(&shell.window, |l| &l.panel);
+        control
+            .translate_coordinates(host, control.allocated_width() / 2, 0)
+            .unwrap()
+            .0
+    };
+    let drag = |a: &str, b: &str| {
+        let from = x(a);
+        let to = x(b);
+        std::fs::write("/case/fixture/runtime/drag-icons", format!("{from} {to}")).unwrap();
+        for step in b"[b]u0" {
+            std::fs::write(&pulse, [*step]).unwrap();
+            pump(105);
+        }
+        pump(200);
+        assert_eq!(
+            opened(&shell),
+            None,
+            "no shortcut may activate while dragging"
+        );
+        assert!(!Path::new("/case/fixture/home/should-not-launch").exists());
+    };
+    drag("Fixture app", "Projects");
+    assert!(x("Fixture app") < x("Projects"));
+    drag("Assistant", "Search apps");
+    assert!(x("Assistant") < x("Search apps"));
+    let tools = [
+        "start",
+        "search",
+        "projects",
+        "terminal",
+        "assistant",
+        "agents",
+        "widgets",
+        "files",
+    ];
+    let stored = Launcher::new().shortcuts(&tools);
+    assert_eq!(stored[1], Shortcut::Tool("assistant".into()));
+    assert_eq!(stored[3], Shortcut::App("aster-drag.desktop".into()));
+    screenshot(&shell, "shortcut-row");
+    open_panel(&shell);
+    click(&shell, "Dock");
+    click(&shell, "Done");
+    pump(180);
+    drag("Projects", "Fixture app");
+    assert!(x("Projects") < x("Fixture app"));
+    let bin = "Recycle bin";
+    let clipboard = "Clipboard history · Ctrl+Shift+V";
+    drag(bin, clipboard);
+    assert!(x(bin) < x(clipboard));
+    let tray: Vec<String> = crate::config::load("tray-order");
+    assert_eq!(&tray[2..4], ["trash", "clipboard"]);
+    screenshot(&shell, "shortcut-dock");
+    let dir = glib::home_dir().join("Drag project");
+    std::fs::create_dir_all(&dir).unwrap();
+    shell.open_project(&dir, "").unwrap();
+    pump(210);
+    assert!(x("Assistant") > x("Search apps"));
+    assert!(shell.launcher.pins().is_empty());
+    assert!(x(bin) < x(clipboard));
+    shell.switch_workspace(0).unwrap();
+    pump(230);
+    assert!(x("Assistant") < x("Search apps"));
+    assert!(x("Projects") < x("Fixture app"));
+    assert!(x(bin) < x(clipboard));
+
+    // Constrain the actual strip to simulate overflow at a narrow output.
+    // A hidden pin remains mapped and still has plausible coordinates over
+    // the tray. Dragging a visible tool there must leave the order intact.
+    let scroll = button(&shell, "Assistant")
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap();
+    scroll.set_width_request(150);
+    pump(200);
+    let hidden = button(&shell, "Fixture app");
+    let center = |button: &gtk::Button| {
+        button
+            .translate_coordinates(&scroll, button.allocated_width() / 2, 0)
+            .unwrap()
+            .0
+    };
+    assert!((0..scroll.allocated_width()).contains(&center(&button(&shell, "Assistant"))));
+    assert!(hidden.is_mapped() && center(&hidden) >= scroll.allocated_width());
+    assert!((0..1600).contains(&x("Fixture app")));
+    let before = shell.launcher.shortcuts(&tools);
+    drag("Assistant", "Fixture app");
+    assert_eq!(shell.launcher.shortcuts(&tools), before);
+    shell.window.close();
+}
+
+/// KWin gives a native window a title and shadow. COSMIC uses separate
+/// layers for wallpaper and controls. In both cases panel coverage must
+/// use the drawer's desktop coordinates, even when its own layer is hidden.
+#[test]
+#[ignore = "requires an isolated desktop via scripts/test-wayland"]
+fn panel_client_area() {
+    assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+    env::set_var("XDG_CONFIG_HOME", "/case/fixture/client-area");
+    gtk::init().unwrap();
+    crate::install_styles();
+    let nested = env::var("ASTER_TEST_COMPOSITOR").as_deref() == Ok("cosmic");
+    crate::config::save(
+        "taskbar",
+        &serde_json::json!({
+            "visibility": "dodge", "hide_ms": 60, "animate": false
+        }),
+    )
+    .unwrap();
+    crate::config::save(
+        "terminal",
+        &serde_json::json!({
+            "vertical": 100, "width": 100, "height": 100
+        }),
+    )
+    .unwrap();
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_default_size(980, 670);
+    if !nested {
+        window.set_titlebar(Some(&crate::ui::window::native(
+            "Aster Desktop",
+            "user-desktop-symbolic",
+            false,
+        )));
+    }
+    let shell = Shell::build(&window, nested);
+    window.show_all();
+    pump(400);
+    let area = shell.desktop_area();
+    let (w, h) = (area.allocated_width(), area.allocated_height());
+    assert!(panel_is_open(&shell));
+    assert_eq!(shell.taskbar().root.allocated_width(), w);
+    if nested {
+        assert_eq!(h, window.allocated_height());
+    } else {
+        assert!(
+            window.allocated_height() > h,
+            "native title must be visible"
+        );
+        assert!(tree(&shell.taskbar().root)
+            .iter()
+            .any(|w| w.style_context().has_class("narrow")));
+    }
+    for mode in [2, 4] {
+        if mode == 4 {
+            open_panel(&shell);
+            click(&shell, "Behavior");
+            visibility(&shell, mode);
+            click(&shell, "Done");
+        }
+        shell.terminal();
+        until("full-size terminal hides the bottom panel", || {
+            shell.terminal_rect() == Some((0, 0, w, h)) && !panel_is_open(&shell)
+        });
+        shell.terminal();
+        until("terminal hidden and panel visible again", || {
+            shell.terminal_rect().is_none() && panel_is_open(&shell)
+        });
+    }
+    window.close();
+}
+
+/// Use GTK focus traversal in a private shell, never global input. The
+/// search field owns selection navigation while the highlight moves.
+#[test]
+#[ignore = "scripts/test-wayland [--cosmic] keyboard_panel_and_start"]
+fn keyboard_panel_and_start() {
+    let shell = private_shell("keyboard-panel");
+    let fire = |key: gdk::keys::Key, modifiers: Mod| {
+        use glib::translate::ToGlibPtr;
+        let mut event = gdk::Event::new(gdk::EventType::KeyPress)
+            .downcast::<gdk::EventKey>()
+            .unwrap();
+        // GTK drops events without a realized surface before propagation.
+        // The event owns the reference and releases it on drop.
+        event.as_mut().window = shell.controls().window().unwrap().to_glib_full();
+        event.set_device(
+            shell
+                .controls()
+                .display()
+                .default_seat()
+                .unwrap()
+                .keyboard()
+                .as_ref(),
+        );
+        event.as_mut().keyval = *key;
+        event.as_mut().state = modifiers.bits();
+        assert!(shell.controls().propagate_key_event(&event));
+        pump(85);
+    };
+    let forward = gtk::DirectionType::TabForward;
+    let back = gtk::DirectionType::TabBackward;
+    for page in [Page::Menu, Page::Quick] {
+        shell.show(page);
+        pump(165);
+        let browser = named(&shell, "application-browser").unwrap();
+        let entry = tree(&browser)
+            .into_iter()
+            .find_map(|w| w.downcast::<gtk::Entry>().ok())
+            .unwrap();
+        assert!(entry.is_focus());
+        assert!(browser.child_focus(forward));
+        let target = if page == Page::Menu {
+            "open-window-overview"
+        } else {
+            "open-command-palette"
+        };
+        assert!(button(&shell, target).is_focus());
+        assert!(browser.child_focus(back));
+        assert!(entry.is_focus());
+        entry.set_text("test text");
+        assert!(browser.child_focus(forward));
+        fire(key::f, Mod::CONTROL_MASK);
+        assert!(entry.is_focus());
+        assert_eq!(entry.selection_bounds(), Some((0, 9)));
+        entry.set_text("");
+        if page == Page::Menu {
+            fire(key::F10, Mod::SHIFT_MASK);
+            let action = shell.controls().focused_widget().unwrap();
+            assert!(
+                action.style_context().has_class("app-action"),
+                "focus should enter the selected app's menu"
+            );
+            let popover = action
+                .ancestor(gtk::Popover::static_type())
+                .unwrap()
+                .downcast::<gtk::Popover>()
+                .unwrap();
+            popover.popdown();
+            pump(220);
+            assert!(entry.is_focus());
+        }
+        shell.close();
+    }
+    open_panel(&shell);
+    let dock = button(&shell, "Dock");
+    dock.grab_focus();
+    click(&shell, "Dock");
+    assert!(
+        button(&shell, "Dock").is_focus(),
+        "layout selector lost focus"
+    );
+    shell.close();
+    shell.show(Page::MenuSettings);
+    pump(110);
+    button(&shell, "Reset defaults").grab_focus();
+    click(&shell, "Reset defaults");
+    assert!(button(&shell, "List").is_focus());
+    shell.close();
+    // In nested mode the real layer takes focus only on a seat click.
+    // Never fake compositor ownership when testing the auto-hide policy.
+    if !shell.nested {
+        let panel = shell.taskbar();
+        let start = tree(&panel.root)
+            .into_iter()
+            .find(|w| w.style_context().has_class("start"))
+            .unwrap();
+        start.grab_focus();
+        shell.window.set_focus_visible(true);
+        panel.adjust(crate::panel::Adjustment::AutoHide);
+        pump(620);
+        assert!(panel_is_open(&shell));
+        // A pointer click can leave the same button focused. GTK hides
+        // its keyboard highlight and the panel must be allowed to hide.
+        shell.window.set_focus_visible(false);
+        until("panel released after keyboard navigation", || {
+            !panel_is_open(&shell)
+        });
+    }
+    shell.window.close();
+}
+
+/// Exercise the same controls in both hosts. Diagrams must update from
+/// real settings even if there are no apps, no terminal and no wallpaper.
+#[test]
+#[ignore = "scripts/test-wayland [--cosmic] live_settings_previews"]
+fn live_settings_previews() {
+    let shell = private_shell("live-settings-previews");
+    if !shell.nested {
+        shell.window.fullscreen();
+        pump(265);
+    }
+    shell.show(Page::MenuSettings);
+    pump(175);
+    let grid = button(&shell, "Grid");
+    let (x, y) = grid.translate_coordinates(shell.controls(), 0, 0).unwrap();
+    eprintln!(
+        "Start Grid target ({x},{y}) {}×{}",
+        grid.allocated_width(),
+        grid.allocated_height()
+    );
+    screenshot(&shell, "start-editor");
+    click(&shell, "Grid");
+    click(&shell, "Compact");
+    click(&shell, "Mint");
+    screenshot(&shell, "start-editor-grid");
+    click(&shell, "Done");
+    assert_eq!(opened(&shell), Some(Page::Menu));
+    let menu = shell.popup.borrow().as_ref().unwrap().surface.clone();
+    let search = tree(&menu)
+        .into_iter()
+        .find_map(|widget| widget.downcast::<gtk::Entry>().ok())
+        .unwrap();
+    eprintln!(
+        "Start width {}px with {}px search",
+        menu.allocated_width(),
+        search.allocated_width()
+    );
+    assert!(search.allocated_width() >= 120);
+    for name in [
+        "open-window-overview",
+        "open-command-palette",
+        "start-aster-settings",
+    ] {
+        let action = button(&shell, name);
+        let (x, _) = action.translate_coordinates(&menu, 0, 0).unwrap();
+        assert!(x >= 0 && x + action.allocated_width() <= menu.allocated_width());
+    }
+    screenshot(&shell, "start-overview");
+    click(&shell, "open-window-overview");
+    assert_eq!(opened(&shell), Some(Page::Overview));
+    shell.close();
+
+    let pixels = |name: &str| {
+        pump(110);
+        let item = named(&shell, name).unwrap();
+        let mut image = cairo::ImageSurface::create(
+            cairo::Format::ARgb32,
+            item.allocated_width(),
+            item.allocated_height(),
+        )
+        .unwrap();
+        item.draw(&cairo::Context::new(&image).unwrap());
+        let bytes = image.data().unwrap().to_vec();
+        bytes
+    };
+    for (w, h, suffix) in [(1160, 738, "wide"), (700, 450, "compact")] {
+        crate::config::save(
+            "settings-window",
+            &serde_json::json!({"width":w,"height":h}),
+        )
+        .unwrap();
+        for (id, diagram) in [
+            ("panel", "panel-preview"),
+            ("start", "start-preview"),
+            ("terminal", "terminal-position-preview"),
+        ] {
+            shell.show_setting(id);
+            pump(180);
+            let page = named(&shell, &format!("settings-page-{id}")).unwrap();
+            let scroll = tree(&page)
+                .into_iter()
+                .find_map(|child| child.downcast::<gtk::ScrolledWindow>().ok())
+                .unwrap();
+            let horizontal = scroll.hadjustment();
+            let check = || {
+                let over = horizontal.upper() - horizontal.page_size();
+                eprintln!(
+                    "{id} {suffix} · content {}  view {}",
+                    horizontal.upper(),
+                    horizontal.page_size()
+                );
+                assert!(
+                    over < 1.,
+                    "{id} {suffix} needs {over}px of horizontal scrolling"
+                );
+                assert!(!tree(&page)
+                    .iter()
+                    .filter_map(|w| w.downcast_ref::<gtk::Button>())
+                    .any(|b| b.label().as_deref() == Some("Done")));
+            };
+            check();
+            let before = pixels(diagram);
+            match id {
+                "panel" => {
+                    click(&shell, "Dock");
+                    click(&shell, "Top");
+                    click(&shell, "Right");
+                    scale(&shell, "Screen gap", 26.);
+                }
+                "start" => {
+                    click(&shell, "List");
+                    click(&shell, "Bottom");
+                    click(&shell, "Sky");
+                }
+                _ => {
+                    let area = named(&shell, diagram).unwrap();
+                    let mut button = gdk::Event::new(gdk::EventType::ButtonPress)
+                        .downcast::<gdk::EventButton>()
+                        .unwrap();
+                    button.as_mut().button = 1;
+                    button.as_mut().x = f64::from(area.allocated_width() - 1);
+                    button.as_mut().y = f64::from(area.allocated_height() - 1);
+                    assert!(area.emit_by_name::<bool>("button-press-event", &[&*button]));
+                    for name in ["terminal-horizontal", "terminal-vertical"] {
+                        let slider = named(&shell, name)
+                            .unwrap()
+                            .downcast::<gtk::Scale>()
+                            .unwrap();
+                        assert_eq!(slider.value(), 100.);
+                    }
+                    scale(&shell, "terminal-opacity", 64.);
+                    scale(&shell, "terminal-font-size", 36.);
+                    check();
+                    scale(&shell, "terminal-font-size", 14.);
+                    assert!(!shell.terminal.has_running_sessions());
+                }
+            }
+            assert!(
+                before.as_slice() != pixels(diagram).as_slice(),
+                "{id} preview remained unchanged"
+            );
+            check();
+            screenshot(&shell, &format!("preferences-{id}-{suffix}"));
+            click(&shell, "Reset defaults");
+            if id == "panel" {
+                click(&shell, "Items");
+                check();
+                click(&shell, "Behavior");
+                check();
+            }
+        }
+        shell.close();
+    }
+    shell.window.close();
 }
