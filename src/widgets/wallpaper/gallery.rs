@@ -63,7 +63,7 @@ fn tile(title: &str, active: bool, content: &gtk::Box) -> gtk::Button {
     if let Some(accessible) = button.accessible() {
         accessible.set_name(title);
         if active {
-            accessible.set_description("Current wallpaper");
+            accessible.set_description("Current Wallpaper");
         }
     }
     button.style_context().add_class("wallpaper-tile");
@@ -72,7 +72,7 @@ fn tile(title: &str, active: bool, content: &gtk::Box) -> gtk::Button {
     if active {
         button.style_context().add_class("wallpaper-selected");
         caption.add(&ui::icon("object-select-symbolic", 14));
-        button.set_tooltip_text(Some(&format!("{title} · Current wallpaper")));
+        button.set_tooltip_text(Some(&format!("{title} · Current Wallpaper")));
     } else {
         button.set_tooltip_text(Some(&format!("Use {title}")));
     }
