@@ -33,6 +33,53 @@ library() {
     return 1
 }
 
+# The GTK 3 VTE SONAME is unchanged across releases. Check the actual
+# exports used by src/terminal/vte.rs without loading the library or needing
+# VTE development headers. Fedora runtime-only installations may lack readelf.
+vte_checks() {
+    local name=libvte-2.91.so.0 file dir table symbol version
+    local requirement='GTK 3 VTE 0.72+ (vte291 on Fedora)'
+    if [[ $1 == session_library ]]; then
+        # The main group already reports missing or untrusted session files.
+        if ! session_library "$name"; then
+            note "Check the system package for $requirement"
+            return
+        fi
+        file=$host/usr/lib64/$name
+    else
+        for dir in "${libdirs[@]}"; do
+            if [[ -f $dir/$name && -r $dir/$name ]]; then
+                file=$dir/$name
+                break
+            fi
+        done
+        if [[ -z ${file:-} ]]; then
+            note "Install $requirement for $name"
+            return
+        fi
+    fi
+    if table=$(metadata readelf --dyn-syms -W "$file"); then
+        # Reject imports (UND) and longer, similarly named functions. Accept
+        # plain or versioned exports in the wide dynamic symbol table.
+        for symbol in vte_terminal_get_text_selected vte_terminal_get_text_range_format; do
+            if [[ ! $table =~ FUNC[[:blank:]]+GLOBAL[[:blank:]]+DEFAULT[[:blank:]]+[0-9]+[[:blank:]]+$symbol(@@[^[:space:]]+)?([[:space:]]|$) ]]; then
+                need "Install $requirement. Missing $symbol"
+                return
+            fi
+        done
+        ok "$requirement"
+    elif version=$(metadata rpm -qf --queryformat '%{VERSION}' "$file") &&
+        [[ $version =~ ^([0-9]{1,4})\.([0-9]{1,4})(\.[0-9]{1,4})?$ ]]; then
+        if (( 10#${BASH_REMATCH[1]} > 0 || 10#${BASH_REMATCH[2]} >= 72 )); then
+            ok "$requirement"
+        else
+            need "Install $requirement. Found $version"
+        fi
+    else
+        note "Could not verify $requirement. Install binutils for readelf."
+    fi
+}
+
 executable() {
     case $1 in
         /*) [[ -f $host$1 && -x $host$1 ]] ;;
@@ -258,7 +305,7 @@ graphics_checks() {
     [[ ${ASTER_WALLPAPER_RENDERER:-} != cairo ]] || note 'Wallpaper rendering forced to Cairo'
     [[ ${LIBGL_ALWAYS_SOFTWARE:-} != 1 && ${GDK_GL:-} != disable ]] ||
         note 'Session settings can disable hardware GL'
-    note 'Confirm OpenGL 3.2+ or ES 3+ and the active renderer in Settings → Graphics → Check graphics support.'
+    note 'Confirm OpenGL 3.2+ or ES 3+ and the active renderer in Settings → Graphics → Check Graphics Support.'
 }
 
 # Read option names and policy hints only. A sandbox could still be denied
@@ -300,6 +347,7 @@ doctor() {
     group need "$runtime" 'GTK 3, VTE and Wayland runtime' libgtk-3.so.0 libgdk-3.so.0 \
         libvte-2.91.so.0 libwayland-client.so.0 libgobject-2.0.so.0 libglib-2.0.so.0 \
         libgio-2.0.so.0 libatk-1.0.so.0 libpango-1.0.so.0 libcairo.so.2 libgdk_pixbuf-2.0.so.0
+    vte_checks "$runtime"
     if [[ $mode == --dev ]]; then
         build_checks
     elif [[ $mode == --session ]]; then
