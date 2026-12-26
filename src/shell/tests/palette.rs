@@ -45,7 +45,7 @@ fn command_palette() {
     screenshot(&shell, "command-palette");
     let field = input(&shell);
     let access = field.accessible().unwrap();
-    assert_eq!(access.name().as_deref(), Some("Command palette"));
+    assert_eq!(access.name().as_deref(), Some("Command Palette"));
     assert!(access
         .description()
         .unwrap()
@@ -69,7 +69,7 @@ fn command_palette() {
     assert!(access
         .description()
         .unwrap()
-        .starts_with("Drop-down terminal, 2 of "));
+        .starts_with("Drop-Down Terminal, 2 of "));
     move_cursor(key::Page_Down);
     assert_ne!(first_row, button(&shell, "palette-result-0"));
     move_cursor(key::Page_Up);
@@ -81,6 +81,15 @@ fn command_palette() {
     field.set_text("lumen");
     assert_eq!(first(&shell), "Open Lumen");
     assert!(named(&shell, "palette-result-1").is_none());
+    field.set_text("lumen thumbnails");
+    assert_eq!(first(&shell), "Lumen");
+    assert!(access.description().unwrap().starts_with("Lumen, 1 of "));
+    field.set_text("miniaturas de archivos");
+    assert_eq!(first(&shell), "Lumen");
+    field.set_text("wobbly windows");
+    assert_eq!(first(&shell), "Desktop Effects");
+    field.set_text("opacidad al arrastrar");
+    assert_eq!(first(&shell), "Desktop Effects");
     field.set_text("plain text that cannot match");
     assert!(named(&shell, "palette-result-0").is_none());
     assert_eq!(access.description().as_deref(), Some("No results"));
@@ -89,8 +98,28 @@ fn command_palette() {
     field.set_text("palette laboratory");
     assert_eq!(first(&shell), "Palette laboratory");
     assert!(!marker.exists());
-    field.set_text("gpu");
-    assert_eq!(first(&shell), "Graphics");
+    for (query, target) in [
+        ("files", "Open Lumen"),
+        ("folder", "Open Lumen"),
+        ("clock", "Calendar"),
+    ] {
+        field.set_text(query);
+        assert_eq!(first(&shell), target, "{query}");
+    }
+    for query in [
+        "renderer",
+        "window renderer",
+        "window gpu",
+        "renderizador de ventanas",
+        "GPU de ventanas",
+    ] {
+        field.set_text(query);
+        assert_eq!(first(&shell), "Desktop Effects", "{query}");
+    }
+    for query in ["wallpaper GPU", "gpu"] {
+        field.set_text(query);
+        assert_eq!(first(&shell), "Graphics", "{query}");
+    }
     field.emit_activate();
     pump(130);
     assert!(named(&shell, "settings-page-graphics").is_some());
@@ -101,7 +130,7 @@ fn command_palette() {
     // its permission drafts alive, just like switching via Overview.
     let surface = shell.popup.borrow().as_ref().unwrap().surface.clone();
     open();
-    assert_eq!(shell.minimized.borrow().len(), 1);
+    assert!(surface.is_mapped() && shell.minimized.borrow().is_empty());
     input(&shell).set_text("gpu");
     input(&shell).emit_activate();
     pump(120);
@@ -175,8 +204,16 @@ fn command_palette() {
     );
     click(&shell, "open-command-palette");
     click(&shell, "palette-settings");
+    input(&shell).set_text("lumen");
+    assert_eq!(first(&shell), "Lumen");
+    input(&shell).emit_activate();
+    pump(120);
+    assert!(named(&shell, "settings-lumen-thumbnails").is_some());
+    shell.close();
+    open();
+    click(&shell, "palette-settings");
     input(&shell).set_text("project apps");
-    assert_eq!(first(&shell), "Project apps");
+    assert_eq!(first(&shell), "Project Apps");
     input(&shell).emit_activate();
     pump(120);
     assert!(named(&shell, "settings-page-project-apps").is_some());
