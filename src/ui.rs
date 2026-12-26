@@ -95,3 +95,12 @@ pub fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     scroll.add(child);
     scroll
 }
+
+/// A wrapped text view may report the width of its previous layout as
+/// its minimum. External horizontal policy lets WordChar reflow the text
+/// after a compositor resize without pushing adjacent actions offscreen.
+pub(crate) fn wrapped_scroll(view: &gtk::TextView) -> gtk::ScrolledWindow {
+    let scroll = scroll(view);
+    scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::Automatic);
+    scroll
+}
