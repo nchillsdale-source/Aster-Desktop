@@ -19,8 +19,72 @@ fn compact_gallery(shell: &Shell) {
     )
     .unwrap();
     click(shell, "Widgets");
-    click(shell, "Change wallpaper");
+    click(shell, "Change Wallpaper");
     pump(100);
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--nested] synchronized_wallpaper_editors"]
+fn synchronized_wallpaper_editors() {
+    let shell = private_shell("synchronized-wallpaper");
+    shell.show(Page::Widgets(None));
+    pump(150);
+    let name = named(&shell, "widget-wallpaper-name")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(name.text(), "Dusk");
+    shell.show_setting("wallpaper");
+    pump(150);
+    click(&shell, "Night");
+    assert_eq!(name.text(), "Night");
+    click(&shell, "Northlight");
+    until("scene and library label", || {
+        name.text() == "Northlight" && named(&shell, "wallpaper-rate").is_some()
+    });
+
+    let toggle = |title| {
+        button(&shell, title)
+            .downcast::<gtk::ToggleButton>()
+            .unwrap()
+    };
+    let fit = toggle("Contain");
+    let rate = toggle("20 fps");
+    let smooth = toggle("Smooth Motion Between Frames");
+    let pause = button(&shell, "Pause Animation");
+    assert!(!fit.is_active() && !rate.is_active() && smooth.is_active());
+    shell.show(Page::Widgets(None));
+    pump(150);
+    click(&shell, "Change Wallpaper");
+    let other = button(&shell, "Pause Animation");
+    assert_ne!(pause, other);
+    click(&shell, "Contain");
+    click(&shell, "20 fps");
+    click(&shell, "Smooth Motion Between Frames");
+    other.grab_focus();
+    click(&shell, "Pause Animation");
+    // Inspect the same controls before reactivating Settings. A rebuild
+    // or a refresh on remap alone would leave these references stale.
+    assert!(fit.is_active() && rate.is_active() && !smooth.is_active());
+    assert_eq!(pause.label().as_deref(), Some("Resume Animation"));
+    assert!(other.is_mapped() && other.is_focus());
+
+    shell.show(Page::Settings);
+    pump(150);
+    assert_eq!(button(&shell, "Resume Animation"), pause);
+    click(&shell, "Resume Animation");
+    assert_eq!(other.label().as_deref(), Some("Pause Animation"));
+    assert_eq!(
+        crate::config::load::<serde_json::Value>("wallpaper")["playback"]["paused"],
+        false
+    );
+    shell.show(Page::Widgets(None));
+    pump(150);
+    let old = other.downgrade();
+    drop(other);
+    click(&shell, "wallpaper-back");
+    until("old playback controls released", || old.upgrade().is_none());
+    shell.window.close();
 }
 
 #[test]
@@ -90,10 +154,10 @@ fn gallery_scenes() {
     click(&shell, "Done");
     screenshot(&shell, "emberfall");
     click(&shell, "Widgets");
-    click(&shell, "Change wallpaper");
+    click(&shell, "Change Wallpaper");
     click(&shell, "Contain");
     click(&shell, "20 fps");
-    click(&shell, "Pause animation");
+    click(&shell, "Pause Animation");
     select("Tidelight");
     assert_eq!(shell.board.animation_state(), Some((0., false)));
     assert_eq!(saved()["playback"]["fit"], "contain");
@@ -121,7 +185,7 @@ fn gallery_scenes() {
     select("Starveil");
     until("paused readout", || readout(&shell) == "Paused");
     click(&shell, "Sync");
-    click(&shell, "Resume animation");
+    click(&shell, "Resume Animation");
     until("scene playing", || {
         shell
             .board
@@ -152,7 +216,7 @@ fn svg_wallpaper() {
     pump(360);
     assert!(shell.board.animation_state().is_none());
     click(&shell, "Widgets");
-    click(&shell, "Change wallpaper");
+    click(&shell, "Change Wallpaper");
     click(&shell, "Northlight");
     pump(1550);
     let state = || {
@@ -170,7 +234,7 @@ fn svg_wallpaper() {
     screenshot(&shell, "wallpaper-settings");
     click(&shell, "20 fps");
     click(&shell, "Contain");
-    click(&shell, "Pause animation");
+    click(&shell, "Pause Animation");
     pump(220);
     let paused = state();
     assert_eq!(readout(&shell), "Paused");
@@ -178,7 +242,7 @@ fn svg_wallpaper() {
     pump(300);
     assert_eq!(paused, state());
     click(&shell, "Cover");
-    click(&shell, "Resume animation");
+    click(&shell, "Resume Animation");
     pump(350);
     assert!(state().0 > paused.0);
     click(&shell, "Done");
@@ -198,12 +262,12 @@ fn svg_wallpaper() {
     std::fs::write(&path, example).unwrap();
     std::fs::write(&invalid, "<svg><script>window.close()</script></svg>").unwrap();
     click(&shell, "Widgets");
-    click(&shell, "Change wallpaper");
+    click(&shell, "Change Wallpaper");
     click(&shell, "Choose SVG…");
     assert!(named(&shell, "aster-file-picker").is_some());
     press(&shell, Mod::empty(), key::Escape);
     assert!(named(&shell, "aster-file-picker").is_none());
-    assert!(shell.controls().action_group("aster-picker").is_none());
+    assert!(shell.picker_actions().is_none());
     let choose = |path: &Path, inspect: bool| {
         click(&shell, "Choose SVG…");
         pump(240);
@@ -211,14 +275,14 @@ fn svg_wallpaper() {
             .into_iter()
             .find_map(|w| w.downcast::<gtk::FileChooserWidget>().ok())
             .expect("embedded picker");
-        assert_eq!(picker.toplevel(), Some(shell.controls().clone().upcast()));
+        assert_eq!(picker.toplevel(), Some(shell.focus_host().upcast()));
         assert!(picker.set_filename(path));
         pump(320);
         assert_eq!(picker.filename().as_deref(), Some(path));
         if inspect {
             screenshot(&shell, "wallpaper-import");
         }
-        click(&shell, "Use wallpaper");
+        click(&shell, "Use Wallpaper");
         pump(320);
     };
     choose(&path, true);
@@ -243,10 +307,10 @@ fn svg_wallpaper() {
     assert_eq!(std::fs::read_to_string(&saved_path).unwrap(), example);
     click(&shell, "Night");
     assert!(shell.board.animation_state().is_none());
-    click(&shell, "Use saved SVG");
+    click(&shell, "Use Saved SVG");
     pump(340);
     assert!(state().0 > 0.);
-    click(&shell, "Pause animation");
+    click(&shell, "Pause Animation");
     click(&shell, "Done");
     assert_eq!(saved()["playback"]["paused"], true);
     let board = Board::new(|_| {}, |msg| panic!("startup failed: {msg}"));
@@ -311,7 +375,7 @@ fn vector_interpolation_and_finite_stop() {
         "finite animation must stop after its last frame (time {last:?}, running {running})"
     );
     click(&shell, "Widgets");
-    click(&shell, "Change wallpaper");
+    click(&shell, "Change Wallpaper");
     pump(120);
     assert_eq!(readout(&shell), "Finished");
     assert_eq!(shell.board.animation_state(), Some((2., false)));
