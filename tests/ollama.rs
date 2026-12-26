@@ -1,10 +1,34 @@
-//! Optional, explicit test against a model already installed by the developer.
+//! The transport check builds arguments offline. The ignored chat test
+//! requires an explicit opt-in and a model installed by the developer.
 //! No desktop content is attached. Force the test model to unload immediately.
 //! Do not run while the same model is in use by another client.
 #[path = "../src/assistant/ollama.rs"]
 mod ollama;
 
 use serde_json::Value;
+
+#[test]
+fn running_models_is_a_bounded_loopback_get_without_a_prompt() {
+    // Examine the same arguments used by the live monitor. This test
+    // never starts curl, even if Ollama is running on the developer's PC.
+    assert_eq!(
+        ollama::Query::Running.arguments(),
+        [
+            "/usr/bin/curl",
+            "-q",
+            "--silent",
+            "--noproxy",
+            "*",
+            "--connect-timeout",
+            "2",
+            "--max-filesize",
+            "2097152",
+            "--max-time",
+            "4",
+            "http://127.0.0.1:11434/api/ps",
+        ]
+    );
+}
 
 fn perform(request: Option<Value>) -> Value {
     use std::{cell::RefCell, rc::Rc};
