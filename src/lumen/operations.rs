@@ -15,7 +15,7 @@ mod manifest;
 #[cfg(test)]
 mod tests;
 
-use crate::ui;
+use crate::{locale::tr, tray::trash::BinLock, ui};
 pub(super) use clipboard::{drop_paths, Cut};
 use dialogs::Choice;
 pub(super) use engine::Stamp;
@@ -122,18 +122,17 @@ impl Operations {
     pub fn new(parent: &impl IsA<gtk::Window>) -> Rc<Self> {
         let row = ui::hbox(8);
         row.set_widget_name("lumen-operations");
-        row.set_border_width(6);
         let spinner = gtk::Spinner::new();
         let status = ui::label("", "muted");
         status.set_widget_name("lumen-operation-status");
         status.set_ellipsize(pango::EllipsizeMode::Middle);
         status.set_single_line_mode(true);
         let volume = ui::label("", "caption");
-        let stop = ui::button("Cancel", "secondary");
+        let stop = ui::button(tr("Cancel"), "secondary");
         stop.set_widget_name("lumen-operation-cancel");
         let more = ui::button("Details", "secondary");
         more.set_widget_name("lumen-operation-details");
-        let dismiss = ui::icon_button("window-close-symbolic", "Dismiss report");
+        let dismiss = ui::icon_button("window-close-symbolic", "Dismiss Report");
         row.add(&spinner);
         row.pack_start(&status, true, true, 0);
         row.add(&volume);
@@ -184,6 +183,13 @@ impl Operations {
 
     pub fn connect_completed(&self, f: impl Fn(Report) + 'static) {
         self.completed.replace(Some(Box::new(f)));
+    }
+
+    /// The spinner starts after begin installs the token and stops after
+    /// finish releases it. Reuse that existing notification for controls
+    /// that must remain unavailable for the entire job, including prompts.
+    pub(super) fn connect_busy_changed(&self, f: impl Fn() + 'static) {
+        self.spinner.connect_active_notify(move |_| f());
     }
 
     pub fn busy(&self) -> bool {
@@ -414,6 +420,55 @@ impl Operations {
         self.start(Action::Restore, paths, None);
     }
 
+    /// The shared backend snapshots the whole home bin. No row paths,
+    /// search results or page limits participate in permanent deletion.
+    pub(super) fn empty_bin(self: &Rc<Self>, still_here: impl Fn() -> bool + 'static) {
+        let Some(token) = self.begin(tr("Checking Recycle Bin…")) else {
+            return;
+        };
+        self.track_sources(&[trash_root()]);
+        glib::spawn_future_local(glib::clone!(@strong self as ops => async move {
+            let result = crate::tray::trash::plan_empty(&token).await;
+            if token.is_cancelled() || !still_here() {
+                ops.finish("", String::new());
+                return;
+            }
+            let plan = match result {
+                Ok(plan) => plan,
+                Err(message) => {
+                    ops.finish(message, String::new());
+                    return;
+                }
+            };
+            let refresh = if plan.count() == 0 {
+                // Another client emptied it between listing and checking.
+                // Refresh the stale view without asking a pointless question.
+                ops.finish(tr("The Recycle Bin is empty."), String::new());
+                true
+            } else {
+                // No work is running while the user decides. Keep the
+                // token reserved, but show a single Cancel in the modal.
+                ops.row.hide();
+                if !ops.confirm_empty(&plan.question()).await || token.is_cancelled() || !still_here() {
+                    ops.finish("", String::new());
+                    return;
+                }
+                ops.status.set_text(tr("Emptying Recycle Bin…"));
+                ops.row.show();
+                let report = plan.empty(&token).await;
+                ops.finish(&report.message, report.details);
+                report.changed
+            };
+            // A cancelled batch may have already changed some items. Keep
+            // the report but leave a newly opened tab's selection alone.
+            if refresh && still_here() {
+                if let Some(completed) = ops.completed.borrow().as_ref() {
+                    completed(Report { changed: true, ..Report::default() });
+                }
+            }
+        }));
+    }
+
     fn track_sources(&self, paths: &[PathBuf]) {
         self.affected.borrow_mut().extend_from_slice(paths);
     }
@@ -545,6 +600,21 @@ impl Operations {
             self.finish("", String::new());
             return;
         }
+        // Reserve the home bin only after confirmation. Keep one lock
+        // across the whole restore batch, including Item::perform's final
+        // identity check and every ktrash6 process. Otherwise an Empty
+        // from the tray could remove part of a directory being restored.
+        let bin_lock = if action == Action::Restore && plans.iter().any(|plan| plan.item.is_ok()) {
+            match BinLock::acquire().await {
+                Ok(lock) => Some(lock),
+                Err(message) => {
+                    self.finish(message, String::new());
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let total = plans.len();
         let bytes = Arc::new(AtomicU64::new(0));
         let timer = glib::timeout_add_local(
@@ -574,6 +644,7 @@ impl Operations {
                         &bytes,
                         &mut decision,
                         total - index - 1,
+                        bin_lock.as_ref(),
                     )
                     .await
                 }
@@ -581,6 +652,7 @@ impl Operations {
             };
             batch.record(plan.input, result);
         }
+        drop(bin_lock);
         timer.remove();
         if let Some(owner) = cut_owner {
             self.clipboard.consume(&owner, &batch.remaining);
@@ -599,6 +671,7 @@ impl Operations {
         bytes: &Arc<AtomicU64>,
         decision: &mut Option<Choice>,
         remaining: usize,
+        bin_lock: Option<&BinLock>,
     ) -> Result<Output> {
         let mut keep = matches!(decision, Some(Choice::KeepBoth));
         loop {
@@ -611,7 +684,8 @@ impl Operations {
             match result {
                 Ok(Output::Restore(url, path)) => {
                     engine::checkpoint(token)?;
-                    crate::tray::trash::restore(&url).await.map_err(|_| {
+                    let lock = bin_lock.ok_or_else(|| engine::failed("Trash unavailable."))?;
+                    lock.restore(&url).await.map_err(|_| {
                         engine::failed(
                             "Restore failed. Check the original folder and KDE’s ktrash6 helper.",
                         )
