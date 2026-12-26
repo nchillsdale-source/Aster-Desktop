@@ -4,6 +4,7 @@
 //! is inferred from a search. Only the explicitly selected target can run.
 use super::*;
 use crate::launcher::{self, App};
+use crate::locale::tr;
 
 const PAGE: usize = 6;
 
@@ -39,6 +40,7 @@ enum Target {
     Terminal,
     ProjectActions,
     AgentActivity,
+    Troubleshoot,
 }
 
 struct Item {
@@ -49,6 +51,9 @@ struct Item {
     target: Target,
     name: String,
     terms: String,
+    // Byte offset into the folded search terms. Keep a single string per
+    // item, even when the Settings summary is available in two languages.
+    summary_start: usize,
 }
 
 impl Item {
@@ -60,15 +65,42 @@ impl Item {
         icon: &'static str,
         target: Target,
     ) -> Self {
+        // Index the English guide wording alongside translated commands.
+        // Project names and client window titles are always user data.
+        let (label, detail) = if matches!(scope, Scope::Actions | Scope::Settings) {
+            (tr(title), tr(hint))
+        } else {
+            (title, hint)
+        };
+        let aliases = if (label, detail) == (title, hint) {
+            format!("{terms} {hint}")
+        } else {
+            format!("{terms} {title} {hint} {detail}")
+        };
+        let terms = launcher::fold(&aliases);
         Self {
             scope,
-            title: title.into(),
-            hint: hint.into(),
+            title: label.into(),
+            hint: detail.into(),
             icon,
             target,
-            name: launcher::fold(title),
-            terms: launcher::fold(&format!("{terms} {hint}")),
+            name: launcher::fold(label),
+            summary_start: terms.len(),
+            terms,
         }
+    }
+}
+
+/// Keep the launcher's name ranks, then favor summaries within Settings.
+/// Actions come first in the catalog. Keep their aliases in that same bucket
+/// so "files" still opens Lumen even though a Settings summary mentions files.
+fn search_bucket(scope: Scope, rank: u8, query: &str, summary: &str) -> usize {
+    if rank < 3 || scope == Scope::Actions {
+        rank as usize
+    } else if !summary.is_empty() && query.split_whitespace().all(|word| summary.contains(word)) {
+        3
+    } else {
+        4
     }
 }
 
@@ -83,7 +115,7 @@ fn catalog(shell: &Shell) -> Vec<Item> {
             Target::Files,
         ),
         (
-            "Drop-down terminal",
+            "Drop-Down Terminal",
             "F12",
             "console prompt shell tabs",
             "utilities-terminal-symbolic",
@@ -97,14 +129,14 @@ fn catalog(shell: &Shell) -> Vec<Item> {
             Target::Page(Page::Agents),
         ),
         (
-            "Review agent activity",
+            "Review Agent Activity",
             "Check approvals, stop work or undo an edit",
             "history cancel restore approval record tasks",
             "aster-agent-activity",
             Target::AgentActivity,
         ),
         (
-            "Project actions",
+            "Project Actions",
             "Review edits and checks",
             "agent command execute file edit test python rust",
             "document-edit-symbolic",
@@ -132,35 +164,35 @@ fn catalog(shell: &Shell) -> Vec<Item> {
             Target::Page(Page::Assistant),
         ),
         (
-            "Add or edit widgets",
+            "Add or Edit Widgets",
             "Ctrl+Shift+W",
             "live git file changes agent queue gallery create",
-            "view-grid-symbolic",
+            crate::widgets::ICON,
             Target::Page(Page::Widgets(None)),
         ),
         (
-            "Quick launcher",
+            "Quick Launcher",
             "Super+A",
             "find applications launch",
             "edit-find-symbolic",
             Target::Page(Page::Quick),
         ),
         (
-            "Window overview",
+            "Window Overview",
             "Super+Tab",
             "switch windows search restore multitask",
             "aster-overview",
             Target::Page(Page::Overview),
         ),
         (
-            "Clipboard history",
+            "Clipboard History",
             "Ctrl+Shift+V",
             "paste copied items",
             "edit-paste-symbolic",
             Target::Page(Page::Clipboard),
         ),
         (
-            "Recycle bin",
+            "Recycle Bin",
             "Browse and restore",
             "trash deleted items",
             "user-trash-symbolic",
@@ -174,7 +206,7 @@ fn catalog(shell: &Shell) -> Vec<Item> {
             Target::Page(Page::Status(true)),
         ),
         (
-            "System controls",
+            "System Controls",
             "Ctrl+Alt+N",
             "devices performance memory audio volume network",
             "computer-symbolic",
@@ -188,24 +220,62 @@ fn catalog(shell: &Shell) -> Vec<Item> {
             Target::Page(Page::Calendar),
         ),
         (
-            "Aster guide",
+            "Troubleshoot Terminal",
+            "Ctrl+Alt+J",
+            "debug diagnose error fix log output paste system",
+            "aster-troubleshoot",
+            Target::Troubleshoot,
+        ),
+        (
+            "Model Monitor",
+            "Local models and memory",
+            "ollama speed tokens ram vram",
+            "aster-model-monitor",
+            Target::Page(Page::ModelMonitor),
+        ),
+        (
+            "Session Handoff",
+            "Resume a project",
+            "notes tasks return unfinished handover",
+            "aster-handoff",
+            Target::Page(Page::Handoff),
+        ),
+        (
+            "Quick Setup",
+            "First-launch choices",
+            "welcome wizard onboarding getting started",
+            "aster-settings",
+            Target::Page(Page::Welcome),
+        ),
+        (
+            "Aster User Guide",
             "F1",
-            "manual help instructions",
-            "help-browser-symbolic",
-            Target::Page(Page::Guide(false)),
+            "manual help instructions guide documentation how to getting started",
+            "aster-user-guide",
+            Target::Page(Page::Guide(crate::shell::GuideOrigin::Desktop)),
         ),
     ] {
         items.push(Item::new(Scope::Actions, title, hint, terms, icon, action));
     }
     for entry in settings::ENTRIES {
-        items.push(Item::new(
+        let mut item = Item::new(
             Scope::Settings,
             entry.label,
             "Settings",
             entry.terms,
             entry.icon,
             Target::Setting(entry.id),
-        ));
+        );
+        let local = tr(entry.summary);
+        let summary = if local == entry.summary {
+            launcher::fold(local)
+        } else {
+            launcher::fold(&format!("{local} {}", entry.summary))
+        };
+        item.terms.push(' ');
+        item.summary_start = item.terms.len();
+        item.terms.push_str(&summary);
+        items.push(item);
     }
     for project in shell
         .workspaces
@@ -216,15 +286,15 @@ fn catalog(shell: &Shell) -> Vec<Item> {
     {
         let location = project.location();
         let hint = if project.id == shell.project().id {
-            "Current workspace"
+            "Current Workspace"
         } else {
-            "Switch workspace"
+            "Switch Workspace"
         };
         items.push(Item::new(
             Scope::Projects,
             &project.name,
-            &format!("{hint} · {location}"),
-            "project",
+            &format!("{} · {location}", tr(hint)),
+            &format!("project {hint}"),
             "folder-symbolic",
             Target::Project(project.id),
         ));
@@ -238,8 +308,8 @@ fn catalog(shell: &Shell) -> Vec<Item> {
         items.push(Item::new(
             Scope::Windows,
             &window.title,
-            &format!("Window · {}", window.label),
-            "focus switch",
+            &format!("{} · {}", tr("Window"), window.label),
+            "window focus switch",
             "window-new-symbolic",
             Target::Window(window.id, window.project),
         ));
@@ -273,14 +343,14 @@ impl Shell {
         let input = gtk::Entry::new();
         self.palette_search.set(Some(&input));
         input.set_widget_name("palette-input");
-        input.set_placeholder_text(Some("Find a command, app, setting, project or window"));
+        input.set_placeholder_text(Some(tr("Find a command, app, setting, project or window")));
         if let Some(a) = input.accessible() {
-            a.set_name(crate::locale::tr("Command palette"));
+            a.set_name(tr("Command Palette"));
         }
         input.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("edit-find-symbolic"));
         input.set_max_length(300);
         header.pack_start(&input, true, true, 0);
-        let close = ui::icon_button("window-close-symbolic", "Close palette · Esc");
+        let close = ui::icon_button("window-close-symbolic", tr("Close Palette · Esc"));
         close.connect_clicked(glib::clone!(@weak self as shell => move |_|shell.close()));
         header.add(&close);
         root.add(&header);
@@ -290,7 +360,7 @@ impl Shell {
             if kind == Scope::Windows && !self.nested {
                 continue;
             }
-            let button = ui::button(name, "palette-filter");
+            let button = ui::button(tr(name), "palette-filter");
             button.set_widget_name(&format!("palette-{}", name.to_lowercase()));
             filters.add(&button);
             tabs.push((kind, button));
@@ -305,13 +375,13 @@ impl Shell {
         let count = ui::short("", "caption", 30);
         count.set_widget_name("palette-count");
         foot.pack_start(&count, true, true, 0);
-        let draft = ui::button("Draft task", "palette-filter");
-        draft.set_tooltip_text(Some(
+        let draft = ui::button(tr("Draft Task"), "palette-filter");
+        draft.set_tooltip_text(Some(tr(
             "Copy these words into a new Agent Center draft · Ctrl+Enter",
-        ));
+        )));
         draft.set_widget_name("palette-draft");
-        let previous = ui::icon_button("go-previous-symbolic", "Previous page · Page Up");
-        let next = ui::icon_button("go-next-symbolic", "Next page · Page Down");
+        let previous = ui::icon_button("go-previous-symbolic", tr("Previous Page · Page Up"));
+        let next = ui::icon_button("go-next-symbolic", tr("Next Page · Page Down"));
         foot.add(&draft);
         foot.add(&previous);
         foot.add(&next);
@@ -397,15 +467,29 @@ impl Palette {
         }
         // One rank bucket per match type replaces sorting on every key.
         // Ties retain catalog order and only six rows allocate GTK objects.
-        let mut buckets: [Vec<Target>; 4] = Default::default();
+        // Exact, prefix, title, actions and Settings summaries, other keywords.
+        // Never promote a summary above a matching app or action title.
+        let mut buckets: [Vec<Target>; 5] = Default::default();
         let mut offers_files = false;
         for item in &self.items {
             if scope != Scope::All && item.scope != scope {
                 continue;
             }
+            // Typing the app name in All should still launch Lumen. Its
+            // settings remain reachable by purpose ("Lumen thumbnails")
+            // or by name alone when browsing the Settings category.
+            if scope == Scope::All
+                && item.target == Target::Setting("lumen")
+                && !text.is_empty()
+                && item.name.starts_with(&text)
+            {
+                continue;
+            }
             if let Some(rank) = launcher::score(&item.name, &item.terms, &text) {
                 offers_files |= item.target == Target::Files;
-                buckets[rank as usize].push(item.target);
+                let bucket =
+                    search_bucket(item.scope, rank, &text, &item.terms[item.summary_start..]);
+                buckets[bucket].push(item.target);
             }
         }
         if matches!(scope, Scope::Apps | Scope::All) {
@@ -416,7 +500,7 @@ impl Palette {
                     continue;
                 }
                 if let Some(rank) = app.rank(&text) {
-                    buckets[rank as usize].push(Target::App(index));
+                    buckets[search_bucket(Scope::Apps, rank, &text, "")].push(Target::App(index));
                 }
             }
         }
@@ -469,11 +553,13 @@ impl Palette {
 
     fn update_count(&self, count: usize) {
         self.count.set_text(&if count == 0 {
-            "No results".into()
+            tr("No results").into()
         } else {
             format!(
-                "{} of {count}    ↑ ↓  Move    Enter  Open",
-                self.cursor.get() + 1
+                "{} {} {count}    {}",
+                self.cursor.get() + 1,
+                tr("of"),
+                tr("↑ ↓  Move    Enter  Open")
             )
         });
         // The buttons keep their own accessible names for Tab navigation.
@@ -489,10 +575,10 @@ impl Palette {
                 a.set_description(&format!(
                     "{title}, {} {} {count}",
                     self.cursor.get() + 1,
-                    crate::locale::tr("of")
+                    tr("of")
                 ));
             } else {
-                a.set_description(crate::locale::tr("No results"));
+                a.set_description(tr("No results"));
             }
         }
     }
@@ -509,9 +595,9 @@ impl Palette {
         if count == 0 {
             let hint = ui::paragraph(
                 if self.scope.get() == Scope::Windows {
-                    "No matching windows in the nested session."
+                    tr("No matching windows in the nested session.")
                 } else {
-                    "No matches. Try another word or select All."
+                    tr("No matches. Try another word or select All.")
                 },
                 "muted",
             );
@@ -527,7 +613,7 @@ impl Palette {
                     .map(|g| gtk::Image::from_gicon(&g, gtk::IconSize::Button))
                     .unwrap_or_else(|| ui::icon("application-x-executable-symbolic", 19));
                 image.set_pixel_size(19);
-                (app.name.as_str(), "Application", image)
+                (app.name.as_str(), tr("Application"), image)
             } else {
                 let Some(item) = self.items.iter().find(|item| item.target == target) else {
                     continue;
@@ -597,14 +683,19 @@ impl Palette {
             Target::Page(page) => shell.show(page),
             Target::Setting(id) => shell.show_setting(id),
             Target::Project(id) => {
-                if let Err(error) = shell.switch_workspace(id) {
+                if id == shell.project().id {
+                    // Re-selecting this project closes only the palette.
+                    shell.close_page(Page::Palette);
+                } else if let Err(error) = shell.switch_workspace(id) {
                     shell.message(&error);
                 }
             }
             Target::Window(id, project) => {
                 let bar = shell.taskbar();
                 if !bar.tasks().matches_window(id, project) {
-                    shell.message("This window changed. Reopen the palette to refresh the list.");
+                    shell.message(tr(
+                        "This window changed. Reopen the palette to refresh the list.",
+                    ));
                     return;
                 }
                 if let Some(id) = project.filter(|id| *id != shell.project().id) {
@@ -618,6 +709,7 @@ impl Palette {
                 // the previous activation or the palette had keyboard focus.
                 bar.windows().activate(id);
             }
+            Target::Troubleshoot => shell.troubleshoot(""),
             Target::Files => shell.files(),
             Target::Terminal => shell.terminal(),
             Target::AgentActivity => shell.show_agent_activity(),
@@ -625,10 +717,17 @@ impl Palette {
                 shell.agents.project_actions(&shell.project());
                 shell.show(Page::Agents);
             }
-            Target::App(index) => match self.apps[index].launch(&entry.display()) {
-                Ok(()) => shell.application_launched(),
-                Err(error) => shell.message(&format!("Could not open application. {error}")),
-            },
+            Target::App(index) => {
+                match shell
+                    .launcher
+                    .launch(&self.apps[index], &entry.display(), &[])
+                {
+                    Ok(()) => shell.application_launched(),
+                    Err(error) => {
+                        shell.message(&format!("{} {error}", tr("Could not open application.")))
+                    }
+                }
+            }
         }
     }
 }
