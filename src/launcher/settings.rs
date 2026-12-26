@@ -62,11 +62,11 @@ pub(super) fn build(
     let options: [Pair; 5] = [
         ("Layout", ["List", "Grid"], |p| &mut p.grid),
         ("Spacing", ["Roomy", "Compact"], |p| &mut p.compact),
-        ("Search field", ["Top", "Bottom"], |p| &mut p.search_bottom),
-        ("Open to", ["All apps", "Favorites"], |p| {
+        ("Search Field", ["Top", "Bottom"], |p| &mut p.search_bottom),
+        ("Open To", ["All Apps", "Favorites"], |p| {
             &mut p.open_favorites
         }),
-        ("After launch", ["Close menu", "Stay open"], |p| {
+        ("After Launch", ["Close Menu", "Stay Open"], |p| {
             &mut p.keep_open
         }),
     ];
@@ -114,7 +114,7 @@ pub(super) fn build(
     behavior.add(&accents);
     let footer = ui::hbox(8);
     footer.pack_start(&note, true, true, 0);
-    let reset = ui::button("Reset defaults", "secondary");
+    let reset = ui::button("Reset Defaults", "secondary");
     reset.set_tooltip_text(Some(
         "Restore menu settings and keep favorites, pins and ordering",
     ));
@@ -145,7 +145,7 @@ pub(super) fn build(
         footer.add(&done);
         root.pack_start(&ui::scroll(&fields), true, true, 0);
         root.add(&footer);
-        let head = ui::window::header("Start menu", "aster-apps", "Close Start settings");
+        let head = ui::window::header("Start Menu", "aster-apps", "Close Start Settings");
         ui::window::wrap(&head, &root).upcast()
     } else {
         root.add(&fields);
