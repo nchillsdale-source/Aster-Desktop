@@ -214,10 +214,16 @@ pub(super) enum Kind {
 impl Kind {
     pub const ALL: [Self; 3] = [Self::Event, Self::Alarm, Self::Task];
     pub fn label(self) -> &'static str {
+        crate::locale::tr(self.english_label())
+    }
+
+    /// Compose the complete English key before translation. Stable IDs
+    /// below are also used in CSS and saved data and stay lowercase.
+    pub fn english_label(self) -> &'static str {
         match self {
-            Self::Event => crate::locale::tr("Event"),
-            Self::Alarm => crate::locale::tr("Alarm"),
-            Self::Task => crate::locale::tr("Task"),
+            Self::Event => "Event",
+            Self::Alarm => "Alarm",
+            Self::Task => "Task",
         }
     }
     pub fn id(self) -> &'static str {
@@ -250,9 +256,9 @@ impl Repeat {
     pub fn label(self) -> &'static str {
         match self {
             Self::Once => crate::locale::tr("Once"),
-            Self::Daily => crate::locale::tr("Every day"),
+            Self::Daily => crate::locale::tr("Every Day"),
             Self::Weekdays => crate::locale::tr("Weekdays"),
-            Self::Weekly => crate::locale::tr("Every week"),
+            Self::Weekly => crate::locale::tr("Every Week"),
         }
     }
 }
