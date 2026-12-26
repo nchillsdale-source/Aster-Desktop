@@ -1,11 +1,43 @@
 #!/usr/bin/env bash
-# Build the locked release and publish it at the path used by run and
-# aster-mcp. Stage the executable inside dist so the final rename is atomic
-# and existing sessions can keep using the previous binary.
+# Build a native release for run and aster-mcp. No display is required.
 set -euo pipefail
-cd -- "$(dirname -- "$0")/.."
-./dev cargo build --release --bin aster-desktop --locked
+unset CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+CDPATH='' cd -P -- "$(dirname -- "$0")/.."
+
+# A user-level Cargo configuration can select another output directory or
+# target. Pin both for this build so we cannot publish a stale default file.
+host=$("${RUSTC:-${CARGO_BUILD_RUSTC:-rustc}}" -vV | sed -n 's/^host: //p')
+[[ $host =~ ^[a-zA-Z0-9_]+(-[a-zA-Z0-9_.]+)+$ ]] || { echo 'Unknown Rust host target.' >&2; exit 1; }
+target=$(realpath -m -- "${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}")
+cache=$(realpath -m -- "${CARGO_HOME:-$HOME/.cargo}")
+
+# Even a stripped executable can contain panic locations in the local Cargo
+# registry. Cargo's unit separator keeps each path intact across spaces.
+# Preserve its precedence for encoded flags over ordinary RUSTFLAGS.
+separator=$'\x1f'
+if [[ ! -v CARGO_ENCODED_RUSTFLAGS ]]; then
+    read -r -d '' -a flags <<< "${RUSTFLAGS-${CARGO_BUILD_RUSTFLAGS-}}" || :
+    CARGO_ENCODED_RUSTFLAGS=$(IFS=$separator; printf '%s' "${flags[*]}")
+fi
+for mapping in "$PWD=/usr/src/aster-desktop" "$cache=/usr/src/cargo" "$target=/usr/src/aster-build"; do
+    [[ $mapping != *"$separator"* ]] || { echo 'Unsupported control character in a build path.' >&2; exit 1; }
+    CARGO_ENCODED_RUSTFLAGS+="${CARGO_ENCODED_RUSTFLAGS:+$separator}--remap-path-prefix=$mapping"
+done
+export CARGO_ENCODED_RUSTFLAGS
+./dev cargo build --release --bin aster-desktop --locked --target "$host" --target-dir "$target"
+
+# Test the staged executable before publishing it. A linker or version
+# failure must leave the last working desktop available to new sessions.
 mkdir -p dist
-install -m 0755 target/release/aster-desktop "dist/.aster-desktop.$$"
-mv -f "dist/.aster-desktop.$$" dist/aster-desktop
-dist/aster-desktop --version
+pending=$(mktemp dist/.aster-desktop.XXXXXXXX)
+trap 'rm -f -- "$pending"' EXIT
+trap 'exit 1' HUP INT TERM
+install -m 0755 -- "$target/$host/release/aster-desktop" "$pending"
+version=$(sed -nE '/^\[package\]/,/^\[/{s/^version = "([^"]+)"$/\1/p;}' Cargo.toml)
+if [[ -z $version ]] || ! message=$("$pending" --version) || [[ $message != "Aster Desktop $version" ]]; then
+    echo 'The new desktop failed its version check. Leaving the previous release in place.' >&2
+    exit 1
+fi
+mv -fT -- "$pending" dist/aster-desktop
+trap - EXIT
+printf '%s\n' "$message"
