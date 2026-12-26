@@ -1,19 +1,61 @@
 #!/usr/bin/env bash
-# Generate the Plasma and nested COSMIC shortcuts for Dolphin in this
-# checkout. Both entries use absolute icon and executable paths, so rerun
+# Generate the Plasma and nested Aster shortcuts for Dolphin in this
+# checkout. The entries use absolute icon and executable paths, so rerun
 # this script after moving the project. KDE's application menu is unchanged.
 set -euo pipefail
-cd -- "$(dirname -- "$0")/.."
-root=$(pwd -P)
-# Escape the characters recognized by both Desktop Entry and Exec parsers.
-escaped=$(printf '%s' "$root/run" | sed 's/["`$\\]/\\\\&/g; s/%/%%/g')
-cat > io.asterdesktop.Shell.desktop <<DESKTOP
+unset CDPATH CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+cd -P -- "$(dirname -- "$0")/.."
+root=$PWD
+# Exec cannot contain '=' in the executable name. Keep control characters
+# out of both fields, especially newlines that could start a new key.
+if [[ $root == *'='* || $root == *[[:cntrl:]]* ]]; then
+    echo 'Use a project path without an equals sign or control characters.' >&2
+    exit 1
+fi
+# Desktop Entry unescapes strings before the Exec parser handles quoting.
+# A literal backslash consequently needs four copies in Exec, two in Icon.
+escaped=$(printf '%s' "$root/run" | sed 's/\\/\\\\\\\\/g; s/["`$]/\\\\&/g; s/%/%%/g')
+icons=$(printf '%s' "$root/assets" | sed 's/\\/\\\\/g')
+
+# Prepare the whole set before replacing anything. Keep a backup until all
+# three atomic renames succeed, and never redirect into an existing link.
+entries=(io.asterdesktop.{Shell,Nested,Lumen}.desktop)
+stage=$(mktemp -d ./.aster-launchers.XXXXXXXX)
+publishing=0
+cleanup() {
+    local entry failed=0
+    if (( publishing )); then
+        for entry in "${entries[@]}"; do
+            [[ ! -e $stage/$entry ]] || continue
+            if [[ -e $stage/$entry.old ]]; then
+                mv -fT -- "$stage/$entry.old" "$entry" || failed=1
+            else
+                rm -f -- "$entry" || failed=1
+            fi
+        done
+    fi
+    if (( failed )); then
+        printf 'Shortcut recovery incomplete. Backups remain in %s\n' "$stage" >&2
+    else
+        rm -rf -- "$stage"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+for entry in "${entries[@]}"; do
+    if [[ -L $entry || ( -e $entry && ! -f $entry ) ]]; then
+        echo "Refusing to replace a link or special file at $entry" >&2
+        exit 1
+    fi
+    if [[ -f $entry ]]; then cp -p -- "$entry" "$stage/$entry.old"; fi
+done
+cat > "$stage/io.asterdesktop.Shell.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Aster Desktop
 Comment=Open the widget desktop prototype in a Wayland window
 Exec="$escaped"
-Icon=$root/assets/aster.svg
+Icon=$icons/aster.svg
 Terminal=false
 Categories=Utility;
 Actions=Launcher;Terminal;Taskbar;Nested;
@@ -31,18 +73,34 @@ Name=Taskbar and Dock settings
 Exec="$escaped" --taskbar
 
 [Desktop Action Nested]
-Name=Nested COSMIC desktop
-Exec="$escaped" --cosmic
+Name=Nested Aster desktop
+Exec="$escaped" --nested
 DESKTOP
-chmod +x io.asterdesktop.Shell.desktop
-cat > io.asterdesktop.Nested.desktop <<DESKTOP
+cat > "$stage/io.asterdesktop.Nested.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Aster Desktop (COSMIC)
+Name=Aster Desktop (Nested)
 Comment=Run Aster and its apps inside a private Wayland compositor
-Exec="$escaped" --cosmic
-Icon=$root/assets/aster.svg
+Exec="$escaped" --nested
+Icon=$icons/aster.svg
 Terminal=false
 Categories=Utility;
 DESKTOP
-chmod +x io.asterdesktop.Nested.desktop
+cat > "$stage/io.asterdesktop.Lumen.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Lumen
+Comment=Browse files and preview project media
+Exec="$escaped" --files %f
+Icon=$icons/lumen.svg
+StartupWMClass=aster-lumen
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+DESKTOP
+chmod 0755 -- "$stage"/*.desktop
+publishing=1
+for entry in "${entries[@]}"; do
+    mv -fT -- "$stage/$entry" "$entry"
+done
+publishing=0
