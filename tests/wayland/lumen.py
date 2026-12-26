@@ -236,7 +236,9 @@ def open_bin(env, folder):
     # Real clicks on the default 1600 × 1000 taskbar and popup footer.
     for key in "ibu":
         step(key)
-    (RUNTIME / "aster-window-point").write_text("1530 897")
+    # Target the center of Open Bin, to the left of Empty Recycle Bin.
+    # Clicking the old single-button position now hits the disabled action.
+    (RUNTIME / "aster-window-point").write_text("1284 890")
     for key in ":bu":
         step(key)
     location(folder, env)
