@@ -22,6 +22,10 @@ use std::{
     rc::{Rc, Weak},
 };
 
+/// Use the same bundled artwork at every entry point. Some icon themes
+/// draw the generic grid as a field of tiny dots at title-bar sizes.
+pub(crate) const ICON: &str = "aster-widgets";
+
 /// During a drag, keep the active tile under the pointer without continuously
 /// changing its saved anchor or sliding its neighbors out of the way.
 #[derive(Clone, Copy)]
@@ -63,6 +67,20 @@ struct Workspace {
 }
 
 impl Board {
+    /// Listen to the layout's own bin window only. A menu inside a note
+    /// or a right-click on a widget title belongs to that widget.
+    pub(crate) fn on_wallpaper(&self, open: impl Fn(i32, i32) + 'static) {
+        self.layout
+            .connect_button_press_event(move |layout, event| {
+                if event.button() == 3 && event.window() == layout.bin_window() {
+                    let (x, y) = event.position();
+                    open(x.round() as i32, y.round() as i32);
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+    }
+
     pub fn new(
         open: impl Fn(Option<usize>) + 'static,
         report: impl Fn(&str) + 'static,
@@ -81,18 +99,11 @@ impl Board {
         board.active.borrow().restore_wallpaper();
         board.canvas.add_overlay(&board.layout);
         board.layout.style_context().add_class("canvas");
-        board.layout.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
-        let weak = Rc::downgrade(&board);
-        board.layout.connect_button_press_event(move |_, event| {
-            if event.button() == 3 {
-                if let Some(board) = weak.upgrade() {
-                    let open = board.active.borrow().open.clone();
-                    open(None);
-                }
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
+        // GtkPopover dismisses an outside click on release. Without the
+        // matching event, clicking empty wallpaper can strand the app menu.
+        board
+            .layout
+            .add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK);
         let weak = Rc::downgrade(&board);
         board.layout.connect_size_allocate(move |layout, size| {
             if let Some(board) = weak.upgrade() {
