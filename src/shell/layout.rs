@@ -30,6 +30,7 @@ impl Shell {
             );
         } else {
             let root = gtk::Overlay::new();
+            self.protect_transition_input();
             root.style_context().add_class("aster");
             root.add(&self.stage);
             self.stage.add(&self.board.canvas);
@@ -48,7 +49,7 @@ impl Shell {
         if let Some(layers) = &self.layers {
             layers.controls.connect_is_active_notify(
                 glib::clone!(@weak self as shell => move |win| {
-                    if win.is_active() && !shell.has_popup() {
+                    if win.is_active() && !shell.menu_open() {
                         if let Some(layers)=&shell.layers {
                             layers.release_keyboard();
                         }
@@ -58,7 +59,24 @@ impl Shell {
             );
         }
         self.controls().connect_set_focus(
-            glib::clone!(@weak self as shell => move |_,_|shell.taskbar().refresh()),
+            glib::clone!(@weak self as shell => move |host, target| {
+                // Preview tools share a GtkWindow. A late model reply or a
+                // search completion may call grab_focus on a rebuilt field
+                // behind the user's editor. Remember it for that tool's next
+                // activation, without redirecting the user's keystrokes.
+                // Pointer activation promotes the tool during capture first.
+                if !shell.nested {
+                    if let Some(widget) = target {
+                        if let Some(covered) = shell.background.borrow().iter()
+                            .find(|p| widget.is_ancestor(&p.layer)) {
+                            covered.focus.set(Some(widget));
+                            host.stop_signal_emission_by_name("set-focus");
+                            return;
+                        }
+                    }
+                }
+                shell.taskbar().refresh();
+            }),
         );
         self.controls().connect_focus(
             glib::clone!(@weak self as shell => @default-return glib::Propagation::Proceed,
@@ -122,7 +140,10 @@ impl Shell {
     }
 
     pub fn has_popup(&self) -> bool {
-        self.popup.borrow().is_some()
+        self.popup
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| p.host.as_ref().is_none_or(|w| w.is_active()))
     }
 
     pub fn panel_geometry(&self, panel: &Panel) {
@@ -150,7 +171,8 @@ impl Shell {
                         glib::clone!(@weak popup.layer as layer => move || layer.queue_resize()),
                     );
                 }
-            } else if popup.page.frame().is_some()
+            } else if matches!(popup.page, Page::Desktop(..))
+                || popup.page.frame().is_some()
                 || matches!(popup.page, Page::Palette | Page::Overview)
             {
                 // This runs from GTK's size-allocate signal. Invalidating the
@@ -189,6 +211,11 @@ impl Shell {
             }
             self.input_regions();
         }
+        for popup in self.background.borrow().iter().filter(|p| p.host.is_none()) {
+            if popup.panel_inset.replace((panel.top(), full)) != (panel.top(), full) {
+                popup.layer.queue_resize();
+            }
+        }
     }
 
     pub fn terminal_rect(&self) -> Option<(i32, i32, i32, i32)> {
@@ -211,7 +238,7 @@ impl Shell {
         if !layers.controls.is_mapped() {
             return;
         }
-        if self.has_popup() {
+        if self.menu_open() {
             let width = self.window.allocated_width();
             let height = self.window.allocated_height();
             let reserve = panel.height();
@@ -224,7 +251,7 @@ impl Shell {
 
     pub(super) fn update_overlays(&self) {
         if let Some(layers) = &self.layers {
-            let popup = self.has_popup();
+            let popup = self.menu_open();
             // Read the drawer's own requested visibility. gtk_widget_is_visible
             // also checks ancestors and would deadlock the first show while
             // this very layer is still hidden.
@@ -293,7 +320,7 @@ impl Shell {
         };
         surface.set_halign(x);
         surface.set_valign(y);
-        // Center Quick Launch in the whole screen. Other panels fit in the
+        // Center Quick Launcher in the whole screen. Other panels fit in the
         // usable space so controls remain reachable in a compact window.
         let inset = if matches!(page, Page::Quick | Page::Quit) {
             0
