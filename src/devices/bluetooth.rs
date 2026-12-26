@@ -11,7 +11,7 @@ const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
 const ICON: &str = "aster-bluetooth";
-const TITLE: &str = "Bluetooth adapters";
+const TITLE: &str = "Bluetooth Adapters";
 const SCAN: &str =
     "To add a device, put it in pairing mode and select Scan. Discovery takes five seconds.";
 type Objects = BTreeMap<Path, BTreeMap<String, Props>>;
@@ -150,9 +150,9 @@ pub(super) fn cards(job: &Job) -> Vec<Card> {
         );
         let mut radio = Row::new(
             if powered {
-                "Bluetooth on"
+                "Bluetooth On"
             } else {
-                "Bluetooth off"
+                "Bluetooth Off"
             },
             if powered {
                 "Ready for connections"
@@ -163,7 +163,7 @@ pub(super) fn cards(job: &Job) -> Vec<Card> {
         if powered {
             radio = radio.button("Scan", Action::Bluetooth(Command::Scan(path.clone())), None);
         }
-        radio = radio.button(if powered { "Turn off" } else { "Turn on" },
+        radio = radio.button(if powered { "Turn Off" } else { "Turn On" },
             Action::Bluetooth(Command::Power(path.clone(), !powered)),
             Some("This changes Bluetooth for the whole computer. Turning it off can disconnect your keyboard or pointer."));
         card.rows.push(radio);
