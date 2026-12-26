@@ -64,7 +64,7 @@ impl Launcher {
             return true;
         }
         self.edit(|prefs| prefs.reorder(order));
-        self.changes.notify();
+        self.changes.notify(super::Change::Shortcuts);
         !self.prefs.borrow().unsaved
     }
 }
