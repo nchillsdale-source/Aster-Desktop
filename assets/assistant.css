@@ -41,3 +41,17 @@
     font-weight: 600;
 }
 .assistant-markdown label selection { background: #775543; color: white; }
+
+/* Commands are rendered outside Markdown. Their wording and controls
+ * come from Aster, never from styled model output. */
+.assistant .action-scope { color: #9ad7c1; font-size: 12px; }
+.assistant .action-card, .assistant .action-example {
+    background-color: #222733;
+    border: 1px solid #343b4a;
+    border-radius: 12px;
+    padding: 13px;
+}
+.assistant .action-example:hover {
+    background-color: #2b3240;
+    border-color: #8f6859;
+}
