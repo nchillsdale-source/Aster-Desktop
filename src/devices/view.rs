@@ -1,18 +1,17 @@
 //! One short-lived controller per Settings page. An unmap cancels pending
 //! discovery, drops the device list and invalidates old confirmation rows.
 use super::{bluetooth, model::*, network};
-use crate::{shell::Shell, ui};
+use crate::ui;
 use gio::prelude::*;
 use glib::clone;
 use gtk::prelude::*;
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
     time::Duration,
 };
 
 struct View {
-    shell: Weak<Shell>,
     screen: Screen,
     content: gtk::Box,
     refresh: gtk::Button,
@@ -25,16 +24,11 @@ struct View {
     pending: glib::WeakRef<gtk::Box>,
 }
 
-pub(super) fn page(shell: &Rc<Shell>, screen: Screen, caption: &str) -> gtk::Widget {
-    with_session(Rc::downgrade(shell), screen, caption, Session::default())
+pub(super) fn page(screen: Screen, caption: &str) -> gtk::Widget {
+    with_session(screen, caption, Session::default())
 }
 
-pub(super) fn with_session(
-    shell: Weak<Shell>,
-    screen: Screen,
-    caption: &str,
-    session: Session,
-) -> gtk::Widget {
+pub(super) fn with_session(screen: Screen, caption: &str, session: Session) -> gtk::Widget {
     let body = ui::vbox(14);
     body.style_context().add_class("devices");
     let header = ui::hbox(14);
@@ -50,7 +44,7 @@ pub(super) fn with_session(
     status.pack_start(&notice, true, true, 0);
     summary.add(&status);
     header.pack_start(&summary, true, true, 0);
-    let hide = ui::button("Hide nearby", "secondary");
+    let hide = ui::button("Hide Nearby", "secondary");
     hide.set_widget_name("devices-hide-nearby");
     hide.set_valign(gtk::Align::Start);
     hide.set_no_show_all(true);
@@ -68,7 +62,6 @@ pub(super) fn with_session(
     body.add(&content);
 
     let view = Rc::new(View {
-        shell,
         screen,
         content,
         refresh,
@@ -94,16 +87,13 @@ pub(super) fn with_session(
         }));
     body.connect_map(clone!(@strong view => move |_| view.request(None)));
     body.connect_unmap(move |_| {
-        if let Some(shell) = view.shell.upgrade() {
-            shell.end_device_change();
-        }
         view.seq.set(view.seq.get().wrapping_add(1));
         if let Some(job) = view.running.take() {
             job.cancel();
         }
         view.spinner.stop();
         // A remap gets a new authoritative snapshot. Nearby names and
-        // unconfirmed selections never persist across a minimized page.
+        // unconfirmed selections never persist after leaving this page.
         view.forget_nearby();
     });
     body.upcast()
@@ -174,19 +164,9 @@ impl View {
             }
             _ => "Requesting change…",
         };
-        // Only system-bus changes can involve a separate authorization
-        // agent. A local mixer command must never yield to a new window.
-        let may_prompt = !matches!(
-            action.as_ref(),
-            None | Some(Action::Audio(_))
-                | Some(Action::Network(network::Command::Scan(_)))
-                | Some(Action::Bluetooth(bluetooth::Command::Scan(_)))
-        );
-        if may_prompt {
-            if let Some(shell) = self.shell.upgrade() {
-                shell.begin_device_change();
-            }
-        }
+        // Authorization agents are separate Wayland clients. The
+        // compositor gives them keyboard focus while this page stays
+        // mapped. Never guess which window is a prompt by its title.
         self.status(caption, false);
         self.spinner.show();
         self.spinner.start();
@@ -219,12 +199,6 @@ impl View {
             let Some(view) = weak.upgrade().filter(|view| view.seq.get() == seq) else {
                 return;
             };
-            if may_prompt {
-                if let Some(shell) = view.shell.upgrade() {
-                    shell
-                        .device_reply(result.as_ref().is_ok_and(|reply| reply.awaiting_activation));
-                }
-            }
             view.running.take();
             view.spinner.stop();
             view.spinner.hide();
@@ -260,7 +234,7 @@ impl View {
                 None => {
                     let snapshot = glib::DateTime::now_local()
                         .map(|dt| format!("Last checked at {}", crate::locale::timestamp(&dt)))
-                        .unwrap_or_else(|_| "Current snapshot".into());
+                        .unwrap_or_else(|_| "Current Snapshot".into());
                     view.status(&snapshot, false);
                 }
             }
@@ -293,7 +267,7 @@ impl View {
             gauge.add_offset_value("full", 100.);
             gauge.set_value(percent.into());
             gauge.set_widget_name("devices-battery");
-            accessible(&gauge, "Battery charge");
+            accessible(&gauge, "Battery Charge");
             block.add(&gauge);
         }
         // Radios can return long lists. Keep active devices and the first
@@ -360,15 +334,15 @@ impl View {
             }
             let button = ui::button(control.label, "device-action");
             button.set_valign(gtk::Align::Center);
-            if matches!(control.label, "Disconnect" | "Turn off") {
+            if matches!(control.label, "Disconnect" | "Turn Off") {
                 button.style_context().add_class("device-off");
             }
             accessible(&button, &format!("{} · {}", control.label, row.title));
             let name = summary.clone();
             let verb = match (control.label, card) {
-                ("Use", "Microphone") => "Use microphone",
-                ("Use", "Output") => "Use output",
-                ("Use", "Power profile") => "Use profile",
+                ("Use", "Microphone") => "Use Microphone",
+                ("Use", "Output") => "Use Output",
+                ("Use", "Power Profile") => "Use Profile",
                 _ => control.label,
             };
             button.connect_clicked(clone!(@weak self as view, @weak confirmation => move |button| {
@@ -412,24 +386,7 @@ impl View {
                 if origin.is_mapped() { origin.grab_focus(); }
             }
         }));
-        // Scope Escape to this inline review, just like Aster’s existing
-        // file pickers. An old row must not unset a newer picker action.
-        let group = gio::SimpleActionGroup::new();
-        let back = gio::SimpleAction::new("cancel", None);
-        back.connect_activate(clone!(@weak cancel => move |_, _| cancel.clicked()));
-        group.add_action(&back);
-        cancel.connect_map(clone!(@strong group => move |button| {
-            if let Some(window) = button.toplevel() {
-                window.insert_action_group("aster-picker", Some(&group));
-            }
-        }));
-        cancel.connect_unmap(move |button| {
-            if let Some(window) = button.toplevel() {
-                if window.action_group("aster-picker").as_ref() == Some(group.upcast_ref()) {
-                    window.insert_action_group("aster-picker", gio::ActionGroup::NONE);
-                }
-            }
-        });
+        ui::picker::bind_cancel(&cancel);
         let apply = ui::button(label, "primary");
         apply.set_widget_name("device-confirm");
         accessible(&apply, &format!("Confirm {label} · {name}"));
@@ -474,8 +431,8 @@ impl View {
         );
         stage.set_width_chars(7);
         stage.set_xalign(1.);
-        let reset = ui::icon_button("edit-undo-symbolic", "Reset draft level");
-        accessible(&reset, &format!("Reset level · {title}"));
+        let reset = ui::icon_button("edit-undo-symbolic", "Reset Draft Level");
+        accessible(&reset, &format!("Reset Level · {title}"));
         reset.set_sensitive(false);
         reset.connect_clicked(clone!(@weak scale => move |_| scale.set_value(initial.into())));
         let level_label = move |percent: u16| {
