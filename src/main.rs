@@ -1,14 +1,27 @@
 //! One GTK application serves both the Plasma preview and the nested shell.
 //! Commands sent to an existing instance reuse its widgets and terminal tabs.
+mod accessibility;
 mod agents;
 mod assistant;
+mod backups;
+mod calendar;
+mod clients;
 mod config;
+mod default_apps;
+mod devices;
+mod displays;
 mod guidance;
+mod indicators;
 mod landscape;
 mod launcher;
+mod layouts;
+mod locale;
+mod lumen;
 mod mcp;
 mod nested;
 mod panel;
+mod portals;
+mod session;
 mod shell;
 mod shortcuts;
 mod svg;
@@ -27,7 +40,19 @@ use std::{cell::RefCell, rc::Rc};
 const STYLE: &str = concat!(
     include_str!("../assets/base.css"),
     "\n",
+    include_str!("../assets/backups.css"),
+    "\n",
+    include_str!("../assets/calendar.css"),
+    "\n",
+    include_str!("../assets/devices.css"),
+    "\n",
+    include_str!("../assets/displays.css"),
+    "\n",
+    include_str!("../assets/indicators.css"),
+    "\n",
     include_str!("../assets/shell.css"),
+    "\n",
+    include_str!("../assets/settings.css"),
     "\n",
     include_str!("../assets/panel.css"),
     "\n",
@@ -36,6 +61,8 @@ const STYLE: &str = concat!(
     include_str!("../assets/widgets.css"),
     "\n",
     include_str!("../assets/terminal.css"),
+    "\n",
+    include_str!("../assets/layouts.css"),
     "\n",
     include_str!("../assets/launcher.css"),
     "\n",
@@ -47,34 +74,127 @@ const STYLE: &str = concat!(
     "\n",
     include_str!("../assets/picker.css"),
     "\n",
-    include_str!("../assets/agents.css")
+    include_str!("../assets/agents.css"),
+    "\n",
+    include_str!("../assets/system.css"),
+    "\n",
+    include_str!("../assets/notifications.css"),
+    "\n",
+    include_str!("../assets/overview.css"),
+    "\n",
+    include_str!("../assets/portals.css"),
+    "\n",
+    include_str!("../assets/palette.css"),
+    "\n",
+    include_str!("../assets/window.css")
 );
 
 fn install_styles() {
-    let provider = gtk::CssProvider::new();
-    provider
-        .load_from_data(STYLE.as_bytes())
-        .expect("bundled shell CSS must parse");
-    gtk::StyleContext::add_provider_for_screen(
-        &gdk::Screen::default().expect("GTK display"),
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
+    accessibility::install(false);
+}
+
+/// Lumen and the shell are two entry points of this same Linux executable.
+/// A running desktop can outlive an atomic package update. Reopening the
+/// path returned by current_exe() can then fail or launch a different copy.
+/// The kernel reference stays attached to this exact image until exec.
+pub(crate) fn launch_view(
+    mode: &'static str,
+    folder: &std::path::Path,
+) -> Result<gio::Subprocess, glib::Error> {
+    gio::Subprocess::newv(
+        &["/proc/self/exe".as_ref(), mode.as_ref(), folder.as_os_str()],
+        gio::SubprocessFlags::NONE,
+    )
 }
 
 fn create_shell(app: &gtk::Application) -> Rc<Shell> {
     install_styles();
     let window: gtk::Window = gtk::ApplicationWindow::new(app).upcast();
     window.set_title("Aster Desktop");
-    window.set_default_size(1280, 800);
-    window.set_size_request(760, 560);
-    let shell = Shell::build(&window, std::env::var_os("ASTER_NESTED").is_some());
+    ui::window::native_size(&window, (1280, 800), (760, 560));
+    let nested = std::env::var_os("ASTER_NESTED").is_some();
+    if !nested {
+        let header = ui::window::native("Aster Desktop", "user-desktop-symbolic", false);
+        window.set_titlebar(Some(&header));
+    }
+    let shell = Shell::build(&window, nested);
+    displays::watch_resume(&window);
+    shell.check_idle_watcher();
     window.show_all();
     shell
 }
 
+/// GTK forwards repeat invocations on the same session bus, but independent
+/// COSMIC sessions each have a private bus. Two shells sharing a profile
+/// could otherwise assign the same workspace ID to different projects or
+/// restore permissions that the other shell has just revoked.
+///
+/// Lock the existing directory inode, never a JSON file replaced by rename.
+/// A crash releases the lock automatically. Opening the directory with
+/// close-on-exec also keeps launched applications from prolonging its life.
+fn lock_profile(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    let profile = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(path)?;
+    profile.try_lock()?;
+    Ok(profile)
+}
+
+#[test]
+fn profile_lock_is_exclusive_per_directory_and_released_on_drop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path().join("aster-desktop");
+    let lock = lock_profile(&profile).unwrap();
+    let _nested = lock_profile(&profile.join("nested/aster-desktop")).unwrap();
+    assert_eq!(
+        lock_profile(&profile).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    drop(lock);
+    lock_profile(&profile).unwrap();
+}
+
 fn main() -> glib::ExitCode {
     let arg = std::env::args().nth(1).unwrap_or_default();
+    if arg == "--idle-seconds" {
+        println!("{}", session::idle_minutes() * 60);
+        return glib::ExitCode::SUCCESS;
+    }
+    // The supervisor asks before loading GTK or opening a display. Only
+    // these fixed tokens can influence its choice of session options.
+    if arg == "--consume-startup" && std::env::args_os().len() == 2 {
+        println!("{}", session::startup_mode());
+        return glib::ExitCode::SUCCESS;
+    }
+    if arg == "--stale-display" && std::env::args_os().len() == 3 {
+        let path = std::env::args_os().nth(2).unwrap();
+        return if session::stale_display(std::path::Path::new(&path)) {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
+    if arg == "--check-login" {
+        return if session::standalone() {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
+    if arg == "--display-preview" && std::env::args_os().len() == 2 {
+        // The short-lived helper validates its inherited socket before
+        // connecting. It owns display rollback even if the GUI goes away.
+        return crate::displays::preview_worker();
+    }
+    if arg == "--files" {
+        return lumen::run();
+    }
     if arg == "--mcp" {
         // Do not initialize GTK, connect to Wayland or start a desktop
         // simply because a local AI client is discovering the MCP tools.
@@ -89,15 +209,22 @@ fn main() -> glib::ExitCode {
     }
     let action = match arg.as_str() {
         "" => "desktop",
-        "--terminal" | "--launcher" | "--widgets" | "--assistant" | "--taskbar"
-        | "--fullscreen" | "--agents" | "--workspaces" | "--project" | "--local-mcp"
-        | "--guide" => &arg[2..],
+        "--terminal" | "--overview" | "--palette" | "--launcher" | "--widgets" | "--assistant"
+        | "--taskbar" | "--settings" | "--fullscreen" | "--agents" | "--workspaces"
+        | "--project" | "--local-mcp" | "--guide" => &arg[2..],
         "--version" | "-V" => {
             println!("Aster Desktop {}", env!("CARGO_PKG_VERSION"));
             return glib::ExitCode::SUCCESS;
         }
         _ => {
-            eprintln!("Usage: aster-desktop [--launcher | --terminal | --widgets | --assistant | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --version]");
+            // scripts/package-session checks this stable literal without
+            // executing a candidate binary. Comparing individual argument
+            // strings is unreliable after rustc inlines short comparisons.
+            const HELP: &str = concat!(
+                "Aster Desktop ", env!("CARGO_PKG_VERSION"), " · Wayland session interface 1\n",
+                "Usage: aster-desktop [--files [FOLDER] | --launcher | --overview | --palette | --terminal | --widgets | --assistant | --settings | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --version]"
+            );
+            eprintln!("{HELP}");
             return if arg == "--help" || arg == "-h" {
                 glib::ExitCode::SUCCESS
             } else {
@@ -107,7 +234,7 @@ fn main() -> glib::ExitCode {
     };
     let mut arguments = vec!["aster-desktop".to_string(), action.to_string()];
     if action == "project" {
-        let Some(folder) = std::env::args().nth(2).filter(|p| !p.is_empty()) else {
+        let Some(folder) = std::env::args_os().nth(2).filter(|p| !p.is_empty()) else {
             eprintln!("Usage: ./run --project PATH");
             return glib::ExitCode::FAILURE;
         };
@@ -121,6 +248,10 @@ fn main() -> glib::ExitCode {
             }
         }
     }
+    // Capture optional credentials while still single-threaded. In
+    // particular, a terminal or launcher created by this desktop should
+    // never acquire an external provider key just by inheriting our env.
+    clients::take_session_keys();
     glib::set_application_name("Aster Desktop");
     let app = gtk::Application::new(
         Some("io.asterdesktop.Shell"),
@@ -133,9 +264,19 @@ fn main() -> glib::ExitCode {
     if std::env::var_os("ASTER_NESTED").is_some() {
         for name in [
             "launcher",
+            "palette",
+            "overview",
+            "window-next",
+            "window-previous",
+            "screenshot",
+            "stop-capture",
+            "session-menu",
+            "files",
+            "status",
             "terminal",
             "workspaces",
             "agents",
+            "settings",
             "local-mcp",
             "previous",
             "next",
@@ -146,9 +287,24 @@ fn main() -> glib::ExitCode {
                 if let Some(shell) = owner.borrow().as_ref() {
                     match name {
                         "launcher" => shell.toggle(Page::Quick),
+                        "palette" => shell.toggle(Page::Palette),
+                        "overview" => shell.toggle(Page::Overview),
+                        "window-next" | "window-previous" => {
+                            shell.cycle_window(name == "window-previous")
+                        }
+                        "screenshot" => shell.capture_screen(),
+                        "stop-capture" => portals::stop(),
+                        "session-menu" => {
+                            if session::standalone() {
+                                shell.toggle(Page::Quit);
+                            }
+                        }
+                        "files" => shell.files(),
+                        "status" => shell.toggle_status(),
                         "terminal" => shell.terminal(),
                         "workspaces" => shell.toggle(Page::Workspaces),
                         "agents" => shell.toggle(Page::Agents),
+                        "settings" => shell.toggle(Page::Settings),
                         "local-mcp" => shell.toggle(Page::LocalMcp),
                         "previous" | "next" => shell.cycle(name == "next"),
                         _ => unreachable!("registered actions have a fixed name"),
@@ -159,11 +315,32 @@ fn main() -> glib::ExitCode {
         }
     }
     let instance = desktop.clone();
+    // This handler runs in the owning process, including for forwarded
+    // commands. Retain one lock until shutdown, before any profile reads.
+    let profile = std::cell::OnceCell::new();
     app.connect_command_line(move |app, cmd| {
+        if let Err(error) = profile.get_or_init(|| lock_profile(&config::directory())) {
+            if error.kind() == std::io::ErrorKind::WouldBlock {
+                eprintln!("This Aster profile is already open. Close its other desktop first.");
+            } else {
+                eprintln!("Could not lock the Aster profile. {error}");
+            }
+            return 1;
+        }
         let action = cmd.arguments().get(1).cloned().unwrap_or_default();
         let shell = instance
             .borrow_mut()
-            .get_or_insert_with(|| create_shell(app))
+            .get_or_insert_with(|| {
+                // Only the first invocation owns startup. Finish or undo
+                // any approved restore before features read their settings.
+                let notice = backups::startup();
+                locale::initialize();
+                let shell = create_shell(app);
+                if let Some(text) = notice {
+                    shell.message(&text);
+                }
+                shell
+            })
             .clone();
         shell.present(action.to_str().unwrap_or_default());
         if action == "project" {
@@ -177,6 +354,8 @@ fn main() -> glib::ExitCode {
         0
     });
     app.connect_shutdown(move |_| {
+        crate::portals::stop();
+        crate::displays::shutdown();
         desktop.take();
     });
     app.run_with_args(&arguments)
