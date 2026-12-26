@@ -47,3 +47,14 @@
 /* Keep shortcut labels and their key caps in separate columns. */
 .shortcut-group { font-size: 13px; font-weight: 600; color: #ffbb97; }
 .shortcut-label { color: #e8ebf2; font-size: 13px; }
+
+/* Wallpaper context menu. Use focus-visible behavior inherited from the
+ * surface while keeping a clear hover target on a busy background. */
+.surface.desktop-menu { padding: 7px; border-radius: 12px; }
+.desktop-menu button { padding: 7px 10px; min-height: 22px; border-radius: 7px; }
+.desktop-menu button:hover { background-color: #313744; }
+.desktop-menu button:focus { box-shadow: inset 0 0 0 2px #ffbf9e; }
+.desktop-menu separator { margin: 4px 9px; background-color: #373e4b; min-height: 1px; }
+window.aster-native-tool { background-color: #161922; }
+.aster-native-tool .surface.aster-window { box-shadow: none; }
+.aster-native-tool.maximized .surface.aster-window, .aster-native-tool.maximized .window-header { border-radius: 0; }
