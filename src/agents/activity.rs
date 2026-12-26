@@ -200,7 +200,7 @@ mod tests {
         journal.record(
             Origin::Desktop,
             "Local MCP",
-            "Open settings",
+            "Open Settings",
             Status::Completed,
         );
         assert!(journal.entries.is_empty());
@@ -229,8 +229,8 @@ mod tests {
         for id in [1, 2] {
             center.journals.borrow_mut().insert(id, Rc::default());
         }
-        center.record_approval(1, "Assistant", "Switch workspaces", true);
-        center.record_approval(2, "Local MCP", "Open settings", false);
+        center.record_approval(1, "Assistant", "Switch Workspaces", true);
+        center.record_approval(2, "Local MCP", "Open Settings", false);
         assert_eq!(
             center.journal(1).borrow().entries[0].status,
             Status::Completed
