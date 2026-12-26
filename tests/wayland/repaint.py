@@ -8,6 +8,7 @@ The motion variant checks the stationary ridges underneath the moving sky.
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -46,16 +47,26 @@ def capture(name):
     return image
 
 
-def measure(first, second, area):
+def measure(first, second, area, *, dim_second=False):
     left, top, right, bottom = area
     a, b = first.load(), second.load()
     peak = changed = 0
     for y in range(top, bottom, 3):
         for x in range(left, right):
-            if a[x, y] == b[x, y]:
+            reference = b[x, y][:3]
+            if dim_second:
+                # The Assistant darkens the whole background while open.
+                # Reproduce the .dim tint from assets/shell.css. Comparing
+                # directly to the closed frame would flag every pixel.
+                reference = tuple(round(c * .77 + tint * .23)
+                                  for c, tint in zip(reference, (8, 10, 20)))
+            if a[x, y][:3] == reference:
                 continue
-            delta = max(abs(c - d) for c, d in zip(a[x, y][:3], b[x, y][:3]))
-            changed += delta > 1
+            delta = max(abs(c - d) for c, d in zip(a[x, y][:3], reference))
+            # Nested composition rounds both the transparent overlay and
+            # its final blend. Keep the original threshold between frames
+            # with the same backdrop.
+            changed += delta > (2 if dim_second and NESTED else 1)
             peak = max(peak, delta)
     print(area, "changed samples", changed, "largest channel difference", peak, flush=True)
     return changed
@@ -72,11 +83,58 @@ def client_bounds(image):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def check_client(clear):
+def check_limit(mode, bounds, wait_for, trace):
+    # Drag past both possible caps. A zero limit means the *other* axis
+    # must grow by the entire drag distance. This corner grip is available
+    # anywhere inside the green fixture, even if the compositor moves it.
+    left, top, right, bottom = bounds
+    x, y = (left + right) // 2, (top + bottom) // 2
+    point = KEYS.parent / "aster-window-point"
+    point.write_text(f"{x} {y}")
+    step(":")
+    step("b")
+    wait_for("/tmp/resize-started")
+    for i in range(1, 5):
+        point.write_text(f"{x + 65 * i} {y + 40 * i}")
+        step(":", 0.14)
+    step("u", 0.35)
+
+    # An initial configure(0, 0) lets the client choose its starting size.
+    # After the resize request every configure must have two valid axes.
+    before, start, during = trace.read_text().partition(".resize(wl_seat")
+    sizes = [(int(w), int(h)) for w, h in
+             re.findall(r"xdg_toplevel\S+\.configure\((\d+), (\d+),", during)]
+    cap = (550, 0) if mode == "width-limit" else (0, 410)
+    assert ".set_min_size(200, 120)" in before and f".set_max_size{cap}" in before, mode
+    assert start and sizes, mode
+    visible = client_bounds(capture(f"{mode}-after"))
+    print("Client resize", mode, sizes, "visible bounds", visible, flush=True)
+    assert all(200 <= w <= (cap[0] or 1600) and 120 <= h <= (cap[1] or 1000)
+               for w, h in sizes), sizes
+    # The virtual seat rounds fractional coordinates to whole pixels.
+    width, height = sizes[-1]
+    assert abs(width - (cap[0] or 430 + 260)) <= 2, sizes
+    assert abs(height - (cap[1] or 320 + 160)) <= 2, sizes
+    # Samples are 10 px apart at both edges. Confirm that GTK actually
+    # painted the requested size, independently of the resize-trail check.
+    x1, y1, x2, y2 = visible
+    assert abs(x2 - x1 - width) <= 20 and abs(y2 - y1 - height) <= 20, visible
+
+
+def check_client(clear, mode="resize"):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     socket = next(s for s in runtime.glob("aster.*/wayland-*") if s.is_socket())
     env = {**os.environ, "XDG_RUNTIME_DIR": str(socket.parent), "WAYLAND_DISPLAY": socket.name}
-    client = subprocess.Popen(["python3", "-B", "/case/bin/other.py", "--resize"], env=env)
+    for marker in ("/tmp/other-active", "/tmp/resize-started"):
+        Path(marker).unlink(missing_ok=True)
+    trace = Path("/tmp/resize-client.log")
+    args = ["python3", "-B", "/case/bin/other.py", f"--{mode}"]
+    if mode == "resize":
+        client = subprocess.Popen(args, env=env)
+    else:
+        env["WAYLAND_DEBUG"] = "client"
+        with trace.open("w") as log:
+            client = subprocess.Popen(args, env=env, stderr=log)
 
     def wait_for(marker):
         deadline = time.monotonic() + 6
@@ -87,6 +145,9 @@ def check_client(clear):
 
     try:
         wait_for("/tmp/other-active")
+        if mode != "resize":
+            check_limit(mode, client_bounds(capture(f"{mode}-before")), wait_for, trace)
+            return
         left, top, right, bottom = client_bounds(capture("client-large"))
         step("I")
         step("b")
@@ -160,12 +221,14 @@ try:
     assert measure(first, wide, (340, 595, 990, 666)) > 12000, "left drag missed"
     assert measure(first, during, (65, top, 530, bottom)) == 0, "trail during resize"
     assert measure(first, final, left) == 0, "left-edge resize left a trail"
-    assert measure(shorter, clear, below) == 0, "bottom-edge resize left a trail"
-    assert measure(first, clear, left) == 0, "overlay still visible after closing"
+    assert measure(shorter, clear, below, dim_second=True) == 0, "bottom-edge resize left a trail"
+    assert measure(first, clear, left, dim_second=True) == 0, "overlay still visible after closing"
     if MOVING:
         assert measure(first, final, (100, 110, 950, 400)) > 5000, "animation did not play"
     elif NESTED:
         check_client(clear)
+        check_client(clear, "width-limit")
+        check_client(clear, "height-limit")
 finally:
     if app.poll() is None:
         app.terminate()
