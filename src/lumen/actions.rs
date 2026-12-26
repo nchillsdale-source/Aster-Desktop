@@ -24,11 +24,13 @@ pub(super) enum Action {
     NewFolder,
     Trash,
     Restore,
+    EmptyBin,
     Properties,
     Hidden,
     Preview,
     Sidebar,
-    Grid(bool),
+    Layout(views::Mode),
+    ViewOptions,
     Find,
     EditLocation,
     Bookmark,
@@ -65,7 +67,7 @@ impl Browser {
         let bin = operations::trash_root();
         let item = self.physical(&path);
         if self.trash() || (item.starts_with(&bin) && (choose || item != bin)) {
-            self.notice("Restore this item before opening it.");
+            self.notice(tr("Restore this item before opening it."));
             return;
         }
         // Both Open and Open With resolve links on the worker, after the
@@ -85,7 +87,7 @@ impl Browser {
                 return;
             };
             match meta {
-                Ok(Ok(None)) => browser.notice("Restore this item before opening it."),
+                Ok(Ok(None)) => browser.notice(tr("Restore this item before opening it.")),
                 Ok(Ok(Some(info))) if info.is_dir() && !choose => browser.change(path),
                 Ok(Ok(Some(info))) if info.is_dir() => browser.choose(path, &info).await,
                 Ok(Ok(Some(info))) if info.is_file() => {
@@ -97,19 +99,19 @@ impl Browser {
                         return;
                     }
                     let file = gio::File::for_path(&path);
-                    let context = browser.view.root.display().app_launch_context();
+                    let context = super::handler_context(&browser.view.root.display());
                     gio::AppInfo::launch_default_for_uri_async(
                         &file.uri(), context.as_ref(), gio::Cancellable::NONE,
                         glib::clone!(@weak browser => move |result| {
                             if let Err(error) = result {
-                                browser.notice(&format!("No default app opened this file. Try Open with. {error}"));
+                                browser.notice(&format!("{} {error}", tr("No default app opened this file. Try Open With.")));
                             }
                         }),
                     );
                 }
-                Ok(Ok(_)) => browser.notice("Only regular files and folders can be opened."),
-                Ok(Err(error)) => browser.notice(&format!("Could not open file. {error}")),
-                Err(_) => browser.notice("Could not inspect file."),
+                Ok(Ok(_)) => browser.notice(tr("Only regular files and folders can be opened.")),
+                Ok(Err(error)) => browser.notice(&format!("{} {error}", tr("Could not open file."))),
+                Err(_) => browser.notice(tr("Could not inspect file.")),
             }
         });
     }
@@ -134,7 +136,9 @@ impl Browser {
             ]
             .iter()
             .find_map(glib::find_program_in_path) else {
-                self.notice("No terminal application found. Install Konsole or foot.");
+                self.notice(tr(
+                    "No terminal application found. Install Konsole or foot.",
+                ));
                 return;
             };
             let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
@@ -146,7 +150,7 @@ impl Browser {
             launcher.spawn(&args)
         };
         if let Err(error) = attempt {
-            self.notice(&format!("Could not start application. {error}"));
+            self.notice(&format!("{} {error}", tr("Could not start application.")));
         }
     }
 
@@ -162,6 +166,14 @@ impl Browser {
         };
         let op = &self.operations;
         let inside = self.trash();
+        if matches!(action, Trash) && self.bin_root() {
+            // Delete always targets a selection. It must never become a
+            // shortcut to the separate, whole-bin destructive operation.
+            self.notice(tr(
+                "To remove everything, choose Empty Recycle Bin… and confirm.",
+            ));
+            return;
+        }
         if (inside
             && matches!(
                 action,
@@ -181,7 +193,9 @@ impl Browser {
             ))
             || (!inside && matches!(action, Restore))
         {
-            self.notice("Restore items before using them outside the Recycle bin.");
+            self.notice(tr(
+                "Restore items before using them outside the Recycle Bin.",
+            ));
             return;
         }
         match action {
@@ -245,6 +259,17 @@ impl Browser {
             Restore if !paths.is_empty() && self.physical(&dir) == operations::trash_root() => {
                 op.restore(paths.iter().map(|p| self.physical(p)).collect())
             }
+            EmptyBin if self.bin_root() && self.view.empty_bin.is_sensitive() => {
+                self.notice("");
+                self.focus_files();
+                // Ignore the menu selection and any search filter. Reject
+                // a stale request even after leaving and returning to this
+                // folder while the worker was taking its snapshot.
+                let navigation = self.navigation.get();
+                op.empty_bin(glib::clone!(@weak self as browser => @default-return false, move || {
+                    !browser.closed.get() && browser.navigation.get() == navigation && browser.bin_root()
+                }));
+            }
             Properties => self.properties(one.unwrap_or(&dir)),
             Hidden => {
                 self.prefs.borrow_mut().hidden ^= true;
@@ -269,17 +294,11 @@ impl Browser {
                 self.layout(self.view.root.allocated_width());
                 self.save();
             }
-            Grid(grid) => {
-                if self.prefs.borrow().grid == grid {
-                    return;
-                }
-                self.remember();
-                self.prefs.borrow_mut().grid = grid;
-                self.save();
-                self.layout(self.view.root.allocated_width());
-                self.render();
+            Layout(mode) => {
+                self.change_view(views::Change::Layout(mode));
                 self.focus_files();
             }
+            ViewOptions => self.view_options(),
             Find => {
                 if self.view.search_row.is_visible() {
                     self.end_search();
@@ -299,11 +318,13 @@ impl Browser {
                 prefs.order = key;
                 drop(prefs);
                 self.save();
-                self.refresh();
+                self.remember_for_reflow();
+                self.scan();
             }
             Refresh => {
                 self.notice("");
                 self.preview.stop();
+                self.thumbnails.retry_misses();
                 self.watch();
                 self.refresh();
             }
@@ -338,36 +359,55 @@ impl Browser {
             let choose = menus::action(
                 &popover,
                 symbol,
-                text,
+                tr(text),
                 glib::clone!(@weak self as browser, @strong dir, @strong paths => move ||{
                     browser.perform(action,dir.clone(),(*paths).clone());
                 }),
             );
+            if matches!(action, EmptyBin) {
+                choose.set_widget_name("lumen-menu-empty-bin");
+                choose.set_sensitive(self.view.empty_bin.is_sensitive());
+            }
             body.add(&choose);
         };
         let line = || body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let inside = self.trash();
         if global {
-            item("New tab", "tab-new-symbolic", InTab);
-            item("New window", "window-new-symbolic", InWindow);
+            item("New Tab", "tab-new-symbolic", InTab);
+            item("New Window", "window-new-symbolic", InWindow);
             if !inside {
-                item("New folder", "folder-new-symbolic", NewFolder);
-                item("New file", "document-new-symbolic", NewFile);
+                item("New Folder", "folder-new-symbolic", NewFolder);
+                item("New File", "document-new-symbolic", NewFile);
+            } else if self.bin_root() {
+                item("Empty Recycle Bin…", "user-trash-symbolic", EmptyBin);
             }
             line();
+            item("View Options…", "aster-settings", ViewOptions);
             item(
                 if self.prefs.borrow().hidden {
-                    "Hide hidden files"
+                    "Hide Hidden Files"
                 } else {
-                    "Show hidden files"
+                    "Show Hidden Files"
                 },
                 "view-reveal-symbolic",
                 Hidden,
             );
-            item("Toggle preview", "view-dual-symbolic", Preview);
-            item("Toggle places", "sidebar-show-symbolic", Sidebar);
-            item("Edit location", "document-edit-symbolic", EditLocation);
-            item("Add or remove bookmark", "non-starred-symbolic", Bookmark);
+            item("Toggle Preview", "view-dual-symbolic", Preview);
+            let thumbnails = gtk::CheckButton::with_label(tr("Show File Thumbnails"));
+            thumbnails.set_widget_name("lumen-show-thumbnails");
+            thumbnails.set_active(self.thumbnails.enabled());
+            thumbnails.connect_toggled(
+                glib::clone!(@weak self as browser, @weak popover => move |toggle| {
+                    if toggle.is_mapped() {
+                        popover.popdown();
+                        browser.save_thumbnails(toggle.is_active());
+                    }
+                }),
+            );
+            body.add(&thumbnails);
+            item("Toggle Places", "sidebar-show-symbolic", Sidebar);
+            item("Edit Location", "document-edit-symbolic", EditLocation);
+            item("Add or Remove Bookmark", "non-starred-symbolic", Bookmark);
             line();
             for (key, title) in model::Order::ALL {
                 let prefs = self.prefs.borrow();
@@ -379,13 +419,13 @@ impl Browser {
                     " ↑"
                 };
                 item(
-                    &format!("Sort by {title}{direction}"),
+                    &format!("{} {}{direction}", tr("Sort by"), tr(title)),
                     "view-sort-ascending-symbolic",
                     Order(key),
                 );
             }
             line();
-            item("Keyboard shortcuts", "input-keyboard-symbolic", Help);
+            item("Keyboard Shortcuts", "input-keyboard-symbolic", Help);
         } else if inside {
             if !paths.is_empty() && self.physical(&dir) == operations::trash_root() {
                 item("Restore", "edit-undo-symbolic", Restore);
@@ -393,6 +433,12 @@ impl Browser {
             item("Refresh", "view-refresh-symbolic", Refresh);
             if paths.len() <= 1 {
                 item("Properties", "document-properties-symbolic", Properties);
+            }
+            // Keep whole-bin actions separate from restoring just the
+            // selected items, even when only one result is visible.
+            if self.bin_root() {
+                line();
+                item("Empty Recycle Bin…", "user-trash-symbolic", EmptyBin);
             }
         } else {
             let directory = paths.is_empty()
@@ -405,42 +451,42 @@ impl Browser {
                         .any(|entry| entry.path == paths[0] && entry.folder));
             if paths.len() == 1 {
                 item("Open", "document-open-symbolic", Open);
-                item("Open with…", "application-x-executable-symbolic", OpenWith);
+                item("Open With…", "application-x-executable-symbolic", OpenWith);
             }
             if directory {
-                item("Open in new tab", "tab-new-symbolic", InTab);
-                item("Open in new window", "window-new-symbolic", InWindow);
+                item("Open in New Tab", "tab-new-symbolic", InTab);
+                item("Open in New Window", "window-new-symbolic", InWindow);
                 item(
-                    "Open as Aster project",
+                    "Open as Aster Project",
                     "folder-development-symbolic",
                     Project,
                 );
-                item("Open in terminal", "utilities-terminal-symbolic", Terminal);
+                item("Open in Terminal", "utilities-terminal-symbolic", Terminal);
                 line();
             } else if paths.len() == 1 {
                 if paths[0].parent() != Some(dir.as_path()) {
-                    item("Show in folder", "folder-open-symbolic", Parent);
+                    item("Show in Folder", "folder-open-symbolic", Parent);
                 }
                 line();
             }
             if paths.is_empty() {
-                item("New folder", "folder-new-symbolic", NewFolder);
-                item("New file", "document-new-symbolic", NewFile);
+                item("New Folder", "folder-new-symbolic", NewFolder);
+                item("New File", "document-new-symbolic", NewFile);
             } else {
                 item("Cut", "edit-cut-symbolic", Cut);
                 item("Copy", "edit-copy-symbolic", Copy);
             }
             if directory && paths.len() == 1 {
-                item("Paste into folder", "edit-paste-symbolic", PasteInto);
+                item("Paste into Folder", "edit-paste-symbolic", PasteInto);
             } else {
-                item("Paste here", "edit-paste-symbolic", Paste);
+                item("Paste Here", "edit-paste-symbolic", Paste);
             }
-            item("Copy path", "edit-copy-symbolic", CopyPath);
+            item("Copy Path", "edit-copy-symbolic", CopyPath);
             if paths.len() == 1 {
                 item("Rename…", "edit-rename-symbolic", Rename);
             }
             if !paths.is_empty() {
-                item("Move to Recycle bin…", "user-trash-symbolic", Trash);
+                item("Move to Recycle Bin…", "user-trash-symbolic", Trash);
             }
             if paths.len() <= 1 {
                 line();
@@ -494,11 +540,11 @@ impl Browser {
         full.set_selectable(true);
         body.add(&full);
         body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let details = ui::paragraph("Reading metadata…", "lumen-properties");
+        let details = ui::paragraph(tr("Reading metadata…"), "lumen-properties");
         details.set_widget_name("lumen-metadata");
         details.set_selectable(true);
         body.add(&details);
-        self.sheet("Properties", "document-properties-symbolic", 340, &body);
+        self.sheet(tr("Properties"), "document-properties-symbolic", 340, &body);
         let weak = details.downgrade();
         let file = path.to_owned();
         glib::MainContext::default().spawn_local(async move {
@@ -506,8 +552,8 @@ impl Browser {
             if let Some(label) = weak.upgrade() {
                 label.set_text(&match result {
                     Ok(Ok(text)) => text,
-                    Ok(Err(e)) => format!("Could not read file properties. {e}"),
-                    _ => "Property lookup stopped.".into(),
+                    Ok(Err(e)) => format!("{} {e}", tr("Could not read file properties.")),
+                    _ => tr("Property lookup stopped.").into(),
                 });
             }
         });
@@ -517,28 +563,31 @@ impl Browser {
         let body = ui::vbox(6);
         body.set_margin(10);
         for (label, key) in [
-            ("New tab / window", "Ctrl+T / Ctrl+N"),
-            ("Switch tabs", "Ctrl+Tab / Ctrl+Shift+Tab"),
-            ("Close tab", "Ctrl+W"),
+            ("New Tab / Window", "Ctrl+T / Ctrl+N"),
+            ("Switch Tabs", "Ctrl+Tab / Ctrl+Shift+Tab"),
+            ("Close Tab", "Ctrl+W"),
             ("Back / Forward / Up", "Alt+Left / Right / Up"),
-            ("Find by name / location", "Ctrl+F / Ctrl+L"),
-            ("Bookmark / hidden files", "Ctrl+D / Ctrl+H"),
-            ("Show preview / places", "F4 / F9"),
-            ("Details / icons", "Ctrl+1 / Ctrl+2"),
-            ("New folder / file", "Ctrl+Shift+N / Ctrl+Shift+F"),
-            ("Select all on this page", "Ctrl+A"),
+            ("Find by Name / Location", "Ctrl+F / Ctrl+L"),
+            ("Bookmark / Hidden Files", "Ctrl+D / Ctrl+H"),
+            ("Show Preview / Places", "F4 / F9"),
+            ("Details / Icons", "Ctrl+1 / Ctrl+2"),
+            ("Compact / Tiles / Gallery", "Ctrl+3 / 4 / 5"),
+            ("Larger / Smaller Icons", "Ctrl++ / Ctrl+−"),
+            ("Reset Icon Size", "Ctrl+0"),
+            ("New Folder / File", "Ctrl+Shift+N / Ctrl+Shift+F"),
+            ("Select All on This Page", "Ctrl+A"),
             ("Copy / Cut / Paste", "Ctrl+C / X / V"),
-            ("Copy path", "Ctrl+Shift+C"),
+            ("Copy Path", "Ctrl+Shift+C"),
             ("Rename / Properties", "F2 / Alt+Enter"),
-            ("Move to Recycle bin", "Delete"),
-            ("Refresh / Lumen menu", "F5 / F10"),
+            ("Move to Recycle Bin", "Delete"),
+            ("Refresh / Lumen Menu", "F5 / F10"),
         ] {
             let row = ui::hbox(12);
-            row.pack_start(&ui::paragraph(label, "muted"), true, true, 0);
+            row.pack_start(&ui::paragraph(tr(label), "muted"), true, true, 0);
             row.add(&ui::label(key, "accent"));
             body.add(&row);
         }
-        self.sheet("Lumen shortcuts", "input-keyboard-symbolic", 426, &body);
+        self.sheet(tr("Lumen Shortcuts"), "input-keyboard-symbolic", 426, &body);
     }
 }
 
