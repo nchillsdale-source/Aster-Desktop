@@ -47,26 +47,39 @@ def capture(name):
     return image
 
 
-def measure(first, second, area, *, dim_second=False):
+def move(x, y, duration=0.10):
+    (KEYS.parent / "aster-window-point").write_text(f"{x} {y}")
+    step(":", duration)
+
+
+def assistant_bounds(image):
+    # Native tools are centered in the work area. Preview tools are
+    # right-aligned. Find the actual solid panel edges in either case.
+    pixel = image.load()
+    def body(x, y):
+        return pixel[x, y][:3] == (22, 25, 34)
+    across = [x for x in range(1600) if body(x, 360)]
+    assert across, "no Assistant body"
+    left, right = min(across), max(across)
+    assert 495 <= right - left <= 550, (left, right)
+    bottom = max(y for y in range(950) if body(left + 16, y))
+    return left, right, bottom
+
+
+def measure(first, second, area):
     left, top, right, bottom = area
     a, b = first.load(), second.load()
     peak = changed = 0
     for y in range(top, bottom, 3):
         for x in range(left, right):
             reference = b[x, y][:3]
-            if dim_second:
-                # The Assistant darkens the whole background while open.
-                # Reproduce the .dim tint from assets/shell.css. Comparing
-                # directly to the closed frame would flag every pixel.
-                reference = tuple(round(c * .77 + tint * .23)
-                                  for c, tint in zip(reference, (8, 10, 20)))
             if a[x, y][:3] == reference:
                 continue
             delta = max(abs(c - d) for c, d in zip(a[x, y][:3], reference))
             # Nested composition rounds both the transparent overlay and
             # its final blend. Keep the original threshold between frames
             # with the same backdrop.
-            changed += delta > (2 if dim_second and NESTED else 1)
+            changed += delta > 1
             peak = max(peak, delta)
     print(area, "changed samples", changed, "largest channel difference", peak, flush=True)
     return changed
@@ -187,24 +200,34 @@ try:
         subprocess.run([RUN, "--assistant"], check=True)
     step("0", 0.9)
     first = capture("initial")
-    step("D")
+    left, right, bottom_edge = assistant_bounds(first)
+    # The native compositor offers an exterior resize margin. The
+    # preview draws its resize handles just inside the panel.
+    grip = left - 2 if NESTED else left
+    width = 440 if NESTED else 880
+    y = 460
+    move(grip, y)
     step("b")
-    step("F", 0.16)
-    step("R", 0.45)
+    move(grip - width, y, 0.14)
+    # GTK's drag recognizer starts the resize on its first motion beyond
+    # the threshold. Deliver the next real sample before checking geometry.
+    move(grip - width + width // 40, y, 0.45)
     wide = capture("wide")
-    for _ in range(21):
-        step("R", 0.045)
-    time.sleep(0.20)
+    for i in range(2, 21):
+        move(grip - width + width * i // 40, y, 0.045)
+    time.sleep(0.2)
     during = capture("during")
-    for _ in range(18):
-        step("R", 0.045)
+    for i in range(21, 41):
+        move(grip - width + width * i // 40, y, 0.045)
     step("u", 0.45)
     step("0", 0.35)
     final = capture("restored")
-    step("V")
+    x = (left + right) // 2
+    y = bottom_edge + (4 if NESTED else 0)
+    move(x, y)
     step("b")
-    for _ in range(32):
-        step("U", 0.045)
+    for i in range(1, 33):
+        move(x, y - i * (7 if NESTED else 12), 0.045)
     step("u", 0.45)
     step("0", 0.35)
     shorter = capture("shorter")
@@ -216,15 +239,20 @@ try:
     # The band over the mountains never animates, even when the aurora
     # and reflections do. Check the full exposed area in the paused run.
     top, bottom = (595, 666) if MOVING else (110, 850)
-    left = (65, top, 950, bottom)
-    below = (1110, 650, 1530, 668) if MOVING else (1110, 660, 1530, 885)
-    assert measure(first, wide, (340, 595, 990, 666)) > 12000, "left drag missed"
-    assert measure(first, during, (65, top, 530, bottom)) == 0, "trail during resize"
-    assert measure(first, final, left) == 0, "left-edge resize left a trail"
-    assert measure(shorter, clear, below, dim_second=True) == 0, "bottom-edge resize left a trail"
-    assert measure(first, clear, left, dim_second=True) == 0, "overlay still visible after closing"
+    # No modal tint is applied behind independent tools. Compare the
+    # newly exposed pixels directly, leaving the live shadow untouched.
+    # GTK's preview shadow is wider than the native surface shadow.
+    # Keep at least the original preview comparison strip (through x=530).
+    shadow = 70 if NESTED else 99
+    exposed = (65, top, left - shadow, bottom)
+    below = (left + 50, 650 if MOVING else 660, right - 50, 668 if MOVING else 885)
+    assert measure(first, wide, (left - width + 40, 595, left - 70, 666)) > (6000 if NESTED else 12000), "left drag missed"
+    assert measure(first, during, (65, top, left - width // 2 - shadow, bottom)) == 0, "trail during resize"
+    assert measure(first, final, exposed) == 0, "left-edge resize left a trail"
+    assert measure(shorter, clear, below) == 0, "bottom-edge resize left a trail"
+    assert measure(first, clear, exposed) == 0, "overlay still visible after closing"
     if MOVING:
-        assert measure(first, final, (100, 110, 950, 400)) > 5000, "animation did not play"
+        assert measure(first, final, (100, 110, left - 70, 400)) > 5000, "animation did not play"
     elif NESTED:
         check_client(clear)
         check_client(clear, "width-limit")
