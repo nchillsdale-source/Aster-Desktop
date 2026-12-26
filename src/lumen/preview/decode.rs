@@ -18,8 +18,9 @@ pub(super) const FPS: f64 = 24.;
 pub(super) const CLIP: f64 = 120.;
 const POSTER: i32 = 640;
 const DETAIL: i32 = 2048;
+const ICON: i32 = 96;
 
-pub(super) struct Pixels {
+pub(in crate::lumen) struct Pixels {
     pub width: i32,
     pub height: i32,
     pub channels: i32,
@@ -100,7 +101,7 @@ const INPUT: &[&str] = &[
     "fd",
     "-format_whitelist",
     concat!(
-        "png_pipe,apng,jpeg_pipe,webp_pipe,webp_anim,tiff_pipe,bmp_pipe,gif,svg_pipe,jpegxl_pipe,",
+        "png_pipe,apng,jpeg_pipe,webp_pipe,webp_anim,tiff_pipe,bmp_pipe,gif,svg_pipe,jpegxl_pipe,ico,",
         "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,ogg,flac,wav,mp3,aac,aiff"
     ),
 ];
@@ -158,7 +159,19 @@ pub(super) fn probe(file: &File, cancel: &Cancel) -> Result<Probe> {
 }
 
 pub(super) fn frame(file: &File, pdf: bool, offset: f64, cancel: &Cancel) -> Result<Pixels> {
-    still(file, pdf, offset, POSTER, cancel)
+    still(file, pdf, offset, POSTER, None, cancel)
+}
+
+/// Use a single decoder, without ffprobe or playback. Lowercase v includes
+/// attached cover art. Uppercase V ignores it for actual film frames.
+/// For multi-size images such as ICO, let FFmpeg choose the best stream.
+pub(super) fn icon(file: &File, kind: &str, cancel: &Cancel) -> Result<Pixels> {
+    let stream = match kind {
+        "Audio" => Some("0:v:0"),
+        "Video" => Some("0:V:0"),
+        _ => None,
+    };
+    still(file, kind == "Document", 0., ICON, stream, cancel)
 }
 
 /// Only a user-opened viewer can request the larger raster. The source
@@ -168,10 +181,17 @@ pub(super) fn detail(file: &File, pdf: bool, cancel: &Cancel) -> Result<Pixels> 
     if cancel.stopped() || !file.metadata().is_ok_and(|m| m.len() <= 64 * 1024 * 1024) {
         return Err(BAD_FRAME);
     }
-    still(file, pdf, 0., DETAIL, cancel)
+    still(file, pdf, 0., DETAIL, None, cancel)
 }
 
-fn still(file: &File, pdf: bool, offset: f64, limit: i32, cancel: &Cancel) -> Result<Pixels> {
+fn still(
+    file: &File,
+    pdf: bool,
+    offset: f64,
+    limit: i32,
+    stream: Option<&str>,
+    cancel: &Cancel,
+) -> Result<Pixels> {
     if cancel.stopped() {
         return Err(BAD_FRAME);
     }
@@ -195,6 +215,9 @@ fn still(file: &File, pdf: bool, offset: f64, limit: i32, cancel: &Cancel) -> Re
     } else {
         let seek = format!("{offset:.3}");
         let mut args = decoder(&seek);
+        if let Some(stream) = stream {
+            args.extend(["-map", stream]);
+        }
         let filter = format!(
             r"scale=min({limit}\,iw):min({limit}\,ih):force_original_aspect_ratio=decrease"
         );
@@ -216,7 +239,8 @@ fn still(file: &File, pdf: bool, offset: f64, limit: i32, cancel: &Cancel) -> Re
         ]);
         process::launch(file, Tool::Ffmpeg, &args, false)?
     };
-    let mut input = process::output(&mut child, cancel, Duration::from_secs(5))?;
+    let timeout = Duration::from_secs(if limit == ICON { 2 } else { 5 });
+    let mut input = process::output(&mut child, cancel, timeout)?;
     let pixels = Pixels::read(&mut input, limit)?.ok_or(BAD_FRAME)?;
     process::finish(&mut child, cancel)?;
     Ok(pixels)
