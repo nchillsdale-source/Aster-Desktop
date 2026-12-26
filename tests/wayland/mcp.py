@@ -94,17 +94,31 @@ class PackagedMcp(unittest.TestCase):
         self.assertCountEqual([t["name"] for t in catalog["tools"]], [
             "aster_status", "aster_workspaces", "aster_open",
             "aster_set_panel", "aster_switch_workspace", "aster_prepare_task",
+            "aster_open_settings", "aster_open_terminal", "aster_set_wallpaper",
+            "aster_add_widget", "aster_set_clock", "aster_set_do_not_disturb",
+            "aster_prepare_calendar",
         ])
         for tool in catalog["tools"]:
             self.assertEqual(tool["inputSchema"]["type"], "object")
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
             self.assertFalse(tool["annotations"]["openWorldHint"])
+            self.assertEqual(tool["annotations"]["readOnlyHint"],
+                             tool["name"] in {"aster_status", "aster_workspaces"})
+        schemas = {tool["name"]: tool["inputSchema"] for tool in catalog["tools"]}
+        views = schemas["aster_open"]["properties"]["view"]["enum"]
+        self.assertTrue({"agents", "agent-activity", "lumen", "lumen-bin", "notifications"} <= set(views))
+        settings = schemas["aster_open_settings"]["properties"]["page"]["enum"]
+        self.assertTrue({"network", "bluetooth", "language", "audio", "windows",
+                         "compatibility", "updates", "agent-activity"} <= set(settings))
+        self.assertEqual(schemas["aster_open_terminal"]["properties"],
+                         {"tabs": {"type": "integer", "minimum": 1, "maximum": 6}})
+        self.assertCountEqual(schemas["aster_prepare_calendar"]["required"], ["title", "kind", "date"])
         self.assertEqual([r["uri"] for r in resources["resources"]], ["aster://guide"])
         self.assertEqual(templates["resourceTemplates"], [])
         content, = guide["contents"]
         self.assertEqual(content["uri"], "aster://guide")
         self.assertEqual(content["text"], hello["instructions"])
-        for section in ("Agent Center", "Ctrl+Alt+W", "F12", "aster_status"):
+        for section in ("Agent Center", "Ctrl+Alt+W", "F12", "aster_status", "aster_prepare_calendar"):
             self.assertIn(section, content["text"])
         self.assertTrue(status["isError"])
         self.assertIn("Local MCP", status["content"][0]["text"])
@@ -190,8 +204,25 @@ class PackagedMcp(unittest.TestCase):
                 self.assertEqual(cli.communicate(timeout=TIMEOUT)[0], b"")
                 self.assertEqual(cli.returncode, 0)
 
+    def test_calendar_request_stays_local_and_never_echoes_a_proposal(self):
+        args = {"kind": "event", "title": "Private trip", "date": "2032-02-01",
+                "end_date": "2032-02-28", "time": "08:45", "end_time": "17:30",
+                "color": "#51D8DD", "notes": "Cabin"}
+        data = line(request("trip", "tools/call", _meta=META,
+                            name="aster_prepare_calendar", arguments=args))
+        with self.private_desktop(data) as (cli, peer, call):
+            self.assertEqual(call, {"name": "aster_prepare_calendar", "args": args})
+            result = json.dumps({"Err": "The user declined this request."}).encode()
+            peer.sendall(len(result).to_bytes(4, "big") + result)
+            reply = self.next_reply(cli)
+            self.assertTrue(reply["result"]["isError"])
+            self.assertNotIn("Private trip", json.dumps(reply))
+            self.assertNotIn("Cabin", json.dumps(reply))
+            self.assertEqual(cli.communicate(timeout=TIMEOUT)[0], b"")
+            self.assertEqual(cli.returncode, 0)
+
     def test_nested_one_shot_read_survives_stdin_eof(self):
-        # D-Bus clients inside COSMIC may lack the shell's ASTER_NESTED
+        # Clients on the nested bus may lack the shell's ASTER_NESTED
         # flag. The private parent directory still identifies this session.
         inner = self.runtime / "aster.12345678"
         inner.mkdir(mode=0o700)
