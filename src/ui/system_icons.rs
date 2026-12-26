@@ -30,6 +30,12 @@ macro_rules! catalog {
 }
 
 catalog! {
+    "user-guide" => "help-browser-symbolic",
+    "ai-tools" => "preferences-other-symbolic",
+    "effects" => "preferences-desktop-display-symbolic",
+    "model-monitor" => "utilities-system-monitor-symbolic",
+    "handoff" => "document-edit-symbolic",
+    "troubleshoot" => "utilities-terminal-symbolic",
     "ac" => "ac-adapter-symbolic",
     "accessibility" => "preferences-desktop-accessibility-symbolic",
     "agent-activity" => "document-open-recent-symbolic",
@@ -111,6 +117,15 @@ catalog! {
 /// Explicit aliases for freedesktop status names and NetworkManager's tray
 /// applet. Do not infer status by substring — many app IDs include "wifi".
 pub(crate) fn lookup(name: &str) -> Option<Artwork> {
+    // The application mark uses a larger grid and gradients. Keeping it
+    // separate lets the small control icons retain a restricted SVG subset.
+    if name == "aster-logo" {
+        return Some(Artwork {
+            id: "aster-logo",
+            svg: include_str!("../../assets/aster.svg"),
+            fallback: "user-desktop-symbolic",
+        });
+    }
     if let Some(id) = name.strip_prefix("aster-") {
         return artwork(id);
     }
@@ -191,6 +206,17 @@ pub(crate) fn lookup(name: &str) -> Option<Artwork> {
         }
         _ => return None,
     })
+}
+
+/// An uninstalled source tree has no desktop-file icon lookup. Only these
+/// two public IDs map to embedded assets. Never interpret app IDs as paths.
+pub(crate) fn application_icon(id: &str) -> Option<gio::Icon> {
+    let bytes: &'static [u8] = match id {
+        crate::SHELL_ID => include_bytes!("../../assets/aster.svg"),
+        crate::lumen::APP_ID => include_bytes!("../../assets/lumen.svg"),
+        _ => return None,
+    };
+    Some(gio::BytesIcon::new(&glib::Bytes::from_static(bytes)).upcast())
 }
 
 type Key = (&'static str, i32, i32);
@@ -291,6 +317,11 @@ mod tests {
     #[test]
     #[ignore = "requires librsvg, available in the private Wayland test session"]
     fn system_icon_rendering() {
+        let mark = lookup("aster-logo").unwrap();
+        for size in [16, 20, 24, 32, 48, 64, 128] {
+            let image = mark.surface(size, 1).expect("Aster flower");
+            assert_eq!((image.width(), image.height()), (size, size));
+        }
         for id in NAMES {
             let glyph = artwork(id).unwrap();
             for (size, scale) in [(16, 1), (18, 2), (24, 3), (32, 4)] {
