@@ -40,10 +40,10 @@ impl Tool {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Count => "Count lines, words and bytes",
+            Self::Count => "Count Lines, Words and Bytes",
             Self::Json => "Validate JSON",
-            Self::Rustfmt => "Check Rust formatting",
-            Self::Unittest => "Run Python unit tests",
+            Self::Rustfmt => "Check Rust Formatting",
+            Self::Unittest => "Run Python Unit Tests",
         }
     }
 
