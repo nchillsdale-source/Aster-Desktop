@@ -1,97 +1,127 @@
 # Using Aster Desktop
 
-Aster is a Rust Wayland desktop with widgets, project workspaces and optional AI. The canvas holds widgets only. Pin apps to the taskbar or Dock. **Escape** backs out of a picker or closes a popup. **F1** opens this offline guide from the shell. The back arrow returns to the task or conversation.
+Aster is a Rust Wayland desktop with a widget-only canvas. Pin apps to the taskbar or Dock. Use **F1** for the offline Aster User Guide, **Ctrl+F** to search and **AI Instructions** to inspect the local AI prompt. **Esc** backs out or closes the active popup.
+
+## Quick Setup and Desktop Menu
+
+- A new profile offers **Quick Setup**. Pick Taskbar or Dock, screen edge, 12- or 24-hour clock, wallpaper and Reduce Motion. **Finish** applies changes. **Skip** keeps current settings. Reopen setup or this guide under **Aster Settings → System → Help & Setup**.
+- Right-click empty wallpaper or press **Menu** or **Shift+F10** on the desktop. Use arrows and Enter for Lumen, Terminal, Project Workspaces, Widgets, Wallpaper, Desktop Effects, Aster Settings or help.
 
 ## Aster Settings
 
-Press **Ctrl+Alt+S**, click the sliders or search Start for **Aster Settings**. **Ctrl+F** searches in English and Spanish. Try “opacity” or “wifi” and press **Enter** for the first match. **Alt+Left** and **Alt+Right** step through visited pages. **Alt+Home** returns to all settings. On a small window use Home to change sections. Check the scope and save instructions beside the page title.
+Press **Ctrl+Alt+S**, click the sliders or search Start. **Ctrl+F** searches in English and Spanish. Try “wifi”, then Enter. **Alt+Left/Right** navigates history. **Alt+Home** shows all settings. Check each page’s scope and save instructions.
 
-- **Desktop** groups Taskbar & Dock, Start menu, Wallpaper, Widgets and Window management.
-- **Devices** has Displays, Sound, Power & battery and Graphics.
-- **Connections** has Network & Wi-Fi, Bluetooth and Screen sharing.
-- **Input & access** has Keyboard layouts, Keyboard shortcuts, Accessibility and Language & time. Set Aster and Lumen text size or high contrast. Reduce motion pauses animated backgrounds without losing playback preferences. Select English or Español, clock, dates and first weekday. Reopen menus to refresh. Some labels remain English.
-- **Apps & tools** has Default apps, Terminal, Clipboard & trash and App compatibility.
-- **Projects & AI** has Project apps, Workspace & AI, Local MCP and Agent activity.
-- **System** has System monitor for CPU, disk and memory by app, Lock & sleep, Backup & restore and Updates & recovery.
+- **Desktop** has Taskbar & Dock, Start Menu, Wallpaper, Widgets, Window Management and Desktop Effects.
+- **Devices** has Displays, Sound, Power & Battery and Graphics.
+- **Connections** has Network & Wi-Fi, Bluetooth and Screen Sharing.
+- **Input & Access** has Keyboard Layouts, Keyboard Shortcuts, Accessibility and Language & Time. Choose text size, high contrast, Reduce Motion, English or Español, clock, dates and first weekday. Reopen menus to refresh. Some labels remain English.
+- **Apps & Tools** has Default Apps, Lumen, Terminal, Clipboard & Trash and App Compatibility.
+- **Projects & AI** has Project Apps, Workspace & AI, AI Tools, Local MCP and Agent Activity.
+- **System** has Help & Setup, System Monitor for CPU, disk and memory by app, Lock & Sleep, Backup & Restore and Updates & Recovery.
 
-## Start, search and windows
+## Start, Launchers and Taskbar
 
-- Click **Aster** for Start. **Ctrl+1** shows All apps, **Ctrl+2** Favorites. **Ctrl+D** stars an app and **Ctrl+P** pins it. Drag pins or tray buttons within their group to reorder. Right-click Aster to choose list or grid, search position, spacing, accent and opening behavior.
-- **Super+A** (Windows key plus A) or **Ctrl+Space** opens Quick Launch. Type to narrow apps, use arrows and press **Enter**. **Ctrl+Shift+P** opens the command palette. From an app managed by aster-comp use **Super+Shift+P**. Search commands, settings, workspaces, windows or apps. **Ctrl+Enter** sends search text to an Agent Center draft.
-- **Super+Tab** opens Window overview. Search by title, app, project or “minimized”. Select a card to restore it. The standalone window lists minimized Aster tools. Drag a tool header to move it. Save edits before switching projects.
-- In the Aster login or nested desktop, **Alt+Tab** and **Alt+Shift+Tab** switch recent windows. See **Window management** for snapping. Drag an app to a side for half the screen, a corner for a quarter or the top to maximize. For trusted older X11 apps choose **App compatibility → Enable XWayland** and restart Aster. X11 apps share one X server and may see each other’s input.
-- Right-click empty panel space or press **Ctrl+Alt+P**. In **Taskbar & Dock** choose layout, edge, alignment, size, labels, opacity and magnification. Each layout remembers its appearance. **Behavior** covers grouping, delays, Auto-hide, Hide when covered, active-window overlap and maximization. Touch the edge to reveal. The Plasma preview only sees terminal overlap. **Items** controls visible buttons.
+- Click **Aster** for Start. Ctrl+1 shows All Apps, Ctrl+2 Favorites. Ctrl+D stars an app and Ctrl+P pins it. Right-click Aster for list or grid, spacing, search position, accent and behavior. Drag pins or tray buttons within their groups to reorder.
+- **Super+A** (Windows+A) or **Ctrl+Space** opens Quick Launcher. Type, use arrows and press Enter. **Ctrl+Shift+P** opens Command Palette. From managed apps use **Super+Shift+P**. Search commands, settings, projects, windows or apps. Ctrl+Tab changes category. Ctrl+Enter drafts an agent task.
+- Right-click the panel or press **Ctrl+Alt+P** for Taskbar & Dock. Choose layout, edge, alignment, size, labels, opacity and magnification. **Behavior** covers grouping, delays, Auto-Hide, Hide When Covered, active-window overlap and maximization. Touch the edge to reveal. The windowed preview sees only terminal overlap. **Items** controls visible buttons.
+- In the windowed preview, **Items → Show Launched Apps** lists Lumen and apps launched here. A dot means a running process or service. Browsers reusing a process may have no dot. Click to relaunch. Right-click to pin or dismiss. Switch host windows in Plasma.
 
-## Project Workspaces
+## Windows and Desktop Effects
 
-- Press **Ctrl+Alt+W** or click **Projects**. In **Open folder** paste a path or **Browse… → Choose folder**. Optionally name it and press **Open workspace**. Reopening a known folder restores it. **Home** has no project folder. **Ctrl+Alt+Left** and **Ctrl+Alt+Right** cycle workspaces.
-- Wallpaper, widgets, notes, Start settings, favorites, pins, terminal tabs, chat and tasks follow each project. Taskbar appearance, terminal preferences, calendar and clipboard are shared. Workspaces share filesystem access. Switching leaves apps, shells and active tasks running.
-- In **Project apps**, add up to 12 apps and choose **Launch all** or play one. **Send folder** passes the project path to compatible apps. Switching never launches the list. For apps managed by aster-comp, right-click a task to assign an open window to a project, or use **Open windows → Assign here**. This filters taskbar buttons for this session. Windows stay visible. **+N** includes other projects.
-- Use the gear to rename or set permissions. Close terminal tabs and stop tasks before archiving. The folder stays intact. Choose **Show archived → Restore** to return.
-- Open **Workspace & AI** to review access. New folders enable **Project overview** and **Local AI**. File access, edits, checks, external clients and history start off. Finish active requests before **Save changes**. Changing permissions clears prepared attachments and edits.
+- Keep several tools open. Click one to raise it or drag its header to move it. Desktop clicks dismiss menus and leave tools open. **Super+Tab** opens Window Overview. Search by title, app, project or “minimized” and choose a card to restore it.
+- The windowed preview stacks tools internally. Alt+F9 minimizes, Alt+F10 maximizes and Alt+F4 closes the active tool. In nested Aster or an Aster login, aster-comp stacks tools alongside apps. **Alt+Tab** and **Alt+Shift+Tab** cycle recent windows. **Super+M** toggles maximize. Drag to a side, corner or top to snap or maximize. See **Window Management**.
+- **Enable Desktop Effects** affects Aster tools in the windowed preview and windows managed by aster-comp. Set Drag Opacity to 100% for solid windows. Under Wobbly Windows, Strength controls bending and Damping controls settling. Minimize and Maximize offer Off, Zoom and Fade. Minimize also offers Slide and Maximize offers Spring. Set Duration for both. Restore mirrors each style.
+- **Desktop Effects → Window Renderer** reports the current session. The single-window preview uses Cairo on the CPU. In nested Aster, the CPU calculates motion and OpenGL ES draws the windows. A hardware driver can use the GPU. Software drivers such as llvmpipe use the CPU. At login, Aster shows its primary graphics device when available. **Devices → Graphics** reports wallpaper rendering separately.
+- **Accessibility → Reduce Motion** pauses animated wallpaper, wobble and transitions and disables Dock magnification. Drag opacity stays available. For trusted legacy apps, **App Compatibility → Enable XWayland** requires restarting Aster. X11 clients share a server and may see each other’s input.
 
-## Agent Center
+## Project Workspaces and Session Handoff
 
-- Press **Ctrl+Alt+A** or click **Agents**. **Project overview** scans names and metadata for languages, build files and entry points without AI. It checks up to 64 folders, 512 entries each, 4,096 total and five path components. Choose a smaller subfolder if partial.
-- Choose **Planner** for steps, **Reviewer** for feedback or **Debugger** for failures. State the goal, constraints and relevant errors. For local Ollama enable **Project overview** and **File previews** before **Add context**. Select a file, check for secrets and press **Attach file**. Up to three attachments including overview, 16 KiB per file and 32 KiB combined.
-- The picker lists up to 128 candidates. It skips hidden paths, links, likely credentials and common build folders. Filters can miss secrets. Use ordinary UTF-8 text on a local Linux filesystem. Reattach changed files to replace their snapshots.
-- **Review task** shows the prompt and attachments. **Run task** queues a local request. One Agent Center task runs across all projects at a time, up to six active. **Stop task** cancels. **Reuse task** copies the prompt without files.
-- **Agent Center → Activity** shows approvals, running work and undo options. The palette command is **Review agent activity**. **Settings → Projects & AI → Agent activity** controls **Remember approvals** and **Keep undo copies** for this workspace. Up to 32 approval records and four undo copies stay in memory until cleared or Aster closes.
-- **Save AI history** stores up to 12 finished tasks and eight chat exchanges locally without encryption. Replies can quote files. To disable it, choose **Save changes → Save and clear**. Retry if cleanup fails. Existing backups can retain copies.
+- Press **Ctrl+Alt+W** or click **Projects**. In **Open Folder**, paste a path or use Browse. **Open Workspace** creates or restores its profile. **Home** has no project folder. **Ctrl+Alt+Left/Right** cycles workspaces.
+- Wallpaper, widgets, notes, Start, favorites, pins, tabs, chat and tasks follow the project. Panel appearance, terminal preferences, calendar, clipboard and filesystem access are shared. Save before switching. Tools close. Apps, shells and tasks can keep running.
+- **Project Apps** holds up to 12 apps. Use **Launch All** or play one. Send Folder passes the path to compatible apps. Switching never launches them. Right-click a managed task or use **Open Windows → Assign Here** to filter this session’s buttons by project. Windows stay visible. **+N** includes other projects.
+- Use the gear to rename or set permissions. Close terminal tabs and stop tasks before archiving. The folder stays intact. **Show Archived → Restore** brings it back.
+- Find **Session Handoff** in the palette or **AI Tools → Open Handoff**. Refresh the list of unfinished work. **Save Note** or **Ctrl+S** saves up to 2,048 characters of **Next Steps** as local plain text outside AI history. Erase the text and click **Delete Note** to remove it. Closing discards unsaved edits.
+- In **AI Tools**, enable **Show When I Return to This Project** to see the handoff on startup or return. Turning it off keeps the note. Handoff sends nothing.
 
-## Project actions
+## Agent Center and Project Search
 
-- Enable **File previews** and separately **Reviewed file edits** or **Sandboxed commands**. In **Agent Center → Project actions**, the user prepares and approves each operation. Model replies never edit files or run commands.
-- Choose **Edit file** and an eligible relative path. **Load file** before editing or enter the full replacement. Both versions must fit 16 KiB. Review the diff and destination before **Apply once**. **Activity → Review undo → Undo once** can restore a retained copy if the edited file is unchanged.
-- In **Run checks**, list 1–12 files, one per line. Select word counts, JSON validation, Rust formatting or Python unit tests. **Review** shows complete inputs. **Run once** checks read-only copies under Bubblewrap without network or checkout access. Python runs the selected code. Only test trusted files. **Stop check** cancels.
+- **Ctrl+Alt+A** opens Agent Center. Only Project Overview and Local AI start enabled in new projects. Finish requests before **Workspace & AI → Save Changes**. Permission changes clear attachments and prepared edits.
+- **Project Overview** checks names and metadata offline, up to 64 folders, 512 entries each, 4,096 total and five path components. Rescan after changes. Try a smaller folder if partial.
+- Enable **File Previews** and **Search Project Files** in Workspace & AI and save. In **Project Overview → Search Files**, enter up to 128 characters of literal text, optionally select Match Case and press Enter. Local search works without AI. Cancel stops it.
+- Search and selection cover up to 128 UTF-8 files of 16 KiB each, skipping hidden paths, links, likely credentials and build folders. Choose one of up to 40 matching lines for a numbered preview with up to two lines on each side. **Attach Excerpt** rechecks the file and adds only reviewed lines to an Ollama draft. Search again if changed.
+- Choose **Planner**, **Reviewer** or **Debugger**. For whole files enable File Previews, choose **Add Context**, check for secrets and **Attach File**. Reattach changed files. Local tasks allow three attachments including overview, 32 KiB total.
+- **Review Task** shows prompt and attachments. **Run Task** queues local work. One model task runs at a time across projects. Up to six tasks can be active. Stop Task cancels. Reuse Task copies only the prompt.
+- **Save AI History** stores up to 12 finished tasks and eight exchanges locally without encryption. Replies can quote files. Disable via **Save Changes → Save and Clear**. Retry failed cleanup. Backups can retain copies.
 
-## Assistant and desktop actions
+## Troubleshooting and Model Monitor
 
-- **Ctrl+Shift+I** opens Assistant. **Actions** shows examples. **Desktop only** works offline. Use one direct request such as “Open Wi-Fi settings”, “Open three terminal tabs in this project”, “Switch my wallpaper to Northlight”, “Change my taskbar to a centered Dock”, “Add a Git overview widget” or “Show me which agents are currently working”. Review the scope and approve once or cancel. New shells use their normal startup files.
-- With a model selected, prefix a desktop request with `/aster` to keep it offline even if unrecognized. Try `/aster help`. A model may offer a button. Only a user click activates it. Opening a settings page never grants permission to change anything.
-- For local chat install Ollama and curl. Check `ollama list`, start `ollama serve` if needed and use `ollama pull MODEL` to download a chosen local model. Check **Local AI** and Ollama at `127.0.0.1:11434`. Refresh models and select one. **Enter** sends up to 32 KiB, **Shift+Enter** adds a line. **Stop** cancels, **Clear** forgets chat. Resize from the edge. **Copy code** copies a block.
+- Copy an error from any app. Press **Ctrl+Alt+J** in Aster or use **AI Tools → Troubleshoot an Error**. Paste into the Debugger draft. This action never captures the other app. Enable Local AI and finish or clear existing drafts first.
+- In the drawer, select output and press **Ctrl+Shift+J** or right-click → **Troubleshoot Terminal**. With no selection, paste manually or opt into the last 24 rows in AI Tools. The drawer copies at most the last 6 KiB. Remove secrets before **Review Task → Run Task**. Fixes never run automatically.
+- **AI Tools → Open Model Monitor** requires Local AI. Refresh manually or every 10 seconds while active. Ollama reports loaded size and GPU memory. Outside VRAM estimates the remainder. Actual RAM use and GPU activity vary. Tokens/s measures generation on the last completed Aster reply per model in this workspace. Refresh sends no prompts.
+
+## Project Actions and Activity
+
+- Enable File Previews plus **Reviewed File Edits** or **Sandboxed Commands**. Approve each operation in **Agent Center → Project Actions**. Model replies cannot edit files or run commands.
+- In **Edit File**, enter a relative path. Load File or enter a full replacement. Each version must fit 16 KiB. Review the diff before **Apply Once**. **Activity → Review Undo → Undo Once** restores a retained copy if unchanged.
+- In **Run Checks**, list 1–12 files, one per line. Choose word counts, JSON validation, Rust formatting or Python unit tests. **Review** shows complete inputs. **Run Once** checks read-only copies under Bubblewrap without network or checkout access. Python runs selected code. Test only trusted files. **Stop Check** cancels.
+- **Agent Center → Activity** shows approvals, work and undo. In **Projects & AI → Agent Activity**, Remember Approvals and Keep Undo Copies retain up to 32 records and four copies in memory until cleared or Aster closes.
+
+## Assistant and Desktop Actions
+
+- **Ctrl+Shift+I** opens Assistant. **Desktop Only** works offline. See **Actions** or try “Open Wi-Fi settings”, “Open three terminal tabs in this project” or “Change my taskbar to a centered Dock”. Review and approve once or cancel. Shells use normal startup files.
+- With a model selected, prefix a desktop request with `/aster` to keep it offline even if unrecognized. Try `/aster help`. Model suggestions require a click. Opening settings grants no permissions.
+- For local chat install Ollama and curl. Check `ollama list`, start `ollama serve` if needed and download a model with `ollama pull MODEL`. Check **Local AI** and `127.0.0.1:11434`. Refresh and select a model. **Enter** sends up to 32 KiB, **Shift+Enter** adds a line. **Stop** cancels, **Clear** forgets chat. Resize from the edge. **Copy Code** copies a block.
 - Chat includes this guide, mode, permissions and up to eight exchanges. Aster never automatically sends clipboard data, terminal output, notes or screenshots. Service logging depends on Ollama.
-- **Workspace & AI → Ollama context** sets the input and reply space for local chat and Agent Center. Start at **8K tokens**. If the request is too large, shorten it or choose **16K tokens**, **32K tokens** or **Server default**, then **Save changes**. Larger contexts use more memory. Aster asks Ollama to reject oversized requests before generating an answer.
+- **Workspace & AI → Ollama Context** sets local chat and task capacity. Start at 8K tokens. Shorten large requests or select 16K, 32K or Server Default, then Save Changes. Larger contexts need more memory.
 
-## Other AI clients and Local MCP
+## Other AI Clients and Local MCP
 
-- Choose **Agent task** in Assistant to move just the draft to Agent Center. Enable **External AI clients** and save. Remove attachments. Choose the client, **Check client** locally, then **Review task**. **Send to…** starts a fresh session with the reviewed text and public guide. The provider can store requests and charge for usage. Stop cannot withdraw sent data. Keep credentials out of prompts.
-- Direct handoffs use Bubblewrap, separate API keys supplied at startup and an installed Codex CLI, Claude Code or supported Gemini CLI bundle. Aster cannot drive open GUI chats or use subscription sign-ins. For Antigravity or manual handoff, choose **Review copy → Copy prompt** and paste it yourself. Clipboard managers may retain it.
-- **Ctrl+Alt+M** opens **Local MCP**. Access starts off each launch. Use **Copy path** or **Copy JSON** for local stdio. Add `--nested` only for the nested desktop. Check `aster_status` and discover exact options with `tools/list`. Enabling MCP shares status with same-user processes. Workspace names need separate permission. There is no network port. Clients may use cloud models.
-- **Allow desktop requests** permits proposals to open Settings pages, Lumen, Recycle Bin, Agent activity and other views, switch shared workspaces, change the panel, wallpaper, clock or Do Not Disturb, add widgets or start 1–6 terminal tabs. Review in **Ctrl+Alt+M** and choose **Decline** or **Approve once** within 30 seconds. Disconnect revokes access. MCP cannot read paths, files, calendar entries, clipboard, chats or terminal output, send commands or grant permissions.
-- `aster_prepare_task` opens an Agent Center draft for separate review. `aster_prepare_calendar` opens an event, alarm or task draft. Use local YYYY-MM-DD and 24-hour HH:MM values. Set both event times or omit both for inclusive all-day dates. Only **Add** schedules it.
+- Assistant’s **Agent Task** moves draft text to Agent Center. Enable **External AI Clients**, save and remove attachments. Select a client, **Check Client → Review Task → Send to…**. A fresh session gets reviewed text and this public guide. Providers may retain data and charge fees. Stop cannot retract sent data.
+- Direct handoffs need Bubblewrap, startup API keys and Codex CLI, Claude Code or a supported Gemini CLI bundle. Aster cannot drive existing chats or use subscription sign-ins. For Antigravity use **Review Copy → Copy Prompt** and paste manually. Clipboard managers may retain it.
+- **Ctrl+Alt+M** opens **Local MCP**, off each launch. Use Copy Path or Copy JSON for local stdio. Add `--nested` only for nested Aster. Check `aster_status` and discover options with `tools/list`. Enabling MCP shares status with same-user processes. Workspace names need separate permission. No network port opens. Clients may use cloud models.
+- **Allow Desktop Requests** permits proposals to open views including Settings, Lumen and Recycle Bin, switch shared workspaces, change the panel, wallpaper, clock or Do Not Disturb, add widgets or start 1–6 terminal tabs. **Decline** or **Approve Once** in Local MCP within 30 seconds. Disconnect revokes access. MCP cannot read paths, files, calendars, clipboard, chats, notes or terminal output, send commands or grant permissions.
+- `aster_prepare_task` opens an Agent Center draft for separate review. `aster_prepare_calendar` opens an event, alarm or task draft. Use local YYYY-MM-DD and 24-hour HH:MM. Set both event times or omit both for inclusive all-day dates. Only **Add** schedules it.
 
-## Lumen and the terminal
+## Lumen File Browser
 
-- **Super+E** or **Ctrl+Alt+E** opens Lumen at the current project or home. **Ctrl+L** edits the path, **Ctrl+F** searches and **Subfolders** includes deeper results. **Ctrl+T** creates a tab. **F2** renames, **Alt+Enter** shows properties and **Delete** moves to Trash. **F10** opens the menu.
-- **F4** toggles Preview. Select one file or folder and drag the divider. Lumen keeps the chosen width across files and restarts. **F9** shows Places. Narrow windows show one side pane. Use **Devices → Device actions** to unmount or eject after transfers finish. Wait before unplugging.
-- For one file choose **Open with → Open once**. To change future openings use **Default apps → Choose → Review**, check specific types and select **Set default**. This affects other apps sharing the account profile.
-- **F12** or **Ctrl + backtick** toggles the terminal. New tabs start in the active project or home. Use the sliders or **Ctrl+Shift+,** to adjust position, size, opacity and font. **Ctrl+Shift+T** adds a tab, **Ctrl+Tab** cycles and **Alt+1** to **Alt+9** selects. Drag to reorder. **Ctrl+Shift+C/V** copies or pastes. **Ctrl+Shift+W** closes the tab. Hiding keeps jobs running. Quitting ends them.
+- **Super+E** or **Ctrl+Alt+E** opens the project or home. Ctrl+L edits the path. Ctrl+F searches by name, optionally in Subfolders. **+** or Ctrl+T adds a tab. F2 renames, Alt+Enter shows properties and Delete moves to Trash. F1 opens Lumen help.
+- **Ctrl+1** through **Ctrl+5** select Details, Icons, Compact, Tiles and Gallery in order. **F10 → View Options** or **Apps & Tools → Lumen** saves icon size and spacing per view across windows. Ctrl++ and Ctrl+− zoom, Ctrl+0 resets size.
+- **Show File Thumbnails** uses installed decoders for visible local images, videos, album covers and PDFs, falling back to type icons. **F4** toggles Preview. Drag the divider to set a persistent width. **F9** toggles Places. Narrow windows show one side pane.
+- Use **Devices → Device Actions** to unmount or eject after transfers. For one file use **Open With → Open Once**. For future openings use **Default Apps → Choose → Review → Set Default**. This affects other apps sharing the account.
 
-## Widgets and wallpaper
+## Terminal Drawer
 
-- **Ctrl+Shift+W** outside the terminal opens Widgets. Add a clock, monitor or note. Drag the title or clock face to move. Right-click to edit. **Lock positions** stops dragging. **Create widget** accepts text like `CPU {cpu} · RAM {ram}` plus {disk}, {time}, {date} and {day}. Pick size and tint, optionally save a reusable template and choose **Add widget**. Text runs no commands.
-- **Agent queue** shows task counts. With Project overview enabled, **File changes** tracks recent names in the root and selected direct source folders. **Live Git** reads limited Git metadata. The Git overview shows branch, commit and operation, omitting uncommitted changes.
-- Right-click the canvas and choose **Change wallpaper**. Pick Dusk, Night, Plain, Northlight, Emberfall, Tidelight or Starveil. Import a self-contained UTF-8 SVG up to 2 MiB with **Choose SVG… → Use wallpaper**. Aster saves a copy. Reimport edits. Animate top-level transforms or opacity with SMIL or CSS keyframes. Avoid scripts and external assets.
-- For smooth motion try **Sync** and smoothing. To save power try 12 or 20 fps with smoothing off. Check **Reduce motion** if paused. **Graphics → Current wallpaper** reports actual playback. **Check graphics support** probes acceleration separately.
+- **F12** or Ctrl + backtick toggles the drawer. Drag empty title-bar space down to detach or back to the top to reattach. **Ctrl+Shift+D** toggles attachment. Tabs sit below the attached drawer and above the detached one. Click the sliders or press **Ctrl+Shift+,** for font, size, opacity, width, height and position. **Apps & Tools → Terminal** adds a draggable preview.
+- Ctrl+Shift+T adds a tab in the project or home. Ctrl+Tab cycles, Alt+1 through Alt+9 select. Drag to reorder. Ctrl+Shift+C/V copies or pastes. Ctrl+Shift+W closes a tab. Hiding keeps jobs running. Quitting ends them.
 
-## Tray and calendar
+## Widgets, Wallpaper and Graphics
 
-- Click the clock or find Calendar in the palette. Pick a date and **+ Event**, name it, choose a dot color and enter start and end dates with local times. Events, tasks, alarms and the taskbar use **Settings → Input & access → Language & time → Clock**. Choose AM or PM in 12-hour mode. For a full vacation enable **All day** and choose February 1 through February 28 inclusive. Editing a repeat changes its series.
-- **+ Alarm** can repeat. **+ Task** makes a checklist item. Clear **No due time** for a timed task. Use **Remind me** for timed events and tasks. Choose **Snooze 5 min** or **Dismiss** in Calendar. Reminders require Aster to be running and cannot wake a sleeping computer.
-- **Ctrl+Alt+N** opens System and notifications. Switch tabs for quick controls or the inbox. **Do Not Disturb** silences banners and reminder sounds. The application tray supports compatible status indicators.
-- **Ctrl+Shift+V** outside the terminal opens Clipboard. Type and press **Enter** to copy the first match. **Pause** before copying secrets. Hiding the icon leaves collection active. Up to 24 entries stay in memory. Wayland may limit access. Clearing Aster leaves the system clipboard and other managers alone. In Recycle bin, use the restore arrow and check the destination or choose **Open bin** to browse the home volume’s deleted items in Lumen.
+- **Ctrl+Shift+W** outside the drawer opens Widgets. Drag titles or clock faces, right-click to edit or choose Lock Positions. **Create Widget** accepts `CPU {cpu} · RAM {ram}` plus {disk}, {time}, {date} and {day}. Choose size and tint, optionally save a template and select **Add Widget**. Text runs no commands.
+- **Agent Queue** shows counts. With Project Overview enabled, **File Changes** tracks names in the root and selected source folders. **Live Git** reads limited metadata for branch, commit and operation, excluding uncommitted changes.
+- Right-click wallpaper and choose **Wallpaper**. Pick a scene or **Choose SVG… → Use Wallpaper** for a self-contained UTF-8 SVG up to 2 MiB. Reimport edits. Animate top-level transforms or opacity with SMIL or CSS keyframes. Avoid scripts and external assets. Try **Sync** with smoothing or save power at 12 or 20 fps with smoothing off.
+- **Graphics → Use Hardware Acceleration When Available** tries OpenGL for animated wallpaper by default, with CPU fallback. Stills are cached. **Current Wallpaper** reports playback. **Check Graphics Support** probes capability. Apps, compositor and AI use separate graphics paths.
 
-## Devices and dedicated login
+## Tray and Calendar
 
-- Device and default app changes can affect the whole computer even in previews. In **Network & Wi-Fi**, select **Scan**, verify the network, then **Connect** or **Join once**. Use system password prompts only. In Bluetooth, put a device in pairing mode, scan, verify the code and pair. **Hide nearby** clears scan results. Check Sound inputs and outputs, battery and brightness. Use **Set** on slider drafts.
-- In a dedicated Aster login use **Displays** to arrange, scale, rotate or set refresh. Leave screens touching. **Apply**, then **Keep changes** within 15 seconds or **Revert**. **Primary desktop** moves the panel. Choose up to four **Keyboard layouts**, a switch shortcut and **Apply layouts**. Keep a familiar layout for unlocking.
-- **Print** requests an interactive screenshot. **Screen sharing → Test sharing** checks a portal connection without recording. Choose a source in the system picker or cancel. **Stop test** closes it. Aster capture permission affects its own tools only. Previews leave capture to the host.
-- **Super+L** locks the login. In **Lock & sleep** choose the idle delay and **Apply**. **Ctrl+Alt+Delete** opens session and power actions. Save work before signing out. The previews do not manage host locking or sleep.
+- Click the clock, a date and **+ Event**. Enter a name, dot color, start and end dates and times. **Language & Time → Clock** sets 12/24-hour time for calendar and taskbar. **All Day** includes both dates, e.g. February 1 through 28. Editing a repeat changes its series.
+- **+ Alarm** can repeat. **+ Task** creates a checklist item. Clear **No Due Time** for a timed task. Use **Remind Me** for timed events and tasks. Choose **Snooze 5 min** or **Dismiss**. Reminders require Aster running and cannot wake a sleeping computer.
+- **Ctrl+Alt+N** opens System and notifications. Switch tabs for controls or inbox. **Do Not Disturb** silences banners and reminder sounds. The tray supports compatible status indicators.
+- **Ctrl+Shift+V** outside the terminal opens Clipboard. Type and press Enter to copy the first match. **Pause** before copying secrets. Hiding the icon leaves collection active. Up to 24 entries stay in memory. Wayland may limit access. Clearing Aster leaves the system clipboard and other managers alone.
+- Right-click Recycle Bin to restore or **Open Bin** in Lumen. **Empty Recycle Bin…** in the tray or bin footer permanently removes all home bin items including hidden files and folders. Check the count before confirming.
 
-## Launch and recovery
+## Devices and Dedicated Login
 
-- On Fedora 45 x86-64 run `scripts/doctor --dev` in the source tree, install the listed dependencies and use `scripts/build` as a regular user. Rebuild after updates. `./run` opens a Wayland window. Apps open on the host. **F11** toggles fullscreen. **Ctrl+Alt+K** toggles shortcut capture while focused where allowed.
-- Use `./run --nested` for a private aster-comp desktop. The previous `--cosmic` flag is an alias. Host shortcuts can intercept keys. Use the panel instead. Closing the outer window ends nested apps. Options include `--launcher`, `--palette`, `--overview`, `--terminal`, `--widgets`, `--assistant`, `--settings`, `--taskbar`, `--agents`, `--project PATH`, `--workspaces`, `--local-mcp` and `--guide`.
-- **Updates & recovery → Use safe mode once** starts a temporary profile with a still wallpaper and XWayland off. Changes there are discarded when you exit. For manual updates use **Verify package** with a signed Aster RPM, its public key and an independently confirmed fingerprint. Verification installs nothing.
-- The optional Aster login requires the separate session package. Follow `docs/packaging.md` and keep an alternate login. Use **Backup & restore** to export selected preferences or **Review backup → Restore on next start**. This excludes personal files and history. Back up the unencrypted profile separately while Aster is closed. The window and login use `~/.config/aster-desktop/`, nested uses its `nested/aster-desktop/` subfolder. `XDG_CONFIG_HOME` replaces `~/.config`.
+- Device changes can affect the computer even in previews. In **Network & Wi-Fi**, **Scan**, verify and **Connect** or **Join Once**. Use system password prompts only. For Bluetooth enable pairing, scan, verify the code and pair. **Hide Nearby** clears results. Check Sound inputs and outputs, battery and brightness. Use **Set** on sliders.
+- In an Aster login use **Displays** to arrange, scale, rotate or set refresh. Keep screens touching. **Apply**, then **Keep Changes** within 15 seconds or **Revert**. **Primary Desktop** moves the panel. Choose up to four **Keyboard Layouts** and **Apply Layouts**. Keep a familiar layout for unlocking.
+- **Print** requests an interactive screenshot. **Screen Sharing → Test Sharing** checks the portal without recording. Choose a source or cancel. **Stop Test** closes it. Previews leave capture to the host.
+- **Super+L** locks the login. Set idle delay in **Lock & Sleep** and **Apply**. **Ctrl+Alt+Delete** opens session and power actions. Save work before signing out. Previews leave displays, locking and sleep to the host.
+
+## Launch and Recovery
+
+- On Fedora 45 x86-64 run `scripts/doctor --dev`, install listed dependencies and run `scripts/build` as a regular user. Rebuild after updates. `./run` opens a Wayland window. Apps open on the host. **F11** toggles fullscreen. **Ctrl+Alt+K** toggles shortcut capture where allowed.
+- `./run --nested` starts a private aster-comp desktop. `--cosmic` is an alias. Host shortcuts may intercept keys. Closing the outer window ends nested apps.
+- Startup options include `--setup`, `--guide`, `--settings`, `--taskbar`, `--launcher`, `--palette`, `--overview`, `--terminal`, `--widgets`, `--files [FOLDER]`, `--workspaces`, `--project PATH`, `--assistant`, `--agents`, `--troubleshoot`, `--model-monitor`, `--handoff` and `--local-mcp`.
+- **Updates & Recovery → Use Safe Mode Once** or `./run --safe` starts a temporary profile with still wallpaper and XWayland off. Changes are discarded on exit. **Verify Package** checks a signed Aster RPM with its public key and independently confirmed fingerprint. Verification installs nothing.
+- **Alongside Plasma** on Fedora 45, the optional session RPM adds **Aster** and **Aster (Safe Mode)** to the login screen. Follow `docs/packaging.md` for installation. Save your work and sign out of Plasma completely. Choose **Aster** before signing in. Switching users or locking Plasma leaves the old session running.
+- **Return to Plasma** with **Ctrl+Alt+Delete → Sign Out**. Choose **Plasma** at the login screen. A login manager may remember the last session. If Aster settings cause a problem, try **Aster (Safe Mode)** for a temporary profile. Files, the Recycle Bin, default apps and system services still belong to the same account.
+- **Backup & Restore** exports selected preferences. **Review Backup → Restore on Next Start** excludes files and history. Back up the unencrypted profile separately with Aster closed. Windowed and login profiles use `~/.config/aster-desktop/`. Nested uses its `nested/aster-desktop/` subfolder. `XDG_CONFIG_HOME` replaces `~/.config`.
