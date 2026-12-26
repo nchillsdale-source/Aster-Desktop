@@ -1,19 +1,42 @@
 #!/usr/bin/env bash
-# Supervise COSMIC and Aster on the private bus created by ./run --cosmic.
-# Start the shell separately so COSMIC keeps its desktop shortcuts enabled.
+# Supervise aster-comp and the shell on the private bus for ./run --nested.
+# Start the shell separately so aster-comp keeps its desktop shortcuts enabled.
 # The first process to exit triggers cleanup of the other.
 set -euo pipefail
 comp=$1
 shell=$2
 profile=$3
 prefix=$4
-shift 4
+mode=$5
+shift 5
+# shellcheck source=scripts/session-environment
+source "$(dirname -- "$0")/session-environment"
+aster_compositor_options "$mode"
 
 # With winit the compositor is always a client of the outer Wayland display.
 # Never run directly on a tty or fall back to owning the host's video device.
 [[ ${COSMIC_BACKEND:-} == winit && ${WAYLAND_DISPLAY:-} == /* && -S $WAYLAND_DISPLAY ]] || exit 2
 [[ $XDG_CONFIG_HOME == "$XDG_RUNTIME_DIR/config" && $XDG_RUNTIME_DIR == */aster.???????? ]] || exit 2
-"$comp" --no-xwayland &
+# A preview started from an Aster login's terminal must be a plain winit
+# client, even if that terminal inherited the outer supervisor's markers.
+unset ASTER_LOGIN_SESSION ASTER_COMPOSITOR_PID ASTER_RECOVERY ASTER_PRIVATE_BUS
+
+# Consume the one-use pipe from run before starting any clients. The three
+# variables stay local to Bash until the final exec of Aster. An empty field
+# simply means this optional provider has no key.
+IFS= read -r -d '' CODEX_API_KEY
+IFS= read -r -d '' ANTHROPIC_API_KEY
+IFS= read -r -d '' GEMINI_API_KEY
+
+# A separate prefix keeps these settings out of the real desktop.
+"$(dirname -- "$0")/compositor-settings" "$XDG_CONFIG_HOME"
+# COSMIC stores output layouts, Num Lock and screen filters in XDG_STATE_HOME.
+# Keep both those files and the icon path local to this compositor process.
+# The shell and apps retain their regular state and icon search paths.
+assets="$(dirname -- "$shell")/../assets"
+export ASTER_SESSION_DIR="$XDG_RUNTIME_DIR"
+ASTER_SHELL_EXE="$shell" XDG_STATE_HOME="$XDG_RUNTIME_DIR/state" XDG_DATA_DIRS="$assets:$XDG_DATA_DIRS" \
+    "$comp" "${aster_options[@]}" &
 compositor=$!
 client=
 cleanup_children() {
@@ -24,24 +47,36 @@ cleanup_children() {
 }
 trap cleanup_children EXIT
 
-# Only inspect the fresh private directory made by ./run. A .lock file is
-# not a Wayland socket, and an error must never open layers on the host.
-for _ in {1..200}; do
-    kill -0 "$compositor" 2>/dev/null || break
-    for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
-        [[ -S $socket ]] && break 2
-    done
-    sleep 0.05
-done
-if [[ -z ${socket:-} || ! -S $socket ]]; then
-    echo 'The nested compositor did not open a Wayland socket.' >&2
+if ! aster_read_displays "$compositor" "$ASTER_SESSION_DIR" "$mode"; then
+    echo 'The nested Aster compositor did not report a valid private display.' >&2
     exit 1
 fi
-export WAYLAND_DISPLAY="${socket##*/}" XDG_CONFIG_HOME="$profile"
+export XDG_CONFIG_HOME="$profile" ASTER_COMPOSITOR_PID=$compositor
+
+# Plasma's shared defaults may give this private profile a scheme name
+# without the matching color groups normally written to KDE's kdeglobals.
+# Then Qt can draw dark toolbar text on a dark background. Supply the
+# selected system palette at the *lowest* priority for missing values only.
+# Neither copy personal Plasma files nor overwrite a nested app preference.
+if [[ -x /usr/bin/kreadconfig6 ]]; then
+    scheme=$(/usr/bin/kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || :)
+    if [[ $scheme =~ ^[a-zA-Z0-9_-]+$ && -r /usr/share/color-schemes/$scheme.colors ]]; then
+        palette="$XDG_RUNTIME_DIR/palette"
+        mkdir -p "$palette"
+        ln -s -- "/usr/share/color-schemes/$scheme.colors" "$palette/kdeglobals"
+        export XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}:$palette"
+    fi
+fi
 # D-Bus services started for the nested desktop must also see the inner
 # display. Update only this invocation's private bus, never systemd's bus.
-dbus-update-activation-environment WAYLAND_DISPLAY XDG_CONFIG_HOME
-GDK_BACKEND=wayland ASTER_NESTED=1 LD_LIBRARY_PATH="$prefix/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-    "$shell" "$@" &
+dbus-update-activation-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CONFIG_HOME ${XDG_CONFIG_DIRS:+XDG_CONFIG_DIRS}
+(
+    export CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+    # Only the private session may provide the desktop notification service.
+    export ASTER_PRIVATE_BUS="$DBUS_SESSION_BUS_ADDRESS"
+    export GDK_BACKEND=wayland ASTER_NESTED=1 LD_LIBRARY_PATH="$prefix/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    exec "$shell" "$@"
+) &
 client=$!
+unset CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
 wait -n "$compositor" "$client"
