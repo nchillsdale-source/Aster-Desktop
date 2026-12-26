@@ -122,7 +122,7 @@ pub(super) fn record(shell: &Rc<Shell>) {
     capture(0.7);
     let clip = all_widgets(shell)
         .into_iter()
-        .find(|w| w.tooltip_text().as_deref() == Some("Clipboard history · Ctrl+Shift+V"))
+        .find(|w| w.tooltip_text().as_deref() == Some("Clipboard History · Ctrl+Shift+V"))
         .unwrap();
     for (kind, signal, hold) in [
         (gdk::EventType::EnterNotify, "enter-notify-event", 1.2),
@@ -137,7 +137,7 @@ pub(super) fn record(shell: &Rc<Shell>) {
     shell.close();
     click(shell, "Widgets");
     capture(0.9);
-    click(shell, "Change wallpaper");
+    click(shell, "Change Wallpaper");
     capture(0.7);
     click(shell, "Northlight");
     capture(1.6);
