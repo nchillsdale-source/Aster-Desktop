@@ -14,6 +14,7 @@ import time
 ROOT = Path("/case/fixture/model")
 CHAT = itertools.count(1)
 TAGS = itertools.count(1)
+STATUS = itertools.count(1)
 REPLY = """## Check the empty input
 
 The iterator returns **zero** when there are no even values.
@@ -47,6 +48,23 @@ class Fixture(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
+        if self.path == "/api/ps":
+            # Status requests never submit text or cause model discovery.
+            n = next(STATUS)
+            (ROOT / f"status-{n}").touch()
+            deadline = time.monotonic() + 8
+            while (ROOT / f"pause-status-{n}").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            gib = 1024 ** 3
+            loaded = [
+                {"name": "sample-local:latest", "size": 8 * gib,
+                 "size_vram": 6 * gib, "context_length": 8192},
+                {"name": "small-code:3b", "size": 2 * gib,
+                 "size_vram": 0, "context_length": 4096},
+                {"name": "remote-only", "remote_host": "https://example.invalid"},
+            ]
+            self.respond({"models": [] if (ROOT / "empty-status").exists() else loaded})
+            return
         assert self.path == "/api/tags"
         (ROOT / f"tags-{next(TAGS)}").touch()
         self.respond({"models": [{"name": "sample-local:latest"},
@@ -68,7 +86,9 @@ class Fixture(BaseHTTPRequestHandler):
             time.sleep(0.02)
         prompt = body["messages"][-1]["content"]
         answer = DOCK if "switch to the Dock" in prompt else REPLY
-        self.respond({"done": True, "message": {"role": "assistant", "content": answer}})
+        self.respond({"done": True, "done_reason": "stop", "model": body["model"],
+                      "eval_count": 64, "eval_duration": 2_000_000_000,
+                      "message": {"role": "assistant", "content": answer}})
 
 
 if __name__ == "__main__":
