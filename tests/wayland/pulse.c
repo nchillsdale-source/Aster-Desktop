@@ -48,9 +48,34 @@ static void project_shortcut(unsigned key)
     org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, 0);
 }
 
+static void control_key(unsigned key)
+{
+    org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, 1);
+    tap(key);
+    org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, 0);
+}
+
 static void point(int x, int y)
 {
     org_kde_kwin_fake_input_pointer_motion_absolute(input, wl_fixed_from_int(x), wl_fixed_from_int(y));
+}
+
+/* Native font metrics can shift Konsole's initial size. For the windows
+ * fixture only, read the three adjacent titlebar targets detected in the
+ * private scanout. Reject anything outside the expected titlebar strip. */
+static void titlebar(int index)
+{
+    FILE *file = fopen("/case/fixture/runtime/konsole-controls", "r");
+    if (!file)
+        return;
+    unsigned x[3], y;
+    int fields = fscanf(file, "%u %u %u %u", x, x + 1, x + 2, &y);
+    fclose(file);
+    if (fields == 4 && y >= 8 && y <= 320 && x[0] >= 850 && x[2] < 1600 &&
+        x[0] < x[1] && x[1] < x[2] &&
+        x[1] - x[0] >= 20 && x[1] - x[0] <= 50 &&
+        x[2] - x[1] >= 20 && x[2] - x[1] <= 50)
+        point(index == 3 ? 800 : (int)x[index], (int)y);
 }
 
 /* Exercise the packaged launcher on the 1600 x 1000 virtual output. There
@@ -73,15 +98,34 @@ static void scenario(int test)
     case 'e': tap(KEY_ESC); break;
     case 'q': tap(KEY_Z); tap(KEY_X); tap(KEY_Q); tap(KEY_W); break;
     case 'r': tap(KEY_ENTER); break;
+    /* Lumen release fixture. The only typed search word is still zxqw. */
+    case '!': control_key(KEY_L); break; /* Edit location */
+    case '#': control_key(KEY_T); break; /* New tab */
+    case '$': control_key(KEY_W); break; /* Close tab or window */
+    case '%': control_key(KEY_F); break; /* Filter */
+    case '&': control_key(KEY_2); break; /* Icons */
+    case '(': control_key(KEY_1); break; /* Details */
+    case ')': control_key(KEY_H); break; /* Hidden files */
+    case '>':
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTMETA, 1);
+        tap(KEY_E);
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTMETA, 0);
+        break;
+    case '<': project_shortcut(KEY_E); break;
+    case '^': project_shortcut(KEY_N); break; /* Notification center */
+    case '~': point(1190, 502); break; /* Do Not Disturb */
+    case '_': point(1544, 571); break; /* Dismiss a notification */
+    case '*': tap(KEY_G); tap(KEY_P); tap(KEY_U); break; /* Find Graphics in Settings */
+    case '|': point(3408, 1410); break; /* End the nested 3440 × 1440 GPU fixture */
     case 'W': project_shortcut(KEY_W); break; /* Workspace chooser */
-    case 'O': point(992, 251); break; /* Open folder */
-    case 'w': point(1052, 326); break; /* Browse */
-    case 'S': point(716, 349); break; /* First folder in the private home */
-    case 'y': point(1123, 218); break; /* Choose folder */
+    case 'O': point(1022, 182); break; /* Open folder */
+    case 'w': point(1153, 270); break; /* Browse */
+    case 'S': point(716, 325); break; /* First folder in the private home */
+    case 'y': point(1022, 182); break; /* Choose folder */
     case 'G': project_shortcut(KEY_A); break; /* Agent Center */
     case 'Z': project_shortcut(KEY_M); break; /* Local MCP */
-    case 'E': point(1080, 315); break; /* Local MCP on/off switch */
-    case 'X': point(1054, 378); break; /* Local MCP Copy JSON */
+    case 'E': point(1162, 255); break; /* Local MCP on/off switch */
+    case 'X': point(1140, 521); break; /* Local MCP Copy JSON */
     case 'P': project_shortcut(KEY_LEFT); break;
     case 'N': project_shortcut(KEY_RIGHT); break;
     case 'H': tap(KEY_H); tap(KEY_O); tap(KEY_M); tap(KEY_E); break;
@@ -92,7 +136,32 @@ static void scenario(int test)
         org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTCTRL, 0);
         break;
     /* Panel, Dock and native input pass-through on the virtual output. */
+    /* Measure button centers on the GTK side to accommodate font and
+     * icon theme differences. Only the isolated bottom strip is eligible. */
+    case '[':
+    case ']': {
+        FILE *pair = fopen("/case/fixture/runtime/drag-icons", "r");
+        unsigned a, b;
+        if (pair) {
+            if (fscanf(pair, "%u %u", &a, &b) == 2 && a < 1600 && b < 1600)
+                point(test == '[' ? (int)a : (int)b, 970);
+            fclose(pair);
+        }
+        break;
+    }
     case '0': point(800, 500); break;
+    /* Measured title-bar and resize coordinates on the private 1600x1000
+     * test seat. Only the GTK frame tests write this disposable file. */
+    case ':': {
+        FILE *position = fopen("/case/fixture/runtime/aster-window-point", "r");
+        unsigned x, y;
+        if (position) {
+            if (fscanf(position, "%u %u", &x, &y) == 2 && x < 1600 && y < 1000)
+                point((int)x, (int)y);
+            fclose(position);
+        }
+        break;
+    }
     case '1': point(800, 999); break;
     case '2': point(800, 970); break;
     case '3': point(40, 999); break;
@@ -100,6 +169,10 @@ static void scenario(int test)
     case '5': point(800, 30); break;
     case '6': point(1560, 970); break;
     case '7': point(1568, 970); break;
+    case '9': titlebar(0); break; /* Minimize */
+    case 'Q': titlebar(1); break; /* Maximize or restore */
+    case 'z': titlebar(2); break; /* Close */
+    case '=': titlebar(3); break; /* Activate through the centered title */
     case '8':
         org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTALT, 1);
         tap(KEY_F4);
@@ -111,7 +184,7 @@ static void scenario(int test)
     case 'C': point(790, 782); break;
     /* Sweep the assistant across the desktop, then expose progressively
      * wider strips of wallpaper. Separate pulses allow a frame per move. */
-    case 'D': point(1074, 460); break;
+    case 'D': point(1068, 460); break;
     case 'F': point(194, 460); break;
     case 'R': {
         static int x = 194;
@@ -121,7 +194,7 @@ static void scenario(int test)
         break;
     }
     /* Expose the area below the window in short, vertical steps too. */
-    case 'V': point(1328, 905); break;
+    case 'V': point(1328, 910); break;
     case 'U': {
         static int y = 905;
         y -= 12;
@@ -137,15 +210,16 @@ static void scenario(int test)
         point(1110 - 32 * n, 600 - 12 * n);
         break;
     }
-    /* The drawer's native GTK settings popover extends below its PTY. */
+    /* The drawer now anchors its popover at the settings button,
+     * including on a 1600 × 1000 private display. */
     case 'o': point(1363, 23); break;
-    case 'f': point(850, 373); break;
+    case 'f': point(1400, 124); break;
     case 'd': tap(KEY_DOWN); break;
-    case 'j': point(794, 409); break;
-    case 'l': point(861, 445); break;
-    case 'k': point(800, 644); break;
+    case 'j': point(1404, 162); break;
+    case 'l': point(1400, 198); break;
+    case 'k': point(1363, 397); break;
     case 'c': point(1506, 970); break; /* clock */
-    case 'i': point(1393, 970); break; /* clipboard */
+    case 'i': point(1393, 970); break; /* Recycle bin */
     case 'h': point(125, 100); break;
     case 'm': point(350, 360); break;
     case 'b': org_kde_kwin_fake_input_button(input, BTN_LEFT, 1); break;
@@ -156,7 +230,7 @@ static void scenario(int test)
         org_kde_kwin_fake_input_button(input, BTN_RIGHT, 1);
         org_kde_kwin_fake_input_button(input, BTN_RIGHT, 0);
         break;
-    case 'g': point(405, 630); break;
+    case 'g': point(989, 346); break; /* Grid in Start preferences */
     /* Dock test on the private 1600 x 1000 output. Start the drag
      * inside the first button, cross its threshold, then land on pin 2. */
     case 'J': point(40, 970); break;
