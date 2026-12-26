@@ -72,7 +72,9 @@ fn project_workspaces() {
     assert_eq!(shell.project().id, 0);
     click(&shell, "Projects");
     assert_eq!(opened(&shell), Some(Page::Workspaces));
-    assert!(entry(&shell, "workspace-filter").has_focus());
+    until("workspace filter received keyboard focus", || {
+        entry(&shell, "workspace-filter").has_focus()
+    });
     click(&shell, "workspace-settings-0");
     for key in ["workspace-name", "workspace-overview", "workspace-files"] {
         assert!(!control(&shell, key).is_sensitive());
@@ -94,7 +96,7 @@ fn project_workspaces() {
             .find_map(|w| w.downcast::<gtk::FileChooserWidget>().ok())
             .expect("embedded folder browser");
         assert!(chooser.is_mapped() && !form.is_mapped());
-        assert_eq!(chooser.toplevel(), Some(shell.controls().clone().upcast()));
+        assert_eq!(chooser.toplevel(), Some(shell.focus_host().upcast()));
         assert_eq!(chooser.action(), gtk::FileChooserAction::SelectFolder);
         assert!(chooser.is_local_only() && !chooser.creates_folders());
         assert!(!gtk::Window::list_toplevels()
@@ -106,13 +108,20 @@ fn project_workspaces() {
         chooser
     };
     let picker = browse();
-    assert!(shell.controls().action_group("aster-picker").is_some());
+    assert!(shell.picker_actions().is_some());
+    shell.show(Page::Settings);
+    pump(160);
+    assert!(picker.is_mapped() && shell.picker_actions().is_none());
+    shell.show(Page::Workspaces);
+    until("original picker reactivated", || {
+        shell.has_popup() && shell.picker_actions().is_some()
+    });
     screenshot(&shell, "project-folders");
     press(&shell, Mod::empty(), key::Escape);
     assert!(draft.is_mapped() && !picker.is_mapped());
     assert_eq!(draft_header.upgrade(), named(&shell, "aster-titlebar"));
     assert!(control(&shell, "frame-close").is_sensitive());
-    assert!(shell.controls().action_group("aster-picker").is_none());
+    assert!(shell.picker_actions().is_none());
     assert_eq!(draft.text(), "~/Projects");
     assert_eq!(name.text(), "Unfinished name");
     assert!(control(&shell, "workspace-browse").has_focus());
@@ -132,7 +141,7 @@ fn project_workspaces() {
     shell.close();
     pump(70);
     assert!(!abandoned.is_mapped());
-    assert!(shell.controls().action_group("aster-picker").is_none());
+    assert!(shell.picker_actions().is_none());
     click(&shell, "Projects");
     click(&shell, "workspace-open-folder");
     let path = entry(&shell, "workspace-path");
@@ -251,11 +260,28 @@ fn project_workspaces() {
     let fourth = shell.project().id;
     click(&shell, "Projects");
     click(&shell, &format!("workspace-archive-{fourth}"));
+    let abandoned = button(&shell, "workspace-confirm-archive");
+    click(&shell, "workspace-cancel-archive");
+    assert!(!abandoned.is_mapped());
+    assert_eq!(shell.project().id, fourth);
+    assert!(!shell.project().archived);
+    click(&shell, &format!("workspace-archive-{fourth}"));
     // A retained button from a hidden confirmation should never end a
     // project session or discard its drafts.
     let confirm = button(&shell, "workspace-confirm-archive");
     shell.minimize();
-    assert!(!confirm.is_mapped());
+    if shell.nested {
+        until("native archive dialog minimized", || {
+            shell
+                .taskbar()
+                .windows()
+                .list()
+                .iter()
+                .any(|w| w.title == "Project Workspaces" && w.minimized)
+        });
+    } else {
+        assert!(!confirm.is_mapped());
+    }
     confirm.clicked();
     assert_eq!(shell.project().id, fourth);
     assert!(!shell.project().archived);
@@ -288,7 +314,10 @@ fn project_workspaces() {
     control(&shell, "workspace-overview").grab_focus();
     screenshot(&shell, "workspace-settings");
     click(&shell, "Back");
-    click(&shell, "workspace-archived");
+    assert!(
+        checked(&shell, "workspace-archived"),
+        "returning to the project list retains its active filters"
+    );
     let search = entry(&shell, "workspace-filter");
     search.set_text("INFER server");
     search.emit_activate();
@@ -355,7 +384,19 @@ fn workspace_permissions() {
     pump(100);
     shell.minimize();
     let revision = shell.workspace_revision.get();
-    assert_eq!(shell.minimized.borrow().len(), 1);
+    let minimized = || {
+        if shell.nested {
+            shell
+                .taskbar()
+                .windows()
+                .list()
+                .iter()
+                .any(|w| w.title == "Project Workspaces" && w.minimized)
+        } else {
+            shell.minimized.borrow().len() == 1
+        }
+    };
+    until("Project Workspaces minimized", minimized);
     shell.show_setting("workspace");
     pump(160);
     let state = || {
@@ -371,7 +412,7 @@ fn workspace_permissions() {
     click(&shell, "workspace-files");
     click(&shell, "workspace-edits");
     click(&shell, "workspace-commands");
-    assert_eq!(state(), "Unsaved changes");
+    assert_eq!(state(), "Unsaved Changes");
     assert!(!control(&shell, "workspace-manage").is_sensitive());
     assert_eq!(before, shell.project());
     screenshot(&shell, "workspace-permissions");
@@ -398,7 +439,7 @@ fn workspace_permissions() {
     send_key(&shell, key::Down);
     assert_eq!(context.active_text().as_deref(), Some("16K tokens"));
     assert!(pending.is_mapped());
-    assert_eq!(state(), "Unsaved changes");
+    assert_eq!(state(), "Unsaved Changes");
     assert!(control(&shell, "workspace-save").is_sensitive());
     assert_eq!(before, shell.project());
     screenshot(&shell, "workspace-context");
@@ -413,7 +454,7 @@ fn workspace_permissions() {
     click(&shell, "workspace-save");
     assert_eq!(shell.project().access.local_context.tokens(), Some(16384));
     assert_eq!(shell.workspace_revision.get(), revision);
-    assert_eq!(shell.minimized.borrow().len(), 1);
+    assert!(minimized(), "context-only edit preserves minimized tools");
     saved_project(&shell);
     context.set_active(Some(2));
     click(&shell, "workspace-files");
@@ -422,7 +463,7 @@ fn workspace_permissions() {
     click(&shell, "workspace-save");
     assert!(shell.project().access.keep_results);
     assert_ne!(shell.workspace_revision.get(), revision);
-    assert!(shell.minimized.borrow().is_empty());
+    until("revised grants retired old tools", || !minimized());
     assert_eq!(shell.project().access.local_context.tokens(), Some(32768));
     assert!(!pending.is_mapped());
     assert_eq!(state(), "Saved");
@@ -537,6 +578,18 @@ fn project_permissions_spanish() {
         assert_eq!(access("workspace-name"), "Nombre visible");
         assert_eq!(text("workspace-owner"), "Studio review");
         entry(&shell, "workspace-name").set_text("Pending name");
+        if shell.nested && kind == "compact" {
+            // Resize the native host across the sidebar breakpoint and
+            // back without leaving the form or losing an unsaved edit.
+            let nav = control(&shell, "settings-group-system");
+            click(&shell, "frame-maximize");
+            until("expanded Settings navigation", || nav.is_mapped());
+            no_sideways("settings-group-system");
+            click(&shell, "frame-maximize");
+            until("compact Settings navigation", || !nav.is_mapped());
+            fits("workspace-save");
+            assert_eq!(entry(&shell, "workspace-name").text(), "Pending name");
+        }
         click(&shell, "workspace-files");
         click(&shell, "workspace-commands");
         assert_eq!(text("workspace-dirty"), "Cambios sin guardar");
@@ -601,25 +654,25 @@ fn project_permissions_spanish() {
         assert!(!shell.project().access.keep_results);
         super::settings::visit(&shell, "mcp");
         let switch = |id: &str| control(&shell, id).downcast::<gtk::Switch>().unwrap();
-        assert_eq!(access("Enable local MCP"), "Activar MCP local");
-        assert!(switch("Allow desktop requests")
+        assert_eq!(access("Enable Local MCP"), "Activar MCP local");
+        assert!(switch("Allow Desktop Requests")
             .accessible()
             .unwrap()
             .description()
             .unwrap()
             .contains("Ctrl+Alt+M"));
-        switch("Enable local MCP").set_active(true);
-        switch("Share workspace names").set_active(true);
-        switch("Allow desktop requests").set_active(true);
+        switch("Enable Local MCP").set_active(true);
+        switch("Share Workspace Names").set_active(true);
+        switch("Allow Desktop Requests").set_active(true);
         pump(150);
         assert!(text("mcp-disclosure").starts_with("Nombres compartidos"));
         assert_eq!(text("mcp-access"), "Preguntar siempre");
         fits("mcp-disconnect");
-        no_sideways("Enable local MCP");
+        no_sideways("Enable Local MCP");
         screenshot(&shell, &format!("mcp-es-{kind}"));
         click(&shell, "mcp-disconnect");
-        assert!(!switch("Share workspace names").is_active());
-        assert!(!switch("Allow desktop requests").is_active());
+        assert!(!switch("Share Workspace Names").is_active());
+        assert!(!switch("Allow Desktop Requests").is_active());
         super::settings::visit(&shell, "project-apps");
         assert_eq!(access("project-app-search"), "Buscar una app instalada");
         fits("project-app-launch-all");
@@ -648,6 +701,23 @@ fn project_permissions_spanish() {
         screenshot(&shell, &format!("apps-es-{kind}"));
         click(&shell, remove);
         assert!(!control(&shell, "project-app-launch-all").is_sensitive());
+        // Long translated checkbox labels have to wrap at 125%, even
+        // after returning from another editor in the same Settings window.
+        super::settings::visit(&shell, "ai-tools");
+        let recent = "settings-terminal-recent";
+        assert!(access(recent).contains("24 líneas"));
+        control(&shell, recent).grab_focus();
+        pump(165);
+        assert!(control(&shell, recent).is_focus());
+        fits(recent);
+        no_sideways(recent);
+        for id in [recent, "settings-model-monitor-refresh"] {
+            assert!(control(&shell, id).allocated_height() >= 32, "{id}");
+        }
+        if kind == "wide" {
+            no_sideways("settings-group-system");
+        }
+        screenshot(&shell, &format!("ai-tools-es-{kind}"));
         shell.close();
         pump(80);
     }
