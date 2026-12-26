@@ -45,8 +45,23 @@ fn widget(name: &str) -> gtk::Widget {
     find(name).unwrap()
 }
 
+#[track_caller]
 fn click(name: &str) {
     let button = widget(name).downcast::<gtk::Button>().unwrap();
+    // Emitting "clicked" directly bypasses the real click-to-focus path.
+    // Wait for the compositor to activate the requested window first.
+    let owner = button
+        .toplevel()
+        .unwrap()
+        .downcast::<gtk::Window>()
+        .unwrap();
+    wait(
+        &format!(
+            "{name} window activation at {}",
+            std::panic::Location::caller()
+        ),
+        || owner.is_active(),
+    );
     assert!(button.is_sensitive(), "{name} is disabled");
     button.emit_clicked();
 }
@@ -246,6 +261,36 @@ fn project_actions() {
     click("action-review");
     assert!(content("action-preview").contains("-original\n+changed\n"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "original\n");
+    // The preview unmaps the tool. On Wayland both the title control
+    // and the compositor taskbar can minimize it while GTK stays mapped.
+    let windows = crate::windows::Windows::new(nested);
+    for taskbar in [false, true] {
+        if taskbar && !nested {
+            break;
+        }
+        let old = widget("action-approve").downcast::<gtk::Button>().unwrap();
+        if taskbar {
+            wait("active Agent Center task", || windows.active_id().is_some());
+            windows.minimize(windows.active_id().unwrap());
+        } else {
+            click("frame-minimize");
+        }
+        wait("minimize discarded approval", || !old.is_mapped());
+        if nested {
+            wait("compositor acknowledged minimize", || {
+                windows.minimized_tool("Agent Center")
+            });
+        }
+        old.clicked();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original\n");
+        shell.show(Page::Agents);
+        widget("action-review");
+        wait("restored editor has focus", || shell.has_popup());
+        assert!(find("action-approve").is_none());
+        assert_eq!(content("action-content"), "changed\n");
+        click("action-review");
+        widget("action-approve");
+    }
     let stale = widget("action-approve").downcast::<gtk::Button>().unwrap();
     shell.switch_workspace(0).unwrap();
     stale.emit_clicked();
@@ -265,9 +310,9 @@ fn project_actions() {
     // The same guarded inverse is accessible from Activity. The list
     // shows only the relative name of a retained copy, never file text.
     click("agent-activity");
-    shell.record_approval(id, "Local MCP", "Open calendar", true);
+    shell.record_approval(id, "Local MCP", "Open Calendar", true);
     assert!(activity_contains("Completed"));
-    assert!(activity_contains("Open calendar"));
+    assert!(activity_contains("Open Calendar"));
     assert!(activity_contains("sample.txt"));
     assert!(!activity_contains("original"));
     assert!(!activity_contains("changed\n"));
@@ -286,7 +331,7 @@ fn project_actions() {
     history.set_active(true);
     click("activity-open");
     assert!(!activity_contains("Hidden from history"));
-    assert!(!activity_contains("Open calendar"));
+    assert!(!activity_contains("Open Calendar"));
     click("activity-undo-1");
     assert!(content("action-preview").contains("-changed\n+original\n"));
     click("action-reject");
@@ -455,7 +500,7 @@ fn project_actions() {
     click("access-contrast");
     assert_eq!(crate::accessibility::reading_width(125), 100);
     shell.close();
-    shell.record_approval(id, "Local MCP", "Open calendar", true);
+    shell.record_approval(id, "Local MCP", "Open Calendar", true);
     shell.show_agent_activity();
     assert!(activity_contains("Acciones aprobadas"));
     assert!(activity_contains("Abrir el calendario"));
