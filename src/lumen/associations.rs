@@ -31,12 +31,12 @@ impl Browser {
         };
         let dialog = view::dialog(
             &window,
-            "Open with",
+            "Open With",
             "application-x-executable-symbolic",
             (456, 435),
             &[
                 ("Cancel", ResponseType::Cancel),
-                ("Open once", ResponseType::Ok),
+                ("Open Once", ResponseType::Ok),
             ],
         );
         dialog.set_widget_name("lumen-chooser");
@@ -49,11 +49,11 @@ impl Browser {
         chooser.set_vexpand(true);
         area.pack_start(&chooser, true, true, 0);
         if !directory {
-            let others = gtk::CheckButton::with_label("Show other applications");
+            let others = gtk::CheckButton::with_label("Show Other Applications");
             others.connect_toggled(glib::clone!(@weak chooser => move |button| chooser.set_show_other(button.is_active())));
             area.add(&others);
         }
-        let remember = gtk::CheckButton::with_label(&format!("Set as default for {mime}"));
+        let remember = gtk::CheckButton::with_label(&format!("Set as Default for {mime}"));
         remember.set_widget_name("lumen-set-default");
         area.add(&remember);
         let current = match &association {
@@ -80,10 +80,10 @@ impl Browser {
         );
         remember.connect_toggled(glib::clone!(@weak open, @weak scope => move |check|{
             if check.is_active() {
-                open.set_label("Set default and open");
+                open.set_label("Set Default and Open");
                 scope.set_text("Changes this profile for other applications too.");
             } else {
-                open.set_label("Open once");
+                open.set_label("Open Once");
                 scope.set_text(&current);
             }
             scope.set_tooltip_text(Some(&scope.text()));
@@ -128,7 +128,7 @@ impl Browser {
                 browser.notice("The item changed or is unavailable. Refresh and select it again.");
                 return;
             }
-            let context = browser.view.root.display().app_launch_context();
+            let context = super::handler_context(&browser.view.root.display());
             if let Err(error) = app.launch(&[gio::File::for_path(path)], context.as_ref()) {
                 browser.notice(&format!("Could not open the item. {error}"));
                 return;
