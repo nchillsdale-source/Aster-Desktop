@@ -7,10 +7,12 @@
 
 use super::{
     model::{Item, Window},
+    preview::{self, Status},
     Tasks,
 };
 use crate::{
     launcher::{actions, App},
+    locale::tr,
     ui,
 };
 use glib::{clone, Propagation};
@@ -47,13 +49,14 @@ struct Target {
     windows: Vec<u32>,
     name: String,
     installed: bool,
+    preview: Option<Status>,
 }
 
 /// A live tile keeps its GTK button across focus and title events. Replacing it
 /// between a pointer press and release would silently swallow that click.
 pub(super) struct Tile {
     pub cell: gtk::Overlay,
-    button: gtk::Button,
+    pub(super) button: gtk::Button,
     label: Option<gtk::Label>,
     indicator: Option<gtk::Box>,
     target: Rc<Target>,
@@ -63,7 +66,7 @@ pub(super) struct Tile {
 /// app's pinned slot when another window closes, and pins can be reordered.
 pub(super) enum Focus {
     Window(u32),
-    Pin(String),
+    App(String),
 }
 
 impl Tile {
@@ -73,16 +76,19 @@ impl Tile {
         }
         match self.target.windows.first() {
             Some(id) => Some(Focus::Window(*id)),
-            None => self.pin().map(|id| Focus::Pin(id.to_owned())),
+            None => self.target.desktop_id.clone().map(Focus::App),
         }
     }
 
     pub(super) fn matching_button(&self, focus: &Focus) -> Option<gtk::Button> {
-        let matches = match focus {
+        self.matches(focus).then(|| self.button.clone())
+    }
+
+    pub(super) fn matches(&self, focus: &Focus) -> bool {
+        match focus {
             Focus::Window(id) => self.contains(*id),
-            Focus::Pin(id) => self.pin() == Some(id.as_str()),
-        };
-        matches.then(|| self.button.clone())
+            Focus::App(id) => self.target.desktop_id.as_ref() == Some(id),
+        }
     }
 
     pub fn new(strip: &Tasks, item: Item, app: Option<&App>) -> Self {
@@ -93,14 +99,18 @@ impl Tile {
         button.set_focus_on_click(false);
         let content = ui::hbox(7);
 
+        let lumen = item.preview.is_some() && item.desktop_id.as_deref() == Some(preview::LUMEN);
         let name = app
             .map(|app| app.name.clone())
+            .or_else(|| lumen.then(|| "Lumen".into()))
             .or_else(|| item.desktop_id.clone())
             .or_else(|| {
                 item.windows
                     .first()
                     .map(|w| {
-                        if w.app_id == crate::lumen::APP_ID {
+                        if w.app_id == crate::SHELL_ID {
+                            "Aster Desktop".into()
+                        } else if w.app_id == crate::lumen::APP_ID {
                             "Lumen".into()
                         } else {
                             crate::windows::caption(&w.app_id)
@@ -108,11 +118,14 @@ impl Tile {
                     })
                     .filter(|id| !id.is_empty())
             })
-            .unwrap_or_else(|| "Window".to_owned());
+            .unwrap_or_else(|| tr("Window").to_owned());
         let app_icon = app.and_then(|app| app.info.icon()).or_else(|| {
+            if lumen {
+                return crate::ui::system_icons::application_icon(crate::lumen::APP_ID);
+            }
             item.windows
                 .first()
-                .and_then(|w| crate::lumen::task_icon(&w.app_id))
+                .and_then(|w| crate::ui::system_icons::application_icon(&w.app_id))
         });
         let icon = if let Some(icon) = app_icon {
             gtk::Image::from_gicon(&icon, gtk::IconSize::Button)
@@ -140,6 +153,9 @@ impl Tile {
             let label = ui::label("", "task-title");
             label.set_single_line_mode(true);
             label.set_ellipsize(pango::EllipsizeMode::End);
+            // A scrolling viewport asks for the minimum, which without
+            // this floor is just a single ellipsis beside every icon.
+            label.set_width_chars(8);
             label.set_max_width_chars(13);
             content.add(&label);
             label
@@ -147,24 +163,25 @@ impl Tile {
         button.add(&content);
         cell.add(&button);
 
-        let indicator = (!item.windows.is_empty()).then(|| {
-            let indicator = ui::hbox(0);
-            indicator.style_context().add_class("task-indicator");
-            indicator.set_halign(gtk::Align::Center);
-            indicator.set_valign(gtk::Align::End);
-            cell.add_overlay(&indicator);
-            cell.set_overlay_pass_through(&indicator, true);
-            if item.windows.len() > 1 {
-                let count = ui::label(&item.windows.len().to_string(), "task-count");
-                count.set_xalign(0.5);
-                count.set_halign(gtk::Align::End);
-                count.set_valign(gtk::Align::Start);
-                cell.add_overlay(&count);
-                cell.set_overlay_pass_through(&count, true);
-            }
-            indicator
-        });
-        if indicator.is_none() && app.is_none() {
+        let indicator =
+            (!item.windows.is_empty() || item.preview == Some(Status::Running)).then(|| {
+                let indicator = ui::hbox(0);
+                indicator.style_context().add_class("task-indicator");
+                indicator.set_halign(gtk::Align::Center);
+                indicator.set_valign(gtk::Align::End);
+                cell.add_overlay(&indicator);
+                cell.set_overlay_pass_through(&indicator, true);
+                if item.windows.len() > 1 {
+                    let count = ui::label(&item.windows.len().to_string(), "task-count");
+                    count.set_xalign(0.5);
+                    count.set_halign(gtk::Align::End);
+                    count.set_valign(gtk::Align::Start);
+                    cell.add_overlay(&count);
+                    cell.set_overlay_pass_through(&count, true);
+                }
+                indicator
+            });
+        if indicator.is_none() && app.is_none() && !lumen {
             button.style_context().add_class("missing");
         }
 
@@ -180,12 +197,20 @@ impl Tile {
             windows: item.windows.iter().map(|w| w.id).collect(),
             name,
             installed: app.is_some(),
+            preview: item.preview,
         });
         button.connect_clicked(clone!(@strong target => move |button| target.activate(button)));
         button.connect_button_press_event(clone!(@strong target => move |button, event| {
+            if matches!(event.button(), 2 | 3) {
+                // These gestures transfer the release to another surface.
+                button.unset_state_flags(gtk::StateFlags::ACTIVE);
+                if event.event_type() != gdk::EventType::ButtonPress {
+                    return Propagation::Stop;
+                }
+            }
             match event.button() {
                 3 => target.context(button),
-                2 if target.installed => target.launch(button),
+                2 if target.installed || target.is_lumen() => target.launch(button),
                 _ => return Propagation::Proceed,
             }
             Propagation::Stop
@@ -228,9 +253,17 @@ impl Tile {
             _ => name,
         };
         let hint = match self.target.windows.len() {
-            0 if !self.target.installed => format!("{name} · Unavailable · Right-click to unpin"),
+            0 if self.target.preview == Some(Status::Running) => {
+                format!("{name} · {}", tr("Running on the host desktop"))
+            }
+            0 if self.target.preview == Some(Status::Recent) => {
+                format!("{name} · {}", tr("Recently opened on the host desktop"))
+            }
+            0 if !self.target.installed => {
+                format!("{name} · {}", tr("Unavailable · Right-click to unpin"))
+            }
             0 | 1 => title.clone(),
-            count => format!("{name} · {count} windows"),
+            count => format!("{name} · {count} {}", tr("windows")),
         };
         let hint = match self
             .target
@@ -251,12 +284,11 @@ impl Tile {
         if let Some(indicator) = &self.indicator {
             let mut members = live.iter().filter(|w| self.contains(w.id));
             let active = members.clone().any(|w| w.active);
-            let minimized = members.all(|w| w.minimized);
-            for (style, class, enabled) in [
-                (self.button.style_context(), "active", active),
-                (indicator.style_context(), "active", active),
-                (indicator.style_context(), "minimized", minimized),
-            ] {
+            let minimized = !self.target.windows.is_empty() && members.all(|w| w.minimized);
+            // The underline describes the window. The button itself uses
+            // GTK's short-lived :active state for a physical press.
+            let style = indicator.style_context();
+            for (class, enabled) in [("active", active), ("minimized", minimized)] {
                 if enabled {
                     style.add_class(class);
                 } else {
@@ -276,11 +308,15 @@ impl Target {
             return;
         };
         match self.windows.as_slice() {
-            [] if self.installed => self.launch(button),
+            [] if self.installed || self.is_lumen() => self.launch(button),
             [id] if strip.application_obscured() => strip.activate_window(*id),
             [id] => strip.windows.toggle(*id),
             _ => self.context(button),
         }
+    }
+
+    fn is_lumen(&self) -> bool {
+        self.preview.is_some() && self.desktop_id.as_deref() == Some(preview::LUMEN)
     }
 
     fn launch(&self, button: &gtk::Button) {
@@ -293,14 +329,23 @@ impl Target {
         let Some(id) = &self.desktop_id else {
             return;
         };
+        if self.is_lumen() {
+            if let Some(shell) = strip.shell.get().and_then(Weak::upgrade) {
+                shell.files();
+            }
+            return;
+        }
         let apps = strip.launcher.apps();
         let Some(app) = apps.iter().find(|app| app.id == *id) else {
             return;
         };
-        if let Err(error) = app.launch(&button.display()) {
+        if let Err(error) = strip.launcher.launch(app, &button.display(), &[]) {
             let menu = actions::popup(&strip.root, button);
             let body = ui::vbox(6);
-            let message = ui::label(&format!("Couldn’t open {}\n{error}", self.name), "warning");
+            let message = ui::label(
+                &format!("{} {}\n{error}", tr("Couldn’t open"), self.name),
+                "warning",
+            );
             message.set_line_wrap(true);
             message.set_max_width_chars(36);
             body.add(&message);
@@ -330,55 +375,69 @@ impl Target {
         if !self.windows.is_empty() {
             self.add_windows(&strip, &menu, &body, &stack);
         }
-        if self.installed {
-            let caption = if self.windows.is_empty() {
+        if self.installed || self.is_lumen() {
+            let caption = if self.windows.is_empty() && self.preview != Some(Status::Running) {
                 "Open"
             } else {
-                "Launch again"
+                "Launch Again"
             };
             body.add(&actions::action(
                 &menu,
                 "window-new-symbolic",
-                caption,
+                tr(caption),
                 clone!(@weak button, @strong self as target => move || target.launch(&button)),
             ));
         }
         if let Some(id) = &self.desktop_id {
-            let pinned = strip.launcher.pinned(id);
-            let caption = if pinned {
-                "Unpin from taskbar"
-            } else {
-                "Pin to taskbar"
-            };
-            body.add(&actions::action(
-                &menu,
-                "view-pin-symbolic",
-                caption,
-                clone!(@weak strip, @strong id => move || {
-                    let saved = strip.launcher.set_pin(&id, !pinned);
-                    strip.save_status(saved);
-                }),
-            ));
-            if self.pinned_slot {
-                let pins = strip.launcher.pins();
-                if let Some(pos) = pins.iter().position(|pin| pin == id) {
-                    for (step, icon, label) in [
-                        (-1, "go-previous-symbolic", "Move left"),
-                        (1, "go-next-symbolic", "Move right"),
-                    ] {
-                        let Some(to) = pos.checked_add_signed(step).and_then(|i| pins.get(i))
-                        else {
-                            continue;
+            if self.preview.is_some() && !self.pinned_slot && !self.is_lumen() {
+                body.add(&actions::action(
+                    &menu,
+                    "window-close-symbolic",
+                    tr("Dismiss Shortcut"),
+                    clone!(@weak strip, @strong id => move || {
+                        if let Some(state) = strip.preview.borrow().as_ref() {
+                            state.dismiss(&id);
                         };
-                        body.add(&actions::action(
-                            &menu,
-                            icon,
-                            label,
-                            clone!(@weak strip, @strong id, @strong to => move || {
-                                let saved = strip.launcher.move_pin(&id, &to);
-                                strip.save_status(saved);
-                            }),
-                        ));
+                    }),
+                ));
+            }
+            if self.installed || self.pinned_slot {
+                let pinned = strip.launcher.pinned(id);
+                let caption = if pinned {
+                    "Unpin from Taskbar"
+                } else {
+                    "Pin to Taskbar"
+                };
+                body.add(&actions::action(
+                    &menu,
+                    "view-pin-symbolic",
+                    tr(caption),
+                    clone!(@weak strip, @strong id => move || {
+                        let saved = strip.launcher.set_pin(&id, !pinned);
+                        strip.save_status(saved);
+                    }),
+                ));
+                if self.pinned_slot {
+                    let pins = strip.launcher.pins();
+                    if let Some(pos) = pins.iter().position(|pin| pin == id) {
+                        for (step, icon, label) in [
+                            (-1, "go-previous-symbolic", "Move Left"),
+                            (1, "go-next-symbolic", "Move Right"),
+                        ] {
+                            let Some(to) = pos.checked_add_signed(step).and_then(|i| pins.get(i))
+                            else {
+                                continue;
+                            };
+                            body.add(&actions::action(
+                                &menu,
+                                icon,
+                                tr(label),
+                                clone!(@weak strip, @strong id, @strong to => move || {
+                                    let saved = strip.launcher.move_pin(&id, &to);
+                                    strip.save_status(saved);
+                                }),
+                            ));
+                        }
                     }
                 }
             }
@@ -410,12 +469,13 @@ impl Target {
             // task button toggles. A menu command follows its original verb.
             let minimize = window.active && !obscured;
             let (symbol, verb) = if minimize {
-                ("window-minimize-symbolic", "Minimize window")
+                ("window-minimize-symbolic", "Minimize Window")
             } else if window.minimized {
-                ("view-restore-symbolic", "Restore window")
+                ("view-restore-symbolic", "Restore Window")
             } else {
-                ("go-next-symbolic", "Activate window")
+                ("go-next-symbolic", "Activate Window")
             };
+            let verb = tr(verb);
             let title = if window.title.is_empty() {
                 &self.name
             } else {
@@ -434,10 +494,14 @@ impl Target {
                     }
                 }),
             );
-            toggle.set_tooltip_text(Some(&format!("{verb} · {title}")));
+            let hint = format!("{verb} · {title}");
+            toggle.set_tooltip_text(Some(&hint));
+            ui::accessible_name(&toggle, &hint);
             row.pack_start(&toggle, true, true, 0);
-            let close =
-                ui::icon_button("window-close-symbolic", &format!("Close window · {title}"));
+            let close = ui::icon_button(
+                "window-close-symbolic",
+                &format!("{} · {title}", tr("Close Window")),
+            );
             close.style_context().add_class("task-close");
             close.connect_clicked(clone!(@weak strip, @weak menu => move |button| {
                 if actions::dismiss(&menu, button) { strip.windows.close(id); }
