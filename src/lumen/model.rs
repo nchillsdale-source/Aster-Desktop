@@ -262,8 +262,8 @@ impl Entry {
         } else if meta.len() == 0 {
             "Empty file".into()
         } else {
-            // A filename-only guess avoids opening files, FIFOs, executables
-            // and media just for an icon. Actual previews require selection.
+            // Keep enumeration metadata-only. After GTK lays out the page,
+            // the thumbnail worker may replace icons for visible files.
             mime = file_type(&path);
             gio::content_type_get_description(&mime).to_string()
         };
@@ -296,6 +296,9 @@ impl Entry {
 pub(super) struct Listing {
     pub resolved: Option<PathBuf>,
     pub entries: Vec<Entry>,
+    /// A search may hide every result while the home bin still has files.
+    /// The confirmation worker always takes its own fresh, complete snapshot.
+    pub bin_has_items: bool,
     pub skipped: usize,
     pub limited: bool,
     pub available: Option<u64>,
@@ -410,6 +413,9 @@ impl Scan {
                     result.skipped += 1;
                     continue;
                 };
+                if trash {
+                    result.bin_has_items = true;
+                }
                 let name = child.file_name();
                 if !self.hidden && !trash && name.as_bytes().starts_with(b".") {
                     continue;
