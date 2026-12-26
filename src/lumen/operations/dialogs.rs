@@ -6,7 +6,7 @@ use super::{
     engine::{name_error, Action, Item, Planned},
     Operations,
 };
-use crate::{lumen::view, ui};
+use crate::{locale::tr, lumen::view, ui};
 use gtk::{prelude::*, ResponseType};
 use std::path::{Path, PathBuf};
 
@@ -26,7 +26,7 @@ impl Operations {
             "lumen-rename" => "edit-rename-symbolic",
             "lumen-move" => "edit-paste-symbolic",
             "lumen-restore" => "edit-undo-symbolic",
-            "lumen-trash" => "user-trash-symbolic",
+            "lumen-trash" | "lumen-empty-confirm" => "user-trash-symbolic",
             _ => "dialog-warning-symbolic",
         };
         let dialog = view::dialog(
@@ -35,7 +35,7 @@ impl Operations {
             icon,
             (422, -1),
             &[
-                ("Cancel", ResponseType::Cancel),
+                (tr("Cancel"), ResponseType::Cancel),
                 (accept, ResponseType::Accept),
             ],
         );
@@ -70,9 +70,9 @@ impl Operations {
 
     pub(super) async fn name(&self, action: Action, path: &Path) -> Option<PathBuf> {
         let (id, title, accept, field) = match action {
-            Action::NewFile => ("lumen-new-file", "New file", "Create", "File name"),
-            Action::NewFolder => ("lumen-new-folder", "New folder", "Create", "Folder name"),
-            _ => ("lumen-rename", "Rename", "Rename", "New name"),
+            Action::NewFile => ("lumen-new-file", "New File", "Create", "File Name"),
+            Action::NewFolder => ("lumen-new-folder", "New Folder", "Create", "Folder Name"),
+            _ => ("lumen-rename", "Rename", "Rename", "New Name"),
         };
         let dialog = self.dialog(id, title, accept)?;
         let entry = gtk::Entry::new();
@@ -82,7 +82,7 @@ impl Operations {
         entry.set_placeholder_text(Some("Name"));
         let area = dialog.content_area();
         let caption = if action.creating() {
-            "Create in"
+            "Create In"
         } else {
             "Rename"
         };
@@ -90,7 +90,7 @@ impl Operations {
         path_label.set_ellipsize(pango::EllipsizeMode::Middle);
         area.add(&path_label);
         area.add(&entry);
-        let warning = ui::paragraph("", "warning");
+        let warning = ui::paragraph("", "lumen-notice-text");
         area.add(&warning);
         let ok = dialog.widget_for_response(ResponseType::Accept)?;
         ok.set_sensitive(false);
@@ -131,7 +131,7 @@ impl Operations {
         let Some(path) = &item.target else {
             return (Choice::Cancel, false);
         };
-        let Some(dialog) = self.dialog("lumen-conflict", "Name already in use", "Keep both") else {
+        let Some(dialog) = self.dialog("lumen-conflict", "Name Already in Use", "Keep Both") else {
             return (Choice::Cancel, false);
         };
         let area = dialog.content_area();
@@ -166,7 +166,7 @@ impl Operations {
         let (id, title, accept, description) = match action {
             Action::Restore => (
                 "lumen-restore",
-                "Restore items",
+                "Restore Items",
                 "Restore",
                 "Restore to the original locations. Occupied names will be left alone.",
             ),
@@ -178,7 +178,7 @@ impl Operations {
             ),
             _ => (
                 "lumen-move",
-                "Move items",
+                "Move Items",
                 "Move",
                 "Check the original and destination paths before moving these items.",
             ),
@@ -233,8 +233,8 @@ impl Operations {
         scroll.set_min_content_height((candidates.len() as i32 * 50).min(204));
         area.add(&scroll);
         if pages.len() > 1 {
-            let previous = ui::icon_button("go-previous-symbolic", "Previous paths");
-            let next = ui::icon_button("go-next-symbolic", "Next paths");
+            let previous = ui::icon_button("go-previous-symbolic", "Previous Paths");
+            let next = ui::icon_button("go-next-symbolic", "Next Paths");
             let range = ui::label("", "caption");
             let bar = ui::hbox(6);
             bar.set_widget_name("lumen-confirm-pages");
@@ -268,9 +268,37 @@ impl Operations {
         self.ask(&dialog).await == ResponseType::Accept
     }
 
+    pub(super) async fn confirm_empty(&self, question: &str) -> bool {
+        let Some(dialog) = self.dialog(
+            "lumen-empty-confirm",
+            tr("Empty Recycle Bin?"),
+            tr("Empty Recycle Bin"),
+        ) else {
+            return false;
+        };
+        dialog
+            .content_area()
+            .add(&ui::paragraph(question, "lumen-bin-question"));
+        if let Some(accessible) = dialog.accessible() {
+            accessible.set_description(question);
+        }
+        // The default response and the focused button both need to be
+        // Cancel. GTK activates the focused button first on Enter.
+        if let Some(button) = dialog.widget_for_response(ResponseType::Accept) {
+            let style = button.style_context();
+            style.remove_class("primary");
+            style.add_class("danger");
+            style.add_class("secondary");
+        }
+        if let Some(cancel) = dialog.widget_for_response(ResponseType::Cancel) {
+            cancel.grab_focus();
+        }
+        self.ask(&dialog).await == ResponseType::Accept
+    }
+
     pub(super) async fn confirm_stop(&self) -> bool {
         let Some(dialog) =
-            self.dialog("lumen-stop", "File operation in progress", "Stop operation")
+            self.dialog("lumen-stop", "File Operation in Progress", "Stop Operation")
         else {
             return false;
         };
@@ -287,7 +315,7 @@ impl Operations {
         };
         let dialog = view::dialog(
             &parent,
-            "Operation report",
+            "Operation Report",
             "dialog-information-symbolic",
             (470, 282),
             &[],
