@@ -49,6 +49,13 @@ impl Shell {
                 return Reply::Configured;
             }
             Request::Configure(_) => return Reply::Unavailable,
+            Request::Effects(value) => {
+                if !value.valid() {
+                    return Reply::Unavailable;
+                }
+                super::effects::set(value);
+                return Reply::Configured;
+            }
             Request::Restore(ref slots) if !valid_layout(slots) => return Reply::Unavailable,
             _ => {}
         }
