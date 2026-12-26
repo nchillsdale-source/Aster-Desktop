@@ -270,6 +270,19 @@ fn file_roundtrip() {
     assert_eq!(fs::read(&input).unwrap(), b"occupied");
     assert!(deleted.exists());
     fs::remove_file(&input).unwrap();
+
+    // Simulate the shell starting Empty while this confirmation is open.
+    // A busy bin must leave the original restorable and allow a fresh try.
+    ops.restore(vec![deleted.clone()]);
+    let confirm = dialog(&ops, "lumen-restore");
+    let emptying = fs::File::open(trash_root()).unwrap();
+    emptying.try_lock().unwrap();
+    confirm.response(gtk::ResponseType::Accept);
+    done(&ops);
+    assert_eq!(ops.status.text(), "Recycle Bin is busy. Try again.");
+    assert!(deleted.exists() && !input.exists());
+    drop(emptying);
+
     ops.restore(vec![deleted.clone()]);
     dialog(&ops, "lumen-restore").response(gtk::ResponseType::Accept);
     done(&ops);
