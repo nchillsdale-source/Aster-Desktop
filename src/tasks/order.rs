@@ -11,6 +11,12 @@ pub(super) struct Builtins {
 }
 
 impl Tasks {
+    pub(super) fn can_anchor(room: i32) -> bool {
+        // At exceptionally small widths give scrolling the full space.
+        // Otherwise reserve enough for Start, the arrows and a task icon.
+        room >= 200
+    }
+
     pub(crate) fn tools(&self, buttons: Vec<(&'static str, gtk::Button)>, divider: gtk::Separator) {
         for (key, button) in &buttons {
             self.draggable(button, Shortcut::Tool((*key).into()));
@@ -67,12 +73,33 @@ impl Tasks {
         // form the first group. A user-created arrangement has no fixed rule.
         let rule = matches!(&sequence[..], [Shortcut::Tool(a), Shortcut::Tool(b),..] if a == "start" && b == "search");
         builtins.divider.set_visible(rule);
+        // Move the original widget only when its place in the saved order
+        // changes. Keeping the very same button preserves drag targets,
+        // keyboard navigation, the settings menu and accessibility names.
+        let anchor = Self::can_anchor(self.max_width.get())
+            && matches!(sequence.first(), Some(Shortcut::Tool(id)) if id == "start");
+        if self.start.get_visible() != anchor {
+            if let Some((_, button)) = builtins.buttons.iter().find(|(id, _)| *id == "start") {
+                let (from, to) = if anchor {
+                    (&self.content, &self.start)
+                } else {
+                    (&self.start, &self.content)
+                };
+                let focused = button.is_focus();
+                from.remove(button);
+                to.add(button);
+                self.start.set_visible(anchor);
+                if focused {
+                    button.grab_focus();
+                }
+            }
+        }
         let mut position = 0;
-        for key in &sequence {
+        for (index, key) in sequence.iter().enumerate().skip(usize::from(anchor)) {
             if let Some(widget) = slots.get(key) {
                 self.content.reorder_child(widget, position);
                 position += 1;
-                if position == 2 && rule {
+                if index == 1 && rule {
                     self.content.reorder_child(&builtins.divider, position);
                     position += 1;
                 }
