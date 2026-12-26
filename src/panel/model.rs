@@ -84,6 +84,9 @@ pub struct Settings {
     pub hit_area: i32,
     pub animate: bool,
     pub group: bool,
+    // Local preview preference. Version 1 layout backups never contain
+    // launch history and must not change this machine's tracking choice.
+    pub preview_apps: bool,
     pub search: bool,
     pub projects: bool,
     pub agents: bool,
@@ -113,6 +116,7 @@ impl Default for Settings {
             hit_area: 4,
             animate: true,
             group: true,
+            preview_apps: true,
             search: true,
             projects: true,
             agents: true,
@@ -254,6 +258,10 @@ mod tests {
             serde_json::from_str(r#"{"hit_area":0,"hide_ms":9999,"bar_style":{"size":90}}"#)
                 .unwrap();
         saved = saved.normalized();
+        assert!(
+            saved.preview_apps,
+            "old profiles show apps opened from Aster"
+        );
         assert_eq!(
             (saved.hit_area, saved.hide_ms, saved.style().size),
             (2, 2000, 40)
