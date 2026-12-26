@@ -127,7 +127,7 @@ impl Draft {
             when.push_str(" → ");
             when.push_str(&stamp(end.day, end.minute));
             if item.minute.is_none() {
-                when.push_str(&format!(" · {}", tr("All day")));
+                when.push_str(&format!(" · {}", tr("All Day")));
             }
             when.push_str(&format!(" · {}", item.color.hex()));
         }
@@ -135,7 +135,7 @@ impl Draft {
         if item.kind == Kind::Alarm {
             details.push(
                 if item.sound {
-                    tr("Play alarm sound")
+                    tr("Play Alarm Sound")
                 } else {
                     tr("Silent")
                 }
