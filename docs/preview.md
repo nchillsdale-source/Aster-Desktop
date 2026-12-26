@@ -1,114 +1,131 @@
-# Inside Aster Desktop
+# Aster Desktop 1.0 Alpha in action
 
-[Project overview](../README.md) · [Phase 2 tour](#phase-2-tour) · [Phase 1 tour](#tour) · [Animated preview](media/phase-1/aster-preview.gif) · [Using Aster](usage.md)
+[Project home](../README.md) · [User guides](README.md) · [Test report](verification.md) · [Offline gallery](../Preview.html)
 
-These captures show the working shell in disposable Wayland sessions. Select a screenshot to open it at full size. Open [Preview.html](../Preview.html) from a local checkout to browse all 30 screenshots and both videos offline.
+## Desktop walkthrough
 
-## Phase 2 tour
+https://github.com/user-attachments/assets/87564fe5-d33b-4df3-a003-f0b1291335a5
 
-https://github.com/user-attachments/assets/998cfcec-e920-4401-8768-179307a56bf2
+[Download the 69-second video](media/aster-desktop.mp4) · [Chapter text and timings](media/aster-desktop.vtt)
 
-[Download the Phase 2 MP4](media/phase-2-tour.mp4) · 39 seconds · 1280 × 800 · 30 fps · Silent
-
-The walkthrough uses a sample project and a fixed model reply. A local client makes a real MCP request in the test session. The recorder adds a pointer and chapter headings to the GTK frames.
+This silent tour follows Signal Lab, a sample Rust project. Aster is running as a Fedora 45 Wayland login in a virtual machine. The file previews, terminal, layout and approvals are live. A local fixture supplies the example reply.
 
 | Time | What happens |
 | --- | --- |
-| 0–7 s | Start in Dataset Tools. Open Projects and browse to the Iterator Lab folder. |
-| 7–15 s | Enable file previews for this workspace and ask a Reviewer about a Rust function. |
-| 15–21 s | Inspect the project, preview `src/lib.rs` and attach just that file. |
-| 21–28 s | Read the prompt and code before sending. The sample reply suggests tests for two edge cases. |
-| 28–35 s | Enable local MCP and desktop requests. Approve one request to switch the panel to a Dock. |
-| 35–39 s | Return to Dataset Tools and its saved wallpaper and note. |
+| 0:00 | The desktop opens with the Starveil wallpaper, widgets and a centered Dock. |
+| 0:02 | **Ctrl+Alt+W** opens Project Workspaces. Switching projects changes the desktop, then **Ctrl+Alt+Right** returns to Signal Lab. |
+| 0:08 | **Super+E** opens Lumen. Selecting a README, data and an image changes the preview beside the file list. |
+| 0:16 | **F12** brings down a shell in the project folder. The top-right menu controls font, size, position and transparency. |
+| 0:22 | **Ctrl+Alt+S** opens Aster Settings. The window controls move Lumen to the right and save a layout. |
+| 0:35 | **Super+Shift+P** finds Agent Center. The Reviewer gets a question about sample Rust code. |
+| 0:44 | The user checks the request, sends it to the fixture and reads the response beside Lumen. |
+| 0:52 | Agent activity shows project actions. **Ctrl+Alt+M** opens controls for local MCP clients. |
+| 1:00 | The wallpaper gallery changes the scene. The tour ends on the widget desktop. |
 
-## Phase 2 alpha · Project workspaces
+## Animated wallpapers
 
-In `0.2.0-alpha.1`, press **Ctrl+Alt+W** to switch projects. Here **Dataset tools** is the current workspace. **Embedding Lab** still has work running, and **Inference server** is archived. Select **Restore** to bring it back. [Open a folder and set permissions](workspaces.md)
+https://github.com/user-attachments/assets/4d8a96c6-3a88-49d5-896c-ec0aa5cc9f35
 
-[![Project workspaces showing Dataset tools selected, Embedding Lab active and a Restore button beside Inference server](media/workspaces.png)](media/workspaces.png)
+[Download the wallpaper reel](media/aster-wallpapers.mp4) · [Pick a wallpaper](wallpapers.md) · [Create an animation](svg-animation.md)
 
-| Choose a folder | Set permissions for this project |
+Four eight-second scenes run at 3440 × 1440, 60 frames per second. This silent reel was rendered from the bundled SVG layers. [Live rendering measurements](verification.md#wallpaper-motion) are separate.
+
+| Start | Scene |
 | --- | --- |
-| [![The themed folder browser in Aster highlights a project and shows its full path](media/project-folder.png)](media/project-folder.png) | [![Workspace settings with separate switches for project metadata, file previews, local AI and saved history](media/workspace-settings.png)](media/workspace-settings.png) |
-| Press **Escape** to return to the form with your draft intact. | New workspaces start with file previews and saved history off. |
+| 0:00 | **Northlight** · An aurora moves above mountain ridges and a moonlit inlet. |
+| 0:08 | **Emberfall** · Clouds drift over a warm sunset reflected in a lake. |
+| 0:16 | **Tidelight** · A lighthouse shines across the sea beneath a full moon. |
+| 0:24 | **Starveil** · A bright band of stars arches above a violet mountain valley. |
 
-## Agent Center
+## Screenshots
 
-Press **Ctrl+Alt+A** to create a task. In this example, a Reviewer checks the Rust function `sum_even` in **Iterator Lab**. The answer suggests testing an empty slice and a slice with only odd numbers. **Reuse task** opens the prompt for editing. Attach any source files again before running it.
+Choose an image to see it at full size. For keyboard navigation, extract the repository and open [Preview.html](../Preview.html) in your browser. It works offline.
 
-| Explore the project offline | Draft a Reviewer task |
+These images come from the virtual login and isolated Wayland tests on KWin and Aster. Project names, files, network devices, calendar entries and AI replies are examples.
+
+### On the desktop
+
+| Widget desktop | Development widgets |
 | --- | --- |
-| [![Iterator Lab's overview identifies Rust source files and build metadata](media/agent-overview.png)](media/agent-overview.png) | [![A Reviewer prompt about sum_even beside a local model selector](media/agents.png)](media/agents.png) |
-| **Review the prompt and code** | **Read the result** |
-| [![The selected Rust function and prompt awaiting review before the model runs](media/agent-review.png)](media/agent-review.png) | [![A completed Reviewer task, a stopped Debugger task and two copyable Rust assertions](media/agent-result.png)](media/agent-result.png) |
+| [![Starveil behind a project note, clock, system monitor and centered Dock.](media/dock.png)](media/dock.png) | [![Watch a running agent task, the Git branch and recent file changes in a project.](media/development-live.png)](media/development-live.png) |
 
-The [test fixture](../tests/wayland/model.py) supplies a repeatable example. The result screenshot shows saved history enabled. The video leaves it off. [Walk through a review](agents.md)
+- [Widget desktop](media/dock.png) · Starveil behind a project note, clock, system monitor and centered Dock.
+- [Full-width Taskbar](media/taskbar.png) · Start and apps sit on the left. Tray controls and the clock sit on the right.
+- [Quick launcher](media/quick.png) · Press Super+A and type part of a name to narrow the list of applications.
+- [Customize Start](media/start-editor-grid.png) · Try the compact grid and choose the search position, menu behavior and accent.
+- [Command palette](media/palette.png) · Search for an agent action while a Lumen window is open on the right.
+- [Widget library](media/widgets.png) · Add a clock, a system monitor or a quick note without putting files on the desktop.
+- [Development widgets](media/development-live.png) · Watch a running agent task, the Git branch and recent file changes in a project.
+- [Wallpaper gallery](media/wallpaper-gallery.png) · Choose a scene, set the frame limit or switch to a still background.
+- [Notifications](media/inbox-open.png) · Open the tray to see messages from applications and toggle Do Not Disturb.
+- [Recycle Bin](media/trash.png) · See the bin status and open its contents in Lumen.
 
-## Local MCP
+### Windows and files
 
-Press **Ctrl+Alt+M** to [connect a local client](mcp-clients.md). The first switch allows read-only access to desktop status. A client can request a change only after you enable desktop requests. Review the action and approve it once or let it expire.
-
-| Set up the local connection | Review a Dock request |
+| Drop-down terminal | Image preview |
 | --- | --- |
-| [![Local MCP settings with a sample client command and access disabled](media/local-mcp.png)](media/local-mcp.png) | [![A local client asks to switch to a Dock with a time limit for approval](media/mcp-approval.png)](media/mcp-approval.png) |
+| [![Adjust the font, opacity, size and position from the top-right terminal controls.](media/terminal.png)](media/terminal.png) | [![Inspect an image and its file properties without leaving the folder.](media/lumen-image.png)](media/lumen-image.png) |
 
-## Built-in help and wallpaper import
+- [Konsole on Aster](media/windows-active.png) · A terminal window with title bar controls on the nested desktop.
+- [Position a window](media/window-management.png) · Select Lumen and use the position grid to place it in the right half of the display.
+- [Saved layouts](media/saved-layouts.png) · Name a group of window positions and restore it later.
+- [Application rules](media/settings-app-rules.png) · Choose where windows of an application should appear.
+- [Drop-down terminal](media/terminal.png) · Adjust the font, opacity, size and position from the top-right terminal controls.
+- [Image preview](media/lumen-image.png) · Inspect an image and its file properties without leaving the folder.
+- [Text preview](media/lumen-text.png) · Read a project README beside the file list.
+- [Lumen icon grid](media/lumen-file-icons.png) · Folders, documents, code, archives and media have distinct SVG icons.
+- [Fixed preview width](media/lumen-wide-csv.png) · A wide CSV row wraps inside the preview pane and leaves room for files.
 
-| Aster guide · F1 | Import an SVG |
+### Projects and agents
+
+| Work side by side | Approve an edit |
 | --- | --- |
-| [![The built-in guide with current desktop mode and access flags](media/aster-guide.png)](media/aster-guide.png) | [![Aster's file browser shows the selected SVG and its path](media/svg-picker.png)](media/svg-picker.png) |
-| Read the [same instructions](aster-guide.md) supplied to local chat and agent tasks. | Choose an [animated wallpaper](wallpapers.md) from inside Aster. |
+| [![Read a simulated review beside Signal Lab’s sample files.](media/agent-split.png)](media/agent-split.png) | [![Compare the old and new lines before allowing a one-time change.](media/action-edit.png)](media/action-edit.png) |
 
-## Tour
+- [Project Workspaces](media/workspaces.png) · Return to a recent project or show archived workspaces.
+- [Choose a folder](media/project-folder.png) · Select the embedding lab directory in Aster’s folder picker.
+- [Project permissions](media/workspace-settings.png) · Decide which files and actions a project can offer to agents.
+- [Assistant](media/assistant.png) · A formatted example reply with headings, lists and a copyable code sample.
+- [Agent Center](media/agents.png) · Choose Reviewer for a task in the sample Iterator Lab workspace.
+- [Review before sending](media/agent-review.png) · Inspect the request and the selected Rust function before contacting a model.
+- [Review result](media/agent-result.png) · A simulated response suggests two tests for an iterator.
+- [Work side by side](media/agent-split.png) · Read a simulated review beside Signal Lab’s sample files.
+- [Approve an edit](media/action-edit.png) · Compare the old and new lines before allowing a one-time change.
+- [Approve a check](media/action-check.png) · Inspect the command, files and resource limits for a proposed check.
+- [Agent activity](media/action-activity.png) · Review completed actions and inspect an eligible undo.
+- [External client](media/client-review.png) · Check the destination and prompt before sending a task to a test client.
+- [Local MCP](media/local-mcp.png) · Enable local access and choose whether to share workspace names or accept desktop requests.
+- [Confirm a request](media/mcp-approval.png) · Decide whether to let a local client switch the Taskbar to a Dock.
 
-The following recording and gallery show the earlier Phase 1 desktop. [Download the Phase 1 MP4](media/phase-1/aster-tour.mp4)
+### Calendar and reminders
 
-https://github.com/user-attachments/assets/79a04f7a-cc1f-4179-8f11-582f35506cd7
-
-The silent recording lasts 26 seconds. The conversation uses a fixed example so the tour works without a model. The second terminal tab compiles [a matching Rust file](../src/shell/tests/iterator.rs) and runs three tests. The assistant never runs the command.
-
-| Time | What happens |
+| Agenda for a day | Multi-day event |
 | --- | --- |
-| 0–4 s | The full-width taskbar switches to a centered Dock. |
-| 4–6 s | The clock opens a calendar. A clipboard hint appears in front of it. |
-| 6–11 s | The widget library opens and the Dusk background changes to animated Northlight. |
-| 11–13 s | Typing `kon` filters the Quick Launch list. |
-| 13–18 s | The assistant explains how to sum even numbers. Its panel expands and returns to its previous size. |
-| 18–22 s | A second terminal tab displays the function, compiles it and runs its tests. |
-| 22–26 s | The result and explanation sit side by side. The drawer and assistant close to reveal the canvas. |
+| [![Colored dots mark a vacation, a snowshoe tour and lunch on the same day.](media/calendar-colors.png)](media/calendar-colors.png) | [![Schedule a vacation from February 1 through February 28.](media/calendar-vacation.png)](media/calendar-vacation.png) |
 
-## Two layouts, one desktop
+- [Agenda for a day](media/calendar-colors.png) · Colored dots mark a vacation, a snowshoe tour and lunch on the same day.
+- [Multi-day event](media/calendar-vacation.png) · Schedule a vacation from February 1 through February 28.
+- [Choose a color](media/calendar-swatches.png) · Pick a preset or enter a custom event color.
+- [12-hour clock](media/calendar-12h.png) · An event spans midnight from 11:45 PM to 12:15 AM.
+- [24-hour clock](media/calendar-24h.png) · The same event uses 23:45 and 00:15 in the 24-hour format.
+- [Snooze an alarm](media/calendar-alarm.png) · Snooze the airport reminder for five minutes or dismiss it from the calendar.
+- [Tasks and events](media/calendar-agenda.png) · Check off a task or edit an entry from the day’s agenda.
 
-| Traditional taskbar | Floating Dock |
+### Aster Settings
+
+| Settings home | High contrast |
 | --- | --- |
-| [![Full-width panel with labels and a right-aligned tray](media/phase-1/taskbar.png)](media/phase-1/taskbar.png) | [![Centered Dock with icons and a clock](media/phase-1/dock.png)](media/phase-1/dock.png) |
-| [Adjust the visible items](media/phase-1/items.png) | [Choose the size, alignment and spacing](media/phase-1/appearance.png) |
+| [![Seven groups organize controls for the desktop, apps, devices, access and projects.](media/aster-settings.png)](media/aster-settings.png) | [![Change text size, contrast and motion from one page.](media/accessibility-contrast.png)](media/accessibility-contrast.png) |
 
-Right-click the panel to switch layouts. Choose [auto-hide or hide when covered](media/phase-1/behavior.png). The [calendar follows the clock](media/phase-1/calendar.png), and [hover labels remain visible](media/phase-1/hover.png) above open panels.
-
-## Local AI and a terminal
-
-[![Two terminal tabs and the assistant side by side, with three passing Rust tests](media/phase-1/workspace.png)](media/phase-1/workspace.png)
-
-| Assistant | Drop-down terminal |
-| --- | --- |
-| [![Formatted answer with a code block, numbered steps and a table of expected results](media/phase-1/assistant.png)](media/phase-1/assistant.png) | [![Two terminal tabs with three passing tests in the active tab](media/phase-1/terminal.png)](media/phase-1/terminal.png) |
-| [See the resized panel](media/phase-1/assistant-resized.png) | [Change font, opacity and placement](media/phase-1/terminal-settings.png) |
-
-## Launch and personalize
-
-| Start | Quick Launch |
-| --- | --- |
-| [![Application catalog with favorites and pin controls](media/phase-1/start.png)](media/phase-1/start.png) | [![Search for kon with matching apps in the center of the screen](media/phase-1/quick-launch.png)](media/phase-1/quick-launch.png) |
-| [Configure the Start menu](media/phase-1/start-settings.png) | [Search shortcuts](launcher.md) |
-
-| Widget editor | Clipboard and recycle bin |
-| --- | --- |
-| [![Create a widget with live time and resource fields](media/phase-1/widget-editor.png)](media/phase-1/widget-editor.png) | [![Clipboard and trash popups with sample text, files and an image](media/phase-1/tray.png)](media/phase-1/tray.png) |
-| [Write a reusable template](widgets.md) | [Two separate tray popups shown together with sample data](tray.md) |
-
-## Northlight
-
-[![An animated aurora above layered mountains, a moonlit lake and pine trees behind the widget canvas](media/phase-1/canvas.png)](media/phase-1/canvas.png)
-
-Try the [bundled SVG](../assets/wallpapers/aurora.svg) or import your own. [Motion settings](media/phase-1/motion.png) show measured fps and the active renderer. The [wallpaper guide](wallpapers.md) covers smoothing, lower frame rates and SVG authoring.
+- [Settings home](media/aster-settings.png) · Seven groups organize controls for the desktop, apps, devices, access and projects.
+- [Find a setting](media/settings-search.png) · Search for power to find battery, brightness and lock settings.
+- [Taskbar and Dock](media/settings-taskbar.png) · Preview the layout and adjust the panel size, edge and alignment.
+- [Terminal defaults](media/settings-terminal.png) · See how the font and placement will look before returning to a shell.
+- [High contrast](media/accessibility-contrast.png) · Change text size, contrast and motion from one page.
+- [Language and time](media/language-compact.png) · Set the language and clock format in a compact Spanish interface.
+- [Network and Wi-Fi](media/devices-network.png) · Inspect connections in a test environment with simulated devices.
+- [App compatibility](media/settings-compatibility.png) · Review the optional XWayland setting and its effect on older applications.
+- [Ollama context](media/workspace-context.png) · Choose 8K, 16K, 32K tokens or the server default for the guide, conversation, attachments and model response.
+- [Activity controls](media/settings-agent-activity.png) · Manage session records and the option to retain undo copies.
+- [Backup and restore](media/backups.png) · Choose which groups of saved preferences to export.
+- [Updates and recovery](media/settings-updates.png) · Choose a package and inspect its signature before installation.
