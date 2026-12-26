@@ -35,8 +35,7 @@ fn click(name: &str) {
 fn open(shell: &Rc<Shell>) {
     shell.show(Page::Settings);
     pump(170);
-    // Launching an app in Aster can minimize Settings in place. Reopening
-    // it already shows the launch list in that case.
+    // Launching an app keeps Settings and the current page open.
     if control("settings-page-project-apps").is_none() {
         click("settings-nav-project-apps");
     }
@@ -213,6 +212,18 @@ fn project_app_windows() {
     );
     let tasks = shell.panel.get().unwrap().tasks();
     if cosmic {
+        // Launching applications keeps native Settings visible. Verify it
+        // is still there, then close it for the two-document grouping case.
+        until(|| {
+            tasks
+                .live
+                .borrow()
+                .iter()
+                .any(|w| w.app_id == crate::SHELL_ID && !w.minimized)
+        });
+        shell.show(crate::shell::Page::Settings);
+        shell.close();
+        until(|| tasks.live.borrow().is_empty());
         let first = fixture("Source editor");
         let other = fixture("Review notes");
         until(|| {
