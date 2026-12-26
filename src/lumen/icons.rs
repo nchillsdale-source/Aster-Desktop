@@ -196,15 +196,28 @@ artwork! {
 /// cannot create new keys, even when browsing millions of distinct objects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Size {
+    Small = 16,
     Sidebar = 18,
     Details = 22,
+    Medium = 32,
     Grid = 48,
+    Large = 64,
+    ExtraLarge = 80,
+    Gallery = 96,
 }
 
 #[derive(Default)]
 pub(super) struct Cache(HashMap<(Icon, Size), Option<Pixbuf>>);
 
 impl Cache {
+    /// Keep only the current list size and the two sizes used elsewhere
+    /// (Places and the preview). Zooming must not keep a full icon set at
+    /// every step for the lifetime of the window.
+    pub fn retain_size(&mut self, current: Size) {
+        self.0
+            .retain(|(_, size), _| *size == current || matches!(size, Size::Sidebar | Size::Grid));
+    }
+
     pub fn get(&mut self, icon: Icon, size: Size) -> Option<Pixbuf> {
         self.0
             .entry((icon, size))
