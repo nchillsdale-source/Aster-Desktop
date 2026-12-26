@@ -41,7 +41,7 @@ fn review_card(shell: &Shell, request: &Pending) -> gtk::Box {
     let head = ui::hbox(8);
     head.add(&ui::icon("dialog-question-symbolic", 18));
     head.pack_start(
-        &ui::paragraph(tr("Desktop request"), "pref-title"),
+        &ui::paragraph(tr("Desktop Request"), "pref-title"),
         true,
         true,
         0,
@@ -77,28 +77,28 @@ fn review_card(shell: &Shell, request: &Pending) -> gtk::Box {
         Tool::Switch(_) => match &request.guard {
             Guard::Switch(target, _) => format!(
                 "{} {} · {}",
-                tr("Switch to workspace"),
+                tr("Switch to Workspace"),
                 target.id,
                 target.name
             ),
-            _ => tr("Switch to workspace").to_owned(),
+            _ => tr("Switch to Workspace").to_owned(),
         },
-        Tool::Draft { role, .. } => format!("{} · {}", tr("Prepare an editable draft"), tr(role)),
-        Tool::Calendar(draft) => format!("{} · {}", tr("Prepare an editable draft"), draft.kind()),
-        Tool::CenteredDock => tr("Switch to a centered Dock").to_owned(),
-        Tool::Wallpaper(name) => format!("{} · {name}", tr("Set wallpaper")),
-        Tool::Terminal(count) => format!("{} · {count}", tr("Open terminal tabs")),
-        Tool::Widget(kind) => format!("{} · {}", tr("Add widget"), tr(kind.name())),
+        Tool::Draft { role, .. } => format!("{} · {}", tr("Prepare an Editable Draft"), tr(role)),
+        Tool::Calendar(draft) => format!("{} · {}", tr("Prepare an Editable Draft"), draft.kind()),
+        Tool::CenteredDock => tr("Switch to a Centered Dock").to_owned(),
+        Tool::Wallpaper(name) => format!("{} · {name}", tr("Set Wallpaper")),
+        Tool::Terminal(count) => format!("{} · {count}", tr("Open Terminal Tabs")),
+        Tool::Widget(kind) => format!("{} · {}", tr("Add Widget"), tr(kind.name())),
         Tool::Clock(enabled) => tr(if *enabled {
-            "Use a 24-hour clock"
+            "Use a 24-Hour Clock"
         } else {
-            "Use a 12-hour clock"
+            "Use a 12-Hour Clock"
         })
         .to_owned(),
         Tool::Silent(enabled) => tr(if *enabled {
-            "Turn on Do Not Disturb"
+            "Turn On Do Not Disturb"
         } else {
-            "Turn off Do Not Disturb"
+            "Turn Off Do Not Disturb"
         })
         .to_owned(),
         Tool::Status | Tool::Workspaces => unreachable!("read-only requests have no review"),
@@ -109,7 +109,7 @@ fn review_card(shell: &Shell, request: &Pending) -> gtk::Box {
     card.add(&ui::paragraph(tr("A process on your account sent this request. Aster cannot verify the app or model. Approve only actions you recognize."),"warning"));
     let project = shell.project();
     let context = match &request.action {
-        Tool::Switch(_) => format!("{} · {}", tr("Current workspace"), project.name),
+        Tool::Switch(_) => format!("{} · {}", tr("Current Workspace"), project.name),
         Tool::Native(action) if matches!(action.target, Target::Panel(_)) => {
             let panel = shell.panel_status();
             let layout = if panel["layout"] == "dock" {
@@ -122,7 +122,7 @@ fn review_card(shell: &Shell, request: &Pending) -> gtk::Box {
             } else {
                 "bottom edge"
             };
-            format!("{} · {} · {}", tr("Current panel"), tr(layout), tr(edge))
+            format!("{} · {} · {}", tr("Current Panel"), tr(layout), tr(edge))
         }
         _ => format!("{} · {}", tr("Workspace"), project.name),
     };
@@ -158,6 +158,26 @@ fn review_card(shell: &Shell, request: &Pending) -> gtk::Box {
     card
 }
 
+/// The shell permits one Local MCP window and one Settings page. Weak
+/// references let either close independently without retaining a request,
+/// a form or an entire tool window until the next connection.
+#[derive(Default)]
+pub(super) struct View {
+    root: glib::WeakRef<gtk::Box>,
+    policy: RefCell<Weak<Policy>>,
+}
+
+/// Wayland keeps iconified toplevels mapped. A covered preview tool also
+/// shares its GtkWindow with the active editor. Check both kinds of focus
+/// before suppressing a reminder or moving keyboard focus.
+fn foreground(shell: &Shell, widget: &impl IsA<gtk::Widget>) -> bool {
+    shell.in_front(widget)
+        && widget
+            .toplevel()
+            .and_then(|top| top.downcast::<gtk::Window>().ok())
+            .is_some_and(|host| host.is_active())
+}
+
 impl Bridge {
     pub fn panel(self: &Rc<Self>) -> gtk::Widget {
         self.view_for(false)
@@ -173,37 +193,66 @@ impl Bridge {
             root.set_widget_name("settings-mcp");
         }
         root.style_context().add_class("local-mcp");
-        self.view.set(Some(&root));
-        self.render();
-        // Settings and standalone MCP can both be minimized. Reattach the
-        // current, mapped view and show only a live, unexpired request.
+        let slot = usize::from(embedded);
+        self.views[slot].root.set(Some(&root));
+        self.render_one(&self.views[slot], &root);
+        // Reattach only this form on restore. A preview minimize unmaps it
+        // while the sibling form may still be live and receiving updates.
         root.connect_map(glib::clone!(@weak self as bridge => move |view| {
-            if bridge.view.upgrade().as_ref()!=Some(view) {
-                bridge.view.set(Some(view));
-                bridge.render();
+            let target = &bridge.views[slot];
+            if target.root.upgrade().as_ref() != Some(view) {
+                target.root.set(Some(view));
+                bridge.render_one(target, view);
             }
         }));
         root.connect_unmap(glib::clone!(@weak self as bridge => move |view| {
-            if bridge.view.upgrade().as_ref()==Some(view) {
-                bridge.view.set(None);
+            let target = &bridge.views[slot];
+            if target.root.upgrade().as_ref() == Some(view) {
+                target.root.set(None);
+                target.policy.take();
             }
         }));
         root.upcast()
     }
 
+    pub(super) fn review_in_front(&self, shell: &Shell) -> bool {
+        self.views.iter().any(|slot| {
+            slot.root
+                .upgrade()
+                .is_some_and(|root| foreground(shell, &root))
+        })
+    }
+
+    /// Toggling a grant must not rebuild either page, even if the other
+    /// one currently has its own scroll position and keyboard selection.
+    fn sync_policies(&self) {
+        for slot in &self.views {
+            let current = slot.policy.borrow().upgrade();
+            if let Some(policy) = current {
+                policy.sync(self);
+            }
+        }
+    }
+
     pub(super) fn render(self: &Rc<Self>) {
-        let Some(root) = self.view.upgrade() else {
-            return;
-        };
+        for slot in &self.views {
+            if let Some(root) = slot.root.upgrade() {
+                self.render_one(slot, &root);
+            }
+        }
+    }
+
+    fn render_one(self: &Rc<Self>, slot: &View, root: &gtk::Box) {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
+        slot.policy.take();
         for child in root.children() {
             root.remove(&child);
         }
         let embedded = root.widget_name() == "settings-mcp";
         let root = if embedded {
-            root
+            root.clone()
         } else {
             let head = ui::window::header(
                 tr("Local MCP"),
@@ -213,7 +262,7 @@ impl Bridge {
             let back = ui::icon_button("go-previous-symbolic", tr("Back to Agent Center"));
             back.connect_clicked(glib::clone!(@weak shell=>move|_|shell.show(Page::Agents)));
             head.add(&back);
-            ui::window::body(&root, &head, 12)
+            ui::window::body(root, &head, 12)
         };
 
         if let Some(request) = self.pending.borrow().as_ref() {
@@ -226,7 +275,7 @@ impl Bridge {
             // deciding, and keep its path out of every response to the client.
             let destination = match &request.guard {
                 Guard::Switch(target, _) if target.id == 0 => {
-                    Some(tr("Original desktop").to_owned())
+                    Some(tr("Original Desktop").to_owned())
                 }
                 Guard::Switch(_, folder) | Guard::Folder(folder) => {
                     Some(folder.path().display().to_string())
@@ -246,11 +295,11 @@ impl Bridge {
                 _ => None,
             };
             if let Some(text) = draft {
-                review.add(&ui::label(tr("Draft from client"), "pref-title"));
+                review.add(&ui::label(tr("Draft from Client"), "pref-title"));
                 let field = gtk::TextView::new();
                 field.set_widget_name("mcp-draft");
                 if let Some(a) = field.accessible() {
-                    a.set_name(tr("Draft from client"));
+                    a.set_name(tr("Draft from Client"));
                 }
                 field.set_editable(false);
                 field.set_wrap_mode(gtk::WrapMode::WordChar);
@@ -264,22 +313,26 @@ impl Bridge {
             let buttons = ui::hbox(8);
             let off = ui::button(tr("Disconnect"), "danger");
             off.set_widget_name("mcp-end-access");
-            off.connect_clicked(
-                glib::clone!(@weak self as bridge=>move |b|if b.is_mapped(){bridge.disable();bridge.render();}),
-            );
+            off.connect_clicked(glib::clone!(@weak self as bridge, @weak shell => move |b| {
+                if shell.in_front(b) {
+                    bridge.notice.take();
+                    bridge.disable();
+                    bridge.render();
+                }
+            }));
             buttons.pack_end(&off, false, false, 0);
             let deny = ui::button(tr("Decline"), "secondary");
             deny.set_widget_name("mcp-decline");
-            deny.connect_clicked(
-                glib::clone!(@weak self as bridge=>move |b|if b.is_mapped(){bridge.resolve(token,false)}),
-            );
-            let approve = ui::button(tr("Approve once"), "primary");
+            deny.connect_clicked(glib::clone!(@weak self as bridge, @weak shell => move |b| {
+                if shell.in_front(b) { bridge.resolve(token, false); }
+            }));
+            let approve = ui::button(tr("Approve Once"), "primary");
             approve.set_widget_name("mcp-allow-once");
             if let Some(a) = approve.accessible() {
                 a.set_description(tr("Allow only the action shown above."));
             }
-            approve.connect_clicked(glib::clone!(@weak self as bridge=>move |b|{
-                if b.is_mapped(){bridge.resolve(token,true);}
+            approve.connect_clicked(glib::clone!(@weak self as bridge, @weak shell => move |b| {
+                if shell.in_front(b) { bridge.resolve(token, true); }
             }));
             // The old Disconnect position must never become Approve when
             // a new request arrives under the user's pointer.
@@ -287,9 +340,11 @@ impl Bridge {
             buttons.pack_start(&approve, false, false, 0);
             root.add(&buttons);
             root.show_all();
-            glib::idle_add_local_once(
-                glib::clone!(@weak deny=>move||if deny.is_mapped(){deny.grab_focus();}),
-            );
+            glib::idle_add_local_once(glib::clone!(@weak deny, @weak shell => move || {
+                // A different tool may have opened since this request
+                // arrived. Never redirect its keystrokes to this form.
+                if foreground(&shell, &deny) { deny.grab_focus(); }
+            }));
             return;
         }
 
@@ -298,7 +353,7 @@ impl Bridge {
         access.set_widget_name("mcp-permissions");
         access.style_context().add_class("pref-group");
         let enable=toggle(&access,
-            "Enable local MCP",
+            "Enable Local MCP",
             "Any app under your Linux account can read desktop status, task counts and panel layout. No network port opens.");
         access.add(&ui::paragraph(
             tr("A cloud client may send these details to its provider."),
@@ -306,10 +361,10 @@ impl Bridge {
         ));
         access.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let names=toggle(&access,
-            "Share workspace names",
+            "Share Workspace Names",
             "Share names and IDs of unarchived workspaces across this session. Folder paths stay private.");
         let requests=toggle(&access,
-            "Allow desktop requests",
+            "Allow Desktop Requests",
             "Review each action with Ctrl+Alt+M. Clients can ask to open desktop tools, start terminal tabs, customize the desktop or prepare drafts. Switching workspaces also requires name sharing.");
         access.add(&ui::paragraph(
             tr("Clients cannot read files, run commands or approve actions."),
@@ -320,7 +375,7 @@ impl Bridge {
         setup.style_context().add_class("pref-group");
         let client = ui::hbox(8);
         client.pack_start(
-            &ui::paragraph(tr("Client command · stdio"), "pref-title"),
+            &ui::paragraph(tr("Client Command · stdio"), "pref-title"),
             true,
             true,
             0,
@@ -338,7 +393,7 @@ impl Bridge {
             let runtime = transport::session_dir(preview_bus).ok();
             let entry = client_entry(&command, preview_bus, runtime.as_deref());
             for (label, source) in [
-                ("Copy path", command.clone()),
+                ("Copy Path", command.clone()),
                 ("Copy JSON", serde_json::to_string_pretty(&entry).unwrap()),
             ] {
                 let label = tr(label);
@@ -410,6 +465,7 @@ impl Bridge {
             disconnect,
             syncing: Cell::new(false),
         });
+        slot.policy.replace(Rc::downgrade(&policy));
         policy.connect(self);
         access.connect_map(
             glib::clone!(@strong policy,@weak self as bridge => move |_|policy.sync(&bridge)),
@@ -465,9 +521,9 @@ impl Policy {
         let status = if !enabled {
             "Off"
         } else if bridge.controls.get() {
-            "Ask each time"
+            "Ask Each Time"
         } else {
-            "Read only"
+            "Read Only"
         };
         self.badge.set_text(tr(status));
         self.disclosure.set_text(tr(if !enabled {
@@ -486,10 +542,10 @@ impl Policy {
     fn connect(self: &Rc<Self>, bridge: &Rc<Bridge>) {
         self.disconnect.connect_clicked(
             glib::clone!(@weak self as page, @weak bridge => move |b| {
-                if b.is_mapped() {
+                if bridge.shell.upgrade().is_some_and(|shell| shell.in_front(b)) {
                     bridge.notice.take();
                     bridge.disable();
-                    page.sync(&bridge);
+                    bridge.sync_policies();
                     page.enable.grab_focus();
                 }
             }),
@@ -499,7 +555,8 @@ impl Policy {
                 if page.syncing.get() || !b.is_mapped() {return;}
                 // Reject late signals after disconnect, even from a control
                 // that was sensitive when GTK started animating its slider.
-                if !b.is_sensitive() || bridge.waiting() {
+                if !b.is_sensitive() || bridge.waiting()
+                    || !bridge.shell.upgrade().is_some_and(|shell| shell.in_front(b)) {
                     page.sync(&bridge);
                     return;
                 }
@@ -517,7 +574,7 @@ impl Policy {
                     if b==&page.names {bridge.share_names.set(value);}
                     if b==&page.requests {bridge.controls.set(value);}
                 }
-                page.sync(&bridge);
+                bridge.sync_policies();
             }));
         }
     }
