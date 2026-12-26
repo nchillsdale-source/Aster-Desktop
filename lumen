@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Open a standalone Lumen window without starting Aster's desktop services.
+# Preserve the caller's working directory, including spaces and non-UTF-8
+# path bytes. The file manager does not need any credentials.
+set -euo pipefail
+unset CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    echo 'Usage: ./lumen [FOLDER]'
+    exit 0
+fi
+base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+exec "$base/run" --files "$@"
