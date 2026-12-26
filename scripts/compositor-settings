@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Shared Aster frame and shortcut defaults. The caller supplies only the
+# disposable winit directory or the private Aster compositor subdirectory.
+# Never overwrite a sibling COSMIC desktop's own configuration.
+set -euo pipefail
+base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+XDG_CONFIG_HOME=$1
+shortcuts="$XDG_CONFIG_HOME/cosmic/com.system76.CosmicSettings.Shortcuts/v1"
+mkdir -p "$shortcuts"
+# Login-only bindings never appear in the disposable desktop. Super+L
+# reaches the locker even when the shell is restarting after a failure.
+if [[ ${2:-} == login ]]; then
+    sed '$d' "$base/assets/shortcuts.ron" >"$shortcuts/custom"
+    cat >>"$shortcuts/custom" <<'LOGIN_RON'
+    (modifiers: [Super], key: "l"): Spawn("/usr/bin/systemctl --user start aster-lock.service"),
+    (modifiers: [Ctrl, Alt], key: "Delete"): Spawn("/usr/bin/gapplication action io.asterdesktop.Shell session-menu"),
+}
+LOGIN_RON
+else
+    cp "$base/assets/shortcuts.ron" "$shortcuts/custom"
+fi
+printf '{}\n' > "$shortcuts/defaults"
+printf '{}\n' > "$shortcuts/system_actions"
+settings="$XDG_CONFIG_HOME/cosmic/com.system76"
+mkdir -p "$settings.CosmicComp/v1" "$settings.CosmicTk/v1" "$settings.CosmicSettings.WindowRules/v1"
+# Aster manages its own per-application rules. An explicit empty vendor
+# list keeps the fork independent of any COSMIC desktop defaults.
+printf '[]\n' > "$settings.CosmicSettings.WindowRules/v1/tiling_exception_defaults"
+printf 'false\n' > "$settings.CosmicComp/v1/active_hint"
+printf 'true\n' > "$settings.CosmicTk/v1/show_minimize"
+printf 'true\n' > "$settings.CosmicTk/v1/show_maximize"
+# Without an explicit mode, libcosmic loads the built-in dark defaults and
+# never reads the icon_theme entry in a new, otherwise empty profile.
+mkdir -p "$settings.CosmicTheme.Mode/v1" "$settings.CosmicTheme.Dark/v2"
+printf 'true\n' > "$settings.CosmicTheme.Mode/v1/is_dark"
+printf '"Aster"\n' > "$settings.CosmicTheme.Dark/v2/icon_theme"
+# Match Lumen on server-decorated windows. libcosmic v2 reads the whole
+# background container as one RON value, including its component states.
+# The stock floating corner is already 12px. Keep the compositor's focus
+# dimming, hit targets and square maximized corners intact.
+cat > "$settings.CosmicTheme.Dark/v2/background" <<'RON'
+(
+    base: "#1D212BFF", on: "#F4F5FBFF", divider: "#303541FF", small_widget: "#FFFFFF14",
+    component: (
+        base: "#282D39FF", on: "#EEF1F8FF", hover: "#343945FF", pressed: "#414756FF",
+        selected: "#414756FF", selected_text: "#F4F5FBFF", focus: "#FFBD96FF",
+        divider: "#333846FF", border: "#333846FF", disabled_border: "#303541FF",
+        disabled: "#212530FF", on_disabled: "#A5ACB9FF",
+    ),
+)
+RON
+printf 'Some("#EEF1F8FF")\n' > "$settings.CosmicTheme.Dark/v2/accent_text"
+# The window hint is an optional Srgb struct, unlike accent_text which
+# uses a hex color decoder. Match Aster's #FFBD96 keyboard focus ring.
+printf 'Some((red:1.0,green:0.7411765,blue:0.5882353))\n' > "$settings.CosmicTheme.Dark/v2/window_hint"
