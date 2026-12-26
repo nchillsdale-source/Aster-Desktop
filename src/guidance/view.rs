@@ -2,6 +2,7 @@
 //! reference is sent to external clients. Keep both views tied to the
 //! same embedded text so documentation can never drift between windows.
 use super::*;
+use crate::{locale::tr, shell::GuideOrigin};
 
 /// Keep full keyboard shortcuts, hyphenated names and Markdown labels
 /// searchable with ordinary words (Wi-Fi, wifi, Super+A and Super A).
@@ -12,27 +13,33 @@ fn key(text: &str) -> String {
         .collect()
 }
 
-pub fn page(shell: &Rc<Shell>, from_agents: bool, search: &gtk::SearchEntry) -> gtk::Widget {
-    let head = ui::window::header("Aster guide", "help-browser-symbolic", "Close Aster guide");
-    let back = ui::icon_button("go-previous-symbolic", "Back from Aster guide");
-    back.connect_clicked(glib::clone!(@weak shell =>move |_|shell.show(if from_agents{Page::Agents}else{Page::Assistant})));
-    head.add(&back);
-    let inspect = gtk::ToggleButton::with_label("AI instructions");
+pub fn page(shell: &Rc<Shell>, origin: GuideOrigin, search: &gtk::SearchEntry) -> gtk::Widget {
+    let head = ui::window::header(
+        tr("Aster User Guide"),
+        "aster-user-guide",
+        tr("Close Aster User Guide"),
+    );
+    if origin.parent().is_some() {
+        let back = ui::icon_button("go-previous-symbolic", tr("Back from Aster User Guide"));
+        back.connect_clicked(glib::clone!(@weak shell =>move |_| shell.leave_guide(origin)));
+        head.add(&back);
+    }
+    let inspect = gtk::ToggleButton::with_label(tr("AI Instructions"));
     inspect.style_context().add_class("secondary");
     inspect.set_widget_name("guide-inspect");
-    inspect.set_tooltip_text(Some("Inspect the instructions for local AI"));
+    inspect.set_tooltip_text(Some(tr("Inspect the instructions for local AI")));
     head.add(&inspect);
 
     let stack = gtk::Stack::new();
     stack.set_homogeneous(false);
     let reference = ui::vbox(12);
     search.set_widget_name("guide-search");
-    search.set_placeholder_text(Some("Search the guide"));
-    search.set_tooltip_text(Some("Search the guide · Ctrl+F"));
+    search.set_placeholder_text(Some(tr("Search the guide")));
+    search.set_tooltip_text(Some(tr("Search the guide · Ctrl+F")));
     search.set_max_length(120);
     search.set_width_chars(10);
     if let Some(info) = search.accessible() {
-        info.set_name("Search the guide");
+        info.set_name(tr("Search the guide"));
     }
     reference.add(search);
 
@@ -51,7 +58,7 @@ pub fn page(shell: &Rc<Shell>, from_agents: bool, search: &gtk::SearchEntry) -> 
         sections.push((key(section), article));
     }
     let empty = ui::paragraph(
-        "No matching topics. Try a shortcut or a name like Wi-Fi.",
+        tr("No matching topics. Try a shortcut or a name like Wi-Fi."),
         "muted",
     );
     empty.set_widget_name("guide-empty");
@@ -78,7 +85,7 @@ pub fn page(shell: &Rc<Shell>, from_agents: bool, search: &gtk::SearchEntry) -> 
     }));
 
     let prompt = ui::vbox(12);
-    prompt.add(&ui::paragraph("Assistant and local Agent Center tasks receive this guide with the current mode and permissions. External clients receive the public guide without those details.", "caption"));
+    prompt.add(&ui::paragraph(tr("Assistant and local Agent Center tasks receive this guide with the current mode and permissions. External clients receive the public guide without those details."), "caption"));
     let raw = ui::paragraph("", "guide-prompt");
     raw.set_widget_name("guide-prompt");
     raw.set_selectable(true);
