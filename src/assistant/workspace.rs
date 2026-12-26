@@ -14,6 +14,10 @@ impl Assistant {
 
     pub fn configure(&self, project: &Project) {
         if let Some(chat) = self.chats.borrow().get(&project.id) {
+            if !project.access.local_ai {
+                chat.models.borrow_mut().clear();
+                chat.warning.take();
+            }
             if !project.access.local_ai && chat.request.borrow().is_some() {
                 chat.stop();
             }
@@ -48,7 +52,6 @@ impl Assistant {
                 state.shell = self.shell.clone();
                 state.workspace = id;
                 let chat = Rc::new(state);
-                chat.size.set(config::load("assistant-window"));
                 chat.remember.set(self.remember.get());
                 let model = config::load_for::<String>(id, "assistant-model");
                 if !model.contains(char::is_control) {
@@ -61,7 +64,6 @@ impl Assistant {
                     let mut messages = chat.messages.borrow_mut();
                     for (question, answer) in history.iter().skip(history.len().saturating_sub(8)) {
                         if question.len() <= 32768
-                            && answer.len() <= 131072
                             && !question.contains('\0')
                             && !answer.contains('\0')
                         {
@@ -77,6 +79,22 @@ impl Assistant {
 }
 
 impl Chat {
+    /// If clearing a saved conversation fails, keep it visible and let the
+    /// user retry. A clear-looking panel must not hide a surviving disk copy.
+    pub(super) fn clear_history(&self) {
+        if self.remember.get()
+            && config::save_for(self.workspace, "assistant-history", &Transcript::new()).is_err()
+        {
+            self.warning.replace(Some(
+                "Could not clear saved chat. Check profile storage and try again.".into(),
+            ));
+            return;
+        }
+        self.draft.take();
+        self.messages.borrow_mut().clear();
+        self.warning.take();
+    }
+
     pub(super) fn save_history(&self) {
         if !self.remember.get() {
             return;

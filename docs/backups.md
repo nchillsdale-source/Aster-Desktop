@@ -1,0 +1,54 @@
+# Backup & restore
+
+Press **Ctrl+Alt+S**, open **System → Backup & restore**. Use a portable JSON file to move preferences between Aster profiles or return to a known layout. A backup covers the current profile's saved settings. The Plasma window and dedicated Aster login use the main profile. Nested Aster uses its own [profile](workspaces.md#profiles).
+
+## Export a backup
+
+1. Select **Export** and tick the groups you want to keep. The count shows how many groups will be included. Select at least one.
+2. Choose **Browse** to select a destination folder or enter a full filename ending in `.json`. The suggested name includes the local date and time. Paths beginning with `~/` use your home folder.
+3. Choose **Save backup**. Aster creates a new file outside its profile. If a file already exists, choose another name.
+
+| Group | Included settings |
+| --- | --- |
+| Taskbar & Dock | Layout, alignment, sizes, spacing, opacity, labels, visibility, built-in controls and clock format |
+| Home start menu | Accent, list or grid, density, search position and opening behavior |
+| Terminal | Size and position percentages, font size and opacity |
+| Home wallpaper playback | Fit, smoothing, sampling rate and pause state |
+| Tool windows | Size, position, snapping and maximized state of Aster tools |
+| Accessibility | Interface text size, high contrast and reduced motion |
+| Language and dates | English or Spanish, date order and the first day of the week |
+
+The two reading and language groups are independent. You can transfer them separately or leave both unchecked. Automatic lock, display configurations, network profiles and account-wide application defaults stay on the original machine.
+
+The file contains plain text. It excludes projects, private paths, personal notes, calendar entries, clipboard history, app pins and favorites, font names, wallpaper art, credentials, AI history, commands and approvals. Home settings refer to the Home workspace, even if you export while working in a project. Keep separate copies of any personal files you need.
+
+## Review and restore
+
+1. Select **Restore**, choose the backup file and click **Review backup**. Aster displays the export time in your current time zone.
+2. Check the groups you want to restore. The counts compare the file with your saved preferences. Expand **Compare with saved settings** to see each difference from saved value to backup value. **Inspect all values in this backup** shows the exact JSON. A `null` value returns an option to its default. Unchecked groups stay unchanged.
+3. Choose **Restore on next start**. Check the listed groups and date. Aster stores the reviewed choices privately, so you can disconnect the drive containing the backup. To withdraw the request, choose **Cancel restore** before the next start.
+4. Close and reopen that Aster profile. For a dedicated login, save your work, sign out and sign back in. Returning to an already running desktop does not apply the restore.
+
+If Aster cannot read a group safely, the review explains the issue and leaves that group unchecked. Correct the problem and reopen the backup to include it. Comparison counts reflect the saved values at review time. A selected group also replaces later changes you save before restarting.
+
+After a successful change, **Review undo** lets you select groups from the previous settings. Choose **Undo on next start** and reopen the profile. Aster keeps one undo point. Each successful restore or undo replaces it.
+
+Restoring a backup from a fresh profile returns the taskbar and Dock to their separate defaults. The Dock starts centered and the taskbar starts left-aligned.
+
+## If a restore is interrupted
+
+Aster checks the profile under its exclusive lock before loading the desktop. It validates all selected files, records the previous values, then replaces each changed file atomically. If a write fails, Aster attempts to roll back immediately. On an interrupted start it retries recovery at the next launch, preserving newer edits to individual settings.
+
+A failed restore still lets you open the desktop. Check the reported file, free disk space and profile permissions. A pending restore can be cancelled until writing begins. If recovery is incomplete, preserve `restore-plan.json` in the [profile directory](usage.md) and reopen Aster after correcting the problem. That private record contains transferable settings for staging, recovery and undo. It is separate from the portable export.
+
+## File checks
+
+Aster accepts regular local files up to 64 KiB in the version 1 `aster-settings` format. It rejects symlinks, duplicate JSON keys, unexpected fields, incomplete groups, out-of-range values and unknown versions. Aster creates the file with owner-only permissions where supported. The destination filesystem must support atomic creation without overwriting existing files.
+
+The source checks use temporary profiles and private displays.
+
+```sh
+./dev cargo test --locked --bin aster-desktop backups::
+scripts/test-wayland portable_preferences
+scripts/test-wayland --nested portable_preferences
+```

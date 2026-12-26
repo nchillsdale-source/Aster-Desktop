@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <title>Lumen · dataset</title>
+  <defs>
+    <linearGradient id="cover" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#d6f1aa"/>
+      <stop offset="1" stop-color="#8ace66"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#fff3e8"/>
+      <stop offset="1" stop-color="#ffd3ad"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#cover)" stroke="#ffffff" stroke-opacity=".38" stroke-width=".7" stroke-linejoin="round"
+    d="M10 2H31L42 13V42A4 4 0 0 1 38 46H10A4 4 0 0 1 6 42V6A4 4 0 0 1 10 2Z"/>
+  <path fill="#3d2534" opacity=".14" d="M30 2.6 42 13V15H34Q30 15 30 10Z"/>
+  <path fill="#442023" opacity=".16" d="M31 3 42 13V14H34Q31 14 31 10Z"/>
+  <path fill="url(#fold)" stroke="#fff" stroke-width=".55" stroke-opacity=".55"
+    d="M31 2 42 13H34Q31 13 31 10Z"/>
+  <g transform="translate(12 15)" fill="#0b1730" fill-rule="evenodd">
+    <path d="M1 5A11 4.5 0 1 0 23 5A11 4.5 0 1 0 1 5ZM1 9Q12 14.5 23 9V13.5Q12 20 1 13.5ZM1 16.2Q12 22.6 23 16.2V20C23 25.2 1 25.2 1 20Z"/>
+  </g>
+</svg>

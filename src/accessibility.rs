@@ -1,0 +1,239 @@
+//! A profile-wide reading and motion policy. Save the three choices as
+//! one record. A failed save leaves the previous UI and animation state
+//! intact, even if a radio button has already changed its GTK selection.
+mod style;
+pub(crate) use style::install;
+
+use crate::{config, locale::tr, panel::Panel, ui, widgets::Board};
+use gtk::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Size {
+    #[default]
+    Standard,
+    Large,
+    Larger,
+}
+impl Size {
+    fn percent(self) -> u16 {
+        match self {
+            Self::Standard => 100,
+            Self::Large => 110,
+            Self::Larger => 125,
+        }
+    }
+}
+const SIZES: [Size; 3] = [Size::Standard, Size::Large, Size::Larger];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Preferences {
+    size: Size,
+    contrast: bool,
+    reduce_motion: bool,
+}
+
+thread_local! {
+    static CURRENT: Cell<Preferences> = Cell::new(Preferences::default());
+}
+
+pub(crate) fn reduce_motion() -> bool {
+    CURRENT.get().reduce_motion
+}
+
+/// Layout breakpoints use logical room at the current text size. No change
+/// to a physical display's DPI, resolution, scaling or refresh is involved.
+pub(crate) fn sidebar_width() -> i32 {
+    210 * i32::from(CURRENT.get().size.percent()) / 100
+}
+
+pub(crate) fn reading_width(width: i32) -> i32 {
+    width.saturating_mul(100) / i32::from(CURRENT.get().size.percent())
+}
+
+struct Controls {
+    board: Weak<Board>,
+    panel: Weak<Panel>,
+    sizes: Vec<gtk::RadioButton>,
+    contrast: gtk::CheckButton,
+    still: gtk::CheckButton,
+    reset: gtk::Button,
+    status: gtk::Label,
+    syncing: Cell<bool>,
+}
+
+impl Controls {
+    fn reflect(&self, value: Preferences) {
+        self.syncing.set(true);
+        for (button, size) in self.sizes.iter().zip(SIZES) {
+            if size == value.size {
+                button.set_active(true);
+            }
+        }
+        self.contrast.set_active(value.contrast);
+        self.still.set_active(value.reduce_motion);
+        self.reset.set_sensitive(value != Preferences::default());
+        self.syncing.set(false);
+    }
+
+    fn change(&self, edit: impl FnOnce(&mut Preferences)) {
+        if self.syncing.get() {
+            return;
+        }
+        let old = CURRENT.get();
+        let mut next = old;
+        edit(&mut next);
+        if next == old {
+            return;
+        }
+        if config::save("accessibility", &next).is_err() {
+            self.reflect(old);
+            self.status.set_text(tr(
+                "Could not save accessibility settings. The previous choices are still active.",
+            ));
+            self.status.show();
+            return;
+        }
+        self.status.hide();
+        style::apply(next);
+        if old.reduce_motion != next.reduce_motion {
+            if let Some(board) = self.board.upgrade() {
+                board.apply_motion_preference();
+            }
+        }
+        if old.reduce_motion != next.reduce_motion || old.size != next.size {
+            if let Some(panel) = self.panel.upgrade() {
+                panel.refresh_accessibility();
+            }
+        }
+        self.reflect(next);
+    }
+}
+
+fn option(body: &gtk::Box, id: &str, title: &str, detail: &str) -> gtk::CheckButton {
+    let button = gtk::CheckButton::with_label(tr(title));
+    button.set_widget_name(id);
+    button.style_context().add_class("pref-check");
+    if let Some(a) = button.accessible() {
+        a.set_name(tr(title));
+        a.set_description(tr(detail));
+    }
+    let help = ui::paragraph(tr(detail), "pref-help");
+    help.set_margin_start(25);
+    body.add(&button);
+    body.add(&help);
+    button
+}
+
+pub(crate) fn panel(board: &Rc<Board>, panel: &Rc<Panel>) -> gtk::Widget {
+    let root = ui::vbox(12);
+    let type_group = ui::preferences::group("");
+    let title = ui::hbox(9);
+    title.add(&ui::icon("aster-zoom-text", 20));
+    title.add(&ui::label(tr("Text size"), "pref-title"));
+    type_group.add(&title);
+    type_group.add(&ui::paragraph(
+        tr("Adjust menus and labels in Aster and Lumen. The terminal keeps its own font size."),
+        "pref-help",
+    ));
+    let options = ui::hbox(2);
+    options.style_context().add_class("pref-segments");
+    options.set_homogeneous(true);
+    let mut sizes: Vec<gtk::RadioButton> = Vec::new();
+    for size in SIZES {
+        let percent = size.percent();
+        let button = gtk::RadioButton::with_label(&format!("{percent}%"));
+        button.set_widget_name(&format!("access-size-{percent}"));
+        if let Some(first) = sizes.first() {
+            button.join_group(Some(first));
+        }
+        button.set_mode(false);
+        if let Some(a) = button.accessible() {
+            a.set_name(&format!("{}, {percent}%", tr("Text size")));
+        }
+        options.add(&button);
+        sizes.push(button);
+    }
+    type_group.add(&options);
+    root.add(&type_group);
+
+    let appearance = ui::preferences::group("");
+    let contrast = option(
+        &appearance,
+        "access-contrast",
+        "High contrast",
+        "Brighten text, control edges and keyboard focus. Scrollbars stay in their own space.",
+    );
+    appearance.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let still=option(&appearance,"access-motion","Reduce motion","Pause animated wallpapers, disable Dock magnification and reduce transitions. Your workspace preferences are preserved.");
+    root.add(&appearance);
+
+    let row = ui::hbox(12);
+    let reset = ui::button(tr("Use defaults"), "secondary");
+    reset.set_widget_name("access-reset");
+    reset.set_valign(gtk::Align::Center);
+    let help = ui::paragraph(tr("These options only affect Aster apps."), "pref-help");
+    row.pack_start(&help, true, true, 0);
+    row.add(&reset);
+    root.add(&row);
+    let status = ui::paragraph("", "warning");
+    status.set_widget_name("access-error");
+    status.set_no_show_all(true);
+    root.add(&status);
+    let form = Rc::new(Controls {
+        board: Rc::downgrade(board),
+        panel: Rc::downgrade(panel),
+        sizes,
+        contrast,
+        still,
+        reset,
+        status,
+        syncing: Cell::new(false),
+    });
+    form.reflect(CURRENT.get());
+    for (button, size) in form.sizes.iter().zip(SIZES) {
+        button.connect_toggled(glib::clone!(@weak form=>move |b| {
+            if b.is_active() && b.is_mapped(){form.change(|next|next.size=size);}
+        }));
+    }
+    form.contrast
+        .connect_toggled(glib::clone!(@weak form=>move |b|{
+            if b.is_mapped(){form.change(|next|next.contrast=b.is_active());}
+        }));
+    form.still
+        .connect_toggled(glib::clone!(@weak form=>move |b|{
+            if b.is_mapped(){form.change(|next|next.reduce_motion=b.is_active());}
+        }));
+    form.reset
+        .connect_clicked(glib::clone!(@weak form=>move |b|{
+            if b.is_mapped(){form.change(|next|*next=Preferences::default());}
+        }));
+    // The page alone owns the controls. Its buttons and live board
+    // references are weak, including through a Settings close and reopen.
+    root.connect_map(move |_| form.reflect(CURRENT.get()));
+    root.upcast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_known_steps_can_scale_the_interface() {
+        let prefs =
+            serde_json::from_str::<Preferences>(r#"{"size":"larger","contrast":true}"#).unwrap();
+        assert_eq!(prefs.size.percent(), 125);
+        assert!(prefs.contrast && !prefs.reduce_motion);
+        assert!(serde_json::from_str::<Preferences>(r#"{"size":"90px"}"#).is_err());
+        assert!(serde_json::from_str::<Preferences>(r#"{"size":999999}"#).is_err());
+        assert_eq!(reading_width(1000), 1000);
+        CURRENT.set(prefs);
+        assert_eq!(reading_width(1000), 800);
+        CURRENT.set(Preferences::default());
+    }
+}

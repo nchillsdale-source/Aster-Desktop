@@ -1,0 +1,498 @@
+//! Arrange normal applications, set a default position for new windows,
+//! or save a named snapshot. The Settings page owns only a small model
+//! and its controls. The compositor remains the source of live geometry.
+// Test the compositor’s exact integer layout math without a GPU or a second build.
+#[cfg(test)]
+#[path = "../../../compositor/src/geometry.rs"]
+mod geometry;
+#[path = "../../../compositor/src/protocol.rs"]
+mod protocol;
+mod service;
+mod tiles;
+
+use self::{
+    protocol::*,
+    service::{Endpoint, Preferences},
+};
+use crate::{
+    locale::tr,
+    ui::{self, preferences as pref},
+};
+use gtk::prelude::*;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+thread_local! {
+    // GTK gesture handlers share this value. Never reload settings during
+    // pointer motion or hold a duplicate model for each internal frame.
+    static SNAP: Cell<bool> = const { Cell::new(true) };
+}
+
+pub(in crate::shell) fn snap_enabled() -> bool {
+    SNAP.get()
+}
+
+/// Install the initial snap policy before launching project applications.
+/// No monitor, shell process or retained connection is required afterwards.
+pub(in crate::shell) fn configure() {
+    let prefs = Preferences::load();
+    SNAP.set(prefs.options.snap);
+    if let Some(endpoint) = Endpoint::current() {
+        endpoint.configure(&prefs.options);
+    }
+}
+
+struct Controls {
+    endpoint: Option<Endpoint>,
+    prefs: RefCell<Preferences>,
+    // A short-lived inventory. Never written unless Save is requested.
+    windows: RefCell<Vec<LiveSlot>>,
+    pick: gtk::ComboBoxText,
+    apply: gtk::Button,
+    remember: gtk::Button,
+    position: gtk::Label,
+    zone: Cell<Zone>,
+    rules: gtk::Box,
+    layouts: gtk::Box,
+    // Removal rebuilds the row list. Move focus back to a stable control
+    // instead of leaving the keyboard on a button that no longer exists.
+    rule_app: gtk::Entry,
+    layout_name: gtk::Entry,
+    status: gtk::Label,
+    busy: Cell<bool>,
+}
+
+fn action(title: &str, name: &str, class: &str) -> gtk::Button {
+    let button = ui::button(tr(title), class);
+    button.set_widget_name(name);
+    button.set_height_request(36);
+    button
+}
+
+fn entry(title: &str, name: &str, length: i32) -> gtk::Entry {
+    let input = gtk::Entry::new();
+    input.set_widget_name(name);
+    input.set_max_length(length);
+    input.set_width_chars(12);
+    input.set_placeholder_text(Some(tr(title)));
+    if let Some(a) = input.accessible() {
+        a.set_name(tr(title));
+    }
+    input
+}
+
+pub(super) fn panel() -> gtk::Widget {
+    let page = ui::vbox(12);
+    let controls = Rc::new(Controls {
+        endpoint: Endpoint::current(),
+        prefs: RefCell::new(Preferences::load()),
+        windows: RefCell::default(),
+        pick: gtk::ComboBoxText::new(),
+        apply: action("Move window", "window-move", "primary"),
+        remember: action("Save app rule", "window-remember", "secondary"),
+        position: ui::label(tiles::title(Zone::Left), "pref-value"),
+        zone: Cell::new(Zone::Left),
+        rules: ui::vbox(7),
+        layouts: ui::vbox(7),
+        rule_app: entry("Application ID", "window-rule-app", 160),
+        layout_name: entry("Layout name", "window-layout-name", 40),
+        status: ui::paragraph("", "pref-help"),
+        busy: Cell::new(false),
+    });
+
+    let snap = pref::group("");
+    let toggle = gtk::CheckButton::with_label(tr("Snap windows at screen edges"));
+    toggle.set_widget_name("windows-snap");
+    toggle.style_context().add_class("pref-check");
+    toggle.set_active(controls.prefs.borrow().options.snap);
+    let hint = tr("Drag to an edge for half the screen, a corner for a quarter or the top to maximize. Release when the preview appears.");
+    if let Some(a) = toggle.accessible() {
+        a.set_description(hint);
+    }
+    toggle.connect_toggled(glib::clone!(@weak controls => move |button| {
+        if !button.is_sensitive() || !button.is_mapped() { return; }
+        let value = button.is_active();
+        if !controls.change(|prefs| { prefs.options.snap = value; Ok(()) }, "Snap preference saved.") {
+            button.set_sensitive(false);
+            button.set_active(!value);
+            button.set_sensitive(true);
+        }
+    }));
+    snap.add(&toggle);
+    snap.add(&ui::paragraph(hint, "pref-help"));
+    page.add(&snap);
+
+    let views = gtk::Stack::new();
+    views.set_homogeneous(false);
+    let pages = ["arrange", "layouts", "rules"];
+    let switch = pref::choices(
+        "",
+        &[tr("Arrange"), tr("Saved layouts"), tr("App rules")],
+        0,
+        glib::clone!(@weak views => move |index| views.set_visible_child_name(pages[index])),
+    );
+    switch.set_widget_name("window-tabs");
+    page.add(&switch);
+    controls.status.set_widget_name("windows-status");
+    if let Some(a) = controls.status.accessible() {
+        a.set_role(gtk::atk::Role::Statusbar);
+    }
+    page.add(&controls.status);
+    views.add_named(&controls.arrange(), pages[0]);
+    views.add_named(&controls.saved(), pages[1]);
+    views.add_named(&controls.app_rules(), pages[2]);
+    page.add(&views);
+    // Everything else closing over the view is weak. Navigating away
+    // removes the page and drops any in-flight reply with it.
+    page.connect_map(move |_| controls.refresh());
+    page.upcast()
+}
+
+impl Controls {
+    fn change(
+        self: &Rc<Self>,
+        edit: impl FnOnce(&mut Preferences) -> Result<(), &'static str>,
+        message: &str,
+    ) -> bool {
+        let mut prefs = self.prefs.borrow().clone();
+        if let Err(error) = edit(&mut prefs) {
+            self.status.set_text(tr(error));
+            return false;
+        }
+        if prefs.save().is_err() {
+            self.status.set_text(tr(
+                "Could not save this choice. Check that your profile is writable.",
+            ));
+            return false;
+        }
+        let options_changed = self.prefs.borrow().options != prefs.options;
+        let live = !options_changed
+            || self
+                .endpoint
+                .as_ref()
+                .is_some_and(|e| e.configure(&prefs.options));
+        SNAP.set(prefs.options.snap);
+        let previous = self.prefs.replace(prefs);
+        let refresh = {
+            let current = self.prefs.borrow();
+            previous.options.rules != current.options.rules || previous.layouts != current.layouts
+        };
+        self.status.set_text(tr(if live || self.endpoint.is_none() {
+            message
+        } else {
+            "Saved for the next Aster session."
+        }));
+        if refresh {
+            self.fill_lists();
+        }
+        true
+    }
+
+    fn selected(&self) -> Option<(u64, Key)> {
+        let i = self.pick.active()? as usize;
+        self.windows
+            .borrow()
+            .get(i)
+            .map(|w| (w.instance, w.slot.key.clone()))
+    }
+
+    fn sensitive(&self) {
+        let can_place = self.selected().is_some() && !self.busy.get();
+        self.apply.set_sensitive(can_place);
+        self.remember.set_sensitive(can_place);
+    }
+
+    fn send(self: &Rc<Self>, request: Request, done: impl FnOnce(&Rc<Self>, Reply) + 'static) {
+        let Some(endpoint) = &self.endpoint else {
+            return;
+        };
+        if self.busy.replace(true) {
+            self.status.set_text(tr("Waiting for the window manager…"));
+            return;
+        }
+        self.sensitive();
+        let weak = Rc::downgrade(self);
+        endpoint.request(request, move |reply| {
+            let Some(this) = weak.upgrade() else { return };
+            this.busy.set(false);
+            this.sensitive();
+            if matches!(reply, Reply::Unavailable) {
+                this.status
+                    .set_text(tr("Window management is unavailable. Try Refresh."));
+                return;
+            }
+            done(&this, reply);
+        });
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        self.sensitive();
+        if self.endpoint.is_none() {
+            self.status.set_text(tr("Use ./run --nested or an Aster login to arrange live windows. You can set app rules here."));
+            return;
+        }
+        self.send(Request::Inventory, |this, reply| {
+            let Reply::Windows(windows) = reply else {
+                return;
+            };
+            if windows.len() > MAX_WINDOWS || windows.iter().any(|w| !w.slot.valid()) {
+                return;
+            }
+            let previous = this.selected();
+            this.pick.remove_all();
+            let count = windows.len();
+            let mut index = 0;
+            for (i, slot) in windows.iter().enumerate() {
+                if previous
+                    .as_ref()
+                    .is_some_and(|(id, _)| *id == slot.instance)
+                {
+                    index = i;
+                }
+                let key = &slot.slot.key;
+                let app = key.app.chars().take(32).collect::<String>();
+                let output = key.output.chars().take(15).collect::<String>();
+                this.pick
+                    .append_text(&format!("{app}  ·  {output}  ·  {}", key.ordinal + 1));
+            }
+            this.windows.replace(windows);
+            if count == 0 {
+                this.pick.append_text(tr("No floating windows"));
+                this.status
+                    .set_text(tr("Open or unmaximize an app, then choose Refresh."));
+            } else {
+                this.status
+                    .set_text(tr("Only floating windows on visible desktops are listed."));
+            }
+            this.pick.set_active(Some(index as u32));
+            this.pick.set_sensitive(count > 0);
+            this.sensitive();
+        });
+    }
+
+    fn arrange(self: &Rc<Self>) -> gtk::Box {
+        let body = pref::group(tr("Choose a window"));
+        let row = ui::hbox(8);
+        self.pick.set_widget_name("windows-list");
+        self.pick.append_text(tr("No floating windows"));
+        self.pick.set_active(Some(0));
+        self.pick.set_sensitive(false);
+        if let Some(a) = self.pick.accessible() {
+            a.set_name(tr("Choose a window"));
+        }
+        self.pick
+            .connect_changed(glib::clone!(@weak self as this => move |_| this.sensitive()));
+        row.pack_start(&self.pick, true, true, 0);
+        let refresh = ui::icon_button("view-refresh-symbolic", tr("Refresh"));
+        refresh.set_widget_name("windows-refresh");
+        refresh.set_sensitive(self.endpoint.is_some());
+        refresh.connect_clicked(glib::clone!(@weak self as this => move |_| this.refresh()));
+        row.add(&refresh);
+        body.add(&row);
+        let line = ui::hbox(16);
+        line.set_margin_top(4);
+        let weak = Rc::downgrade(self);
+        line.add(&tiles::grid(move |zone| {
+            if let Some(this) = weak.upgrade() {
+                this.zone.set(zone);
+                this.position.set_text(tiles::title(zone));
+            }
+        }));
+        let choices = ui::vbox(8);
+        choices.set_valign(gtk::Align::Center);
+        choices.add(&self.position);
+        self.apply
+            .connect_clicked(glib::clone!(@weak self as this => move |_| {
+                let Some((id, key)) = this.selected() else { return };
+                this.send(Request::Place(id, key,this.zone.get()), |this, reply| {
+                    this.status.set_text(tr(if matches!(reply,Reply::Moved(1)) {
+                        "Window moved."
+                    } else { "That window is no longer available. Try Refresh." }));
+                });
+            }));
+        self.remember.connect_clicked(glib::clone!(@weak self as this => move |_| {
+            let Some((_, key)) = this.selected() else { return };
+            this.change(|p| p.set_rule(&key.app, this.zone.get()), "Rule saved for new app windows.");
+        }));
+        self.sensitive();
+        choices.add(&self.apply);
+        choices.add(&self.remember);
+        choices.add(&ui::paragraph(
+            tr("A rule applies each time this app opens a new window."),
+            "pref-help",
+        ));
+        line.pack_start(&choices, true, true, 0);
+        body.add(&line);
+        body.add(&ui::paragraph(
+            tr("Use Super + Shift + Arrow to move app windows."),
+            "pref-help",
+        ));
+        body
+    }
+
+    fn saved(self: &Rc<Self>) -> gtk::Box {
+        let page = ui::vbox(12);
+        let form = pref::group(tr("Save current positions"));
+        form.add(&ui::paragraph(tr("Save up to 32 floating windows. Restore moves matching open apps on the same display. It never launches apps."), "pref-help"));
+        let row = ui::hbox(9);
+        let name = self.layout_name.clone();
+        let save = action("Save layout", "window-save", "primary");
+        row.pack_start(&name, true, true, 0);
+        row.add(&save);
+        save.set_sensitive(self.endpoint.is_some());
+        save.connect_clicked(glib::clone!(@weak self as this, @weak name => move |_| {
+            let title = name.text();
+            if title.trim().is_empty() {
+                this.status.set_text(tr("Enter a short name for this layout."));
+                name.grab_focus();
+                return;
+            }
+            let field = name.downgrade();
+            this.send(Request::Inventory, move |this, reply| {
+                let Reply::Windows(slots) = reply else { return };
+                // The next session needs placement hints, never live surface IDs.
+                let slots = slots.into_iter().map(|item| item.slot).collect();
+                if this.change(|p| p.add_layout(&title,slots), "Layout saved.") {
+                    if let Some(field) = field.upgrade().filter(|f| f.text() == title) { field.set_text(""); }
+                }
+            });
+        }));
+        name.connect_activate(glib::clone!(@weak save => move |_| {
+            if save.is_sensitive() { save.emit_clicked(); }
+        }));
+        form.add(&row);
+        page.add(&form);
+        page.add(&self.layouts);
+        page
+    }
+
+    fn app_rules(self: &Rc<Self>) -> gtk::Box {
+        let page = ui::vbox(12);
+        let form = pref::group(tr("Position new windows"));
+        form.add(&ui::paragraph(tr("Match the exact application ID, or choose an open window under Arrange. Dialogs and full-screen apps keep their own position."), "pref-help"));
+        let app = self.rule_app.clone();
+        app.set_placeholder_text(Some("io.asterdesktop.Lumen"));
+        app.set_tooltip_text(Some(tr("Application ID")));
+        form.add(&ui::label(tr("Application ID"), "pref-title"));
+        form.add(&app);
+        let row = ui::hbox(9);
+        let zone = gtk::ComboBoxText::new();
+        zone.set_widget_name("window-rule-position");
+        if let Some(a) = zone.accessible() {
+            a.set_name(tr("Window position"));
+        }
+        for (_, label) in tiles::TILES {
+            zone.append_text(tr(label));
+        }
+        zone.set_active(Some(3));
+        let save = action("Save app rule", "window-save-rule", "primary");
+        save.connect_clicked(glib::clone!(@weak self as this, @weak app, @weak zone => move |_| {
+            let Some(i) = zone.active() else { return };
+            let Some((pos,_)) = tiles::TILES.get(i as usize) else { return };
+            if this.change(|p| p.set_rule(app.text().trim(), *pos), "Rule saved for new app windows.") {
+                app.set_text("");
+            }
+            app.grab_focus();
+        }));
+        row.pack_start(&zone, true, true, 0);
+        row.add(&save);
+        form.add(&row);
+        page.add(&form);
+        page.add(&self.rules);
+        self.fill_lists();
+        page
+    }
+
+    fn fill_lists(self: &Rc<Self>) {
+        super::clear(&self.rules);
+        super::clear(&self.layouts);
+        let prefs = self.prefs.borrow();
+        if prefs.options.rules.is_empty() {
+            self.rules
+                .add(&ui::paragraph(tr("No app rules yet."), "pref-help"));
+        }
+        if prefs.layouts.is_empty() {
+            self.layouts
+                .add(&ui::paragraph(tr("No saved layouts yet."), "pref-help"));
+        }
+        for rule in &prefs.options.rules {
+            let row = ui::hbox(9);
+            row.pack_start(&ui::short(&rule.app, "pref-title", 32), true, true, 0);
+            row.add(&ui::label(tiles::title(rule.zone), "pref-help"));
+            let app = rule.app.clone();
+            let remove = ui::icon_button(
+                "user-trash-symbolic",
+                &format!("{} · {}", tr("Remove rule"), app),
+            );
+            remove.set_widget_name("window-remove-rule");
+            remove.connect_clicked(glib::clone!(@weak self as this => move |b| {
+                if !b.is_mapped() { return; }
+                if this.change(|p| { p.options.rules.retain(|r| r.app != app); Ok(()) }, "Rule removed.") {
+                    this.rule_app.grab_focus();
+                }
+            }));
+            row.add(&remove);
+            self.rules.add(&row);
+        }
+        for layout in &prefs.layouts {
+            let row = ui::hbox(9);
+            let label = ui::vbox(3);
+            label.add(&ui::short(&layout.name, "pref-title", 23));
+            label.add(&ui::label(
+                &format!("{}  {}", tr("Windows"), layout.slots.len()),
+                "pref-help",
+            ));
+            row.pack_start(&label, true, true, 0);
+            let restore = action("Restore", "window-restore", "secondary");
+            restore.set_sensitive(self.endpoint.is_some());
+            if let Some(a) = restore.accessible() {
+                a.set_name(&format!("{} · {}", tr("Restore"), layout.name));
+            }
+            let name = layout.name.clone();
+            restore.connect_clicked(glib::clone!(@weak self as this => move |b| {
+                if !b.is_mapped() { return; }
+                let Some(slots) = this.prefs.borrow().layouts.iter().find(|l| l.name == name).map(|l| l.slots.clone()) else { return };
+                let total = slots.len();
+                this.send(Request::Restore(slots), move |this, reply| {
+                    if let Reply::Moved(n) = reply {
+                        this.status.set_text(&format!("{}  {n} / {total}",tr("Windows restored")));
+                    }
+                });
+            }));
+            row.add(&restore);
+            let remove = ui::icon_button(
+                "user-trash-symbolic",
+                &format!("{} · {}", tr("Remove layout"), layout.name),
+            );
+            remove.set_widget_name("window-remove-layout");
+            let confirm = action("Remove", "window-confirm-remove", "danger");
+            let cancel = action("Cancel", "window-cancel-remove", "secondary");
+            let pair = ui::hbox(5);
+            pair.add(&cancel);
+            pair.add(&confirm);
+            let stack = gtk::Stack::new();
+            stack.set_homogeneous(false);
+            stack.add_named(&remove, "remove");
+            stack.add_named(&pair, "confirm");
+            remove.connect_clicked(glib::clone!(@weak stack,@weak cancel => move |_| {
+                stack.set_visible_child_name("confirm"); cancel.grab_focus();
+            }));
+            cancel.connect_clicked(glib::clone!(@weak stack,@weak remove => move |_| {
+                stack.set_visible_child_name("remove"); remove.grab_focus();
+            }));
+            let name = layout.name.clone();
+            confirm.connect_clicked(glib::clone!(@weak self as this => move |b| {
+                if !b.is_mapped() { return; }
+                if this.change(|p| { p.layouts.retain(|l| l.name != name); Ok(()) }, "Layout removed.") {
+                    this.layout_name.grab_focus();
+                }
+            }));
+            row.add(&stack);
+            self.layouts.add(&row);
+        }
+        self.rules.show_all();
+        self.layouts.show_all();
+    }
+}

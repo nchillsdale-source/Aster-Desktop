@@ -77,7 +77,7 @@
     <path fill="url(#veil)" d="M-185 -60H1800V70C1520 75 1430 331 1160 314S730 80 500 192S-20 452 -185 324Z"/>
     <path fill="url(#curtain)" d="M-200 -85H1800V208C1486 130 1194 491 899 402S382 121 195 235S-100 326 -200 285Z"/>
     <animate attributeName="opacity" values=".92;.76;.92" dur="23s" repeatCount="indefinite"/> 
-    <path fill="url(#veil)" opacity=".75" d="M-200 35H1800V178C1470 185 1290 395 1032 402S592 219 417 258S111 458 -200 412Z"/>
+    <path fill="url(#veil)" fill-opacity=".75" d="M-200 35H1800V178C1470 185 1290 395 1032 402S592 219 417 258S111 458 -200 412Z"/>
   </g>
   <g opacity=".74">
     <animateTransform attributeName="transform" type="translate" values="70 0;-81 -35;70 0" dur="26s"

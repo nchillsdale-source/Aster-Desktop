@@ -3,6 +3,11 @@
 set -euo pipefail
 [[ $XDG_RUNTIME_DIR == /case/fixture/runtime && -x /case/bin/tests ]] || exit 2
 log="$ASTER_TEST_OUTPUT/kwin-$ASTER_TEST_COMPOSITOR.log"
+if [[ ${1:-} == performance || ${1:-} == performance-motion || ${1:-} == gpu_composite_and_fallback ]]; then
+    export ASTER_TEST_REPORT="$1-$ASTER_TEST_COMPOSITOR${ASTER_TEST_GPU:+-gpu}${ASTER_TEST_GL_PROBE:+-probe}"
+    ASTER_TEST_REPORT+="${ASTER_TEST_WALLPAPER:+-$ASTER_TEST_WALLPAPER}${ASTER_TEST_SIZE:+-$ASTER_TEST_SIZE}"
+    log="$ASTER_TEST_OUTPUT/$ASTER_TEST_REPORT-compositor.log"
+fi
 if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     # The winit backend's initial size is smaller than a typical desktop.
     # This rule applies only to the isolated nested compositor's outer window.
@@ -21,15 +26,26 @@ fi
 # KWin 6.8 needs a render node even for virtual outputs. Prefer its software
 # allocator. If the kernel has no udmabuf, a dummy node still permits GTK
 # frame callbacks and application-side captures, but no output scanout.
-export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
-export MESA_LOADER_DRIVER_OVERRIDE=swrast GBM_BACKEND=dri
-if [[ ! -c /dev/udmabuf ]]; then
-    echo 'No udmabuf device. Testing application rendering only.' >&2
-    export KWIN_RENDER_NODES=/dev/null
+width=1600
+height=1000
+if [[ ${ASTER_TEST_GPU:-} == 1 ]]; then
+    width=3440
+    height=1440
+else
+    export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+    export MESA_LOADER_DRIVER_OVERRIDE=swrast GBM_BACKEND=dri
+    if [[ ! -c /dev/udmabuf ]]; then
+        echo 'No udmabuf device. Testing application rendering only.' >&2
+        export KWIN_RENDER_NODES=/dev/null
+    fi
+fi
+if [[ -n ${ASTER_TEST_SIZE:-} ]]; then
+    width=${ASTER_TEST_SIZE%x*}
+    height=${ASTER_TEST_SIZE#*x}
 fi
 KWIN_DISABLE_UDMABUF_IMPORT=1 KWIN_FORCE_SW_CURSOR=1 QT_FORCE_STDERR_LOGGING=1 \
     env -u LIBGL_ALWAYS_SOFTWARE kwin_wayland --virtual \
-    --width 1600 --height 1000 --socket wayland-aster --no-lockscreen \
+    --width "$width" --height "$height" --socket wayland-aster --no-lockscreen \
     --no-global-shortcuts --no-kactivities >"$log" 2>&1 &
 compositor=$!
 trap 'kill "$compositor" 2>/dev/null || true' EXIT
@@ -62,14 +78,44 @@ if [[ ${1:-} == release ]]; then
     timeout -k 3 50 bash /case/bin/release.sh
     exit
 fi
+if [[ ${1:-} == startup ]]; then
+    attach_private_seat
+    timeout -k 3 70 python3 -B /case/bin/startup.py
+    exit
+fi
+if [[ ${1:-} == performance || ${1:-} == performance-motion ]]; then
+    attach_private_seat
+    timeout -k 3 55 python3 -B /case/bin/performance.py "$1"
+    exit
+fi
+if [[ ${1:-} == lumen-release ]]; then
+    attach_private_seat
+    # First run Lumen without any desktop process. For COSMIC, also test
+    # the ordinary nested launcher and its compositor-owned key bindings.
+    if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
+        COSMIC_BACKEND=winit LD_LIBRARY_PATH=/case/lib timeout -k 3 45 \
+            dbus-run-session -- /case/bin/aster-comp --no-xwayland python3 -B /case/bin/lumen.py
+        # COSMIC can exit cleanly even when its kiosk client failed.
+        [[ -f /tmp/lumen-standalone-passed ]]
+        timeout -k 3 40 python3 -B /case/bin/lumen.py --desktop
+    else
+        timeout -k 3 45 python3 -B /case/bin/lumen.py
+    fi
+    exit
+fi
 if [[ ${1:-} == repaint || ${1:-} == repaint-motion ]]; then
     attach_private_seat
     timeout -k 3 70 python3 -B /case/bin/repaint.py "$1"
     exit
 fi
+if [[ ${1:-} == windows || ${1:-} == notifications ]]; then
+    attach_private_seat
+    timeout -k 3 70 python3 -B "/case/bin/$1.py"
+    exit
+fi
 # GTK owns process-global state. Invoke each ignored test in a fresh process
 # while sharing the private compositor and the screenshot output directory.
-mapfile -t names < <(/case/bin/tests --list --ignored --format terse "$@" | sed -n 's/: test$//p')
+mapfile -t names < <(/case/bin/tests --list --ignored --format terse "$@" | sed -n '/^clients::tests::installed_clients_probe:/d; s/: test$//p')
 if (( ${#names[@]} == 0 )); then
     echo 'No ignored Wayland tests matched that filter.' >&2
     exit 1
@@ -77,10 +123,10 @@ fi
 prefix=()
 if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
     export COSMIC_BACKEND=winit LD_LIBRARY_PATH=/case/lib
-    prefix=(dbus-run-session -- /case/bin/cosmic-comp --no-xwayland)
+    prefix=(dbus-run-session -- /case/bin/aster-comp --no-xwayland)
 fi
 for name in "${names[@]}"; do
-    if [[ ( "$name" == tray::* || "$name" == tasks::* || "$name" == shell::*pointer_at_edge || "$name" == shell::*assistant_resize ) && ! -p "$ASTER_TEST_PULSE" ]]; then
+    if [[ ( "$name" == tray::* || "$name" == tasks::* || "$name" == lumen::* || "$name" == shell::*shortcut_drag || "$name" == shell::*pointer_at_edge || "$name" == shell::*terminal_anchor || "$name" == shell::*window_frames || "$name" == shell::*assistant_resize || "$name" == shell::*display_controls_keyboard || "$name" == shell::*device_controls_keyboard ) && ! -p "$ASTER_TEST_PULSE" ]]; then
         attach_private_seat
     fi
     printf '\n%s  %s\n' "$ASTER_TEST_COMPOSITOR" "$name"
@@ -96,7 +142,14 @@ for name in "${names[@]}"; do
         done
         [[ -f /case/fixture/model/ready ]]
     fi
-    timeout --kill-after=3s 90s "${prefix[@]}" /case/bin/tests \
+    client_env=()
+    if [[ $name == shell::tests::handoffs::client_review ]]; then
+        # The outer namespace has no network or personal profiles. The
+        # extra process launched by Aster still goes through its normal
+        # isolation, discovery and cancellation code with a dummy key.
+        client_env=(env "PATH=/case/bin:$PATH" ANTHROPIC_API_KEY=fixture-only CODEX_API_KEY=must-stay-out)
+    fi
+    timeout --kill-after=3s 90s "${prefix[@]}" "${client_env[@]}" /case/bin/tests \
         --exact "$name" --ignored --test-threads=1 --nocapture
     if [[ -n ${model:-} ]]; then
         kill "$model"

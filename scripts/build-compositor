@@ -1,0 +1,154 @@
+#!/usr/bin/bash
+# Build Aster's compositor from one pinned Fedora snapshot. DNF only downloads
+# missing inputs. Compilation happens without a network, user files or seats.
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+unset CDPATH CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+cd -P -- "$(dirname -- "$0")/.."
+
+usage() {
+    printf '%s\n' 'Usage: scripts/build-compositor [--offline | --fetch-only]' \
+        'Build dist/aster-comp on Fedora 45 x86_64. No installation or display required.' \
+        '--offline     Require all signed RPMs in build/compositor-inputs.' \
+        '--fetch-only  Download and verify inputs without compiling.' \
+        'Set ASTER_COMP_JOBS to limit parallel compiler jobs. Default is at most six.'
+}
+fail() { printf 'build-compositor: %s\n' "$*" >&2; exit 1; }
+(( $# <= 1 )) || { usage >&2; exit 2; }
+mode=${1:-}
+case $mode in
+    --help|-h) usage; exit 0 ;;
+    --offline|--fetch-only|'') ;;
+    *) usage >&2; exit 2 ;;
+esac
+[[ $(uname -m) == x86_64 && $(env -i PATH="$PATH" HOME=/ LC_ALL=C rpm --eval '%{fedora}') == 45 ]] ||
+    fail 'This snapshot requires Fedora 45 x86_64.'
+jobs=${ASTER_COMP_JOBS:-}
+if [[ -z $jobs ]]; then
+    jobs=$(nproc)
+    if (( jobs > 6 )); then jobs=6; fi
+fi
+[[ $jobs =~ ^[1-9][0-9]{0,2}$ ]] || fail 'ASTER_COMP_JOBS must be a positive integer up to 999.'
+tools=(rpmkeys flock sha256sum)
+if [[ $mode != --fetch-only ]]; then
+    tools+=(bwrap cargo rustc cc ld.bfd pkg-config patch rpm2cpio cpio tar gzip)
+fi
+for tool in "${tools[@]}"; do type -P "$tool" >/dev/null || fail "Missing build tool $tool"; done
+
+# Snapshot input files first. A change to the shared cache after verification
+# must never change what gets extracted. Ignore files outside the manifest.
+manifest=$PWD/compositor/inputs.sha256
+cache=$PWD/build/compositor-inputs
+[[ ! -L build && ! -L $cache ]] || fail 'Refusing a linked build directory.'
+mkdir -p -- "$cache"
+exec {lock}<"$cache"
+flock -n "$lock" || fail 'Another compositor build is already running.'
+stage=$(mktemp -d "$PWD/build/aster-build.XXXXXXXX")
+pending=
+cleanup() {
+    [[ -z $pending ]] || rm -f -- "$pending"
+    rm -rf --one-file-system -- "$stage"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$stage"/{home,rpms}
+clean=(/usr/bin/env -i PATH="$PATH" HOME="$stage/home" LC_ALL=C.UTF-8)
+dnf=("${clean[@]}" dnf5 --repo=fedora --repo=updates download --destdir="$stage/rpms")
+source_pkg=cosmic-comp-1.12.0-2.fc45
+revision=0681eaf68324d2afd8cac175d1e10a22b7d34cdf
+# rust-embed includes file creation times. The upstream commit timestamp
+# keeps these stable when the same archive is extracted on another day.
+source_epoch=1795208846
+packages=()
+missing=()
+while read -r digest file; do
+    [[ $digest =~ ^[a-f0-9]{64}$ &&
+       ( $file == "$source_pkg.src.rpm" || $file =~ ^[a-z][a-z0-9.-]*-devel-[a-z0-9.-]+\.fc45\.x86_64\.rpm$ ) ]] ||
+        fail 'Invalid compositor input manifest.'
+    packages+=("$file")
+    if [[ -e $cache/$file || -L $cache/$file ]]; then
+        [[ -f $cache/$file && ! -L $cache/$file ]] || fail "Expected a regular file for $file."
+        cp --reflink=auto -- "$cache/$file" "$stage/rpms/"
+    elif [[ $mode == --offline ]]; then
+        fail "Missing $file in build/compositor-inputs. Restore the archive or run --fetch-only."
+    elif [[ $file == "$source_pkg.src.rpm" ]]; then
+        "${dnf[@]}" --source "$source_pkg"
+    else
+        missing+=("${file%.x86_64.rpm}")
+    fi
+done < "$manifest"
+(( ${#packages[@]} == 11 )) || fail 'Expected the source RPM and ten development packages.'
+if (( ${#missing[@]} )); then "${dnf[@]}" --arch=x86_64 "${missing[@]}"; fi
+(
+    cd "$stage/rpms"
+    sha256sum --check --strict --quiet "$manifest"
+    "${clean[@]}" rpmkeys --define '_pkgverify_level all' --checksig "${packages[@]}"
+)
+for file in "${packages[@]}"; do
+    if [[ ! -e $cache/$file ]]; then
+        # Publish a separate inode. Edits to a cached package must not
+        # alter the private copy between verification and extraction.
+        cp --reflink=auto -- "$stage/rpms/$file" "$stage/new-input"
+        mv -T --no-copy --update=none-fail -- "$stage/new-input" "$cache/$file"
+    fi
+done
+if [[ $mode == --fetch-only ]]; then
+    echo 'Verified the compositor inputs in build/compositor-inputs.'
+    exit
+fi
+
+# No RPM scriptlets run. The source package supplies the exact upstream
+# tree, Cargo lockfile and crate vendor tree, including Git dependencies.
+mkdir "$stage"/{source,work,devel}
+for file in "${packages[@]}"; do
+    dir=devel
+    if [[ $file == "$source_pkg.src.rpm" ]]; then dir=source; fi
+    "${clean[@]}" rpm2cpio "$stage/rpms/$file" |
+        (cd "$stage/$dir" && cpio --quiet -idmu --no-absolute-filenames --no-preserve-owner)
+done
+src=$stage/work
+tar --no-same-owner -C "$src" --strip-components=1 -xzf "$stage/source/cosmic-comp-1.12.0.tar.gz"
+tar --no-same-owner -C "$src" -xzf "$stage/source/vendor-1.12.0.tar.gz"
+install -Dm644 "$stage/source/vendor-config-1.12.0.toml" "$src/.cargo/config.toml"
+patch --directory="$src" --batch --forward --fuzz=0 -p1 < compositor/aster-comp.patch
+install -Dm644 compositor/src/aster.rs "$src/src/shell/aster.rs"
+install -Dm644 -t "$src/src/shell/aster" compositor/src/{geometry,placement,protocol}.rs
+
+# Development RPMs carry linker names, e.g. libgbm.so -> libgbm.so.1.
+# Resolve the versioned library from the read-only Fedora runtime mount.
+lib=$stage/devel/usr/lib64
+for link in "$lib"/lib*.so; do
+    [[ -L $link ]] || continue
+    target=$(readlink -- "$link")
+    if [[ $target != */* && $target == lib*.so.* && -f /usr/lib64/$target && ! -e $lib/$target ]]; then
+        ln -s -- "/usr/lib64/$target" "$lib/$target"
+    fi
+done
+
+# A clean Cargo home and frozen sources avoid dependence on the user's
+# compiler cache, registry, linker configuration or personal credentials.
+sandbox=(bwrap --unshare-all --new-session --die-with-parent --clearenv
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib64 /lib64 --symlink usr/lib /lib
+    --dev /dev --proc /proc --tmpfs /tmp --dir /tmp/home --dir /etc
+    --symlink /usr/bin/ld.bfd /etc/alternatives/ld --ro-bind /etc/ld.so.cache /etc/ld.so.cache
+    --setenv PATH /usr/bin:/bin --setenv HOME /tmp/home --setenv LANG C.UTF-8)
+"${sandbox[@]}" --ro-bind "$stage/devel" /devel --bind "$src" /build --chdir /build \
+    --setenv PKG_CONFIG_LIBDIR /devel/usr/lib64/pkgconfig --setenv PKG_CONFIG_SYSROOT_DIR /devel \
+    --setenv GIT_HASH "$revision" --setenv SOURCE_DATE_EPOCH "$source_epoch" \
+    --setenv CARGO_PROFILE_RELEASE_LTO thin \
+    --setenv CARGO_PROFILE_RELEASE_STRIP symbols \
+    --setenv RUSTFLAGS '--remap-path-prefix=/build=/usr/src/aster-comp -Cforce-frame-pointers=yes' \
+    /usr/bin/cargo build --frozen --release --bin aster-comp --jobs "$jobs"
+
+# Check the actual staged program without opening any display. A failed
+# compilation or version check leaves a previous working release in place.
+[[ ! -L dist && ! -L dist/aster-comp ]] || fail 'Refusing a linked destination.'
+mkdir -p dist
+pending=$(mktemp "$PWD/dist/.aster-comp.XXXXXXXX")
+install -m755 "$src/target/release/aster-comp" "$pending"
+message=$("${sandbox[@]}" --ro-bind "$pending" /aster-comp /aster-comp --version)
+[[ $message == "aster-comp 1.12.0-aster.1 (cosmic-comp $revision)" ]] ||
+    fail 'Unexpected version or source revision. Kept the previous compositor.'
+mv -fT -- "$pending" dist/aster-comp
+pending=
+printf '%s\n' "$message"

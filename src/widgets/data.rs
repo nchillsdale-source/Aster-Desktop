@@ -6,7 +6,10 @@
 //! monitor card doesn't trigger another pass over the same kernel counters.
 
 use gio::prelude::*;
-use std::fs;
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+};
 
 #[derive(Clone, Copy, Default, Debug)]
 struct Cpu {
@@ -76,11 +79,24 @@ pub(super) struct Readings {
 }
 
 impl Readings {
+    /// A delta spanning a film or a long fullscreen game is not a live
+    /// CPU percentage. Start a new interval on return and refresh the
+    /// disk reading too, since the minute counter was suspended.
+    pub fn skip_interval(&mut self) {
+        self.last_cpu = None;
+        self.disk_age = 0;
+    }
+
     pub fn update(&mut self) {
-        let next = fs::read_to_string("/proc/stat")
-            .ok()
-            .as_deref()
-            .and_then(Cpu::parse);
+        // The first line holds the aggregate. Do not copy all per-core
+        // and interrupt counters into a String every time a widget ticks.
+        let next = fs::File::open("/proc/stat").ok().and_then(|file| {
+            let mut line = String::new();
+            BufReader::with_capacity(256, file)
+                .read_line(&mut line)
+                .ok()?;
+            Cpu::parse(&line)
+        });
         self.values[0] = next
             .zip(self.last_cpu)
             .and_then(|(now, then)| now.usage(then));
@@ -103,8 +119,7 @@ impl Readings {
 
 pub(super) fn date(format: &str) -> String {
     glib::DateTime::now_local()
-        .and_then(|now| now.format(format))
-        .map(|s| s.to_string())
+        .map(|now| crate::locale::date(&now, format))
         .unwrap_or_else(|_| "–".into())
 }
 
@@ -148,6 +163,14 @@ mod tests {
         assert_eq!(old.usage(old), None);
         assert_eq!(memory("MemTotal: 8000 kB\nMemAvailable: 2000 kB"), Some(75));
         assert_eq!(memory("MemTotal: 0 kB"), None);
+        let mut counters = Readings {
+            last_cpu: Some(new),
+            disk_age: 5,
+            ..Default::default()
+        };
+        counters.skip_interval();
+        assert!(counters.last_cpu.is_none());
+        assert_eq!(counters.disk_age, 0);
     }
 
     #[test]

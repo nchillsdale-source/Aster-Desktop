@@ -1,0 +1,14 @@
+.display-panel combobox button {
+    background-color: #303442;
+    border: 1px solid rgba(236,240,254,.1);
+    padding: 6px 10px;
+}
+.display-panel combobox button:hover { background-color: #3a4050; }
+.display-panel combobox:disabled button { color: #c7cbd5; }
+.display-panel .secondary { padding: 8px 12px; }
+.display-panel checkbutton { min-height: 32px; }
+.display-panel checkbutton check:checked {
+    color: #30201c;
+    background: #ffb38b;
+    border-color: #ffb38b;
+}

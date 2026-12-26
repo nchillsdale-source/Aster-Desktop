@@ -2,11 +2,14 @@
 //! the desktop enables it. The stdio side starts without initializing GTK,
 //! touching the user's configuration or acquiring the shell's D-Bus name.
 mod protocol;
+mod review;
 mod tools;
 mod transport;
 mod view;
 
 use crate::{guidance::MANUAL, shell::Shell};
+use gtk::prelude::WidgetExt;
+use review::Guard;
 use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
@@ -19,7 +22,7 @@ use tools::Tool;
 use transport::{respond, Endpoint};
 
 fn instructions() -> String {
-    format!("Aster Desktop {}. Local-only bridge. Use aster_status first. Desktop actions require the user's approval in Aster (Ctrl+Alt+M). Never claim an action succeeded before its tool returns success. This client cannot read files, chat, notes, clipboard or terminal output, run commands or grant access. aster_prepare_task creates a draft only. The desktop guide follows and is also available at aster://guide.\n\n{MANUAL}",env!("CARGO_PKG_VERSION"))
+    format!("Aster Desktop {}. Local-only bridge. Use aster_status first and tools/list for available controls. Every desktop request requires the user's approval in Aster (Ctrl+Alt+M). Never claim an action succeeded before its tool returns success. This client cannot read files, calendars, chat, notes, clipboard or terminal output, run commands or grant access. aster_open_terminal starts interactive shells without sending commands. aster_prepare_task and aster_prepare_calendar open editable drafts only. The desktop guide follows and is also available at aster://guide.\n\n{MANUAL}",env!("CARGO_PKG_VERSION"))
 }
 
 pub fn stdio(nested: bool) -> glib::ExitCode {
@@ -49,8 +52,8 @@ impl Drop for Service {
 struct Pending {
     token: u64,
     origin: u64,
-    title: String,
     action: Tool,
+    guard: Guard,
     channel: UnixStream,
     timer: Option<glib::SourceId>,
     // Only live while approval is pending. A client that exits or cancels
@@ -112,7 +115,10 @@ impl Bridge {
         if self.enabled() {
             return Ok(());
         }
-        let nested = self.shell.upgrade().is_some_and(|shell| shell.nested);
+        let nested = self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| crate::session::preview_bus(shell.nested));
         let (guard, listener) = Endpoint::bind(transport::endpoint(nested)?)?;
         let weak = Rc::downgrade(self);
         // Register a readiness event rather than a timer or a permanent
@@ -138,11 +144,18 @@ impl Bridge {
     }
 
     pub fn disable(&self) {
-        self.generation.set(self.generation.get().wrapping_add(1));
         self.service.take();
         self.share_names.set(false);
         self.controls.set(false);
-        self.cancel_pending("Local MCP was disabled.");
+        self.invalidate("Local MCP was disabled.");
+    }
+
+    /// A socket may already be accepted but still be assembling a request
+    /// on a worker. Invalidate those readers as well as the visible approval
+    /// so no old call can be interpreted in the next workspace.
+    pub(crate) fn invalidate(&self, reason: &str) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        self.cancel_pending(reason);
     }
 
     fn accept(self: &Rc<Self>, stream: UnixStream) {
@@ -156,12 +169,19 @@ impl Bridge {
             let input = gio::spawn_blocking(move || transport::incoming(stream)).await;
             let Some(bridge) = weak.upgrade() else { return };
             bridge.reading.set(bridge.reading.get() - 1);
-            if generation != bridge.generation.get() || !bridge.enabled() {
+            if !bridge.enabled() {
                 return;
             }
             let Ok(Ok((stream, call))) = input else {
                 return;
             };
+            if generation != bridge.generation.get() {
+                respond(
+                    stream,
+                    Err("The workspace or connection changed. Retry the request.".into()),
+                );
+                return;
+            }
             match Tool::parse(call) {
                 Ok(tool) => bridge.route(stream, tool),
                 Err(error) => respond(stream, Err(error)),
@@ -179,7 +199,7 @@ impl Bridge {
             Tool::Status => {
                 let mut status = json!({
                     "version":env!("CARGO_PKG_VERSION"),
-                    "mode":if shell.nested{"nested"}else{"window"},
+                    "mode":if crate::session::standalone(){"session"}else if shell.nested{"nested"}else{"window"},
                     "panel":shell.panel_status(),
                     "workspace_kind":if project.id==0{"home"}else{"project"},
                     "pending_agent_tasks":shell.job_count(project.id),
@@ -223,10 +243,13 @@ impl Bridge {
                 if !transport::connected(&stream) {
                     return;
                 }
-                let Ok(title) = tool.description(&shell, names) else {
+                let Ok(guard) = tool.review(&shell, names) else {
                     respond(
                         stream,
-                        Err("This workspace is unavailable or name sharing is off.".into()),
+                        Err(
+                            "This action is unavailable in the current workspace or access is off."
+                                .into(),
+                        ),
                     );
                     return;
                 };
@@ -256,8 +279,8 @@ impl Bridge {
                 self.pending.replace(Some(Pending {
                     token,
                     origin: project.id,
-                    title,
                     action: tool,
+                    guard,
                     channel: stream,
                     timer: Some(timer),
                     watch: Some(watch),
@@ -265,7 +288,7 @@ impl Bridge {
                 }));
                 // Never take focus, synthesize keystrokes, or interrupt an
                 // editor. A person opens Local MCP to read the proposal.
-                if self.view.upgrade().is_none() {
+                if !self.view.upgrade().is_some_and(|view| view.is_mapped()) {
                     shell.message("Local MCP request · Ctrl+Alt+M to review");
                 }
                 shell.agent_progress();
@@ -306,7 +329,7 @@ impl Bridge {
         self.render();
     }
 
-    pub fn cancel_pending(&self, reason: &str) {
+    fn cancel_pending(&self, reason: &str) {
         if let Some(request) = self.pending.take() {
             request.reply(Err(reason.into()));
         }
@@ -330,21 +353,26 @@ impl Bridge {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
-        let current = self.enabled()
+        let current = allowed
+            && self.enabled()
             && self.controls.get()
             && req.origin == shell.project().id
             && Instant::now() < req.deadline
             && transport::connected(&req.channel)
-            && req
-                .action
-                .description(&shell, self.share_names.get())
-                .is_ok_and(|s| s == req.title);
+            && req.guard.current(&shell, self.share_names.get());
         let result = if !allowed {
             Err("The user declined this request.".into())
         } else if !current {
             Err("This request is no longer active. No action taken.".into())
         } else {
-            req.action.apply(&shell)
+            let result = req.action.apply(&shell, &req.guard);
+            shell.record_approval(
+                req.origin,
+                "Local MCP",
+                req.action.audit_title(),
+                result.is_ok(),
+            );
+            result
         };
         self.notice.replace(Some(match &result {
             Ok(msg) | Err(msg) => msg.clone(),

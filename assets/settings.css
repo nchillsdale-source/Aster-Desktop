@@ -1,0 +1,72 @@
+/* One set of form tokens shared by shortcuts and the full preferences. */
+.pref-group { background-color: #20242e; padding: 12px; border-radius: 10px; }
+.pref-title { font-size: 14px; font-weight: bold; }
+.pref-help { font-size: 13px; color: #b9c2d5; }
+.pref-value { font-size: 14px; color: #ffc39e; }
+
+.aster-settings .settings-find {
+    background-color: #282c37;
+    border: 1px solid #3b4150;
+    border-radius: 9px;
+    padding: 8px 10px;
+}
+.aster-settings .settings-find:focus { border-color: #ffbd96; }
+.aster-settings .settings-title { font-size: 19px; font-weight: bold; }
+.aster-settings .settings-heading { padding: 0 10px 0 0; min-height: 31px; }
+.aster-settings .settings-scope { color: #bdc6d9; font-size: 13px; }
+
+/* The index has one visual level per task. Whole rows are the target,
+ * including the purpose description and decorative glyph. */
+.aster-settings .settings-card {
+    background: #1e222d;
+    border-radius: 12px;
+    padding: 7px 8px 8px;
+}
+.aster-settings .index-title { padding: 5px 10px 7px; }
+.aster-settings .index-group { font-weight: 700; font-size: 15px; color: #ffc39e; }
+.aster-settings .settings-link { padding: 5px 10px; }
+.aster-settings .short-index .settings-card { padding: 5px 8px; }
+.aster-settings .short-index .index-title { padding: 3px 10px 4px; }
+.aster-settings .short-index .settings-link { padding: 3px 9px; }
+.aster-settings .settings-link:hover { background: #2c3240; }
+.aster-settings .settings-caption { font-size: 14px; font-weight: 500; }
+.aster-settings .settings-results .settings-link { background: #20242e; padding: 11px 14px; }
+.aster-settings .settings-results .settings-link:hover { background: #313745; }
+.aster-settings button.settings-link:focus,
+.aster-settings button.settings-category:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+
+/* Related pages expand under just one category. On narrow windows the
+ * title bar still exposes Back, Forward, Home and instant search. */
+.aster-settings .settings-nav { background-color: #12151d; padding: 7px; border-radius: 11px; }
+.aster-settings .settings-category { padding: 10px 9px; }
+.aster-settings .settings-category-title { font-weight: 600; }
+.aster-settings .settings-category.selected-group { color: #ffc39e; }
+.aster-settings .settings-subpage { padding: 9px 8px 9px 15px; color: #c4ccdd; }
+.aster-settings .settings-subpage.current { color: #ffc39e; background: #342d2d; }
+.aster-settings .settings-subpage.current .settings-caption { font-weight: bold; }
+
+/* The east resize edge occupies 8px. Keep the 12px scrollbar lane after
+ * the 10px content gutter so values never slide under the thumb. */
+.aster-settings > #aster-settings.window-body { padding-right: 7px; }
+.aster-settings .settings-detail scrolledwindow { -GtkScrolledWindow-scrollbar-spacing: 0; }
+.aster-settings .settings-detail > box > *:not(scrolledwindow),
+.aster-settings #settings-mcp > scrolledwindow > viewport > box { margin-right: 10px; }
+
+/* The selected arrangement has a double border as well as a color change.
+ * Keep the keyboard outline independent of the current radio selection. */
+.aster-settings .window-position {
+    min-height: 38px;
+    min-width: 54px;
+    padding: 3px 6px;
+    border: 1px solid #59627a;
+    border-radius: 7px;
+    background: #292f3d;
+}
+.aster-settings .window-position:hover { background: #353e4f; }
+.aster-settings .window-position:checked {
+    background: #443735;
+    border-color: #ffc09d;
+    box-shadow: inset 0 0 0 1px #ffc09d;
+}
+.aster-settings .window-position:focus { box-shadow: inset 0 0 0 2px #ffffff; }
+.aster-settings #windows-status { color: #cdd5e6; }

@@ -2,71 +2,43 @@ use super::*;
 
 impl Desk {
     pub(super) fn compose(self: &Rc<Self>, body: &gtk::Box) {
-        if !self.project.borrow().access.local_ai {
-            body.add(&ui::label("Local AI is off", "title"));
-            body.add(&ui::paragraph("Enable Local AI in this workspace to use the assistant and run agent tasks. The project overview works without a model.","muted"));
+        let access = self.project.borrow().access;
+        if !access.local_ai && !access.external_ai {
+            body.add(&ui::label("AI requests are off", "title"));
+            body.add(&ui::paragraph("Choose Local AI for Ollama or allow external clients for reviewed text. Desktop controls and project overview work without a model.","muted"));
             body.add(&self.action("Workspace permissions", "secondary", |d| d.permissions()));
             return;
         }
-        let roles = ui::hbox(5);
-        roles.set_homogeneous(true);
-        let selected = self.draft.borrow().role;
-        for role in Role::ALL {
-            let button = self.action(role.name(), "agent-role", move |d| {
-                d.draft.borrow_mut().role = role;
-                d.render();
-            });
-            if selected == role {
-                button.style_context().add_class("chosen");
-            }
-            roles.add(&button);
-        }
-        body.add(&roles);
-        body.add(&ui::paragraph(selected.hint(), "muted"));
-
-        let line = ui::hbox(7);
-        let selector = gtk::ComboBoxText::new();
-        selector.set_widget_name("agent-model");
-        for cell in selector.cells() {
-            if let Some(text) = cell.downcast_ref::<gtk::CellRendererText>() {
-                text.set_ellipsize(pango::EllipsizeMode::Middle);
-                text.set_max_width_chars(24);
-            }
-        }
-        let loading = self.discovery.borrow().is_some();
-        let available = !self.models.borrow().is_empty();
-        if available {
-            for model in self.models.borrow().iter() {
-                selector.append(Some(model), model);
-            }
-            selector.set_active_id(Some(&self.draft.borrow().model));
+        if let Some(kind) = self.draft.borrow().proposal {
+            let row = ui::hbox(8);
+            let label = format!("Ollama proposal · {}", kind.title());
+            row.pack_start(&ui::label(&label, "chat-heading"), true, true, 0);
+            row.add(&self.action("Leave proposal", "secondary", |desk| {
+                desk.draft.borrow_mut().proposal = None;
+                desk.render();
+            }));
+            body.add(&row);
+            body.add(&ui::paragraph("Describe the change or check. Attach files explicitly. You can inspect the reply before choosing a separate action.", "muted"));
         } else {
-            selector.append_text(if loading {
-                "Checking Ollama…"
-            } else {
-                "No local model"
-            });
-            selector.set_active(Some(0));
-        }
-        selector.set_sensitive(available);
-        selector.connect_changed(glib::clone!(@weak self as desk => move |menu|{
-            if let Some(name)=menu.active_id(){
-                desk.draft.borrow_mut().model=name.to_string();
-                if config::save_for(desk.id(),"agent-model",name.as_str()).is_err(){
-                    desk.warn("Could not save model preference.".into());
+            let roles = ui::hbox(5);
+            roles.set_homogeneous(true);
+            let selected = self.draft.borrow().role;
+            for role in Role::ALL {
+                let button = self.action(role.name(), "agent-role", move |d| {
+                    d.draft.borrow_mut().role = role;
+                    d.render();
+                });
+                if selected == role {
+                    button.style_context().add_class("chosen");
                 }
+                roles.add(&button);
             }
-        }));
-        line.pack_start(&selector, true, true, 0);
-        let reload = ui::icon_button("view-refresh-symbolic", "Refresh agent models");
-        reload.set_sensitive(!loading);
-        self.bind(&reload, |d| d.discover());
-        line.add(&reload);
-        line.add(&ui::label("Local · Ollama", "task-done"));
-        body.add(&line);
-        if let Some(error) = self.model_error.borrow().as_ref() {
-            body.add(&ui::paragraph(error, "warning"));
+            body.add(&roles);
+            body.add(&ui::paragraph(selected.hint(), "muted"));
         }
+
+        self.destination_controls(body);
+        let available = self.destination().is_ok();
 
         let title = ui::hbox(8);
         title.pack_start(
@@ -118,10 +90,26 @@ impl Desk {
         }
 
         let foot = ui::hbox(8);
-        let add = self.action("Add context", "secondary", |d| d.choose());
-        add.set_sensitive(draft.context.len() < 3);
-        foot.add(&add);
+        let copy = self.action("Review copy", "secondary", |d| d.go(Screen::Copy));
+        copy.set_widget_name("agent-review-copy");
+        copy.set_tooltip_text(Some(
+            "Review a text prompt to paste yourself. No client is started.",
+        ));
+        let can_copy = access.external_ai && draft.client.is_some() && draft.context.is_empty();
+        if draft.client.is_none() {
+            let add = self.action("Add context", "secondary", |d| d.choose());
+            add.set_sensitive(access.local_ai && draft.context.len() < 3);
+            foot.add(&add);
+        } else {
+            if can_copy {
+                copy.set_sensitive(!draft.prompt.trim().is_empty());
+                foot.add(&copy);
+            }
+            // The copy approval is on the opposite edge of its review page.
+            foot.add(&ui::label("Text only · No files or chat", "caption"));
+        }
         let review = self.action("Review task", "primary", |d| d.review());
+        review.set_widget_name("agent-review-task");
         review.set_sensitive(available && !draft.prompt.trim().is_empty());
         drop(draft);
         foot.pack_end(&review, false, false, 0);
@@ -132,6 +120,7 @@ impl Desk {
                 let mut draft=desk.draft.borrow_mut();
                 draft.prompt=value.into();
                 review.set_sensitive(available && !draft.prompt.trim().is_empty());
+                copy.set_sensitive(can_copy && !draft.prompt.trim().is_empty());
                 reset.set_sensitive(!draft.context.is_empty()||!draft.prompt.is_empty());
             }),
         );
@@ -141,29 +130,58 @@ impl Desk {
     }
 
     pub(super) fn review_view(self: &Rc<Self>, body: &gtk::Box) {
-        let draft = self.draft.borrow();
+        let reviewed = self.reviewed.borrow();
+        let Some(review) = reviewed.as_ref() else {
+            return;
+        };
         body.add(&ui::label("Review before sending", "title"));
-        body.add(&ui::short(
-            &format!(
-                "{}  ·  {}  ·  127.0.0.1:11434",
-                draft.role.name(),
-                draft.model
-            ),
-            "task-done",
-            44,
-        ));
-        body.add(&ui::paragraph("This request and the built-in Aster guide will go to your local Ollama service. Check for sensitive details. The agent can suggest actions but cannot run commands or edit files.","muted"));
-        if let Some(text) = self.reviewed.borrow().as_ref() {
-            body.pack_start(&plain(text, "agent-request"), true, true, 0);
-        }
+        let role = review
+            .proposal
+            .map_or(self.draft.borrow().role.name(), actions::Kind::title);
+        let submit = match &review.destination {
+            Destination::Local(model) => {
+                body.add(&ui::short(
+                    &format!("{role}  ·  {model}  ·  127.0.0.1:11434"),
+                    "task-done",
+                    44,
+                ));
+                body.add(&ui::paragraph(if review.proposal.is_some() {
+                    "This request and the Aster guide go to local Ollama. The reply stays in this session. Any proposed action needs a separate review and approval."
+                } else {
+                    "This request and the built-in Aster guide will go to local Ollama. Check for sensitive details. The agent cannot run commands or edit files."
+                },"muted"));
+                "Run task".to_owned()
+            }
+            Destination::External(app) => {
+                body.add(&ui::short(
+                    &format!("{role}  ·  {}  ·  {}", app.client.label(), app.model),
+                    "task-running",
+                    44,
+                ));
+                let identity = ui::paragraph(
+                    &format!("{}  ·  {}", app.path.display(), app.version),
+                    "caption",
+                );
+                identity.set_selectable(true);
+                body.add(&identity);
+                body.add(&ui::paragraph("This sends the text below, including the Aster guide, to a new client session. Its cloud provider may store the request and charge your account. Check for sensitive details.", "muted"));
+                format!("Send to {}", app.client.label())
+            }
+        };
+        body.pack_start(&plain(&review.text, "agent-request"), true, true, 0);
         let foot = ui::hbox(7);
-        foot.add(&self.action("Edit task", "secondary", |d| d.go(Screen::New)));
-        foot.pack_end(
-            &self.action("Run task", "primary", |d| d.submit()),
-            false,
-            false,
-            0,
-        );
+        let edit = self.action("Edit task", "secondary", |d| d.go(Screen::New));
+        // Leave Edit at the old Review position. A double-click must never
+        // approve a send before the user has read the reviewed text.
+        foot.pack_end(&edit, false, false, 0);
+        let button = self.action(&submit, "primary", |d| d.submit());
+        button.set_widget_name("agent-submit");
+        foot.add(&button);
         body.add(&foot);
+        // Pressing Return repeatedly while entering review must never send
+        // an external request or incur a charge without an explicit choice.
+        glib::idle_add_local_once(
+            glib::clone!(@weak edit=>move||if edit.is_mapped(){edit.grab_focus();}),
+        );
     }
 }

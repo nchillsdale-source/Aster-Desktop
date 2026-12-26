@@ -1,0 +1,231 @@
+"""Exercise real Qt window controls, with scripts/test-wayland --nested windows.
+
+Spectacle reads the private KWin scanout so we see both COSMIC's titlebar
+and Konsole's toolbar. Rendering Aster's GTK tree alone would omit both.
+"""
+from itertools import groupby
+import os
+from pathlib import Path
+import subprocess
+import time
+from typing import NamedTuple
+
+from PIL import Image, ImageChops
+
+assert os.environ["HOME"] == "/case/fixture/home"
+assert os.environ["XDG_RUNTIME_DIR"] == "/case/fixture/runtime"
+assert os.environ["WAYLAND_DISPLAY"] == "wayland-aster"
+assert os.environ["ASTER_TEST_COMPOSITOR"] == "cosmic"
+assert os.environ["ASTER_TEST_OUTPUT"] == "/case/results"
+assert os.environ["ASTER_TEST_PULSE"] == "/case/fixture/runtime/shift"
+OUT = Path("/case/results")
+PULSE = Path(os.environ["ASTER_TEST_PULSE"])
+RUN = "/case/test app/run"
+KEY_NAMES = ("CODEX_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY")
+
+
+def plasma_environment():
+    # Model the defaults inherited from a Plasma session without sharing
+    # its profile. The complete palette must come from Aster's launcher.
+    defaults = Path("/case/fixture/kdedefaults")
+    defaults.mkdir()
+    (defaults / "kdeglobals").write_text("""[General]
+ColorScheme=BreezeDark
+[Icons]
+Theme=breeze-dark
+[KDE]
+widgetStyle=Breeze
+""")
+    return {
+        **os.environ,
+        **dict.fromkeys(KEY_NAMES, "offline"),
+        "KDE_FULL_SESSION": "true",
+        "KDE_SESSION_VERSION": "6",
+        "XDG_CONFIG_DIRS": f"{defaults}:/etc/xdg:/usr/share/kde-settings/kde-profile/default/xdg",
+    }
+
+
+def step(key, duration=0.13):
+    PULSE.write_bytes(key.encode())
+    time.sleep(duration)
+
+
+def click(key):
+    step(key)
+    step("b", 0.09)
+    step("u", 0.6)
+
+
+def capture(name):
+    path = OUT / f"cosmic-windows-{name}.png"
+    path.unlink(missing_ok=True)
+    subprocess.run(["spectacle", "-b", "-f", "-n", "-o", path],
+                   timeout=6, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    image = Image.open(path).convert("RGB")
+    assert image.size == (1600, 1000), image.size
+    return image
+
+
+class Window(NamedTuple):
+    left: int
+    top: int  # first row below the titlebar
+    width: int
+    glyph_peak: int
+
+
+def controls(image, *, toolbar=False):
+    # COSMIC centers Qt's initial window, but its outer size depends on the
+    # Konsole font. Find the solid strip behind the title on either side of
+    # the centered text. The same search works for a maximized window.
+    px = image.load()
+    for color, group in groupby(range(340), lambda y: px[650, y]):
+        rows = list(group)
+        # Match Lumen's #1d212b frame, allowing a rounding step when the
+        # nested compositor blends and quantizes its intermediate buffer.
+        if not 25 <= len(rows) <= 50 or max(abs(a - b) for a, b in zip(color, (29, 33, 43))) > 1:
+            continue
+        y = rows[len(rows) // 2]
+        xs = [x for x in range(1600) if px[x, y] == color]
+        if len(xs) < 600 or px[950, y] != color:
+            continue
+        left, right = min(xs), max(xs) + 1
+        break
+    else:
+        raise AssertionError("No Lumen-colored COSMIC titlebar on Konsole")
+    if left > 0:
+        assert px[left, rows[0]] != color and px[right - 1, rows[0]] != color, "square floating frame"
+    centers = [right - distance for distance in (104, 64, 24)]
+    # The seat accepts just the three titlebar targets. A passing test
+    # requires actual glyphs, even if the invisible controls still respond.
+    (PULSE.parent / "konsole-controls").write_text(" ".join(map(str, [*centers, y])))
+    counts = []
+    for cx in centers:
+        ink = sum(abs(sum(px[i, j]) - sum(color)) > 110
+                  for i in range(cx - 11, cx + 12) for j in range(y - 11, y + 12))
+        counts.append(ink)
+    cyan = sum(g > 160 and b > 160 and min(g, b) - r > 60
+               for j in range(max(0, rows[0] - 7), rows[0])
+               for r, g, b in (px[i, j] for i in range(left + 12, right - 12)))
+    print(f"Titlebar {color} x={left}..{right} y={y}, glyph pixels {counts}, cyan {cyan}", flush=True)
+    peak = max(max(px[i, j]) for cx in centers
+               for i in range(cx - 11, cx + 12) for j in range(y - 11, y + 12))
+    top = rows[-1] + 1
+    if toolbar:
+        # Check for light, nearly white title text and glyphs independent
+        # of focus dimming on an inactive window.
+        assert min(max(min(px[i, j]) for i in range(cx - 11, cx + 12)
+                       for j in range(y - 11, y + 12)) for cx in centers) > 165, "dim frame symbols"
+        assert max(min(px[i, j]) for i in range(690, 910) for j in rows) > 210, "dim frame title"
+        # Sample the enabled New Tab and Split View controls, excluding
+        # the disabled Copy action and the divider below the toolbar.
+        patch = image.crop((left + 8, top + 5, left + 215, top + 38))
+        histogram = patch.convert("L").histogram()
+        background = max(range(256), key=histogram.__getitem__)
+        light = sum(histogram[background + 100:])
+        print(f"Konsole toolbar gray level {background}, bright pixels {light}", flush=True)
+        assert background < 110 and light > 80, "unreadable Breeze Dark toolbar"
+    assert cyan < 30, "unexpected cyan focus frame"
+    assert min(counts) >= 8, "missing titlebar symbol"
+    return Window(left, top, right - left, peak)
+
+
+def konsole():
+    return subprocess.run(["pgrep", "-x", "konsole"], stdout=subprocess.DEVNULL).returncode == 0
+
+
+def check_client_environment():
+    # /proc is mounted inside this new PID namespace and the launcher was
+    # given only synthetic values. Compare names without logging any values.
+    pid = int(subprocess.check_output(["pgrep", "-o", "-x", "konsole"]))
+    fields = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    names = {field.partition(b"=")[0] for field in fields}
+    assert not any(key.encode() in names for key in KEY_NAMES), "provider key reached Konsole"
+
+
+def check():
+    time.sleep(2.2)
+    step("0")
+    desktop = capture("desktop")
+    step("p", 0.3)
+    step("q", 0.3)
+    capture("launch")
+    step("r", 1.5)
+    assert konsole(), "Aster did not launch Konsole"
+    check_client_environment()
+    # Focus the desktop note, then the window. Leave the terminal prompt
+    # empty in all the screenshots used for documentation.
+    click("n")
+    inactive = controls(capture("unfocused"))
+    assert 600 < inactive.width < 1500
+    click("=")
+    click("0")
+    focused = controls(capture("active"), toolbar=True)
+    print(f"Glyph peaks {inactive.glyph_peak} to {focused.glyph_peak}", flush=True)
+    assert focused.glyph_peak > inactive.glyph_peak + 25, "titlebar focus state did not change"
+
+    step("Q", 0.4)
+    capture("hover")
+    click("Q")
+    step("0", 0.6)
+    assert controls(capture("maximized")).width > 1580, "maximize missed"
+    click("Q")
+    step("0", 0.6)
+    restored = controls(capture("restored"))
+    assert abs(focused.width - restored.width) <= 10, "restore missed"
+
+    # Observe actual pixels as well as process state. Minimize and Close
+    # should both expose wallpaper but only Close should end the process.
+    middle = (540, 270, 1060, 620)
+    clear = desktop.crop(middle).tobytes()
+    click("9")
+    minimized = capture("minimized")
+    assert minimized.crop(middle).tobytes() == clear, "minimize missed"
+    assert konsole(), "minimize closed the client"
+    # Only Konsole was added to this part of the panel. Locate its new
+    # label rather than assuming a fixed width for Files and other tools.
+    panel = (500, 955, 1120, 984)
+    changed = ImageChops.difference(desktop.crop(panel), minimized.crop(panel)).convert("L")
+    label = changed.point(lambda v: 255 if v > 90 else 0).getbbox()
+    assert label and 24 < label[2] - label[0] < 200, "missing Konsole task"
+    center = panel[0] + (label[0] + label[2]) // 2
+    (PULSE.parent / "drag-icons").write_text(f"{center} {center}")
+    click("[")
+    step("0", 0.4)
+    blank = capture("reactivated")
+    active = controls(blank)
+    assert abs(focused.width - active.width) <= 10 and konsole(), "taskbar did not restore Konsole"
+    # Moving the pointer into the client does not click it. Four inert
+    # fixture letters should reach the prompt after taskbar activation
+    # alone. Never press Return. A blinking cursor changes only one cell.
+    step("q", 0.3)
+    typed = capture("keyboard-focus")
+    x, y = active.left, active.top
+    patch = (x + 2, y + 34, x + 240, y + 100)
+    diff = ImageChops.difference(blank.crop(patch), typed.crop(patch)).convert("L")
+    bounds = diff.point(lambda v: 255 if v > 70 else 0).getbbox()
+    assert bounds and bounds[2] - bounds[0] >= 20, "Konsole did not receive keyboard focus"
+    click("z")
+    assert capture("closed").crop(middle).tobytes() == clear, "close missed"
+    assert not konsole(), "client still running"
+    print("Visible controls, maximize, restore, minimize, reactivation and close passed")
+
+
+# This .desktop entry has an unambiguous search prefix. Starting Konsole
+# from Aster also exercises the session's actual Qt environment and bus.
+entries = Path(os.environ["XDG_DATA_HOME"]) / "applications"
+entries.mkdir(exist_ok=True)
+(entries / "aster-konsole.desktop").write_text("""[Desktop Entry]
+Type=Application
+Name=Zxqw Konsole
+Icon=utilities-terminal
+Exec=/usr/bin/konsole --separate
+""")
+with (OUT / "cosmic-windows.log").open("w") as log:
+    env = plasma_environment()
+    app = subprocess.Popen([RUN, "--nested"], env=env, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        check()
+    finally:
+        if app.poll() is None:
+            app.terminate()
+            app.wait(5)

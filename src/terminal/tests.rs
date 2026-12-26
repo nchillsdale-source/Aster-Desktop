@@ -3,11 +3,30 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+mod preferences;
 mod workspaces;
 
 // The optional tour drives a real PTY on a disposable Wayland display.
 // Neither this hook nor the VTE input function is in the release binary.
 impl Terminal {
+    pub(crate) fn test_gear(&self) -> gtk::Button {
+        settings_button(&self.0)
+    }
+
+    pub(crate) fn test_popover(&self) -> Option<gtk::Popover> {
+        self.0.popup.upgrade()
+    }
+
+    /// Inspect PTYs directly, without writing a command into any tab.
+    pub(crate) fn test_tab_directories(&self) -> Vec<Option<PathBuf>> {
+        self.0
+            .tabs
+            .borrow()
+            .iter()
+            .map(|tab| tab.shell.test_directory())
+            .collect()
+    }
+
     pub(crate) fn tour_command(&self, command: &'static str) {
         assert_eq!(std::env::var("HOME").as_deref(), Ok("/case/fixture/home"));
         assert_eq!(std::env::var("ASTER_EXPORT_TOUR").as_deref(), Ok("1"));
@@ -19,6 +38,23 @@ impl Terminal {
     pub(crate) fn tour_output(&self) -> String {
         self.0.current_tab().unwrap().shell.test_text().to_string()
     }
+}
+
+fn settings_button(inner: &Inner) -> gtk::Button {
+    inner
+        .notebook
+        .action_widget(gtk::PackType::End)
+        .unwrap()
+        .downcast::<gtk::Box>()
+        .unwrap()
+        .children()
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Button>().ok())
+        .find(|w| {
+            w.tooltip_text()
+                .is_some_and(|tip| tip.starts_with("Terminal settings"))
+        })
+        .unwrap()
 }
 
 #[track_caller]
@@ -97,13 +133,14 @@ fn check_appearance(inner: &Inner, opacity: u8) {
     }
 }
 
-#[test]
-#[ignore = "Needs a graphical session and private /bin/sh processes"]
-fn live_tabs() {
+/// GTK and the settings writer must run in a subprocess with a throwaway
+/// home. Keep this setup identical for the drawer and standalone controls.
+fn private_case(test: &str) -> bool {
     if std::env::var_os("ASTER_TERMINAL_TEST_CHILD").is_none() {
         let home = tempfile::tempdir().unwrap();
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("terminal::tests::live_tabs")
+        let result = std::process::Command::new("/proc/self/exe")
+            .arg("--exact")
+            .arg(test)
             .arg("--ignored")
             .arg("--nocapture")
             .arg("--test-threads=1")
@@ -120,9 +157,18 @@ fn live_tabs() {
             .status()
             .unwrap();
         assert!(result.success());
-        return;
+        return false;
     }
     gtk::init().unwrap();
+    true
+}
+
+#[test]
+#[ignore = "Needs a graphical session and private /bin/sh processes"]
+fn live_tabs() {
+    if !private_case("terminal::tests::live_tabs") {
+        return;
+    }
     let native = std::env::var_os("ASTER_TERMINAL_TEST_NATIVE").is_some();
     let window: gtk::Window = if native {
         let w = gtk::Window::new(gtk::WindowType::Toplevel);
@@ -182,8 +228,24 @@ fn live_tabs() {
 
     let ctrl = ModifierType::CONTROL_MASK;
     let shifted = ctrl | ModifierType::SHIFT_MASK;
+    for extra in [
+        ModifierType::MOD4_MASK,
+        ModifierType::SUPER_MASK,
+        ModifierType::MOD1_MASK,
+    ] {
+        for key in [key::T, key::W, key::V] {
+            assert!(!press(&terminal, shifted | extra, key));
+        }
+    }
+    assert_eq!(inner.notebook.n_pages(), 1);
     assert!(!press(&terminal, ctrl, key::c));
     assert!(!press(&terminal, ModifierType::empty(), key::Escape));
+    assert!(!press(&terminal, ModifierType::empty(), key::Tab));
+    assert!(!press(
+        &terminal,
+        ModifierType::SHIFT_MASK,
+        key::ISO_Left_Tab
+    ));
     assert!(press(&terminal, shifted, key::T));
     let second = inner.current_tab().unwrap();
     // Keep the old tab label alive to check that an inactive close button
@@ -205,6 +267,18 @@ fn live_tabs() {
     assert!(!terminal.is_visible());
     assert!(terminal.has_running_sessions());
     assert!(editor.is_focus());
+    let hidden_close = first
+        .label
+        .children()
+        .last()
+        .unwrap()
+        .clone()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    hidden_close.emit_clicked();
+    settings_button(inner).emit_clicked();
+    assert_eq!(inner.notebook.n_pages(), 2);
+    assert!(inner.popup.upgrade().is_none());
     assert!(!press(&terminal, shifted, key::T));
     terminal.show();
     wait_until(|| inner.opening_since.get().is_none());
@@ -214,10 +288,18 @@ fn live_tabs() {
     wait_until(|| first.shell.test_text().contains("resumed-162"));
     editor.grab_focus();
     assert!(!press(&terminal, shifted, key::T));
+    assert!(!press(&terminal, shifted, key::comma));
     first.shell.widget().grab_focus();
 
-    settings::edit(inner);
+    let button = settings_button(inner);
+    assert!(press(&terminal, shifted, key::less));
+    assert!(!press(&terminal, shifted, key::comma));
     let layout = inner.popup.upgrade().unwrap();
+    let (x, y) = button.translate_coordinates(&host, 0, 0).unwrap();
+    let anchor = layout.pointing_to().unwrap();
+    assert_eq!(anchor.x(), x + button.allocated_width() / 2);
+    assert_eq!(anchor.y(), y);
+    assert_eq!(anchor.height(), button.allocated_height());
     let body = layout.child().unwrap().downcast::<gtk::Box>().unwrap();
     let controls = body
         .children()
@@ -234,6 +316,15 @@ fn live_tabs() {
         .filter_map(|w| w.downcast_ref::<gtk::Scale>())
         .collect::<Vec<_>>();
     assert_eq!(sliders.len(), 6);
+    for control in controls
+        .iter()
+        .filter(|w| w.is::<gtk::ComboBoxText>() || w.is::<gtk::Scale>())
+    {
+        let accessible = control.accessible().unwrap();
+        assert!(accessible.name().is_some_and(|text|!text.is_empty()) ||
+            accessible.ref_relation_set().is_some_and(|relations|relations.contains(gtk::atk::RelationType::LabelledBy)),
+            "missing accessible label for {}", control.widget_name());
+    }
     assert_eq!(picker.active_id().as_deref(), Some("Monospace"));
     assert_eq!(sliders[0].widget_name(), "terminal-font-size");
     assert_eq!(sliders[1].widget_name(), "terminal-opacity");
@@ -270,6 +361,11 @@ fn live_tabs() {
         // GtkOffscreenWindow omits allocation of native popovers. The
         // isolated Wayland variant checks both popover surfaces as well.
         wait_until(|| layout.is_mapped() && layout.allocated_height() > 100);
+        assert_eq!(
+            layout.pointing_to(),
+            Some(anchor),
+            "sliders moved the anchor"
+        );
         assert!(layout.allocated_height() <= 480);
         assert!(layout.allocated_width() <= 460);
     }
@@ -288,6 +384,7 @@ fn live_tabs() {
     let restored = Terminal::new();
     assert_eq!(*restored.0.appearance.borrow(), appearance);
     assert_eq!(restored.0.geometry.get(), inner.geometry.get());
+    preferences::preview_live_tabs(&terminal);
     inner.notebook.reorder_child(&second.page, Some(0));
     assert!(press(&terminal, ModifierType::MOD1_MASK, key::_1));
     assert_eq!(inner.current_tab().unwrap().page, second.page);
@@ -307,6 +404,20 @@ fn live_tabs() {
     drop(second);
     wait_until(|| released.upgrade().is_none());
     drop(cached_label);
+
+    // A foreground job can finish and exit its shell with the question
+    // still open. The surviving tab must immediately be usable again.
+    assert!(press(&terminal, shifted, key::T));
+    let exiting = inner.current_tab().unwrap();
+    wait_until(|| exiting.shell.ready());
+    exiting.shell.send_test_input("sleep 0.5; exit\n");
+    wait_until(|| exiting.shell.confirm_close());
+    assert!(press(&terminal, shifted, key::W));
+    assert!(inner.popup.upgrade().is_some());
+    wait_until(|| inner.notebook.n_pages() == 1);
+    assert!(inner.popup.upgrade().is_none());
+    assert_eq!(inner.current_tab().unwrap().page, first.page);
+    assert!(first.shell.widget().is_focus());
     first.shell.send_test_input("exit\n");
     wait_until(|| !terminal.is_visible());
     assert!(!terminal.has_running_sessions());
@@ -317,7 +428,8 @@ fn live_tabs() {
     wait_until(|| third.shell.ready() && inner.opening_since.get().is_none());
     assert_eq!(third.shell.font().family(), appearance.font().family());
     assert_eq!(third.shell.font().size(), 16 * pango::SCALE);
-    settings::edit(inner);
+    let button = settings_button(inner);
+    button.clicked();
     let reset_popup = inner.popup.upgrade().unwrap();
     let body = reset_popup.child().unwrap().downcast::<gtk::Box>().unwrap();
     let header = body.children()[0].clone().downcast::<gtk::Box>().unwrap();

@@ -64,12 +64,17 @@ fn shows(root: &gtk::Widget, text: &str) -> bool {
 }
 
 #[track_caller]
-fn click(root: &gtk::Widget, title: &str) {
-    let button = widgets(root)
+fn button(root: &gtk::Widget, title: &str) -> gtk::Button {
+    widgets(root)
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::Button>().ok())
         .find(|b| b.tooltip_text().as_deref() == Some(title) || b.label().as_deref() == Some(title))
-        .unwrap_or_else(|| panic!("Missing button {title}"));
+        .unwrap_or_else(|| panic!("Missing button {title}"))
+}
+
+#[track_caller]
+fn click(root: &gtk::Widget, title: &str) {
+    let button = button(root, title);
     assert!(button.is_sensitive());
     button.emit_clicked();
     settle();
@@ -82,6 +87,41 @@ fn copy_text(text: &str) {
         .unwrap()
         .success());
     settle();
+}
+
+/// Minimize by unparenting the page just as the shell does. A tray toggle
+/// must refresh the very same Settings checkbox when that page is restored.
+fn restore_settings(tray: &Tray, panels: &gtk::Box, popup: &gtk::Widget) {
+    use std::os::unix::fs::MetadataExt;
+
+    let page = tray.clipboard_preferences();
+    let capture = widgets(&page)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::CheckButton>().ok())
+        .unwrap();
+    for (action, expected) in [
+        ("Pause clipboard history", false),
+        ("Resume clipboard history", true),
+    ] {
+        assert_ne!(capture.is_active(), expected);
+        panels.add(&page);
+        page.show_all();
+        until(|| capture.is_mapped());
+        panels.remove(&page);
+        assert!(!capture.is_mapped());
+        click(popup, action);
+        let path = crate::config::directory().join("tray.json");
+        let before = fs::File::open(&path).unwrap();
+        panels.add(&page);
+        until(|| capture.is_mapped());
+        assert_eq!(capture.is_active(), expected);
+        // A second write would atomically replace this open file.
+        assert_eq!(
+            before.metadata().unwrap().ino(),
+            fs::metadata(path).unwrap().ino()
+        );
+        panels.remove(&page);
+    }
 }
 
 /// Exercise a real mixed selection and verify the sensitive hint wins, then
@@ -256,9 +296,18 @@ fn private_wayland_roundtrip() {
     search.set_text("");
     check_targets(&board, &popup, &search);
     capture(&window);
+    let retired = button(&popup, "Copy to clipboard");
     click(&popup, "Remove from Aster history");
     assert!(!shows(&popup, "PNG image"));
     click(&popup, "Clear Aster history only");
+    // Deliver a delayed activation to a removed row. Even if GTK still
+    // owns the PNG for paste, history must stay empty and the popup open.
+    assert!(!retired.is_mapped());
+    recalled.set(false);
+    retired.emit_clicked();
+    settle();
+    assert!(!recalled.get());
+    assert!(shows(&popup, "Clipboard history is empty"));
     click(&popup, "Pause clipboard history");
     pulse();
     board.set_text("paused");
@@ -269,10 +318,18 @@ fn private_wayland_roundtrip() {
         crate::config::load::<serde_json::Value>("tray"),
         serde_json::json!({"paused": false})
     );
+    restore_settings(&tray, &panels, &popup);
 
     click(&bin, "Restore to original folder…");
-    click(&bin, "Cancel");
+    let stale = button(&bin, "Restore");
+    button(&bin, "Cancel").clicked();
+    assert!(
+        !stale.is_mapped(),
+        "Cancel must remove the action immediately"
+    );
+    stale.clicked();
     until(|| shows(&bin, "prompt.md"));
+    settle();
     assert!(trashed.is_file() && !destination.exists());
     click(&bin, "Restore to original folder…");
     click(&bin, "Restore");

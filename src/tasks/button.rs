@@ -2,7 +2,7 @@
 //! Menus remember stable window and desktop IDs so a title change or a
 //! reordered strip cannot redirect an action to another application.
 //!
-//! Only the pinned prefix participates in drag reordering. Defer rebuilding
+//! Pins and built-in tools share the draggable prefix. Defer rebuilding
 //! buttons until GTK finishes dispatching the gesture that requested it.
 
 use super::{
@@ -16,6 +16,29 @@ use crate::{
 use glib::{clone, Propagation};
 use gtk::prelude::*;
 use std::rc::{Rc, Weak};
+
+impl Tasks {
+    fn application_obscured(&self) -> bool {
+        self.shell
+            .get()
+            .and_then(Weak::upgrade)
+            .is_some_and(|s| s.application_obscured())
+    }
+
+    fn yield_to_application(&self) {
+        if let Some(shell) = self.shell.get().and_then(Weak::upgrade) {
+            shell.yield_to_application();
+        }
+    }
+
+    fn activate_window(&self, id: u32) {
+        // Ignore an expired menu without dismissing an unrelated tool.
+        if self.live.borrow().iter().any(|w| w.id == id) {
+            self.yield_to_application();
+            self.windows.activate(id);
+        }
+    }
+}
 
 struct Target {
     strip: Weak<Tasks>,
@@ -36,7 +59,32 @@ pub(super) struct Tile {
     target: Rc<Target>,
 }
 
+/// A position is not an identity. An ungrouped window can move into its
+/// app's pinned slot when another window closes, and pins can be reordered.
+pub(super) enum Focus {
+    Window(u32),
+    Pin(String),
+}
+
 impl Tile {
+    pub(super) fn focus(&self) -> Option<Focus> {
+        if !self.button.is_mapped() || !self.button.is_focus() {
+            return None;
+        }
+        match self.target.windows.first() {
+            Some(id) => Some(Focus::Window(*id)),
+            None => self.pin().map(|id| Focus::Pin(id.to_owned())),
+        }
+    }
+
+    pub(super) fn matching_button(&self, focus: &Focus) -> Option<gtk::Button> {
+        let matches = match focus {
+            Focus::Window(id) => self.contains(*id),
+            Focus::Pin(id) => self.pin() == Some(id.as_str()),
+        };
+        matches.then(|| self.button.clone())
+    }
+
     pub fn new(strip: &Tasks, item: Item, app: Option<&App>) -> Self {
         let style = strip.style.get();
         let cell = gtk::Overlay::new();
@@ -51,11 +99,22 @@ impl Tile {
             .or_else(|| {
                 item.windows
                     .first()
-                    .map(|w| w.app_id.clone())
+                    .map(|w| {
+                        if w.app_id == crate::lumen::APP_ID {
+                            "Lumen".into()
+                        } else {
+                            crate::windows::caption(&w.app_id)
+                        }
+                    })
                     .filter(|id| !id.is_empty())
             })
             .unwrap_or_else(|| "Window".to_owned());
-        let icon = if let Some(icon) = app.and_then(|app| app.info.icon()) {
+        let app_icon = app.and_then(|app| app.info.icon()).or_else(|| {
+            item.windows
+                .first()
+                .and_then(|w| crate::lumen::task_icon(&w.app_id))
+        });
+        let icon = if let Some(icon) = app_icon {
             gtk::Image::from_gicon(&icon, gtk::IconSize::Button)
         } else {
             ui::icon("application-x-executable-symbolic", style.icon_size)
@@ -111,7 +170,7 @@ impl Tile {
 
         if item.pinned_slot {
             if let Some(id) = &item.desktop_id {
-                draggable(&button, strip, id.clone());
+                strip.draggable(&button, crate::launcher::Shortcut::App(id.clone()));
             }
         }
         let target = Rc::new(Target {
@@ -146,6 +205,13 @@ impl Tile {
         tile
     }
 
+    pub(super) fn pin(&self) -> Option<&str> {
+        if !self.target.pinned_slot {
+            return None;
+        }
+        self.target.desktop_id.as_deref()
+    }
+
     pub fn contains(&self, id: u32) -> bool {
         self.target.windows.contains(&id)
     }
@@ -165,6 +231,15 @@ impl Tile {
             0 if !self.target.installed => format!("{name} · Unavailable · Right-click to unpin"),
             0 | 1 => title.clone(),
             count => format!("{name} · {count} windows"),
+        };
+        let hint = match self
+            .target
+            .strip
+            .upgrade()
+            .and_then(|tasks| tasks.project_hint(&self.target.windows))
+        {
+            Some(project) => format!("{hint} · {project}"),
+            None => hint,
         };
         self.button.set_tooltip_text(Some(&hint));
         if let Some(accessible) = self.button.accessible() {
@@ -194,17 +269,24 @@ impl Tile {
 
 impl Target {
     fn activate(self: &Rc<Self>, button: &gtk::Button) {
+        if !button.is_mapped() || !button.is_sensitive() {
+            return;
+        }
         let Some(strip) = self.strip.upgrade() else {
             return;
         };
         match self.windows.as_slice() {
             [] if self.installed => self.launch(button),
+            [id] if strip.application_obscured() => strip.activate_window(*id),
             [id] => strip.windows.toggle(*id),
             _ => self.context(button),
         }
     }
 
     fn launch(&self, button: &gtk::Button) {
+        if !button.is_mapped() || !button.is_sensitive() {
+            return;
+        }
         let Some(strip) = self.strip.upgrade() else {
             return;
         };
@@ -223,14 +305,21 @@ impl Target {
             message.set_max_width_chars(36);
             body.add(&message);
             strip.present_menu(&menu, &body);
+        } else if let Some(shell) = strip.shell.get().and_then(Weak::upgrade) {
+            shell.application_launched();
         }
     }
 
     fn context(self: &Rc<Self>, button: &gtk::Button) {
+        if !button.is_mapped() || !button.is_sensitive() {
+            return;
+        }
         let Some(strip) = self.strip.upgrade() else {
             return;
         };
         let menu = actions::popup(&strip.root, button);
+        let stack = gtk::Stack::new();
+        stack.set_homogeneous(false);
         let body = ui::vbox(2);
         let title = ui::label(&self.name, "task-name");
         title.set_single_line_mode(true);
@@ -239,7 +328,7 @@ impl Target {
         body.add(&title);
 
         if !self.windows.is_empty() {
-            self.add_windows(&strip, &menu, &body);
+            self.add_windows(&strip, &menu, &body, &stack);
         }
         if self.installed {
             let caption = if self.windows.is_empty() {
@@ -294,12 +383,22 @@ impl Target {
                 }
             }
         }
-        strip.present_menu(&menu, &body);
+        let panel = ui::vbox(0);
+        stack.add_named(&body, "tasks");
+        panel.add(&stack);
+        strip.present_menu(&menu, &panel);
     }
 
-    fn add_windows(&self, strip: &Rc<Tasks>, menu: &gtk::Popover, body: &gtk::Box) {
+    fn add_windows(
+        &self,
+        strip: &Rc<Tasks>,
+        menu: &gtk::Popover,
+        body: &gtk::Box,
+        stack: &gtk::Stack,
+    ) {
         let list = ui::vbox(2);
         let grouped = self.windows.len() > 1;
+        let obscured = strip.application_obscured();
         for window in strip
             .live
             .borrow()
@@ -307,7 +406,10 @@ impl Target {
             .filter(|w| self.windows.contains(&w.id))
         {
             let id = window.id;
-            let (symbol, verb) = if window.active {
+            // A popup can stay open across focus changes. Only the main
+            // task button toggles. A menu command follows its original verb.
+            let minimize = window.active && !obscured;
+            let (symbol, verb) = if minimize {
                 ("window-minimize-symbolic", "Minimize window")
             } else if window.minimized {
                 ("view-restore-symbolic", "Restore window")
@@ -324,23 +426,30 @@ impl Target {
                 menu,
                 symbol,
                 if grouped { title } else { verb },
-                clone!(@weak strip => move || strip.windows.toggle(id)),
+                clone!(@weak strip => move || {
+                    if minimize {
+                        strip.windows.minimize(id);
+                    } else {
+                        strip.activate_window(id);
+                    }
+                }),
             );
             toggle.set_tooltip_text(Some(&format!("{verb} · {title}")));
             row.pack_start(&toggle, true, true, 0);
             let close =
                 ui::icon_button("window-close-symbolic", &format!("Close window · {title}"));
             close.style_context().add_class("task-close");
-            close.connect_clicked(clone!(@weak strip, @weak menu => move |_| {
-                menu.popdown();
-                strip.windows.close(id);
+            close.connect_clicked(clone!(@weak strip, @weak menu => move |button| {
+                if actions::dismiss(&menu, button) { strip.windows.close(id); }
             }));
             row.add(&close);
             list.add(&row);
+            if let Some(choose) = strip.assignment_row(menu, stack, id, title) {
+                list.add(&choose);
+            }
         }
-        if self.windows.len() > 5 {
-            let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
-            scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        if self.windows.len() > 3 {
+            let scroll = crate::ui::scroller();
             scroll.set_min_content_height(185);
             scroll.add(&list);
             body.add(&scroll);
@@ -351,74 +460,4 @@ impl Target {
             body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
     }
-}
-
-/// Reordering stays local to this bar, even when nested. GTK's cross-client
-/// drag-and-drop can lose a drop across the two compositor seats. A capture
-/// gesture lets ordinary clicks pass until the pointer crosses the user's
-/// GTK drag threshold, then claims the sequence to prevent launching on drop.
-fn draggable(button: &gtk::Button, strip: &Tasks, id: String) {
-    let drag = gtk::GestureDrag::new(button);
-    drag.set_propagation_phase(gtk::PropagationPhase::Capture);
-    drag.set_button(1);
-    drag.connect_drag_update(clone!(@weak button, @strong strip.owner as weak => move |gesture, dx, dy| {
-        let Some(strip) = weak.upgrade() else { return };
-        if !button.style_context().has_class("task-moving") {
-            if !button.drag_check_threshold(0, 0, dx.round() as i32, dy.round() as i32) {
-                return;
-            }
-            gesture.set_state(gtk::EventSequenceState::Claimed);
-            button.style_context().add_class("task-moving");
-        }
-        let Some((x, y)) = gesture.start_point() else { return };
-        let (x, y) = ((x + dx).round() as i32, (y + dy).round() as i32);
-        // Pins precede the live, unpinned windows. Hit-test just that prefix
-        // without copying the saved list of desktop IDs on every movement.
-        let tiles = strip.tiles.borrow();
-        for tile in tiles.iter().take_while(|tile| tile.target.pinned_slot) {
-            let target = &tile.cell;
-            let over = button.translate_coordinates(target, x, y).is_some_and(|(x, y)| {
-                (0..target.allocated_width()).contains(&x) && (0..target.allocated_height()).contains(&y)
-            });
-            if over {
-                target.style_context().add_class("task-drop");
-            } else {
-                target.style_context().remove_class("task-drop");
-            }
-        }
-    }));
-    drag.connect_drag_end(
-        clone!(@weak button, @strong strip.owner as weak => move |_, _, _| {
-            let Some(strip) = weak.upgrade() else { return };
-            button.style_context().remove_class("task-moving");
-            let tiles = strip.tiles.borrow();
-            for tile in tiles.iter().take_while(|tile| tile.target.pinned_slot) {
-                if tile.cell.style_context().has_class("task-drop") {
-                    tile.cell.style_context().remove_class("task-drop");
-                    if let Some(to) = tile.target.desktop_id.as_ref().filter(|to| **to != id) {
-                        // Finish dispatching this pointer event before replacing
-                        // the source button and its gesture controller.
-                        glib::idle_add_local_once(clone!(@weak strip, @strong id, @strong to => move || {
-                            let saved = strip.launcher.move_pin(&id, &to);
-                            strip.save_status(saved);
-                        }));
-                    }
-                    break;
-                }
-            }
-        }),
-    );
-    drag.connect_cancel(
-        clone!(@weak button, @strong strip.owner as weak => move |_, _| {
-            button.style_context().remove_class("task-moving");
-            if let Some(strip) = weak.upgrade() {
-                for tile in strip.tiles.borrow().iter() {
-                    tile.cell.style_context().remove_class("task-drop");
-                }
-            }
-        }),
-    );
-    // GtkEventController holds the widget weakly, so keep one owner for
-    // precisely the button lifetime.
-    button.connect_destroy(move |_| drag.reset());
 }

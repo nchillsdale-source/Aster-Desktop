@@ -3,11 +3,24 @@
 use super::*;
 mod agent_center;
 mod assistant;
+mod backups;
+mod calendar;
+mod desktop_actions;
+mod devices;
+mod displays;
+mod frames;
+mod handoffs;
+mod indicators;
+mod layouts;
 mod local_mcp;
+mod overview;
 mod pacing;
+mod palette;
 mod panel;
+mod portals;
 mod project_tour;
 mod projects;
+mod settings;
 mod tour;
 mod wallpaper;
 
@@ -146,6 +159,34 @@ fn press(shell: &Rc<Shell>, modifiers: Mod, key: gdk::keys::Key) {
     pump(65);
 }
 
+/// Direct events only to the private GTK window. Exercise the same
+/// focused-widget dispatch that GTK uses for keyboard navigation.
+fn send_key(shell: &Shell, key: gdk::keys::Key) {
+    use glib::translate::ToGlibPtr;
+    let mut event = gdk::Event::new(gdk::EventType::KeyPress)
+        .downcast::<gdk::EventKey>()
+        .unwrap();
+    event.as_mut().window = shell.controls().window().unwrap().to_glib_full();
+    event.set_device(
+        shell
+            .controls()
+            .display()
+            .default_seat()
+            .unwrap()
+            .keyboard()
+            .as_ref(),
+    );
+    event.as_mut().keyval = *key;
+    // GTK's native range bindings translate the physical key before
+    // dispatch. Use the disposable compositor's own XKB map.
+    event.as_mut().hardware_keycode = gdk::Keymap::for_display(&shell.controls().display())
+        .unwrap()
+        .entries_for_keyval(*key)[0]
+        .keycode() as u16;
+    assert!(shell.controls().propagate_key_event(&event), "{key:?}");
+    pump(90);
+}
+
 fn opened(shell: &Shell) -> Option<Page> {
     shell.popup.borrow().as_ref().map(|p| p.page)
 }
@@ -184,6 +225,17 @@ fn named(shell: &Shell, name: &str) -> Option<gtk::Widget> {
     all_widgets(shell)
         .into_iter()
         .find(|w| w.is_mapped() && w.widget_name() == name)
+}
+
+/// Inspect only the Activity pane. Recent task labels in the sidebar
+/// must never be mistaken for journal entries or an approval source.
+fn activity_labels(shell: &Shell) -> Vec<String> {
+    let rows = named(shell, "activity-rows").unwrap();
+    tree(&rows)
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Label>().ok())
+        .map(|l| l.text().to_string())
+        .collect()
 }
 
 fn text_buffer(shell: &Shell, name: &str) -> gtk::TextBuffer {
@@ -318,7 +370,7 @@ fn integrated_shell() {
     screenshot(&shell, "assistant-offline");
     click(&shell, "Close assistant");
     assert_eq!(opened(&shell), None);
-    click(&shell, "Keyboard shortcuts · Ctrl+Alt+K");
+    click(&shell, "Keyboard shortcuts · Capture with Ctrl+Alt+K");
     screenshot(&shell, "shortcuts");
     click(&shell, "Capture shortcuts");
     assert!(shell.capture.borrow().is_some());
@@ -343,3 +395,9 @@ fn integrated_shell() {
     click(&shell, "Close Aster");
     assert!(!window.is_mapped());
 }
+
+mod default_apps;
+
+mod locale;
+
+mod accessibility;

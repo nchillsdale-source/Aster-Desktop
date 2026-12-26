@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <title>Lumen · removable drive</title>
+  <defs>
+    <linearGradient id="cover" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#a3e9fa"/>
+      <stop offset="1" stop-color="#3dadd5"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#fff3e8"/>
+      <stop offset="1" stop-color="#ffd3ad"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#cover)" stroke="#ffffff" stroke-opacity=".38" stroke-width=".7" stroke-linejoin="round"
+    d="M10 2H31L42 13V42A4 4 0 0 1 38 46H10A4 4 0 0 1 6 42V6A4 4 0 0 1 10 2Z"/>
+  <path fill="#3d2534" opacity=".14" d="M30 2.6 42 13V15H34Q30 15 30 10Z"/>
+  <path fill="#442023" opacity=".16" d="M31 3 42 13V14H34Q31 14 31 10Z"/>
+  <path fill="url(#fold)" stroke="#fff" stroke-width=".55" stroke-opacity=".55"
+    d="M31 2 42 13H34Q31 13 31 10Z"/>
+  <g transform="translate(12 15)" fill="#0b1730" fill-rule="evenodd">
+    <path d="M6 0H18V8H6ZM8 2V5H10.5V2ZM13.5 2V5H16V2ZM4 9H20V19Q20 24 15 24H9Q4 24 4 19ZM10 16H14V20H10Z"/>
+  </g>
+</svg>

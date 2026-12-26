@@ -13,7 +13,7 @@ mod transform;
 #[cfg(test)]
 mod tests;
 
-use roxmltree::{Document, Node, ParsingOptions};
+use roxmltree::{Document, Node};
 use rules::{Sheet, Style};
 use std::ops::Range;
 use timing::Timing;
@@ -78,18 +78,9 @@ fn escape(input: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-pub(super) fn expand(svg: &str) -> Result<String> {
-    if svg.len() > 2 * MIB {
-        return Err("SVG wallpaper exceeds 2 MiB".into());
-    }
-    let doc = Document::parse_with_options(
-        svg,
-        ParsingOptions {
-            nodes_limit: 12_000,
-            ..ParsingOptions::default()
-        },
-    )
-    .map_err(|err| format!("Invalid SVG XML: {err}"))?;
+/// Reuse the validated document. Only a changed tree needs a second parse.
+pub(super) fn expand(doc: &Document<'_>) -> Result<Option<String>> {
+    let svg = doc.input_text();
     let mut css = Sheet::default();
     let mut edits = Edits {
         items: Vec::new(),
@@ -122,7 +113,7 @@ pub(super) fn expand(svg: &str) -> Result<String> {
         }
     }
     if !animated {
-        return Ok(svg.to_owned());
+        return Ok(None);
     }
     for (node, text) in blocks {
         if let Some(kept) = css.collect(&text)? {
@@ -192,7 +183,10 @@ pub(super) fn expand(svg: &str) -> Result<String> {
             edits.replace(start..start, children)?;
         }
     }
-    edits.apply(svg)
+    if edits.items.is_empty() {
+        return Ok(None);
+    }
+    edits.apply(svg).map(Some)
 }
 
 /// A '>' inside a quoted XML attribute does not close the element. Only

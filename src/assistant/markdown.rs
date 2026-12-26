@@ -503,8 +503,7 @@ mod tests {
         let spacer = ui::hbox(0);
         spacer.set_width_request(440);
         frame.add(&spacer);
-        let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
-        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        let scroll = crate::ui::scroller();
         let data = format!(
             "## Heading\n\n{} <b>plain</b>\0\n\n```rust\n  a < b && c\n```\n\nA|B\n-|-\n1|2",
             "x".repeat(190)

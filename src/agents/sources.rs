@@ -59,11 +59,10 @@ impl Desk {
         glib::MainContext::default().spawn_local(async move {
             let flag = cancelled.clone();
             let result = gio::spawn_blocking(move || {
-                if flag.load(Ordering::Acquire) {
-                    return Err("Cancelled.".into());
-                }
+                context::check(&flag)?;
                 project.check_folder()?;
                 if let Some(name) = name {
+                    context::check(&flag)?;
                     let text = context::attachment(&root, &name)?;
                     Ok(Read::File(Attachment {
                         name,

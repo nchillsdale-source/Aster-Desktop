@@ -12,77 +12,276 @@ use std::{cell::Cell, rc::Rc};
 
 type Close = Rc<dyn Fn()>;
 
-impl Workspace {
-    pub fn panel(self: &Rc<Self>, index: Option<usize>, close: Close) -> gtk::Widget {
+/// Keep the route with the active visit. The same editor can be opened
+/// directly, from Widgets in Settings, or from the separate Wallpaper
+/// section. Rebuilding a page must preserve both its frame and Back target.
+#[derive(Clone)]
+pub(super) enum Origin {
+    Window(Close),
+    WidgetsInSettings(Close),
+    WallpaperInSettings,
+}
+
+impl Origin {
+    pub(super) fn done(&self) {
+        match self {
+            Self::Window(close) | Self::WidgetsInSettings(close) => close(),
+            // The shell supplies navigation for this top-level page.
+            Self::WallpaperInSettings => {}
+        }
+    }
+
+    pub(super) fn standalone(&self) -> bool {
+        matches!(self, Self::Window(_))
+    }
+
+    /// Only the standalone editor needs a title bar. Embedded forms retain
+    /// their section heading inside the existing Settings detail pane.
+    pub(super) fn frame(&self, page: &gtk::Box, title: &str, icon: &str) -> (gtk::Box, gtk::Box) {
+        clear(page);
+        if self.standalone() {
+            let head = ui::window::header(title, icon, "Close Widgets");
+            let body = ui::window::body(page, &head, 12);
+            (head, body)
+        } else {
+            let head = ui::hbox(8);
+            if !matches!(self, Self::WallpaperInSettings) {
+                let label = if title == "Widgets" {
+                    "Add a widget"
+                } else {
+                    title
+                };
+                head.pack_start(&ui::label(label, "pref-title"), true, true, 0);
+                page.add(&head);
+            }
+            (head, page.clone())
+        }
+    }
+
+    /// Settings already has a scrolling detail pane. Detached window
+    /// content needs to scroll independently of the header and action row.
+    pub(super) fn fields(&self, body: &gtk::Box) -> gtk::Box {
+        if !self.standalone() {
+            return body.clone();
+        }
+        let fields = ui::vbox(12);
+        let scroll = ui::scroll(&fields);
+        scroll.set_propagate_natural_height(true);
+        body.pack_start(&scroll, true, true, 0);
+        fields
+    }
+}
+
+impl super::Board {
+    /// Reviewed additions follow the gallery's permission and uniqueness
+    /// checks. They never supply a recipe, overwrite a note or enable live
+    /// Git. The separate Git plan pins the folder and reads it once.
+    pub(crate) fn can_add_builtin(&self, id: u64, kind: Kind) -> bool {
+        let board = self.active.borrow();
+        board.id == id && !matches!(kind, Kind::Custom | Kind::GitOverview) && board.available(kind)
+    }
+
+    pub(crate) fn add_builtin(&self, id: u64, kind: Kind) -> Result<(), String> {
+        if !self.can_add_builtin(id, kind) {
+            return Err("This widget is unavailable in the current workspace.".into());
+        }
+        let board = self.active.borrow().clone();
+        board.apply(None, Recipe::new(kind));
+        Ok(())
+    }
+
+    /// Settings owns its title bar and scrollable detail pane. Retain the
+    /// weak workspace guard used by the independently opened gallery.
+    pub fn widget_preferences(&self) -> gtk::Widget {
+        let active = self.active.borrow().clone();
         let page = ui::vbox(12);
         page.set_width_request(436);
-        if let Some(index) = index {
-            let recipe = self.desktop.borrow().widgets[index].recipe.clone();
-            self.edit(&page, Some(index), recipe, close);
+        active.show_library(&page);
+        page.upcast()
+    }
+}
+
+impl Workspace {
+    /// An embedded editor goes back to the refreshed list after save or
+    /// cancel. Closing the entire Settings window loses the user's place.
+    fn show_library(self: &Rc<Self>, page: &gtk::Box) {
+        let refresh = Rc::new(glib::clone!(@weak self as board, @weak page => move || {
+            if page.is_mapped() { board.show_library(&page); }
+        }));
+        self.library(page, Origin::WidgetsInSettings(refresh));
+    }
+
+    pub fn panel(self: &Rc<Self>, index: Option<usize>, close: Close) -> gtk::Widget {
+        let page = ui::vbox(0);
+        page.set_width_request(472);
+        let origin = Origin::Window(close);
+        let desktop = self.desktop.borrow();
+        if let Some(card) = index.and_then(|i| desktop.widgets.get(i)) {
+            self.edit(
+                &page,
+                Some(card.version.clone()),
+                card.recipe.clone(),
+                origin,
+            );
         } else {
-            self.library(&page, close);
+            self.library(&page, origin);
         }
         page.upcast()
     }
 
-    pub(super) fn library(self: &Rc<Self>, page: &gtk::Box, close: Close) {
-        clear(page);
-        let head = ui::hbox(8);
-        head.pack_start(&ui::label("Widgets", "title"), true, true, 0);
+    pub(super) fn library_changed(&self) {
+        self.library_revision
+            .set(self.library_revision.get().wrapping_add(1));
+    }
+
+    /// Look up the original card at the time of the action. Positions can
+    /// shift while another window is editing the same desktop.
+    fn target(
+        self: &Rc<Self>,
+        version: &Rc<()>,
+        page: &gtk::Box,
+        origin: &Origin,
+    ) -> Option<usize> {
+        let index = self.desktop.borrow().locate(version);
+        if index.is_none() {
+            self.library(page, origin.clone());
+            (self.report)("This widget changed or was removed. Select a widget to edit.");
+        }
+        index
+    }
+
+    fn available(&self, kind: Kind) -> bool {
+        if kind == Kind::GitOverview {
+            return self.can_add_git().is_ok();
+        }
+        if kind == Kind::FileChanges && !self.changes.enabled() {
+            return false;
+        }
+        !kind.unique()
+            || !self
+                .desktop
+                .borrow()
+                .widgets
+                .iter()
+                .any(|card| card.recipe.kind == kind)
+    }
+
+    pub(super) fn library(self: &Rc<Self>, page: &gtk::Box, origin: Origin) {
+        let (head, body) = origin.frame(page, "Widgets", "view-grid-symbolic");
+        let fields = origin.fields(&body);
+        let available = ui::vbox(9);
+        if !origin.standalone() {
+            available.style_context().add_class("pref-group");
+            available.add(&ui::paragraph(
+                "Choose a preset, or create a widget with your own text and live values.",
+                "pref-help",
+            ));
+        }
+        fields.add(&available);
         let create = ui::button("Create widget", "primary");
+        create.set_valign(gtk::Align::Center);
         create.connect_clicked(
-            glib::clone!(@weak page, @weak self as board, @strong close => move |_| {
-                board.edit(&page,None,Recipe::default(),close.clone());
+            glib::clone!(@weak page, @weak self as board, @strong origin => move |button| {
+                if button.is_mapped() { board.edit(&page,None,Recipe::default(),origin.clone()); }
             }),
         );
         head.add(&create);
-        page.add(&head);
-        let presets = ui::hbox(7);
-        presets.set_homogeneous(true);
-        for kind in [Kind::Clock, Kind::Monitor, Kind::Note] {
-            let add = gtk::Button::new();
-            add.set_tooltip_text(Some(&format!("Add {}", kind.name())));
-            add.style_context().add_class("preset");
-            let column = ui::vbox(7);
-            let icon = ui::icon(kind.icon(), 20);
-            icon.style_context().add_class("accent");
-            column.add(&icon);
-            column.add(&gtk::Label::new(Some(kind.name())));
-            add.add(&column);
-            add.connect_clicked(
-                glib::clone!(@weak self as board, @strong close => move |_| {
-                    board.apply(None,Recipe::new(kind));
-                    close();
-                }),
-            );
-            presets.add(&add);
+        for kinds in [
+            [Kind::Clock, Kind::Monitor, Kind::Note],
+            [Kind::AgentQueue, Kind::FileChanges, Kind::GitOverview],
+        ] {
+            let presets = ui::hbox(7);
+            presets.set_homogeneous(true);
+            for kind in kinds {
+                if !self.available(kind) {
+                    continue;
+                }
+                let add = gtk::Button::new();
+                let (id, label, hint) = match kind {
+                    Kind::AgentQueue => ("add-agent-queue", kind.name(), "Show running and queued tasks in this workspace"),
+                    Kind::FileChanges => ("add-file-changes", kind.name(), "Watch direct file changes in the project root, src, app, lib and tests. Filenames only."),
+                    Kind::GitOverview => ("add-git-overview", "Live Git", "Show Git overview and watch local branch, commit and operation metadata. Turn off Live for manual refresh."),
+                    _ => ("", kind.name(), ""),
+                };
+                if !id.is_empty() {
+                    add.set_widget_name(id);
+                }
+                if hint.is_empty() {
+                    add.set_tooltip_text(Some(&format!("Add {label}")));
+                } else {
+                    add.set_tooltip_text(Some(hint));
+                }
+                add.style_context().add_class("preset");
+                let content = if kind.unique() {
+                    ui::hbox(7)
+                } else {
+                    ui::vbox(7)
+                };
+                content.set_halign(gtk::Align::Center);
+                let icon = ui::icon(kind.icon(), if kind.unique() { 16 } else { 20 });
+                icon.style_context().add_class("accent");
+                content.add(&icon);
+                content.add(&gtk::Label::new(Some(label)));
+                add.add(&content);
+                add.connect_clicked(glib::clone!(@weak self as board, @strong origin => move |button| {
+                    // A previously visible control cannot add a second
+                    // watcher or read after revocation or dismissal.
+                    if !button.is_mapped() || !button.is_sensitive() || !board.available(kind) { return; }
+                    let mut recipe = Recipe::new(kind);
+                    recipe.live_git = kind == Kind::GitOverview;
+                    board.apply(None, recipe);
+                    origin.done();
+                }));
+                presets.add(&add);
+            }
+            if !presets.children().is_empty() {
+                available.add(&presets);
+            }
         }
-        page.add(&presets);
         let deck = self.desktop.borrow();
         let status = ui::hbox(6);
         status.pack_start(&ui::label("On this desktop", "widget-title"), true, true, 0);
         let lock = gtk::CheckButton::with_label("Lock positions");
         lock.set_active(deck.locked);
         lock.connect_toggled(glib::clone!(@weak self as board => move |item| {
+            if !item.is_mapped() { return; }
             board.desktop.borrow_mut().locked=item.is_active();
+            board.library_changed();
             board.save();
         }));
         status.add(&lock);
-        page.add(&status);
+        let installed = ui::vbox(10);
+        if !origin.standalone() {
+            installed.style_context().add_class("pref-group");
+        }
+        fields.add(&installed);
+        installed.add(&status);
+        // Reconcile the library after a minimized Settings or Widgets
+        // window returns. Ignore an idle callback after navigating away.
+        let shown = self.library_revision.get();
+        installed.connect_map(glib::clone!(@weak self as board, @weak page, @strong origin => move |installed| {
+            if board.library_revision.get() != shown {
+                glib::idle_add_local_once(glib::clone!(@weak board, @weak page, @weak installed, @strong origin => move || {
+                    if installed.is_mapped() && installed.is_ancestor(&page) {
+                        board.library(&page, origin);
+                    }
+                }));
+            }
+        }));
 
-        let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
-        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroll.set_min_content_height(144);
         let list = ui::vbox(3);
         if deck.widgets.is_empty() {
             list.add(&ui::label("Choose a widget above to get started.", "muted"));
         }
-        for (index, card) in deck.widgets.iter().enumerate() {
+        for card in &deck.widgets {
             let item = row(&card.recipe, "Edit");
+            let version = card.version.clone();
             item.connect_clicked(
-                glib::clone!(@weak self as board, @weak page,@strong close => move |_| {
-                    let draft=board.desktop.borrow().widgets[index].recipe.clone();
-                    board.edit(&page,Some(index),draft,close.clone());
+                glib::clone!(@weak self as board, @weak page,@strong origin => move |button| {
+                    if !button.is_mapped() { return; }
+                    let Some(index) = board.target(&version, &page, &origin) else { return };
+                    let draft = board.desktop.borrow().widgets[index].recipe.clone();
+                    board.edit(&page,Some(version.clone()),draft,origin.clone());
                 }),
             );
             list.add(&item);
@@ -90,56 +289,81 @@ impl Workspace {
         // A template is simply a portable copy of the recipe without position.
         // It never changes when a particular installed copy is edited.
         let templates: Vec<Recipe> = config::load("templates");
-        if !templates.is_empty() {
+        // A hand-edited template file cannot bypass the native project
+        // control above or add a second copy of a single-project card.
+        if templates.iter().any(|recipe| !recipe.kind.unique()) {
             list.add(&ui::label("Saved templates", "widget-title"));
         }
         for (index, recipe) in templates.into_iter().enumerate() {
+            if recipe.kind.unique() {
+                continue;
+            }
             let controls = ui::hbox(4);
             let add = row(&recipe, "Add");
-            add.connect_clicked(glib::clone!(@weak self as board,@strong close => move |_| {
-                board.apply(None,recipe.clone());
-                close();
-            }));
+            let recipe = Rc::new(recipe);
+            add.connect_clicked(
+                glib::clone!(@weak self as board,@strong origin, @strong recipe => move |button| {
+                    if !button.is_mapped() { return; }
+                    board.apply(None,(*recipe).clone());
+                    origin.done();
+                }),
+            );
             controls.pack_start(&add, true, true, 0);
             let forget = ui::icon_button("edit-delete-symbolic", "Remove template");
-            forget.connect_clicked(glib::clone!(@weak self as board, @weak page, @strong close => move |_| {
-                confirm(&page,"Remove this saved template?", "Existing widgets on the desktop will stay in place.",
-                  glib::clone!(@weak board, @weak page, @strong close => move || {
+            forget.connect_clicked(glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
+                if !button.is_mapped() { return; }
+                confirm(&page,&origin,"Remove this saved template?", "Existing widgets on the desktop will stay in place.",
+                  glib::clone!(@weak board, @weak page, @strong origin, @strong recipe => move || {
                     let mut saved:Vec<Recipe>=config::load("templates");
-                    if index<saved.len() { saved.remove(index); }
-                    if let Err(err)=config::save("templates",&saved) { (board.report)(&format!("Could not remove template. {err}")); }
-                    board.library(&page,close.clone());
-                  }), glib::clone!(@weak board, @weak page, @strong close => move || board.library(&page,close.clone())));
+                    if saved.get(index) == Some(&*recipe) {
+                        saved.remove(index);
+                        if let Err(err)=config::save("templates",&saved) {
+                            (board.report)(&format!("Could not remove template. {err}"));
+                        } else {
+                            board.library_changed();
+                        }
+                    }
+                    board.library(&page,origin.clone());
+                  }), glib::clone!(@weak board, @weak page, @strong origin => move || board.library(&page,origin.clone())));
             }));
             controls.add(&forget);
             list.add(&controls);
         }
-        scroll.add(&list);
-        page.add(&scroll);
-        page.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        self.wallpaper_row(page, close);
-        page.add(&ui::label(
+        installed.pack_start(&list, true, true, 0);
+        body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        body.add(&self.wallpaper_row(page, origin));
+        body.add(&ui::label(
             "Drag a title to move a widget. Right-click it to edit.",
             "caption",
         ));
         page.show_all();
     }
 
-    fn edit(self: &Rc<Self>, page: &gtk::Box, index: Option<usize>, recipe: Recipe, close: Close) {
-        clear(page);
-        let head = ui::hbox(8);
+    fn edit(
+        self: &Rc<Self>,
+        page: &gtk::Box,
+        version: Option<Rc<()>>,
+        recipe: Recipe,
+        origin: Origin,
+    ) {
+        let name = if version.is_some() {
+            "Edit widget"
+        } else {
+            "Create widget"
+        };
+        let (head, controls) = origin.frame(page, name, "view-grid-symbolic");
+        let fields = origin.fields(&controls);
         let back = ui::icon_button("go-previous-symbolic", "Back to widgets");
-        back.connect_clicked(glib::clone!(@weak self as board, @weak page, @strong close => move |_| board.library(&page,close.clone())));
+        back.set_valign(gtk::Align::Center);
+        back.connect_clicked(
+            glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
+                if button.is_mapped() { board.library(&page,origin.clone()); }
+            }),
+        );
         head.add(&back);
-        head.add(&ui::label(
-            if index.is_some() {
-                "Edit widget"
-            } else {
-                "Create widget"
-            },
-            "title",
-        ));
-        page.add(&head);
+        if !origin.standalone() {
+            head.reorder_child(&back, 0);
+        }
         let custom = recipe.kind == Kind::Custom;
         let clock = recipe.kind == Kind::Clock;
         let title = gtk::Entry::new();
@@ -147,7 +371,7 @@ impl Workspace {
         title.set_max_length(52);
         title.set_text(&recipe.title);
         if !clock {
-            page.add(&title);
+            fields.add(&title);
         }
         let body = gtk::TextBuffer::new(gtk::TextTagTable::NONE);
         let reusable = gtk::CheckButton::with_label("Save a reusable template");
@@ -155,12 +379,11 @@ impl Workspace {
             let editor = gtk::TextView::with_buffer(&body);
             editor.set_wrap_mode(gtk::WrapMode::WordChar);
             body.set_text(&recipe.text);
-            let scroller = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+            let scroller = crate::ui::scroller();
             scroller.set_min_content_height(65);
-            scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
             scroller.style_context().add_class("field");
             scroller.add(&editor);
-            page.add(&scroller);
+            fields.pack_start(&scroller, true, true, 0);
             let tokens = ui::hbox(5);
             tokens.set_homogeneous(true);
             for (label, token) in data::FIELDS {
@@ -173,7 +396,7 @@ impl Workspace {
                 }));
                 tokens.add(&insert);
             }
-            page.add(&tokens);
+            fields.add(&tokens);
             let preview = ui::label("", "caption");
             preview.set_max_width_chars(52);
             preview.set_ellipsize(pango::EllipsizeMode::End);
@@ -183,11 +406,11 @@ impl Workspace {
             });
             display(&body);
             body.connect_changed(display);
-            page.add(&preview);
+            fields.add(&preview);
         }
 
         let size = Rc::new(Cell::new(recipe.size));
-        page.add(&choices(
+        fields.add(&choices(
             "Size",
             &[
                 ("Small", Size::Small),
@@ -200,14 +423,14 @@ impl Workspace {
         let tint = Rc::new(Cell::new(recipe.tint));
         let format = Rc::new(Cell::new(recipe.twenty_four_hour));
         if clock {
-            page.add(&choices(
+            fields.add(&choices(
                 "Time format",
                 &[("12 hour", false), ("24 hour", true)],
                 format.get(),
                 glib::clone!(@strong format => move |v|format.set(v)),
             ));
         } else {
-            page.add(&choices(
+            fields.add(&choices(
                 "Accent",
                 &[
                     ("Peach", Tint::Peach),
@@ -220,27 +443,30 @@ impl Workspace {
             ));
         }
         if custom {
-            page.add(&reusable);
+            fields.add(&reusable);
         }
         let foot = ui::hbox(9);
-        if let Some(i) = index {
+        if let Some(version) = version.clone() {
             let remove = ui::button("Remove", "danger");
-            remove.connect_clicked(glib::clone!(@weak self as board,@weak page,@strong close => move |_| {
-                confirm(&page,"Remove this widget?", "This also removes any text stored in this widget.",
-                  glib::clone!(@weak board,@strong close => move || {
+            remove.connect_clicked(glib::clone!(@weak self as board,@weak page,@strong origin => move |button| {
+                if !button.is_mapped() || board.target(&version, &page, &origin).is_none() { return; }
+                confirm(&page,&origin,"Remove this widget?", "This also removes any text stored in this widget.",
+                  glib::clone!(@weak board, @weak page, @strong origin, @strong version => move || {
+                      let Some(i) = board.target(&version, &page, &origin) else { return };
                       board.desktop.borrow_mut().widgets.remove(i);
                       board.rebuild();
                       board.save();
-                      close();
-                  }), glib::clone!(@weak board, @weak page, @strong close => move || {
+                      origin.done();
+                  }), glib::clone!(@weak board, @weak page, @strong origin, @strong version => move || {
+                      let Some(i) = board.target(&version, &page, &origin) else { return };
                       let current = board.desktop.borrow().widgets[i].recipe.clone();
-                      board.edit(&page,Some(i),current,close.clone());
+                      board.edit(&page,Some(version.clone()),current,origin.clone());
                   }));
             }));
             foot.add(&remove);
         }
         let save = ui::button(
-            if index.is_none() {
+            if version.is_none() {
                 "Add widget"
             } else {
                 "Save changes"
@@ -248,8 +474,18 @@ impl Workspace {
             "primary",
         );
         let cancel = ui::button("Cancel", "secondary");
-        cancel.connect_clicked(glib::clone!(@strong close => move |_| close()));
-        save.connect_clicked(glib::clone!(@weak self as board, @strong title => move |_| {
+        cancel.connect_clicked(glib::clone!(@strong origin => move |button| {
+            if button.is_mapped() { origin.done(); }
+        }));
+        save.connect_clicked(glib::clone!(@weak self as board, @weak page, @strong title => move |button| {
+            if !button.is_mapped() { return; }
+            let index = match &version {
+                Some(version) => {
+                    let Some(index) = board.target(version, &page, &origin) else { return };
+                    Some(index)
+                }
+                None => None,
+            };
             let mut draft=recipe.clone();
             let name=title.text();
             draft.title=if name.trim().is_empty() {recipe.kind.name().into()} else {name.trim().into()};
@@ -270,11 +506,11 @@ impl Workspace {
                 }
             }
             board.apply(index,draft);
-            close();
+            origin.done();
         }));
         foot.pack_end(&save, false, false, 0);
         foot.pack_end(&cancel, false, false, 0);
-        page.add(&foot);
+        controls.add(&foot);
         page.show_all();
         if !clock {
             glib::idle_add_local_once(
@@ -317,22 +553,30 @@ pub(super) fn clear(page: &gtk::Box) {
 
 fn confirm(
     page: &gtk::Box,
+    origin: &Origin,
     title: &str,
     detail: &str,
     accept: impl Fn() + 'static,
     cancel: impl Fn() + 'static,
 ) {
-    clear(page);
-    page.add(&ui::label(title, "title"));
-    page.add(&ui::label(detail, "muted"));
+    let (_, body) = origin.frame(page, title, "edit-delete-symbolic");
+    body.add(&ui::paragraph(detail, "muted"));
     let actions = ui::hbox(7);
     let yes = ui::button("Remove", "danger");
-    yes.connect_clicked(move |_| accept());
+    yes.connect_clicked(move |button| {
+        if button.is_mapped() {
+            accept();
+        }
+    });
     let no = ui::button("Keep", "secondary");
-    no.connect_clicked(move |_| cancel());
+    no.connect_clicked(move |button| {
+        if button.is_mapped() {
+            cancel();
+        }
+    });
     actions.pack_end(&no, false, false, 0);
     actions.pack_end(&yes, false, false, 0);
-    page.add(&actions);
+    body.add(&actions);
     page.show_all();
     no.grab_focus();
 }
@@ -348,12 +592,15 @@ pub(super) fn choices<T: Copy + PartialEq + 'static>(
     let group = ui::hbox(2);
     group.set_width_request(292);
     group.set_homogeneous(true);
-    group.style_context().add_class("widget-options");
+    group.style_context().add_class("pref-segments");
     let update = Rc::new(update);
     let mut first = None;
     for &(text, value) in options {
         let toggle = gtk::RadioButton::with_label(text);
         toggle.set_mode(false);
+        if let Some(info) = toggle.accessible() {
+            info.set_name(&format!("{name} · {text}"));
+        }
         toggle.join_group(first.as_ref());
         if first.is_none() {
             first = Some(toggle.clone());

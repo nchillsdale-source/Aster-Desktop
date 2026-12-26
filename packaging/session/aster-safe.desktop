@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Aster (Safe Mode)
+Name[es]=Aster (modo seguro)
+Comment=Temporary settings, a still background and native Wayland apps
+Exec=/usr/libexec/aster-desktop/scripts/start-aster --safe
+TryExec=/usr/libexec/aster-desktop/scripts/start-aster
+Type=Application
+DesktopNames=Aster

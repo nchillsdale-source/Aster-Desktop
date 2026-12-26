@@ -1,0 +1,464 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -6,6 +6,11 @@
+ version = "1.0.0"
+ rust-version = "1.95"
+ 
++# Aster Desktop, 2026-12-26. Keep the upstream library name and lockfile.
++[[bin]]
++name = "aster-comp"
++path = "src/main.rs"
++
+ [workspace]
+ members = ["cosmic-comp-config", "cosmic-comp-ipc"]
+ 
+@@ -78,7 +83,7 @@
+ xkbcommon = "0.9"
+ zbus = "6.2.1"
+ profiling = { version = "1.0" }
+-rustix = { version = "1.1.4", features = ["process"] }
++rustix = { version = "1.1.4", features = ["process", "net"] }
+ rand = "0.10"
+ # CLI arguments
+ clap_lex = "1.0"
+--- a/build.rs
++++ b/build.rs
+@@ -1,9 +1,6 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+-use std::process::Command;
+-
++// Aster Desktop, 2026-12-26. The pinned source archive has no Git metadata.
++// Never use the revision of a checkout containing this build directory.
+ fn main() {
+-    if let Ok(output) = Command::new("git").args(["rev-parse", "HEAD"]).output() {
+-        let git_hash = String::from_utf8(output.stdout).unwrap();
+-        println!("cargo:rustc-env=GIT_HASH={}", git_hash);
+-    }
++    println!("cargo:rerun-if-env-changed=GIT_HASH");
+ }
+--- a/src/backend/winit.rs
++++ b/src/backend/winit.rs
+@@ -27,7 +27,10 @@
+         calloop::{EventLoop, ping},
+         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
+         wayland_server::DisplayHandle,
+-        winit::event_loop::pump_events::PumpStatus,
++        winit::{
++            dpi::LogicalSize, event_loop::pump_events::PumpStatus,
++            platform::wayland::WindowAttributesWayland, window::WindowAttributes,
++        },
+     },
+     utils::Transform,
+     wayland::{dmabuf::DmabufFeedbackBuilder, presentation::Refresh},
+@@ -43,13 +46,24 @@
+     pub backend: WinitGraphicsBackend<GlowRenderer>,
+     output: Output,
+     damage_tracker: OutputDamageTracker,
++    // There is no valid prior backbuffer until the first successful
++    // submission, or if the outer Wayland window has just been resized.
++    submitted_size: Option<smithay::utils::Size<i32, smithay::utils::Physical>>,
+     screen_filter_state: ScreenFilterStorage,
+ }
+ 
+ impl WinitState {
+     #[profiling::function]
+     pub fn render_output(&mut self, state: &mut Common) -> Result<()> {
+-        let age = self.backend.buffer_age().unwrap_or(0);
++        let size = self.backend.window_size();
++        // EGL_EXT_buffer_age may only query the current draw surface.
++        // On a new or resized target force a full repaint. Taking the
++        // marker also invalidates it if binding or rendering fails.
++        let age = if self.submitted_size.take() == Some(size) {
++            self.backend.buffer_age().unwrap_or(0)
++        } else {
++            0
++        };
+         let (renderer, mut fb) = self
+             .backend
+             .bind()
+@@ -72,6 +86,7 @@
+                 self.backend
+                     .submit(damage.map(|x| x.as_slice()))
+                     .with_context(|| "Failed to submit buffer for display")?;
++                self.submitted_size = Some(size);
+                 state.send_frames(&self.output, None);
+                 state.update_primary_output(&self.output, &states);
+                 state.send_dmabuf_feedback(&self.output, &states, |_| None);
+@@ -138,8 +153,20 @@
+     event_loop: &mut EventLoop<State>,
+     state: &mut State,
+ ) -> Result<()> {
++    // Aster Desktop, 2026-12-26. Match the outer Wayland window to the
++    // nested desktop entry before the first commit. Keep Smithay's initial
++    // logical size, renderer selection and Wayland input handling.
++    let attributes = WindowAttributes::default()
++        .with_surface_size(LogicalSize::new(1280.0, 800.0))
++        .with_title("Aster Desktop")
++        .with_platform_attributes(Box::new(
++            WindowAttributesWayland::default()
++                .with_name("io.asterdesktop.Nested", "aster-comp"),
++        ))
++        .with_visible(true);
+     let (mut backend, mut input): (WinitGraphicsBackend<GlowRenderer>, _) =
+-        winit::init().map_err(|e| anyhow!("Failed to initilize winit backend: {e:?}"))?;
++        winit::init_from_attributes(attributes)
++            .map_err(|e| anyhow!("Failed to initialize the Aster preview: {e:?}"))?;
+     init_shaders(backend.renderer().borrow_mut()).context("Failed to initialize renderer")?;
+ 
+     init_egl_client_side(dh, state, &mut backend)?;
+@@ -149,7 +176,7 @@
+     let props = PhysicalProperties {
+         size: (0, 0).into(),
+         subpixel: Subpixel::Unknown,
+-        make: "COSMIC".to_string(),
++        make: "Aster".to_string(),
+         model: name.clone(),
+         serial_number: "Unknown".to_string(),
+     };
+@@ -219,6 +246,7 @@
+         backend,
+         output: output.clone(),
+         damage_tracker: OutputDamageTracker::from_output(&output),
++        submitted_size: None,
+         screen_filter_state: ScreenFilterStorage::default(),
+     });
+ 
+--- a/src/dbus/logind.rs
++++ b/src/dbus/logind.rs
+@@ -12,7 +12,8 @@
+         manager
+             .inhibit(
+                 HandleLidSwitch,
+-                "cosmic-comp",
++                // Aster Desktop, 2026-12-26. Identify the owner in logind.
++                "aster-comp",
+                 "External output connected",
+                 "block",
+             )
+--- a/src/debug.rs
++++ b/src/debug.rs
+@@ -101,8 +101,9 @@
+                 .anchor(egui::Align2::LEFT_TOP, (10.0, 10.0))
+                 .show(ctx, |ui| {
+                     ui.label(format!(
+-                        "cosmic-comp version {}",
+-                        std::env!("CARGO_PKG_VERSION")
++                        // Aster Desktop, 2026-12-26. Label the optional debug view.
++                        "aster-comp {}",
++                        crate::ASTER_VERSION
+                     ));
+                     if let Some(hash) = std::option_env!("GIT_HASH").and_then(|x| x.get(0..10)) {
+                         ui.label(format!(": {hash}"));
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -18,7 +18,6 @@
+ use anyhow::{Context, Result};
+ use state::{BackendData, LastRefresh, State};
+ use std::{
+-    env,
+     ffi::OsString,
+     os::unix::process::CommandExt,
+     process,
+@@ -66,6 +65,7 @@
+         // TODO: Don't notify again, but potentially import updated env-variables
+         // into systemd and the session?
+         self.ready.call_once(|| {
++            shell::aster::ready(&self.common);
+             // potentially tell systemd we are setup now
+             if let state::BackendData::Kms(_) = &self.backend {
+                 #[cfg(feature = "systemd")]
+@@ -110,6 +110,10 @@
+     }
+ }
+ 
++// Aster Desktop, 2026-12-26. Identify this downstream build separately
++// from the upstream library API version and preserve its exact source ID.
++pub const ASTER_VERSION: &str = "1.12.0-aster.1";
++
+ pub fn run(hooks: crate::hooks::Hooks) -> Result<(), Box<dyn Error>> {
+     let raw_args = RawArgs::from_args();
+     let mut cursor = raw_args.cursor();
+@@ -124,7 +128,7 @@
+     while let Some(arg) = raw_args.next_os(&mut cursor) {
+         match arg.to_str() {
+             Some("--help") | Some("-h") => {
+-                print_help(env!("CARGO_PKG_VERSION"), git_hash);
++                print_help(ASTER_VERSION, git_hash);
+                 return Ok(());
+             }
+             Some("--no-xwayland") => {
+@@ -133,8 +137,8 @@
+             }
+             Some("--version") | Some("-V") => {
+                 println!(
+-                    "cosmic-comp {} (git commit {})",
+-                    env!("CARGO_PKG_VERSION"),
++                    "aster-comp {} (cosmic-comp {})",
++                    ASTER_VERSION,
+                     git_hash
+                 );
+                 return Ok(());
+@@ -184,6 +188,7 @@
+         with_xwayland,
+         kiosk_command,
+     );
++    shell::aster::install(&state.common)?;
+     // Set up the libei sender side before the backend spawns Xwayland.
+     let ei_sender = libei::setup_ei(&event_loop.handle());
+     state.common.dbus_state.set_ei_sender(ei_sender);
+@@ -286,17 +291,15 @@
+ 
+ fn print_help(version: &str, git_rev: &str) {
+     println!(
+-        r#"cosmic-comp {version} (git commit {git_rev})
+-System76 <info@system76.com>
+-
+-Designed for the COSMIC™ desktop environment, cosmic-comp is a Wayland Compositor.
++        r#"aster-comp {version} (cosmic-comp {git_rev})
+ 
+-Project home page: https://github.com/pop-os/cosmic-comp
++Aster Desktop Wayland compositor, based on System76's cosmic-comp.
++Upstream source https://github.com/pop-os/cosmic-comp
+ 
+ Options:
+   -h, --help          Show this message
+   --no-xwayland       Run without Xwayland
+-  -V, --version       Show the version of cosmic-comp"#
++  -V, --version       Show this build and the upstream revision"#
+     );
+ }
+ 
+--- a/src/logger/mod.rs
++++ b/src/logger/mod.rs
+@@ -54,7 +54,8 @@
+         .init();
+     log_panics::init();
+ 
+-    info!("Version: {}", std::env!("CARGO_PKG_VERSION"));
++    // Aster Desktop, 2026-12-26. Keep the upstream module filter names.
++    info!("aster-comp {}", crate::ASTER_VERSION);
+     if cfg!(feature = "debug") {
+         debug!(
+             "Debug build ({})",
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -97,6 +97,8 @@
+     },
+ };
+ 
++// Aster Desktop, 2026-12-26. Local window placement and launch handshake.
++pub(crate) mod aster;
+ pub mod element;
+ pub mod focus;
+ pub mod grabs;
+@@ -312,6 +314,7 @@
+     zoom_state: Option<ZoomState>,
+     appearance_conf: AppearanceConfig,
+     tiling_exceptions: TilingExceptions,
++    aster: aster::Options,
+     pending_focus_overrides: Vec<PendingFocusOverride>,
+ 
+     #[cfg(feature = "debug")]
+@@ -1756,6 +1759,7 @@
+             appearance_conf: config.cosmic_conf.appearance_settings,
+             zoom_state: None,
+             tiling_exceptions,
++            aster: aster::Options::default(),
+             pending_focus_overrides: Vec::new(),
+ 
+             #[cfg(feature = "debug")]
+@@ -3024,6 +3028,7 @@
+                 .any(|set| set.sticky_layer.mapped().any(|m| m == elem));
+         };
+ 
++        let placement = self.aster_rule(&window);
+         let pending_activation = self.pending_activations.remove(&(&window).into());
+         let should_be_fullscreen = output.is_some();
+         let parent_placement = (!should_be_fullscreen)
+@@ -3141,6 +3146,10 @@
+                 workspace
+                     .floating_layer
+                     .map_centered_on(mapped.clone(), anchor);
++            } else if let Some(zone) = placement
++                && !is_dialog && !should_be_maximized && !should_be_minimized && !should_be_sticky
++            {
++                workspace.aster_place(mapped.clone(), zone);
+             } else {
+                 workspace.floating_layer.map(mapped.clone(), None);
+             }
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -621,7 +621,9 @@
+         self.0
+             .with_program(|p| p.window.max_size_without_ssd())
+             .map(|size| {
+-                if self.0.with_program(|p| !p.window.is_decorated(false)) {
++                // An xdg_toplevel with only a width limit has no maximum
++                // height. Adding the title bar to zero creates a bogus cap.
++                if size.h > 0 && self.0.with_program(|p| !p.window.is_decorated(false)) {
+                     size + (0, SSD_HEIGHT).into()
+                 } else {
+                     size
+--- a/src/shell/layout/floating/mod.rs
++++ b/src/shell/layout/floating/mod.rs
+@@ -1045,14 +1045,18 @@
+             .output_geometry(self.space.outputs().next().unwrap())
+             .unwrap();
+         let (min_size, max_size) = (mapped.min_size(), mapped.max_size());
+-        let min_width = min_size.map(|s| s.w).unwrap_or(360);
+-        let min_height = min_size.map(|s| s.h).unwrap_or(240);
+-        let max_width = max_size.map(|s| s.w).unwrap_or(i32::MAX);
+-        let max_height = max_size.map(|s| s.h).unwrap_or(i32::MAX);
++        let min_width = min_size.map(|s| s.w.max(1)).unwrap_or(360);
++        let min_height = min_size.map(|s| s.h.max(1)).unwrap_or(240);
++        // xdg_toplevel.set_max_size uses zero for an unconstrained
++        // axis. A limit on one axis must not collapse the other.
++        let max_width = max_size.map(|s| s.w).filter(|n| *n > 0).unwrap_or(i32::MAX);
++        let max_height = max_size.map(|s| s.h).filter(|n| *n > 0).unwrap_or(i32::MAX);
+ 
+         geo.size.w = min_width.max(geo.size.w).min(max_width);
+         geo.size.h = min_height.max(geo.size.h).min(max_height);
+-        geo = geo.intersection(bounding_box).unwrap();
++        let Some(geo) = geo.intersection(bounding_box).filter(|g| !g.size.is_empty()) else {
++            return false;
++        };
+ 
+         *mapped.resize_state.lock().unwrap() = Some(ResizeState::Resizing(ResizeData {
+             edges: edge,
+@@ -1744,7 +1748,8 @@
+         mapped.configure();
+     }
+ 
+-    fn snapped_geometry(&self, corners: &TiledCorners) -> Rectangle<i32, Local> {
++    // Aster Desktop, 2026-12-26. Use identical margins for rules and dragging.
++    pub(in crate::shell) fn snapped_geometry(&self, corners: &TiledCorners) -> Rectangle<i32, Local> {
+         let output = self.space.outputs().next().unwrap().clone();
+         let layers = layer_map_for_output(&output);
+         let non_exclusive = layers.non_exclusive_zone();
+--- a/src/shell/layout/floating/grabs/resize.rs
++++ b/src/shell/layout/floating/grabs/resize.rs
+@@ -159,10 +159,12 @@
+ 
+         let (min_size, max_size) = (self.window.min_size(), self.window.max_size());
+ 
+-        let min_width = min_size.map(|s| s.w).unwrap_or(360);
+-        let min_height = min_size.map(|s| s.h).unwrap_or(240);
+-        let max_width = max_size.map(|s| s.w).unwrap_or(i32::MAX);
+-        let max_height = max_size.map(|s| s.h).unwrap_or(i32::MAX);
++        let min_width = min_size.map(|s| s.w.max(1)).unwrap_or(360);
++        let min_height = min_size.map(|s| s.h.max(1)).unwrap_or(240);
++        // xdg_toplevel.set_max_size uses zero for an unconstrained
++        // axis. A limit on one axis must not collapse the other.
++        let max_width = max_size.map(|s| s.w).filter(|n| *n > 0).unwrap_or(i32::MAX);
++        let max_height = max_size.map(|s| s.h).filter(|n| *n > 0).unwrap_or(i32::MAX);
+ 
+         new_window_width = new_window_width.max(min_width).min(max_width);
+         new_window_height = new_window_height.max(min_height).min(max_height);
+--- a/src/shell/grabs/moving.rs
++++ b/src/shell/grabs/moving.rs
+@@ -482,7 +482,11 @@
+             }
+ 
+             // Check for overlapping with zones
+-            if grab_state.previous == ManagedLayer::Floating {
++            // Aster Desktop, 2026-12-26. Clear an existing preview too
++            // if the user changes the preference during the gesture.
++            if !shell.aster.snap {
++                grab_state.snapping_zone = None;
++            } else if grab_state.previous == ManagedLayer::Floating {
+                 let output_geometry = current_output.geometry().to_local(&current_output);
+                 grab_state.snapping_zone = [
+                     SnappingZone::Maximize,
+--- a/src/wayland/handlers/layer_shell.rs
++++ b/src/wayland/handlers/layer_shell.rs
+@@ -1,6 +1,9 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
+-use crate::{shell::PendingLayer, utils::prelude::*};
++use crate::{
++    shell::{PendingLayer, focus::target::KeyboardFocusTarget},
++    utils::prelude::*,
++};
+ use smithay::{
+     desktop::{LayerSurface, PopupKind, WindowSurfaceType, layer_map_for_output},
+     output::Output,
+@@ -56,6 +59,19 @@
+ 
+     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+         let mut shell = self.common.shell.write();
++        // The ordinary scene refresh is throttled to 150 ms. When a focused
++        // menu unmaps, waiting that long can drop the first keys intended
++        // for the app below. Let the standard focus policy choose the target
++        // once this dispatch has finished, including any new lock surface.
++        if shell.seats.iter().any(|seat| {
++            matches!(seat.get_keyboard().and_then(|kb| kb.current_focus()),
++                Some(KeyboardFocusTarget::LayerSurface(layer))
++                    if layer.wl_surface() == surface.wl_surface())
++        }) {
++            self.common
++                .event_loop_handle
++                .insert_idle(Common::refresh_focus);
++        }
+         let maybe_output = shell
+             .outputs()
+             .find(|o| {
+--- a/src/xwayland.rs
++++ b/src/xwayland.rs
+@@ -135,6 +135,10 @@
+             }
+         };
+ 
++        // Aster Desktop, 2026-12-26. If the X server exits before
++        // printing its display number, Smithay 8a27023 treats EOF like
++        // WouldBlock. Keep this ID only until the startup check completes.
++        let client_id = client.id();
+         match self
+             .common
+             .event_loop_handle
+@@ -167,6 +171,8 @@
+                         Ok(wm) => wm,
+                         Err(err) => {
+                             error!(?err, "Failed to start Xwayland WM");
++                            data.common.xwayland_state = None;
++                            data.notify_ready();
+                             return;
+                         }
+                     };
+@@ -186,7 +192,36 @@
+                     data.notify_ready();
+                 }
+             }) {
+-            Ok(_token) => {}
++            Ok(token) => {
++                use calloop::timer::{TimeoutAction, Timer};
++                use std::time::{Duration, Instant};
++                // Drop the temporary timer immediately after success. On a
++                // dead or stalled client, remove the readiness FD before
++                // notifying the supervisor, so it cannot wake on EOF again.
++                let interval = Duration::from_millis(120);
++                let deadline = Instant::now() + Duration::from_secs(5);
++                let handle = self.common.event_loop_handle.clone();
++                let check = handle.insert_source(Timer::from_duration(interval), move |_, _, data| {
++                    if data.common.xwayland_state.is_some() {
++                        return TimeoutAction::Drop;
++                    }
++                    if !data.ready.is_completed()
++                        && Instant::now() < deadline
++                        && data.common.display_handle.backend_handle()
++                            .get_client_data(client_id.clone()).is_ok()
++                    {
++                        return TimeoutAction::ToDuration(interval);
++                    }
++                    warn!("XWayland did not start. Keeping the native Wayland session.");
++                    data.common.event_loop_handle.remove(token);
++                    data.notify_ready();
++                    TimeoutAction::Drop
++                });
++                if check.is_err() {
++                    handle.remove(token);
++                    self.notify_ready();
++                }
++            }
+             Err(err) => {
+                 error!(?err, "Failed to listen for Xwayland");
+                 self.notify_ready();

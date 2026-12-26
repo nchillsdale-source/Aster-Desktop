@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Assemble a relocatable package tree. Never copy into the running system,
+# edit the selected desktop or try to enable a service as the developer.
+set -euo pipefail
+unset CDPATH CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+umask 022
+if (( $# < 1 || $# > 2 )); then
+    echo 'Usage: scripts/stage-session EMPTY_DIRECTORY [BUILT_BINARY]' >&2
+    exit 2
+fi
+base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+shell=${2:-"$base/dist/aster-desktop"}
+[[ -x $shell && -f $shell ]] || { echo 'Run scripts/build first.' >&2; exit 1; }
+comp="$base/dist/aster-comp"
+[[ -x $comp && -f $comp && ! -L $comp ]] || { echo 'Run scripts/build-compositor first.' >&2; exit 1; }
+[[ ! -L $1 ]] || { echo 'Choose a staging directory without a final symlink.' >&2; exit 1; }
+mkdir -p -- "$1"
+dest=$(cd -- "$1" && pwd -P)
+existing=$(find "$dest" -mindepth 1 -maxdepth 1 -print -quit)
+[[ $dest != / && -z $existing ]] ||
+    { echo 'Choose a new or empty staging directory.' >&2; exit 1; }
+
+# Match the repository's dist/ and assets/ paths, used by Lumen and the
+# MCP configuration view. All other artwork and CSS are linked into Rust.
+app=$dest/usr/libexec/aster-desktop
+share=$dest/usr/share
+install -Dm755 -- "$shell" "$app/dist/aster-desktop"
+install -Dm755 -- "$comp" "$dest/usr/bin/aster-comp"
+for file in LICENSE LICENSE.dependencies cargo-vendor.txt; do
+    install -Dm644 "$base/compositor/licenses/$file" "$share/licenses/aster-desktop/aster-comp/$file"
+done
+for file in com.system76.CosmicSettings.Shortcuts/v1/{defaults,system_actions} com.system76.CosmicSettings.WindowRules/v1/tiling_exception_defaults; do
+    install -Dm644 "$base/assets/cosmic/$file" "$app/assets/cosmic/$file"
+done
+install -Dm755 "$base/aster-mcp" "$app/aster-mcp"
+for file in compositor-settings start-aster session-environment session-idle session-lock doctor update-session; do
+    install -Dm755 "$base/scripts/$file" "$app/scripts/$file"
+done
+install -Dm644 "$base/assets/shortcuts.ron" "$app/assets/shortcuts.ron"
+install -Dm644 "$base/assets/lock-screen.png" "$app/assets/lock-screen.png"
+# Explicitly list the theme artwork. Hidden desktop metadata and unrelated
+# files in a developer's icon folder must stay out of the release.
+for icon in index.theme 16x16/actions/window-{close,maximize,minimize,restore}-symbolic.svg; do
+    source_icon="$base/assets/icons/Aster/$icon"
+    [[ -f $source_icon && ! -L $source_icon ]] || { echo "Expected a regular icon file $icon" >&2; exit 1; }
+    install -Dm644 "$source_icon" "$app/assets/icons/Aster/$icon"
+done
+install -Dm644 "$base/assets/aster.svg" "$share/icons/hicolor/scalable/apps/io.asterdesktop.Shell.svg"
+install -Dm644 "$base/assets/lumen.svg" "$share/icons/hicolor/scalable/apps/io.asterdesktop.Lumen.svg"
+install -Dm644 "$base/LICENSE.txt" "$share/licenses/aster-desktop/LICENSE.txt"
+cd "$base/packaging/session"
+install -Dm644 aster.desktop "$share/wayland-sessions/aster.desktop"
+install -Dm644 aster-safe.desktop "$share/wayland-sessions/aster-safe.desktop"
+install -Dm644 aster-portals.conf "$share/xdg-desktop-portal/aster-portals.conf"
+for appid in io.asterdesktop.Lumen io.asterdesktop.Shell; do
+    install -Dm644 "$appid.desktop" "$share/applications/$appid.desktop"
+done
+install -Dm644 aster-mimeapps.list "$share/applications/aster-mimeapps.list"
+for unit in aster-session.target aster-{authentication,idle,lock}.service; do
+    install -Dm644 "$unit" "$dest/usr/lib/systemd/user/$unit"
+done
+printf 'Staged Aster login files under %s\n' "$dest"

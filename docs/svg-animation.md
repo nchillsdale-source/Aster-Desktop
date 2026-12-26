@@ -1,8 +1,8 @@
 # Animated SVG wallpapers
 
-For a first import, open **Widgets → Change wallpaper → Choose SVG…**. Check the selected path beneath the list and choose **Use wallpaper**. Each [project workspace](workspaces.md) keeps its own copy.
+Open **Aster Settings → Wallpaper → Choose SVG…** or **Widgets → Change wallpaper → Choose SVG…**. Check the path and choose **Use wallpaper**. Each [workspace](workspaces.md) keeps its own copy. See [Wallpaper and motion](wallpapers.md) for playback controls and renderer diagnostics.
 
-Aster reads a self-contained SVG, samples its animations using elapsed time, and renders each resulting static frame with librsvg. The animation runs without a browser or JavaScript. The same sampler handles keyframes produced by Aster’s CSS importer.
+Aster samples declarative SVG animations by elapsed time. The same sampler handles [CSS keyframes](svg-css.md). It uses librsvg to rasterize reusable layers or whole frames, without a browser or JavaScript.
 
 ## Try a small example
 
@@ -24,7 +24,15 @@ Save the following as `orbit.svg` and select it as a wallpaper. The blue disc st
 </svg>
 ```
 
-To move several parts independently, place each in its own group. For example, put a rotating object inside a second group that slowly translates. Independent groups also keep the transforms easy to edit.
+The changing fill inside the rotating group requires whole-frame rendering. Remove the inner `<animate>` and keep the dot a solid color to try the layer cache.
+
+## Keeping motion lightweight
+
+- Start with a positive-size `viewBox`. Put static artwork together and wrap each moving object in its own top-level `<g>`. Place the transform or opacity animation directly inside that group. Shared gradients belong in a top-level `<defs>`. See [Northlight](../assets/wallpapers/aurora.svg).
+- Each independently animated group needs a layer. Consecutive static siblings can share one. Aster caches up to ten layers and crops transparent margins. The 64 MiB budget covers cached pixel data. Driver resources, working buffers and copies during resizing require additional memory.
+- Keep each moving group’s original artwork within roughly 15% beyond each edge. Aster checks the entire group, including disconnected shapes, without changing percentage coordinates. Apply opacity to the moving group itself. For a single shape with no stroke, `fill-opacity` can avoid an extra blending surface.
+- Paths that change shape, nested animations, inner blending, complex styling or objects farther offscreen can require full frames. Aster keeps the original vector scene available. The fallback renders one job at a time and can blend buffered frames.
+- The output canvas uses device pixels up to the area of 3840 × 2160. A layer’s source artwork can span roughly 12 megapixels to keep a cropped view sharp. Animated full-frame samples use up to the area of 1920 × 1080. Resolution limits preserve the aspect ratio and cap each axis at 8192 pixels.
 
 ## What can change
 
@@ -68,7 +76,9 @@ Specify a finite, positive `dur` to interpolate. An omitted or indefinite simple
 
 ## Limits and troubleshooting
 
-- An SVG file can contain up to 2 MiB of source and 96 tracks. A track can have up to 256 keyframes. Each animated value is limited to 8,192 bytes and 4,096 numeric components. Numeric components must be finite, with absolute value at most one billion.
+- Choose a regular UTF-8 SVG file up to 2 MiB. The expanded document can use up to 3 MiB, 12,000 XML nodes and 96 tracks. Styles are limited to 256 KiB. Deeply nested, cyclic or excessively repeated references are rejected.
+- A track can have up to 256 keyframes. Each animated value is limited to 8,192 bytes and 4,096 numeric components. Numeric components must be finite, with absolute value at most one billion.
+- Use local fragments with unique IDs. Scripts, event handlers, external resources, embedded images, filters, masks, patterns, foreign objects and DTDs are unsupported. Aster checks the document before and after CSS expansion and renders a full frame before saving an import.
 - Use ordinary clock offsets. Scripted events, interaction triggers, synchronized starts based on another animation, `animateMotion`, and `accumulate="sum"` are outside the supported subset. Keep all resources in the document.
 - If an import reports incompatible values, compare units, path commands and argument counts between adjacent frames. Use the same units at both ends, even when one value is zero.
 - Rendering needs librsvg 2.46 or newer. Cover crops centrally, Contain leaves navy margins, and Stretch fills the available space independently along each axis. Transparent areas show the same navy background.

@@ -1,0 +1,815 @@
+//! Window overview and direct switching share the panel's Wayland connection.
+//! Keep just focus IDs while the view is closed. Window names, application
+//! icons and project labels are needed only while the user is choosing.
+//! Never capture a surface, inspect a client process or persist focus history.
+
+use super::*;
+use crate::{launcher::fold, windows::caption};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub(super) struct Overview {
+    history: RefCell<History>,
+    panel: RefCell<Weak<Grid>>,
+    hint: glib::WeakRef<gtk::Label>,
+    timeout: RefCell<Option<glib::SourceId>>,
+}
+
+/// COSMIC's Spawn shortcuts report each Tab press, without a corresponding
+/// Alt release. Activate immediately and freeze the order for a short burst.
+/// Otherwise A → B would move B to the front and the next step back to A,
+/// making a third window unreachable. Only compositor events update recency.
+#[derive(Default)]
+struct History {
+    recent: Vec<u32>,
+    ring: Vec<u32>,
+    selected: Option<u32>,
+}
+
+impl History {
+    fn focus(&mut self, active: Option<u32>) {
+        let Some(id) = active else { return };
+        if self.recent.first() != Some(&id) {
+            self.recent.retain(|item| *item != id);
+            // A bounded tail also caps stale IDs from short-lived clients.
+            // Windows outside the history remain reachable in creation order.
+            self.recent.truncate(511);
+            self.recent.insert(0, id);
+        }
+    }
+
+    fn order(&self, ids: &[u32]) -> Vec<u32> {
+        let mut live: HashSet<_> = ids.iter().copied().collect();
+        self.recent
+            .iter()
+            .chain(ids)
+            .copied()
+            .filter(|id| live.remove(id))
+            .collect()
+    }
+
+    fn step(&mut self, ids: &[u32], active: Option<u32>, reverse: bool) -> Option<(u32, usize)> {
+        let len = ids.len();
+        // Reconcile a close or newly mapped client before every activation.
+        // The compositor may still be acknowledging a previous shortcut.
+        let live: HashSet<_> = ids.iter().copied().collect();
+        if self.ring.len() != len || !self.ring.iter().all(|id| live.contains(id)) {
+            self.ring = self.order(ids);
+            self.selected = None;
+        }
+        if len == 0 {
+            return None;
+        }
+        let from = self
+            .selected
+            .or(active)
+            .and_then(|id| self.ring.iter().position(|item| *item == id));
+        let index = if reverse {
+            (from.unwrap_or(0) + len - 1) % len
+        } else {
+            from.map_or(0, |n| (n + 1) % len)
+        };
+        let id = self.ring[index];
+        self.selected = Some(id);
+        Some((id, index))
+    }
+
+    fn reset(&mut self) {
+        self.ring.clear();
+        self.selected = None;
+    }
+}
+
+impl Shell {
+    pub(super) fn bind_overview(self: &Rc<Self>) {
+        let windows = self.taskbar().windows();
+        self.overview
+            .history
+            .borrow_mut()
+            .focus(windows.active_id());
+        windows.connect_tasks_changed(glib::clone!(@weak self as shell => move || {
+            let windows = shell.taskbar().windows();
+            let selected = {
+                let mut history = shell.overview.history.borrow_mut();
+                history.focus(windows.active_id());
+                history.selected
+            };
+            if selected.is_some_and(|id| !windows.tracks(id)) {
+                shell.end_cycle();
+            }
+            if let Some(panel) = shell.overview.panel.borrow().upgrade() {
+                panel.queue_refresh();
+            };
+        }));
+    }
+
+    fn end_cycle(&self) {
+        self.overview.history.borrow_mut().reset();
+        if let Some(timeout) = self.overview.timeout.take() {
+            timeout.remove();
+        }
+        if let Some(label) = self.overview.hint.upgrade() {
+            self.overview.hint.set(None);
+            self.stage.remove(&label);
+        }
+    }
+
+    pub(crate) fn application_obscured(&self) -> bool {
+        self.has_popup() || self.terminal.widget().get_visible()
+    }
+
+    /// Retire an overlay when launching or switching applications. Minimize
+    /// tools to keep their drafts and hide the drawer without killing a PTY.
+    /// The normal close path releases exclusive keyboard input.
+    pub(super) fn dismiss_for_application(self: &Rc<Self>) {
+        self.terminal.hide();
+        if self
+            .popup
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| p.page.frame().is_some())
+        {
+            self.minimize();
+        } else {
+            self.close();
+        }
+    }
+
+    /// Only an explicit switch to an existing window has a confirmed
+    /// keyboard destination. Unmap before requesting activation over the
+    /// separate toplevel connection so the next key reaches that window.
+    pub(crate) fn yield_to_application(self: &Rc<Self>) {
+        let obscured = self.application_obscured();
+        self.dismiss_for_application();
+        if let Some(layers) = self
+            .layers
+            .as_ref()
+            .filter(|layers| obscured || layers.controls.is_active())
+        {
+            layers.controls.hide();
+            layers.controls.display().flush();
+        }
+    }
+
+    pub(crate) fn cycle_window(self: &Rc<Self>, reverse: bool) {
+        let windows = self.taskbar().windows();
+        if !windows.supported() {
+            return;
+        }
+        let ids = self.taskbar().tasks().cycle_ids();
+        let next = self
+            .overview
+            .history
+            .borrow_mut()
+            .step(&ids, windows.active_id(), reverse);
+        let Some((id, index)) = next else {
+            self.end_cycle();
+            self.message("No application windows in this workspace.");
+            return;
+        };
+        let Some(title) = windows.title(id) else {
+            self.end_cycle();
+            return;
+        };
+        self.yield_to_application();
+        // This pass-through label sits away from the panel tooltip strip.
+        // Reuse it across key repeats. Mapping a passive hint must not steal
+        // the first keystroke from the window we just selected.
+        let hint = self.overview.hint.upgrade().unwrap_or_else(|| {
+            let label = ui::label("", "overview-step");
+            label.set_widget_name("overview-step");
+            label.set_ellipsize(pango::EllipsizeMode::End);
+            label.set_max_width_chars(46);
+            label.set_halign(gtk::Align::Center);
+            label.set_valign(gtk::Align::Center);
+            self.stage.add_overlay(&label);
+            self.stage.set_overlay_pass_through(&label, true);
+            self.overview.hint.set(Some(&label));
+            label.show();
+            if let Some(layers) = &self.layers {
+                layers.show_hint();
+            }
+            label
+        });
+        let title = if title.is_empty() {
+            "Window".into()
+        } else {
+            caption(&title)
+        };
+        hint.set_text(&format!("{} / {}    ·    {title}", index + 1, ids.len()));
+        if let Some(timeout) = self.overview.timeout.take() {
+            timeout.remove();
+        }
+        self.overview
+            .timeout
+            .replace(Some(glib::timeout_add_local_once(
+                Duration::from_millis(750),
+                glib::clone!(@weak self as shell => move || {
+                    shell.overview.timeout.take();
+                    shell.end_cycle();
+                }),
+            )));
+        windows.activate(id);
+    }
+
+    pub(super) fn focus_overview(&self) {
+        if let Some(entry) = self
+            .overview
+            .panel
+            .borrow()
+            .upgrade()
+            .and_then(|p| p.entry.upgrade())
+        {
+            entry.grab_focus();
+        }
+    }
+
+    pub(super) fn overview_panel(self: &Rc<Self>) -> gtk::Widget {
+        self.end_cycle();
+        Grid::build(self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Window(u32, Option<u64>),
+    Tool(Page),
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Open,
+    Minimize,
+    Close,
+}
+
+#[derive(PartialEq)]
+struct Card {
+    target: Target,
+    title: String,
+    application: String,
+    workspace: String,
+    active: bool,
+    minimized: bool,
+    icon: Option<gio::Icon>,
+    fallback: &'static str,
+    terms: String,
+}
+
+fn tool_icon(page: Page) -> &'static str {
+    match page {
+        Page::Agents => "system-run-symbolic",
+        Page::Assistant => "mail-message-new-symbolic",
+        Page::Guide(_) => "help-browser-symbolic",
+        Page::Workspaces | Page::WorkspaceSettings(..) => "folder-symbolic",
+        Page::Widgets(_) => "view-grid-symbolic",
+        Page::LocalMcp => "network-transmit-receive-symbolic",
+        _ => "preferences-system-symbolic",
+    }
+}
+
+fn cards(shell: &Shell) -> Vec<Card> {
+    let clients = shell
+        .taskbar()
+        .tasks()
+        .project_windows()
+        .unwrap_or_default();
+    let mut cards = Vec::with_capacity(clients.len() + shell.minimized.borrow().len());
+    if !clients.is_empty() {
+        let apps = shell.launcher.apps();
+        let ids = clients.iter().map(|w| w.id).collect::<Vec<_>>();
+        let order = shell.overview.history.borrow().order(&ids);
+        let mut snapshots: HashMap<_, _> = clients.into_iter().map(|w| (w.id, w)).collect();
+        // Several documents from one application share a single lookup.
+        let mut matched = HashMap::new();
+        for id in order {
+            let Some(window) = snapshots.remove(&id) else {
+                continue;
+            };
+            let app = *matched.entry(window.app_id.clone()).or_insert_with(|| {
+                let desktop = crate::tasks::resolve_app(&apps, &window.app_id)?;
+                apps.iter().find(|app| app.id == desktop)
+            });
+            let fallback = if window.app_id == crate::lumen::APP_ID {
+                "Lumen"
+            } else if window.app_id.is_empty() {
+                "Application"
+            } else {
+                &window.app_id
+            };
+            let application = caption(app.map_or(fallback, |app| app.name.as_str()));
+            let title = window.title;
+            let workspace = caption(&window.label);
+            let state = if window.minimized {
+                "minimized"
+            } else if window.active {
+                "active"
+            } else {
+                ""
+            };
+            let terms = fold(&format!(
+                "{title} {application} {workspace} {state} {}",
+                caption(&window.app_id)
+            ));
+            cards.push(Card {
+                target: Target::Window(id, window.project),
+                title,
+                application,
+                workspace,
+                active: window.active,
+                minimized: window.minimized,
+                icon: app
+                    .and_then(|app| app.info.icon())
+                    .or_else(|| crate::lumen::task_icon(&window.app_id)),
+                fallback: "application-x-executable-symbolic",
+                terms,
+            });
+        }
+    }
+    for popup in shell.minimized.borrow().iter().rev() {
+        let Some(frame) = popup.page.frame() else {
+            continue;
+        };
+        let workspace = caption(&shell.workspaces.borrow().active().name);
+        cards.push(Card {
+            target: Target::Tool(popup.page),
+            title: frame.title.to_owned(),
+            application: "Aster Desktop".into(),
+            active: false,
+            minimized: true,
+            terms: fold(&format!(
+                "{} Aster Desktop {workspace} minimized",
+                frame.title
+            )),
+            workspace,
+            icon: None,
+            fallback: tool_icon(popup.page),
+        });
+    }
+    cards
+}
+
+/// The entry owns the panel. Every signal that can outlive it holds only
+/// a weak reference. Build widgets for one page rather than every client.
+struct Grid {
+    shell: Weak<Shell>,
+    entry: glib::WeakRef<gtk::Entry>,
+    content: gtk::Box,
+    summary: gtk::Label,
+    previous: gtk::Button,
+    next: gtk::Button,
+    items: RefCell<Vec<Card>>,
+    results: RefCell<Vec<usize>>,
+    cursor: Cell<usize>,
+    shape: Cell<(usize, usize)>,
+    tiles: RefCell<Vec<gtk::Box>>,
+    pending: Cell<bool>,
+}
+
+impl Grid {
+    fn build(shell: &Rc<Shell>) -> gtk::Widget {
+        let root = ui::vbox(14);
+        root.set_widget_name("aster-overview");
+        root.style_context().add_class("window-overview");
+        let header = ui::hbox(12);
+        header.add(&ui::label("Overview", "overview-title"));
+        let entry = gtk::Entry::new();
+        entry.set_widget_name("overview-search");
+        let prompt = "Search windows, apps or workspaces";
+        entry.set_placeholder_text(Some(prompt));
+        if let Some(accessible) = entry.accessible() {
+            accessible.set_name(prompt);
+        }
+        entry.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("edit-find-symbolic"));
+        entry.set_max_length(250);
+        header.pack_start(&entry, true, true, 0);
+        let close = ui::icon_button("window-close-symbolic", "Close overview · Esc");
+        close.connect_clicked(glib::clone!(@weak shell => move |_| shell.close()));
+        header.add(&close);
+        root.add(&header);
+        let content = ui::vbox(0);
+        root.pack_start(&ui::scroll(&content), true, true, 0);
+
+        let footer = ui::hbox(8);
+        let help = ui::short(
+            "Arrow keys to select    ·    Enter to open    ·    Esc to return",
+            "caption",
+            58,
+        );
+        footer.pack_start(&help, true, true, 0);
+        let previous = ui::icon_button("go-previous-symbolic", "Previous page · Page Up");
+        let next = ui::icon_button("go-next-symbolic", "Next page · Page Down");
+        let summary = ui::label("", "muted");
+        summary.set_widget_name("overview-count");
+        footer.add(&previous);
+        footer.add(&summary);
+        footer.add(&next);
+        root.add(&footer);
+        let panel = Rc::new(Self {
+            shell: Rc::downgrade(shell),
+            entry: entry.downgrade(),
+            content,
+            summary,
+            previous,
+            next,
+            items: RefCell::new(cards(shell)),
+            results: RefCell::default(),
+            cursor: Cell::new(0),
+            shape: Cell::new((3, 3)),
+            tiles: RefCell::default(),
+            pending: Cell::new(false),
+        });
+        shell.overview.panel.replace(Rc::downgrade(&panel));
+        entry.connect_changed(glib::clone!(@strong panel => move |_|panel.filter(None)));
+        entry.connect_activate(
+            glib::clone!(@weak panel => move |_|panel.act_selected(Action::Open)),
+        );
+        entry.connect_key_press_event(glib::clone!(@weak panel => @default-return glib::Propagation::Proceed,move |entry,event| {
+            if panel.key(event,entry.text().is_empty()) {glib::Propagation::Stop} else {glib::Propagation::Proceed}
+        }));
+        panel
+            .previous
+            .connect_clicked(glib::clone!(@weak panel =>move |_| panel.page(false)));
+        panel
+            .next
+            .connect_clicked(glib::clone!(@weak panel =>move |_| panel.page(true)));
+        // The shell can move to a smaller output at runtime. Reflow after
+        // GTK finishes the allocation instead of invalidating it in place.
+        root.connect_size_allocate(glib::clone!(@weak panel =>move|_,allocation| {
+            let shape = (match allocation.width(){0..=480=>1,481..=720=>2,_=>3},
+                         match allocation.height(){0..=350=>1,351..=470=>2,_=>3});
+            if shape != panel.shape.replace(shape) {
+                glib::idle_add_local_once(glib::clone!(@weak panel => move ||panel.render()));
+            }
+        }));
+        panel.filter(None);
+        root.upcast()
+    }
+
+    fn queue_refresh(self: &Rc<Self>) {
+        if self.pending.replace(true) {
+            return;
+        }
+        glib::idle_add_local_once(glib::clone!(@weak self as panel =>move||{
+            panel.pending.set(false);
+            let Some(shell) = panel.shell.upgrade() else { return };
+            if !panel.content.is_mapped() {return;}
+            let items = cards(&shell);
+            if items != *panel.items.borrow() {
+                let target = panel.selection();
+                panel.items.replace(items);
+                panel.filter(target);
+            }
+        }));
+    }
+
+    fn selection(&self) -> Option<Target> {
+        let row = *self.results.borrow().get(self.cursor.get())?;
+        Some(self.items.borrow()[row].target)
+    }
+
+    fn filter(self: &Rc<Self>, selected: Option<Target>) {
+        let Some(entry) = self.entry.upgrade() else {
+            return;
+        };
+        let query = fold(entry.text().trim());
+        let items = self.items.borrow();
+        let results: Vec<_> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| query.split_whitespace().all(|word| c.terms.contains(word)))
+            .map(|(index, _)| index)
+            .collect();
+        let cursor = selected.map_or(0, |target| {
+            results
+                .iter()
+                .position(|&row| items[row].target == target)
+                .unwrap_or_else(|| self.cursor.get().min(results.len().saturating_sub(1)))
+        });
+        self.cursor.set(cursor);
+        self.results.replace(results);
+        self.render();
+    }
+
+    fn capacity(&self) -> usize {
+        let (cols, rows) = self.shape.get();
+        cols * rows
+    }
+
+    fn key(self: &Rc<Self>, event: &gdk::EventKey, empty: bool) -> bool {
+        if event
+            .state()
+            .intersects(Mod::CONTROL_MASK | Mod::MOD1_MASK | Mod::MOD4_MASK | Mod::SHIFT_MASK)
+        {
+            return false;
+        }
+        let n = self.cursor.get();
+        // Once a search is in progress, reserve Left/Right and Home/End
+        // for normal text editing. Up/Down must then reach every result.
+        let cols = if empty { self.shape.get().0 } else { 1 };
+        let next = match event.keyval() {
+            key::Up => n.saturating_sub(cols),
+            key::Down => n + cols,
+            key::Left if empty => n.saturating_sub(1),
+            key::Right if empty => n + 1,
+            key::Home if empty => 0,
+            key::End if empty => usize::MAX,
+            key::Page_Up => n.saturating_sub(self.capacity()),
+            key::Page_Down => n + self.capacity(),
+            _ => return false,
+        };
+        self.select(next);
+        true
+    }
+
+    fn page(self: &Rc<Self>, forward: bool) {
+        let n = self.cursor.get();
+        self.select(if forward {
+            n + self.capacity()
+        } else {
+            n.saturating_sub(self.capacity())
+        });
+        if let Some(entry) = self.entry.upgrade() {
+            entry.grab_focus_without_selecting();
+        }
+    }
+
+    fn select(self: &Rc<Self>, index: usize) {
+        let index = index.min(self.results.borrow().len().saturating_sub(1));
+        let last = self.cursor.replace(index);
+        let size = self.capacity();
+        if last / size != index / size {
+            self.render();
+            return;
+        }
+        let tiles = self.tiles.borrow();
+        if let Some(old) = tiles.get(last % size) {
+            old.style_context().remove_class("selected");
+        }
+        if let Some(new) = tiles.get(index % size) {
+            new.style_context().add_class("selected");
+        }
+        self.describe_selection();
+    }
+
+    // Moving around the grid leaves the keyboard in the search field.
+    // Expose the selected window there, including after an app closes.
+    fn describe_selection(&self) {
+        let Some(a) = self.entry.upgrade().and_then(|entry| entry.accessible()) else {
+            return;
+        };
+        let results = self.results.borrow();
+        let at = self.cursor.get();
+        if let Some(&row) = results.get(at) {
+            let items = self.items.borrow();
+            let item = &items[row];
+            a.set_description(&format!(
+                "{} · {}, {} {} {}",
+                item.title,
+                item.workspace,
+                at + 1,
+                crate::locale::tr("of"),
+                results.len()
+            ));
+        } else {
+            a.set_description(crate::locale::tr("No results"));
+        }
+    }
+
+    fn render(self: &Rc<Self>) {
+        self.tiles.borrow_mut().clear();
+        for child in self.content.children() {
+            self.content.remove(&child);
+        }
+        let results = self.results.borrow();
+        let total = results.len();
+        let items = self.items.borrow();
+        let size = self.capacity();
+        let page = self.cursor.get() / size;
+        let pages = total.div_ceil(size);
+        self.previous.set_sensitive(page > 0);
+        self.next.set_sensitive(page + 1 < pages);
+        self.summary.set_text(&if pages > 1 {
+            format!("{total} windows    ·    {} / {pages}", page + 1)
+        } else if total == 1 {
+            "1 window".into()
+        } else {
+            format!("{total} windows")
+        });
+        if total == 0 {
+            let empty = ui::vbox(12);
+            empty.set_valign(gtk::Align::Center);
+            empty.add(&ui::icon("view-grid-symbolic", 36));
+            let message = if !items.is_empty() {
+                "No windows match this search."
+            } else if self
+                .shell
+                .upgrade()
+                .is_some_and(|s| s.taskbar().windows().supported())
+            {
+                "Open an application or minimize an Aster tool to see it here."
+            } else {
+                "Minimized Aster tools appear here.\nUse a nested Aster session or log in to Aster for app windows."
+            };
+            let label = ui::paragraph(message, "muted");
+            label.set_justify(gtk::Justification::Center);
+            label.set_halign(gtk::Align::Center);
+            empty.add(&label);
+            self.content.pack_start(&empty, true, true, 0);
+        } else {
+            let grid = gtk::Grid::new();
+            grid.set_column_spacing(10);
+            grid.set_row_spacing(10);
+            grid.set_column_homogeneous(true);
+            grid.set_row_homogeneous(true);
+            let cols = self.shape.get().0;
+            let start = page * size;
+            for (i, &row) in results.iter().skip(start).take(size).enumerate() {
+                let tile = self.tile(&items[row], start + i);
+                if start + i == self.cursor.get() {
+                    tile.style_context().add_class("selected");
+                }
+                grid.attach(&tile, (i % cols) as i32, (i / cols) as i32, 1, 1);
+                self.tiles.borrow_mut().push(tile);
+            }
+            // A final page with one card uses the same column width as
+            // the previous page. Empty cells have no interactive children.
+            for col in total - start..cols {
+                grid.attach(&ui::vbox(0), col as i32, 0, 1, 1);
+            }
+            self.content.add(&grid);
+        }
+        self.content.show_all();
+        self.describe_selection();
+    }
+
+    fn tile(self: &Rc<Self>, item: &Card, index: usize) -> gtk::Box {
+        let tile = ui::vbox(1);
+        tile.style_context().add_class("overview-card");
+        let open = gtk::Button::new();
+        open.set_widget_name(&format!("overview-open-{index}"));
+        open.style_context().add_class("overview-open");
+        let body = ui::vbox(6);
+        let caption = ui::hbox(9);
+        let icon = item.icon.as_ref().map_or_else(
+            || ui::icon(item.fallback, 30),
+            |icon| gtk::Image::from_gicon(icon, gtk::IconSize::Button),
+        );
+        icon.set_pixel_size(30);
+        caption.add(&icon);
+        caption.pack_start(
+            &ui::short(&item.application, "overview-app", 26),
+            true,
+            true,
+            0,
+        );
+        let state = if item.minimized {
+            "Minimized"
+        } else if item.active {
+            "Active"
+        } else {
+            ""
+        };
+        if !state.is_empty() {
+            caption.add(&ui::label(
+                state,
+                if item.active {
+                    "overview-active"
+                } else {
+                    "caption"
+                },
+            ));
+        }
+        body.add(&caption);
+        body.add(&ui::short(&item.title, "overview-name", 32));
+        open.add(&body);
+        let description = format!(
+            "{} · {} · {} {state}",
+            item.title, item.application, item.workspace
+        );
+        if let Some(a) = open.accessible() {
+            a.set_name(&description);
+        }
+        let target = item.target;
+        open.connect_clicked(glib::clone!(@weak self as panel => move |button| {
+            if button.is_mapped() { panel.act(target, Action::Open); }
+        }));
+        tile.add(&open);
+        let footer = ui::hbox(3);
+        footer.style_context().add_class("overview-commands");
+        footer.pack_start(&ui::short(&item.workspace, "caption", 23), true, true, 0);
+        if matches!(target, Target::Window(..)) {
+            for (action, icon, name) in [
+                (Action::Minimize, "window-minimize-symbolic", "Minimize"),
+                (Action::Close, "window-close-symbolic", "Close"),
+            ] {
+                let hint = format!("{name} · {}", item.title);
+                let button = ui::icon_button(icon, &hint);
+                if let Some(accessible) = button.accessible() {
+                    accessible.set_name(&hint);
+                }
+                button.set_widget_name(&format!("overview-{}-{index}", name.to_lowercase()));
+                button.set_sensitive(!matches!(action, Action::Minimize) || !item.minimized);
+                button.connect_clicked(glib::clone!(@weak self as panel => move |button| {
+                    if button.is_mapped() { panel.act(target, action); }
+                }));
+                footer.add(&button);
+            }
+        }
+        tile.pack_end(&footer, false, true, 0);
+        tile
+    }
+
+    fn act_selected(self: &Rc<Self>, action: Action) {
+        if let Some(target) = self.selection() {
+            self.act(target, action);
+        }
+    }
+
+    fn act(self: &Rc<Self>, target: Target, action: Action) {
+        let Some(shell) = self.shell.upgrade().filter(|_| self.content.is_mapped()) else {
+            return;
+        };
+        match target {
+            Target::Tool(page) => {
+                if shell
+                    .minimized
+                    .borrow()
+                    .iter()
+                    .any(|tool| tool.page == page)
+                {
+                    shell.show(page);
+                    return;
+                }
+            }
+            Target::Window(id, project) => {
+                let bar = shell.taskbar();
+                let windows = bar.windows();
+                // A closed window, archived project or stale search result
+                // must never dispatch to the new occupant of the same slot.
+                if bar.tasks().matches_window(id, project) {
+                    match action {
+                        Action::Minimize => windows.minimize(id),
+                        Action::Close => {
+                            // Leave the client free to show a save prompt.
+                            shell.close();
+                            windows.close(id);
+                        }
+                        Action::Open => {
+                            if let Some(project) = project.filter(|p| *p != shell.project().id) {
+                                if let Err(error) = shell.switch_workspace(project) {
+                                    shell.message(&error);
+                                    return;
+                                }
+                            }
+                            shell.yield_to_application();
+                            windows.activate(id);
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+        shell.message("This window changed. Select it again.");
+        self.queue_refresh();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mru_freezes_a_burst_and_reconciles_late_replies_and_closes() {
+        let mut history = History::default();
+        let ids = [1, 2, 3, 4];
+        for id in [1, 2, 3, 1] {
+            history.focus(Some(id));
+        }
+        assert_eq!(history.order(&ids), [1, 3, 2, 4]);
+        assert_eq!(history.step(&ids, Some(1), false), Some((3, 1)));
+        // The compositor can acknowledge focus before or after the next key.
+        assert_eq!(history.step(&ids, Some(1), false), Some((2, 2)));
+        history.focus(Some(3));
+        history.focus(Some(2));
+        assert_eq!(history.step(&ids, Some(2), true), Some((3, 1)));
+        history.reset();
+        assert_eq!(history.step(&ids, Some(2), true), Some((4, 3)));
+        assert_eq!(history.step(&[1, 3], Some(3), false), Some((1, 1)));
+        assert_eq!(history.step(&[], None, false), None);
+        assert_eq!(history.step(&[3, 1], None, false), Some((3, 0)));
+    }
+
+    #[test]
+    fn long_lived_sessions_bound_history_but_keep_all_windows_available() {
+        let mut history = History::default();
+        let ids: Vec<_> = (1..=1000).collect();
+        for id in &ids {
+            history.focus(Some(*id));
+        }
+        assert_eq!(history.recent.len(), 512);
+        let order = history.order(&ids);
+        assert_eq!(order[0], 1000);
+        assert_eq!(order.iter().collect::<HashSet<_>>().len(), 1000);
+    }
+}

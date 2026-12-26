@@ -5,11 +5,19 @@
 
 use super::*;
 
+fn expand_xml(svg: &str) -> Result<Option<String>> {
+    expand(&Document::parse(svg).map_err(|err| err.to_string())?)
+}
+
 fn inspect(svg: &str, check: impl FnOnce(Document<'_>)) {
-    let out = expand(svg).unwrap();
+    let out = expand_xml(svg).unwrap().expect("expected CSS animation");
     let doc = Document::parse(&out).expect("CSS expansion must preserve well-formed XML");
+    assert_eq!(
+        expand(&doc).unwrap(),
+        None,
+        "expansion should be idempotent"
+    );
     check(doc);
-    assert_eq!(expand(&out).unwrap(), out, "expansion should be idempotent");
 }
 
 fn track_for<'a>(doc: &'a Document<'_>, id: &str, key: &str) -> Node<'a, 'a> {
@@ -25,7 +33,7 @@ fn track_for<'a>(doc: &'a Document<'_>, id: &str, key: &str) -> Node<'a, 'a> {
 fn static_and_native_smil_are_unchanged() {
     let svg = r#"<svg><style>@media screen{g:hover{fill:orange}}</style><g>
         <animate attributeName="x" values="2;4" dur="1s"/></g></svg>"#;
-    assert_eq!(expand(svg).unwrap(), svg);
+    assert_eq!(expand_xml(svg).unwrap(), None);
 }
 
 #[test]
@@ -182,7 +190,7 @@ fn unsupported_or_malformed_dynamic_css_fails_clearly() {
         ".a{ animation:x 1s }",
     ] {
         let svg = format!(r#"<svg><style>{css}</style><path class="a"/></svg>"#);
-        assert!(expand(&svg).is_err(),"unexpected success for {css}");
+        assert!(expand_xml(&svg).is_err(),"unexpected success for {css}");
     }
 }
 
@@ -192,15 +200,12 @@ fn bounded_expansion_rejects_excess_tracks_and_stops() {
         "<svg><style>@keyframes x{{to{{opacity:0}}}}g{{animation:x 1s}}</style>{}</svg>",
         "<g/>".repeat(97)
     );
-    assert!(expand(&svg).unwrap_err().contains("96"));
+    assert!(expand_xml(&svg).unwrap_err().contains("96"));
     let stops = (0..257)
         .map(|i| format!("{}%{{opacity:1}}", i as f64 / 3.))
         .collect::<String>();
     let svg = format!("<svg><style>@keyframes x{{{stops}}}</style></svg>");
-    assert!(expand(&svg).unwrap_err().contains("256"));
-    assert!(expand(&"x".repeat(2 * MIB + 1))
-        .unwrap_err()
-        .contains("2 MiB"));
+    assert!(expand_xml(&svg).unwrap_err().contains("256"));
 }
 
 #[test]

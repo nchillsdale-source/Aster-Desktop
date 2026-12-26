@@ -18,10 +18,17 @@ fn one_to_one(scale: f64, pixels: i32) -> bool {
 }
 
 impl Cache {
+    /// Hardware playback still needs the source images for a possible
+    /// context loss. The scaled Cairo scratch bitmap is independent and
+    /// can be rebuilt lazily if a later draw falls back to software.
+    pub(crate) fn release_cpu_scratch(&self) {
+        self.buffer.take();
+    }
+
     /// Return the intermediate bitmap dimensions and destination rectangle.
-    /// Native art contains at most about 1.92 MP. Crop Cover's hidden margins
-    /// and exclude Contain's letterbox bars so the buffer stays below 8 MiB
-    /// even for an ultrawide image on a portrait screen or vice versa.
+    /// Crop Cover's hidden margins and exclude Contain's letterbox bars.
+    /// Only allocate a scratch image if the original is smaller than the
+    /// target and uses at most the storage of one 4K image.
     fn intermediate(
         &self,
         width: i32,
@@ -47,7 +54,7 @@ impl Cache {
         };
         // A second pass barely saves work for near-native sizes. Keep
         // downsampling and almost 1:1 copies on the direct path too.
-        if sw * sh >= 0.9 * dw * dh * device.0 * device.1 {
+        if sw * sh > 3840. * 2160. || sw * sh >= 0.9 * dw * dh * device.0 * device.1 {
             return None;
         }
         Some((
@@ -134,9 +141,17 @@ impl Cache {
         height: i32,
         fit: Fit,
     ) -> Result<(), Error> {
-        clear(cr)?;
+        // With a fully opaque fixed background we can copy the first
+        // image directly. Avoid clearing and then reading an entire 4K
+        // buffer on every frame. Preserve Contain's letterbox bars.
+        let copy_base = self.opaque_base && fit != Fit::Contain;
+        if !copy_base {
+            clear(cr)?;
+        }
         let poses = self.poses(time, width, height, fit);
-        for ((image, part), pose) in self.images.iter().zip(&self.parts).zip(poses) {
+        for (index, ((image, part), pose)) in
+            self.images.iter().zip(&self.parts).zip(poses).enumerate()
+        {
             let [mut a, b, c, mut d, mut e, mut f] = pose.matrix.map(f64::from);
             // A zero scale is a legal SVG frame but poisons a Cairo context.
             if (a * d - b * c).abs() < 1e-10 || pose.opacity <= 0. {
@@ -158,8 +173,12 @@ impl Cache {
                 cr.clip();
             }
             cr.transform(Matrix::new(a, b, c, d, e, f));
-            cr.rectangle(0., 0., image.width().into(), image.height().into());
-            cr.clip();
+            if index == 0 && copy_base {
+                cr.set_operator(Operator::Source);
+            } else {
+                cr.rectangle(0., 0., image.width().into(), image.height().into());
+                cr.clip();
+            }
             cr.set_source_surface(image, 0., 0.)?;
             let source = cr.source();
             source.set_filter(Filter::Bilinear);
@@ -185,7 +204,9 @@ mod tests {
                 <animateTransform type="translate" values="0 0;2 0" dur="2s"/>
             </rect>
         </svg>"##;
-        Batch::build(xml, (1280, 720)).unwrap().into_cache()
+        Batch::build(xml, (1280, 720), Fit::Cover)
+            .unwrap()
+            .into_cache()
     }
 
     fn paint(
@@ -210,6 +231,35 @@ mod tests {
     }
 
     #[test]
+    fn hidpi_keeps_single_pixel_rules_and_antialiased_edges() {
+        let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3440 1440">
+            <rect width="3440" height="1440" fill="black"/>
+            <rect x="1" width="1" height="4" fill="white"/>
+            <rect x="3.5" width="1" height="4" fill="white"/>
+            <rect x="6" width="1" height="4" fill="white">
+                <animate attributeName="opacity" values="1;0" dur="1s"/>
+            </rect>
+        </svg>"#;
+        let cache = Batch::build(xml, (3440, 1440), Fit::Cover)
+            .unwrap()
+            .into_cache();
+        // A tiny crop from the upper-left corner of a logical 1720×720
+        // allocation still has two device pixels per GTK coordinate.
+        let image = ImageSurface::create(Format::ARgb32, 8, 2).unwrap();
+        image.set_device_scale(2., 2.);
+        let cr = Context::new(&image).unwrap();
+        cache.paint(&cr, 0., 1720, 720, Fit::Cover).unwrap();
+        drop(cr);
+        let pixels = image.take_data().unwrap();
+        let gray =
+            |x: usize| u32::from_ne_bytes(pixels[x * 4..x * 4 + 4].try_into().unwrap()) & 255;
+        assert_eq!([gray(0), gray(1), gray(2)], [0, 255, 0]);
+        assert!((126..=129).contains(&gray(3)) && (126..=129).contains(&gray(4)));
+        assert_eq!([gray(5), gray(6), gray(7)], [0, 255, 0]);
+        assert!(cache.buffer.borrow().is_none());
+    }
+
+    #[test]
     fn subpixel_motion_survives_direct_composition() {
         let cache = cache();
         let edge = |t| paint(&cache, t, 1280, 720, Fit::Cover)(400, 360) & 255;
@@ -231,7 +281,9 @@ mod tests {
                 <animate attributeName="opacity" values="20%;80%" dur="2s"/>
             </rect>
         </svg>"##;
-        let cache = Batch::build(svg, (1280, 720)).unwrap().into_cache();
+        let cache = Batch::build(svg, (1280, 720), Fit::Cover)
+            .unwrap()
+            .into_cache();
         assert_eq!(paint(&cache, 0., 1280, 720, Fit::Cover)(2, 2), 0xff0c1425);
         assert_eq!(cache.poses(1., 1280, 720, Fit::Cover)[0].opacity, 0.5);
         assert!(
@@ -261,6 +313,16 @@ mod tests {
         let frame = paint(&cache, 1., 1920, 1200, Fit::Stretch);
         assert_eq!(frame(1919, 1199), 0xff000000);
         assert_eq!(
+            original.to_raw_none(),
+            cache.buffer.borrow().as_ref().unwrap().to_raw_none()
+        );
+        // A GPU handover can release the intermediate immediately. Should
+        // the context fail later, the same source pixels must still work.
+        cache.release_cpu_scratch();
+        assert!(cache.buffer.borrow().is_none());
+        let restored = paint(&cache, 0., 1920, 1200, Fit::Contain);
+        assert_eq!(restored(602, 600), 0xffffffff);
+        assert_ne!(
             original.to_raw_none(),
             cache.buffer.borrow().as_ref().unwrap().to_raw_none()
         );

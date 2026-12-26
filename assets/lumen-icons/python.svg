@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <title>Lumen · python</title>
+  <defs>
+    <linearGradient id="cover" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#b8e5ff"/>
+      <stop offset="1" stop-color="#62b6ef"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#fff3e8"/>
+      <stop offset="1" stop-color="#ffd3ad"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#cover)" stroke="#ffffff" stroke-opacity=".38" stroke-width=".7" stroke-linejoin="round"
+    d="M10 2H31L42 13V42A4 4 0 0 1 38 46H10A4 4 0 0 1 6 42V6A4 4 0 0 1 10 2Z"/>
+  <path fill="#3d2534" opacity=".14" d="M30 2.6 42 13V15H34Q30 15 30 10Z"/>
+  <path fill="#442023" opacity=".16" d="M31 3 42 13V14H34Q31 14 31 10Z"/>
+  <path fill="url(#fold)" stroke="#fff" stroke-width=".55" stroke-opacity=".55"
+    d="M31 2 42 13H34Q31 13 31 10Z"/>
+  <g transform="translate(10.2 19.031) scale(1.449 1.594)" fill="#0b1730" fill-rule="evenodd">
+    <path transform="translate(0 0)" d="M0 0H4.3Q8.1 0 8.1 3.4T4.3 6.8H2.6V10H0ZM2.6 2.1V4.7H4.2Q5.5 4.7 5.5 3.4T4.2 2.1Z"/>
+    <path transform="translate(9.35 0)" d="M0 0H3L4.9 3.9L6.9 0H9.7L6.2 6.1V10H3.5V6.1Z"/>
+  </g>
+</svg>

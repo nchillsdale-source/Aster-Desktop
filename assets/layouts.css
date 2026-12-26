@@ -1,0 +1,29 @@
+/* Device and keyboard groups share the Settings card and type styles.
+   Keep layout codes distinct from language names at compact widths. */
+.layouts-page .layout-code {
+    font-family: monospace;
+    font-size: 13px;
+    color: #c0c9d9;
+}
+.layouts-page .layout-rank, .layouts-page .layout-state {
+    color: #ffbf9b;
+    border-radius: 7px;
+    background: rgba(255,179,139,.10);
+    padding: 4px 8px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.layouts-page .layout-rank { min-width: 10px; }
+.layouts-page button.layout-add {
+    min-width: 52px;
+    min-height: 18px;
+    font-size: 14px;
+    background: rgba(255,179,139,.10);
+    color: #ffc3a1;
+    padding: 8px 12px;
+}
+.layouts-page button.layout-add:hover { background: rgba(255,179,139,.18); }
+.layouts-page button.layout-add:disabled { background: rgba(255,255,255,.04); color: #969fad; }
+.layouts-page combobox button { background: rgba(255,255,255,.075); padding: 8px 12px; }
+.layouts-page combobox button:disabled { color: #98a3b8; }
+.layouts-page .pref-help.warning { color: #ffb099; }

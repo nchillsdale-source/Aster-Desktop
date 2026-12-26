@@ -30,13 +30,18 @@ fn local_chat() {
     let mut body = ollama::question(
         include_str!("../docs/aster-guide.md").into(),
         &model,
+        ollama::ContextWindow::default(),
         &[],
         "Which keyboard shortcut opens Agent Center in Aster? Reply with only the shortcut.",
     );
     body["keep_alive"] = 0.into();
     body["options"]["num_predict"] = 96.into();
     body["options"]["temperature"] = 0.into();
-    body["options"]["num_ctx"] = 4096.into();
+    // Exercise the same input budget as a new workspace. Only limit the
+    // output and retention to keep this opt-in check inexpensive.
+    assert_eq!(body["options"]["num_ctx"], 8192);
+    assert_eq!(body["truncate"], false);
+    assert_eq!(body["shift"], false);
     let answer = ollama::answer(&perform(Some(body))).unwrap();
     let reply = ollama::Message::reply(&answer);
     assert_eq!(reply.role, "assistant");

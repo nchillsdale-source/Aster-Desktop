@@ -1,4 +1,4 @@
-//! Optional Phase 2 walkthrough for `scripts/test-wayland project-tour`.
+//! Optional project workflow recording for `scripts/test-wayland project-tour`.
 //! GTK supplies every screen. Cairo adds chapter titles and a pointer because
 //! the compositor cursor is not part of a widget's drawing surface. Its tip
 //! follows the same mapped controls that receive the test's actions.
@@ -184,7 +184,7 @@ pub(super) fn record(shell: &Rc<Shell>, dir: &Path) {
         frame: 0,
     };
 
-    film.title("Aster Desktop   ·   Phase 2");
+    film.title("Aster Desktop   ·   1.0 Alpha");
     film.hold(32);
     film.click("Projects");
     film.title("Open a project folder");

@@ -2,9 +2,8 @@
 //! Native SMIL and supported CSS keyframes share a timeline. A worker loads
 //! the scene and renders its first frame before the canvas changes.
 //!
-//! Every prepared wallpaper includes that frame. An optional layer cache
-//! lets the player animate suitable artwork without rebuilding the SVG on
-//! each display tick.
+//! Preparation returns a complete first frame or all the reusable layers
+//! needed to draw one, without rebuilding the SVG on each display tick.
 
 mod affine;
 mod animation;
@@ -17,12 +16,25 @@ mod raster;
 mod scene;
 mod validate;
 
-pub use player::{canvas_size, Motion, Player};
+pub use gpu::probe_graphics;
+pub use player::{canvas_size, forced_cairo, GraphicsStatus, Motion, Player};
+pub(crate) use raster::icon;
 use scene::{Scene, MAX_BYTES};
 use serde::{Deserialize, Serialize};
 use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, path::PathBuf, sync::Arc};
 
 pub const AURORA: &str = include_str!("../assets/wallpapers/aurora.svg");
+pub const EMBERFALL: &str = include_str!("../assets/wallpapers/emberfall.svg");
+pub const TIDELIGHT: &str = include_str!("../assets/wallpapers/tidelight.svg");
+pub const STARVEIL: &str = include_str!("../assets/wallpapers/starveil.svg");
+
+/// A gallery selection is a compile-time document. Only an explicit import
+/// or the workspace's stored copy can request a read from the filesystem.
+pub enum Input {
+    Bundled(&'static str),
+    File(PathBuf),
+    Saved(u64),
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,25 +80,18 @@ impl Playback {
 /// animation, or renderer error therefore leaves the working canvas intact.
 pub struct Prepared {
     scene: Arc<Scene>,
-    first: cairo::ImageSurfaceDataOwned,
-    layers: Option<layers::Batch>,
+    pixels: Pixels,
     pub original: Option<String>,
 }
 
-pub async fn prepare(
-    path: Option<PathBuf>,
-    size: (i32, i32),
-    fit: Fit,
-) -> Result<Prepared, String> {
+enum Pixels {
+    Frame(cairo::ImageSurfaceDataOwned),
+    Layers(layers::Batch),
+}
+
+pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepared, String> {
     gio::spawn_blocking(move || {
-        let original = if let Some(path) = path {
-            // Check the opened handle to avoid racing a filename change, and
-            // don't block the worker opening a pipe named like a wallpaper.
-            let file = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NONBLOCK)
-                .open(path)
-                .map_err(|e| format!("Cannot open this SVG. {e}"))?;
+        let from_file = |file: std::fs::File| -> Result<_, String> {
             if !file
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES as u64)
@@ -97,21 +102,47 @@ pub async fn prepare(
             file.take(MAX_BYTES as u64 + 1)
                 .read_to_string(&mut text)
                 .map_err(|_| "Choose a readable UTF-8 SVG file")?;
-            Some(text)
-        } else {
-            None
+            Ok((Scene::load(&text)?, Some(text)))
         };
-        let scene = Arc::new(Scene::load(original.as_deref().unwrap_or(AURORA))?);
-        let first = scene.render(0., size, fit)?;
-        let layers = if scene.finished(0.) {
-            None
+        let (scene, original) = match input {
+            Input::Bundled(xml) => (Scene::load(xml)?, None),
+            Input::File(path) => {
+                // Check the opened handle to avoid racing a filename change, and
+                // don't block the worker opening a pipe named like a wallpaper.
+                let file = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(path)
+                    .map_err(|e| format!("Cannot open this SVG. {e}"))?;
+                from_file(file)?
+            }
+            // Reopen only the private copy, inside its numeric project profile.
+            Input::Saved(id) => {
+                let file = crate::config::open_wallpaper(id)
+                    .map_err(|e| format!("Cannot open the saved SVG. {e}"))?;
+                from_file(file)?
+            }
+        };
+        let scene = Arc::new(scene);
+        let animated = !scene.finished(0.);
+        let frame = || scene.render(0., player::frame_size(size, animated), fit);
+        // An import must pass a whole-document render before being saved.
+        // Gallery scenes are validated at build/test time too. When all
+        // their layers render, avoid building a second unused composite.
+        let layers = animated
+            .then(|| layers::Batch::build(&scene.source, size, fit))
+            .flatten();
+        let pixels = if let Some(layers) = layers {
+            if original.is_some() {
+                frame()?;
+            }
+            Pixels::Layers(layers)
         } else {
-            layers::Batch::build(&scene.source, size)
+            Pixels::Frame(frame()?)
         };
         Ok(Prepared {
-            layers,
+            pixels,
             scene,
-            first,
             original,
         })
     })

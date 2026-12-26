@@ -29,6 +29,7 @@ pub struct Terminal(Rc<Inner>);
 
 struct Inner {
     notebook: gtk::Notebook,
+    settings_button: gtk::Button,
     workspace: Cell<u64>,
     root: RefCell<Option<PathBuf>>,
     // Only this workspace's tabs are attached to the one visible notebook.
@@ -37,11 +38,15 @@ struct Inner {
     next_number: Cell<u64>,
     geometry: Cell<Geometry>,
     appearance: RefCell<Appearance>,
+    // Both settings surfaces use this one checkpoint. Unmapping a cached
+    // page after a popover edit must not restore an older set of values.
+    saved: RefCell<(Geometry, Appearance)>,
     background: gtk::CssProvider,
     insets: Cell<(i32, i32)>,
     opening_since: Cell<Option<i64>>,
     previous_focus: glib::WeakRef<gtk::Widget>,
     popup: glib::WeakRef<gtk::Popover>,
+    closing_page: glib::WeakRef<gtk::Widget>,
 }
 
 // GTK owns the tab order, including any drag-and-drop reordering by the user.
@@ -61,6 +66,7 @@ impl Terminal {
         notebook.set_can_focus(false); // After a tab click, type immediately in its shell.
         notebook.set_show_border(false);
         notebook.set_no_show_all(true); // Host window.show_all() must not spawn a shell.
+        let geometry = config::load::<Geometry>("terminal").normalized();
         let appearance = config::load::<Appearance>("terminal-appearance").normalized();
         let background = gtk::CssProvider::new();
         appearance.paint_background(&background);
@@ -69,18 +75,24 @@ impl Terminal {
             .add_provider(&background, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         let inner = Rc::new(Inner {
             notebook,
+            settings_button: ui::icon_button(
+                "preferences-system-symbolic",
+                "Terminal settings  ·  Ctrl+Shift+,",
+            ),
             workspace: Cell::new(0),
             root: RefCell::new(None),
             tabs: RefCell::new(Vec::new()),
             parked: RefCell::new(BTreeMap::new()),
             next_number: Cell::new(1),
             insets: Cell::new((0, 0)),
-            geometry: Cell::new(config::load::<Geometry>("terminal").normalized()),
+            saved: RefCell::new((geometry, appearance.clone())),
+            geometry: Cell::new(geometry),
             appearance: RefCell::new(appearance),
             background,
             opening_since: Cell::new(None),
             previous_focus: glib::WeakRef::new(),
             popup: glib::WeakRef::new(),
+            closing_page: glib::WeakRef::new(),
         });
         inner.install_controls();
         inner.install_positioning();
@@ -89,6 +101,12 @@ impl Terminal {
 
     pub fn widget(&self) -> gtk::Widget {
         self.0.notebook.clone().upcast()
+    }
+
+    /// Build the Aster Settings section independently of the drawer. An
+    /// unopened terminal stays idle, with no VTE widget or shell process.
+    pub fn preferences(&self) -> gtk::Widget {
+        settings::controls(&self.0, None).upcast()
     }
 
     /// Only a pinned taskbar reserves space. A sliding one must let the
@@ -103,17 +121,45 @@ impl Terminal {
         self.0.owns_focus()
     }
 
-    pub fn show(&self) {
+    fn reveal(&self) {
         let inner = &self.0;
         if !self.is_visible() {
             inner.previous_focus.set(inner.focused_widget().as_ref());
             inner.notebook.show();
             inner.slide_in();
-            if inner.notebook.n_pages() == 0 {
-                inner.new_tab();
-            }
+        }
+    }
+
+    pub fn show(&self) {
+        let inner = &self.0;
+        self.reveal();
+        if inner.notebook.n_pages() == 0 {
+            inner.new_tab();
         }
         inner.focus_current();
+    }
+
+    /// An approved request always adds exactly this many new tabs, even
+    /// when revealing an empty drawer. Existing shells keep their own CWD,
+    /// prompt and foreground jobs. No command or keystroke input is accepted.
+    pub(crate) fn fresh_tabs(&self, count: u8, expected: &std::path::Path) -> Result<(), String> {
+        if !(1..=6).contains(&count) {
+            return Err("Choose between one and six new terminal tabs.".into());
+        }
+        if self.0.starting_directory().as_deref() != Some(expected) || !Self::can_start(expected) {
+            return Err(
+                "The terminal folder changed or is inaccessible. Check the workspace.".into(),
+            );
+        }
+        self.reveal();
+        for _ in 0..count {
+            self.0.new_tab();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn can_start(path: &std::path::Path) -> bool {
+        vte::working_directory(path).is_some()
     }
 
     pub fn hide(&self) {
@@ -136,6 +182,19 @@ impl Terminal {
     /// Escape, Ctrl+C, Ctrl+D and other normal input are deliberately left
     /// alone so interactive programs receive the same keys as in a terminal.
     pub fn handle_key(&self, event: &gdk::EventKey) -> bool {
+        // GTK's default accelerator mask can omit physical Mod4. A Super
+        // chord must never turn into a paste or close on this keymap.
+        // Skip widget lookups entirely for ordinary terminal typing.
+        let ctrl = ModifierType::CONTROL_MASK;
+        let shifted = ctrl | ModifierType::SHIFT_MASK;
+        let state = event.state();
+        if !state.intersects(ctrl | ModifierType::MOD1_MASK) {
+            return false;
+        }
+        let modifiers = state & (gtk::accelerator_get_default_mod_mask() | ModifierType::MOD4_MASK);
+        if modifiers != ctrl && modifiers != shifted && modifiers != ModifierType::MOD1_MASK {
+            return false;
+        }
         let inner = &self.0;
         if !self.is_visible() || inner.popup.upgrade().is_some() {
             return false;
@@ -143,18 +202,23 @@ impl Terminal {
         if !inner.owns_focus() {
             return false;
         }
-        let Some(tab) = inner.current_tab() else {
-            return false;
-        };
-        let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
-        let ctrl = ModifierType::CONTROL_MASK;
-        let shifted = ctrl | ModifierType::SHIFT_MASK;
         let keyval = event.keyval().to_lower();
         match (modifiers, keyval) {
+            // On some keyboard layouts GDK reports the shifted symbol.
+            // Leave Tab and Shift+Tab available to interactive programs.
+            (m, key::comma | key::less) if m == shifted => inner.settings_button.clicked(),
             (m, key::t) if m == shifted => inner.new_tab(),
-            (m, key::w) if m == shifted => inner.request_close(&tab),
-            (m, key::c) if m == shifted => tab.shell.copy_selection(),
-            (m, key::v) if m == shifted => tab.shell.paste(),
+            (m, key::w | key::c | key::v) if m == shifted => {
+                let Some(tab) = inner.current_tab() else {
+                    return false;
+                };
+                match keyval {
+                    key::w => inner.request_close(&tab),
+                    key::c => tab.shell.copy_selection(),
+                    key::v => tab.shell.paste(),
+                    _ => return false,
+                }
+            }
             (m, key::Page_Down | key::Tab) if m == ctrl => inner.step_tab(1),
             (m, key::Page_Up) if m == ctrl => inner.step_tab(-1),
             (m, key::Tab | key::ISO_Left_Tab) if m == shifted => inner.step_tab(-1),
@@ -175,29 +239,36 @@ impl Inner {
     fn install_controls(self: &Rc<Self>) {
         let controls = gtk::Box::new(gtk::Orientation::Horizontal, 3);
         controls.style_context().add_class("terminal-controls");
-        for (name, tooltip, action) in [
+        // Match Aster's other tabbed windows. On narrow drawers the tab
+        // labels and controls get all available width.
+        let brand = ui::window::brand("Terminal", "utilities-terminal-symbolic");
+        brand.show_all();
+        brand.set_no_show_all(true);
+        self.notebook
+            .set_action_widget(&brand, gtk::PackType::Start);
+        self.notebook
+            .connect_size_allocate(glib::clone!(@weak brand => move |_, area| {
+                brand.set_visible(area.width() >= 540);
+            }));
+        for (button, action) in [
             (
-                "list-add-symbolic",
-                "New tab  ·  Ctrl+Shift+T",
-                Self::new_tab as fn(&Rc<Self>),
+                ui::icon_button("list-add-symbolic", "New tab  ·  Ctrl+Shift+T"),
+                (|inner, _| Self::new_tab(inner)) as fn(&Rc<Self>, &gtk::Button),
             ),
+            (self.settings_button.clone(), settings::edit),
             (
-                "preferences-system-symbolic",
-                "Terminal settings",
-                settings::edit,
-            ),
-            (
-                "window-minimize-symbolic",
-                "Hide terminal  ·  F12",
-                |inner| inner.hide(),
+                ui::icon_button("window-minimize-symbolic", "Hide terminal  ·  F12"),
+                |inner, _| inner.hide(),
             ),
         ] {
-            let button = ui::icon_button(name, tooltip);
             button.set_focus_on_click(false);
             let weak = Rc::downgrade(self);
-            button.connect_clicked(move |_| {
-                if let Some(inner) = weak.upgrade() {
-                    action(&inner);
+            button.connect_clicked(move |button| {
+                if let Some(inner) = weak
+                    .upgrade()
+                    .filter(|i| button.is_mapped() && i.popup.upgrade().is_none())
+                {
+                    action(&inner, button);
                 }
             });
             controls.add(&button);
@@ -370,12 +441,10 @@ impl Inner {
     fn new_tab(self: &Rc<Self>) {
         let workspace = self.workspace.get();
         let shell = Shell::new(&self.appearance.borrow().font());
-        let screen = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
-        screen.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        let screen = crate::ui::scroller();
         // A parked PTY may stream output while its page has no GDK window.
         // A normal scrollbar keeps tracking that adjustment without asking
         // GTK to animate a transient overlay on an unrealized widget.
-        screen.set_overlay_scrolling(false);
         screen.style_context().add_class("terminal-screen");
         screen.add(shell.widget());
         screen.show_all();
@@ -387,6 +456,11 @@ impl Inner {
         tab.add(&ui::icon("utilities-terminal-symbolic", 15));
         tab.add(&gtk::Label::new(Some(&format!("Shell {number}"))));
         let close = ui::icon_button("window-close-symbolic", "Close tab  ·  Ctrl+Shift+W");
+        if let Some(accessible) = close.accessible() {
+            // A tab can move while a screen reader's list of controls is
+            // open. Use the stable shell label rather than its position.
+            accessible.set_name(&format!("Close Shell {number}"));
+        }
         close.set_focus_on_click(false);
         close.style_context().add_class("terminal-tab-close");
         tab.add(&close);
@@ -401,7 +475,10 @@ impl Inner {
         // extend the PTY lifetime after its tab has closed.
         let weak = Rc::downgrade(self);
         let weak_page = page.downgrade();
-        close.connect_clicked(move |_| {
+        close.connect_clicked(move |button| {
+            if !button.is_mapped() {
+                return;
+            }
             if let (Some(inner), Some(page)) = (weak.upgrade(), weak_page.upgrade()) {
                 if let Some(tab) = inner.tab_for(&page) {
                     inner.request_close(&tab);
@@ -448,6 +525,15 @@ impl Inner {
         // A child can finish while a confirmation is on screen. Its obsolete
         // button cannot affect a different tab, even if the index was reused.
         if let Some(index) = self.notebook.page_num(page) {
+            // A confirmation is anchored to the workspace, so GTK will
+            // leave it open if its shell exits while other tabs survive.
+            // Release that modal grab without dismissing a different tab's
+            // confirmation or the terminal settings panel.
+            if self.closing_page.upgrade().as_ref() == Some(page) {
+                if let Some(popup) = self.popup.upgrade() {
+                    popup.popdown();
+                }
+            }
             self.tabs.borrow_mut().retain(|tab| tab.page != *page);
             self.notebook.remove_page(Some(index));
             if self.notebook.n_pages() == 0 {
@@ -459,11 +545,15 @@ impl Inner {
     }
 
     fn request_close(self: &Rc<Self>, tab: &Tab) {
+        if self.popup.upgrade().is_some() {
+            return;
+        }
         if !tab.shell.confirm_close() {
             self.remove_tab(self.workspace.get(), &tab.page);
             return;
         }
-        let popup = self.popover(60);
+        let popup = self.popover(&tab.label);
+        self.closing_page.set(Some(&tab.page));
         let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
         body.set_margin(14);
         body.add(&gtk::Label::new(Some(
@@ -492,9 +582,10 @@ impl Inner {
         self.open_popup(&popup, &body);
     }
 
-    /// Anchor to the fixed host. Attaching to the drawer itself would move
-    /// the slider under the pointer during a live change of position.
-    fn popover(&self, half_height: i32) -> gtk::Popover {
+    /// Freeze the click position in the stable overlay, in logical pixels.
+    /// Attaching the popover directly to the moving notebook would pull a
+    /// slider away from the pointer as the user adjusts width or position.
+    fn popover(&self, source: &impl IsA<gtk::Widget>) -> gtk::Popover {
         let host = self
             .notebook
             .parent()
@@ -502,9 +593,29 @@ impl Inner {
         let popup = gtk::Popover::new(Some(&host));
         popup.style_context().add_class("terminal-layout");
         popup.set_position(gtk::PositionType::Bottom);
-        let x = host.allocated_width() / 2;
-        let y = (host.allocated_height() / 2 - half_height).max(4);
-        popup.set_pointing_to(&gdk::Rectangle::new(x, y, 1, 1));
+        let source = source.as_ref();
+        let (left, top) = source
+            .translate_coordinates(&host, 0, 0)
+            .unwrap_or_default();
+        let width = source.allocated_width().max(1);
+        let height = source.allocated_height().max(1);
+        // Use the pointing device on this Wayland surface only. A keyboard
+        // activation has no pointer position, so use the middle of the button.
+        let click = gtk::current_event()
+            .filter(|event| event.event_type() == gdk::EventType::ButtonRelease)
+            .and_then(|event| event.device())
+            .and_then(|device| {
+                let surface = host.toplevel()?;
+                let (_, x, y, _) = surface.window()?.device_position(&device);
+                surface.translate_coordinates(&host, x, y)
+            })
+            .filter(|(x, y)| (left..left + width).contains(x) && (top..top + height).contains(y));
+        let x = click.map_or(left + width / 2, |(x, _)| x);
+        // A one-pixel-wide anchor keeps the tip under the click. Using the
+        // button's full height lets GTK flip above it at the bottom edge.
+        let x = x.clamp(0, (host.allocated_width() - 1).max(0));
+        let y = top.clamp(0, (host.allocated_height() - 1).max(0));
+        popup.set_pointing_to(&gdk::Rectangle::new(x, y, 1, height));
         popup
     }
 
@@ -520,10 +631,13 @@ impl Inner {
                 popup.set_relative_to(None::<&gtk::Widget>);
             }));
         });
-        popup.connect_closed(move |_| {
+        popup.connect_closed(move |closed| {
             if let Some(inner) = weak.upgrade() {
-                inner.popup.set(None);
-                inner.focus_current();
+                if inner.popup.upgrade().as_ref() == Some(closed) {
+                    inner.popup.set(None);
+                    inner.closing_page.set(None);
+                    inner.focus_current();
+                }
             }
         });
         body.show_all();

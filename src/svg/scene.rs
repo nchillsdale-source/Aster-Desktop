@@ -132,14 +132,21 @@ impl Scene {
         if svg.len() > MAX_BYTES {
             return Err("Choose an SVG of 2 MiB or less".into());
         }
-        // Validate user markup before expansion, then validate the expanded
-        // tree too. Both native SMIL and CSS use exactly the same sampler.
-        parse(svg)?;
-        let source = css::expand(svg)?;
-        if source.len() > 3 * MAX_BYTES / 2 {
-            return Err("Expanded SVG exceeds 3 MiB".into());
-        }
-        let doc = parse(&source)?;
+        // Validate the original and any rewritten markup. Native SMIL and
+        // still artwork can keep the first tree through track compilation.
+        let original = parse(svg)?;
+        let source;
+        let doc = if let Some(expanded) = css::expand(&original)? {
+            drop(original);
+            if expanded.len() > 3 * MAX_BYTES / 2 {
+                return Err("Expanded SVG exceeds 3 MiB".into());
+            }
+            source = expanded;
+            parse(&source)?
+        } else {
+            source = svg.to_owned();
+            original
+        };
         let aspect = aspect_ratio(doc.root_element())?;
         let mut last_frame = 0_f64;
         let mut edits = Vec::new();
@@ -420,8 +427,27 @@ mod tests {
     }
 
     #[test]
+    fn css_expansion_revalidates_the_generated_targets() {
+        // The metadata and stylesheet are valid separately. Compiling the
+        // selector would attach an animation to a non-renderable target.
+        let svg = r#"<svg><style>
+            @keyframes fade { to { opacity:0 } }
+            .label { animation:fade 1s }
+        </style><metadata class="label"/></svg>"#;
+        let original = parse(svg).unwrap();
+        assert!(css::expand(&original).unwrap().is_some());
+        assert!(Scene::load(svg)
+            .err()
+            .unwrap()
+            .contains("Target an SVG shape"));
+    }
+
+    #[test]
     fn refuses_invalid_document_sizes_before_rendering() {
-        assert!(Scene::load(&" ".repeat(MAX_BYTES + 1)).is_err());
+        assert!(Scene::load(&" ".repeat(MAX_BYTES + 1))
+            .err()
+            .unwrap()
+            .contains("2 MiB"));
         assert!(Scene::load(r#"<svg viewBox="0 0 0 32"/>"#).is_err());
         assert!(Scene::load(r#"<svg viewBox="0 0 NaN 32"/>"#).is_err());
         assert!(Scene::load(r#"<svg><image href="file:///tmp/photo.jpg"/></svg>"#).is_err());

@@ -1,4 +1,4 @@
-//! Track windows on Aster's single nested COSMIC output. The Plasma preview
+//! Track windows across Aster's COSMIC outputs. The Plasma preview
 //! never opens this connection. Check for the COSMIC interfaces before
 //! subscribing to Wayland's list of top-level windows.
 //!
@@ -19,9 +19,40 @@ use std::{
 };
 use wayland_client::{backend::WaylandError, EventQueue};
 
-/// A snapshot of a single application window on the visible workspace.
-/// Rectangles are (x, y, width, height) in logical pixels relative to the
-/// nested output. They can be unavailable while a surface is being mapped.
+type Rect = (i32, i32, i32, i32);
+
+/// Client titles and fallback app names appear next to Aster's project
+/// labels in task menus, search results, hover text and the switcher.
+/// Keep ordinary RTL names, but prevent a client from adding a second line
+/// or reordering the text that follows its label. Never change lookup IDs.
+pub(crate) fn caption(text: &str) -> String {
+    text.chars()
+        .take(300)
+        .map(|ch| {
+            if ch.is_control()
+                || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect()
+}
+
+/// COSMIC reports the same spanning window once for each output, using
+/// local logical coordinates. Keep membership even before geometry arrives
+/// so a maximized window can be attributed to the correct monitor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Placement {
+    global: u32,
+    connector: Option<Rc<str>>,
+    rect: Option<Rect>,
+}
+
+/// A snapshot of one application window on any visible workspace.
+/// All outputs remain in the task list. Only the bar's coverage query
+/// restricts the result to a single connector.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Task {
     pub id: u32,
@@ -31,13 +62,80 @@ pub struct Task {
     pub minimized: bool,
     pub maximized: bool,
     pub fullscreen: bool,
-    pub rect: Option<(i32, i32, i32, i32)>,
+    pub rect: Option<Rect>,
+    outputs: Vec<Placement>,
 }
+
+impl Task {
+    /// A missing connector means the one-window backend. For a named
+    /// display, never substitute a rectangle from a different output.
+    fn covers(&self, connector: Option<&str>, test: &impl Fn(&Task, Option<Rect>) -> bool) -> bool {
+        if let Some(name) = connector {
+            self.outputs
+                .iter()
+                .find(|p| p.connector.as_deref() == Some(name))
+                .is_some_and(|p| test(self, p.rect))
+        } else {
+            test(self, self.rect)
+        }
+    }
+}
+
+/// Moving a window, changing its output, or going fullscreen can cover
+/// the panel and wallpaper without changing any task labels or controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Change {
+    Unchanged,
+    Coverage,
+    Tasks,
+}
+
+/// Compare borrowed compositor records against the last published snapshot.
+/// Reuse storage for a drag or resize and leave other clients untouched.
+fn sync_snapshot<'a>(snapshot: &mut Vec<Task>, visible: impl Iterator<Item = &'a Task>) -> Change {
+    let mut change = Change::Unchanged;
+    let mut count = 0;
+    for task in visible {
+        let slot = count;
+        count += 1;
+        let Some(old) = snapshot.get_mut(slot) else {
+            snapshot.push(task.clone());
+            change = Change::Tasks;
+            continue;
+        };
+        if old.id != task.id
+            || old.app_id != task.app_id
+            || old.title != task.title
+            || old.active != task.active
+            || old.minimized != task.minimized
+        {
+            *old = task.clone();
+            change = Change::Tasks;
+        } else if old.rect != task.rect
+            || old.maximized != task.maximized
+            || old.fullscreen != task.fullscreen
+            || old.outputs != task.outputs
+        {
+            old.rect = task.rect;
+            old.maximized = task.maximized;
+            old.fullscreen = task.fullscreen;
+            old.outputs.clone_from(&task.outputs);
+            change = change.max(Change::Coverage);
+        }
+    }
+    if count < snapshot.len() {
+        snapshot.truncate(count);
+        change = Change::Tasks;
+    }
+    change
+}
+
+type Listener = Rc<dyn Fn(Change)>;
 
 #[derive(Default)]
 pub struct Windows {
     client: RefCell<Option<Client>>,
-    callbacks: RefCell<Vec<Rc<dyn Fn()>>>,
+    callbacks: RefCell<Rc<Vec<Listener>>>,
 }
 
 impl Windows {
@@ -58,7 +156,23 @@ impl Windows {
     /// Subscribe after constructing the panel. Obtain the initial contents
     /// with list(), and capture a weak reference to the panel in the callback.
     pub fn connect_changed(&self, callback: impl Fn() + 'static) {
-        self.callbacks.borrow_mut().push(Rc::new(callback));
+        self.subscribe(move |_| callback());
+    }
+
+    /// The task strip and overview do not consume geometry or coverage.
+    /// Keep full notifications for auto-hide and the wallpaper player.
+    pub(crate) fn connect_tasks_changed(&self, callback: impl Fn() + 'static) {
+        self.subscribe(move |change| {
+            if change == Change::Tasks {
+                callback();
+            }
+        });
+    }
+
+    fn subscribe(&self, callback: impl Fn(Change) + 'static) {
+        // Registration is rare. Copy the list only if a listener registers
+        // another during dispatch, never on every frame of a window drag.
+        Rc::make_mut(&mut self.callbacks.borrow_mut()).push(Rc::new(callback));
     }
 
     pub fn list(&self) -> Vec<Task> {
@@ -67,6 +181,93 @@ impl Windows {
             .as_ref()
             .map(|client| client.tasks.clone())
             .unwrap_or_default()
+    }
+
+    /// Do not clone titles or the per-output geometry for every pointer
+    /// event. This predicate only reads the immutable snapshot.
+    pub(crate) fn covers(
+        &self,
+        connector: Option<&str>,
+        test: impl Fn(&Task, Option<Rect>) -> bool,
+    ) -> bool {
+        self.client.borrow().as_ref().is_some_and(|client| {
+            client
+                .tasks
+                .iter()
+                .any(|task| task.covers(connector, &test))
+        })
+    }
+
+    /// Focus history needs only the current ID, not all the session's titles.
+    pub(crate) fn active_id(&self) -> Option<u32> {
+        let client = self.client.borrow();
+        client
+            .as_ref()?
+            .tasks
+            .iter()
+            .find(|task| task.active && !task.minimized)
+            .map(|task| task.id)
+    }
+
+    /// A fullscreen client can lose its activated bit while a shell menu
+    /// owns the keyboard. It is still the destination beneath that menu.
+    /// Leave the choice of window to the compositor's live focus stack.
+    pub(crate) fn has_focus_target(&self) -> bool {
+        self.active_id().is_some()
+            || self.covers(crate::nested::current_connector().as_deref(), |task, _| {
+                task.fullscreen && !task.minimized
+            })
+    }
+
+    /// All visible compositor workspaces, independent of Aster project
+    /// assignments. Dialog detection only needs IDs, never client metadata.
+    pub(crate) fn unminimized_ids(&self) -> Vec<u32> {
+        let slot = self.client.borrow();
+        let Some(client) = slot.as_ref() else {
+            return Vec::new();
+        };
+        client
+            .tasks
+            .iter()
+            .filter(|task| !task.minimized)
+            .map(|task| task.id)
+            .collect()
+    }
+
+    pub(crate) fn title(&self, id: u32) -> Option<String> {
+        let client = self.client.borrow();
+        let task = client.as_ref()?.tasks.iter().find(|w| w.id == id)?;
+        Some(if task.title.is_empty() {
+            task.app_id.clone()
+        } else {
+            task.title.clone()
+        })
+    }
+
+    /// Direct actions for overview controls. Repeated shortcut responses
+    /// can arrive before a previous activation has been acknowledged, so
+    /// the operation must never toggle based on an old focus snapshot.
+    pub(crate) fn activate(&self, id: u32) {
+        self.update(|client| {
+            client.model.activate(id);
+            true
+        });
+    }
+
+    pub(crate) fn minimize(&self, id: u32) {
+        self.update(|client| {
+            client.model.minimize(id);
+            true
+        });
+    }
+
+    /// A task may leave the visible list while its compositor workspace
+    /// is inactive. Keep its Aster assignment until the handle closes.
+    pub(crate) fn tracks(&self, id: u32) -> bool {
+        self.client
+            .borrow()
+            .as_ref()
+            .is_some_and(|client| client.model.tracks(id))
     }
 
     /// Clicking the focused task minimizes it. Other tasks are restored
@@ -91,18 +292,26 @@ impl Windows {
     fn update(&self, action: impl FnOnce(&mut Client) -> bool) {
         let mut slot = self.client.borrow_mut();
         let Some(client) = slot.as_mut() else { return };
-        if !action(client) || !client.model.available || !client.flush() {
+        let change = if !action(client) || !client.model.available || !client.flush() {
             // A dead socket stays readable. Drop its watch and forget the
             // old handles so a disconnected compositor cannot spin GTK.
             slot.take();
-        } else if !client.refresh() {
+            Change::Tasks
+        } else {
+            client.refresh()
+        };
+        if change == Change::Unchanged {
             return;
         }
         // Listeners are allowed to read the snapshot or issue a request.
         drop(slot);
+        self.notify(change);
+    }
+
+    fn notify(&self, change: Change) {
         let listeners = self.callbacks.borrow().clone();
-        for callback in listeners {
-            callback();
+        for callback in listeners.iter() {
+            callback(change);
         }
     }
 }
@@ -133,16 +342,11 @@ impl Client {
         client.flush().then_some(client)
     }
 
-    fn refresh(&mut self) -> bool {
+    fn refresh(&mut self) -> Change {
         if !self.model.take_changed() {
-            return false;
+            return Change::Unchanged;
         }
-        let tasks = self.model.visible();
-        if tasks == self.tasks {
-            return false;
-        }
-        self.tasks = tasks;
-        true
+        sync_snapshot(&mut self.tasks, self.model.visible())
     }
 
     fn receive(&mut self, events: IOCondition) -> bool {

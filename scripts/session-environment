@@ -1,0 +1,59 @@
+#!/usr/bin/bash
+# Shared by both supervisors. The only data exchanged via stdout is a
+# fixed launch mode or two checked display names. Never evaluate config.
+aster_read_displays() {
+    local pid=$1 directory=$2 requested=$3
+    local -a names
+    for _ in {1..300}; do
+        kill -0 "$pid" 2>/dev/null || return 1
+        if [[ -f $directory/ready && ! -L $directory/ready ]]; then
+            mapfile -t -n 3 names < "$directory/ready"
+            (( ${#names[@]} == 2 )) || return 1
+            [[ ${names[0]} =~ ^wayland-[0-9]{1,10}$ &&
+               -S $XDG_RUNTIME_DIR/${names[0]} && -O $XDG_RUNTIME_DIR/${names[0]} ]] || return 1
+            unset DISPLAY XAUTHORITY
+            if [[ ${names[1]} != none ]]; then
+                [[ $requested == xwayland && ${names[1]} =~ ^:[0-9]{1,10}$ ]] || return 1
+                export DISPLAY="${names[1]}"
+            elif [[ $requested == xwayland ]]; then
+                echo 'Aster could not start XWayland. Continuing with Wayland apps.' >&2
+            fi
+            export WAYLAND_DISPLAY="${names[0]}"
+            return 0
+        fi
+        sleep .05
+    done
+    return 1
+}
+
+# Force X11 off unless enabled explicitly for this profile. The compositor
+# chooses a free display. A missing optional package should never block login.
+aster_compositor_options() {
+    unset COSMIC_DISABLE_XWAYLAND
+    aster_options=(--no-xwayland)
+    if [[ $1 == xwayland && -x /usr/bin/Xwayland ]]; then
+        aster_options=()
+    fi
+    # This array is read by the sourcing supervisor.
+    : "${aster_options[@]}"
+}
+
+# A lingering user manager can outlive the greeter. Only the supervisor
+# that started the shared graphical target may stop it, and never while
+# another graphical login for this user is present. Text consoles, SSH
+# sessions and the user manager itself do not need a desktop portal.
+aster_only_graphical_login() {
+    local list session type
+    local -a ids
+    list=$(timeout 2s loginctl show-user "$UID" --property=Sessions --value) || return 1
+    read -r -a ids <<< "$list"
+    for session in "${ids[@]}"; do
+        [[ $session != "$XDG_SESSION_ID" ]] || continue
+        [[ $session =~ ^[a-zA-Z0-9_]+$ ]] || return 1
+        type=$(timeout 2s loginctl show-session "$session" --property=Type --value) || return 1
+        case $type in
+            tty|unspecified) ;;
+            *) return 1 ;;
+        esac
+    done
+}

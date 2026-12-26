@@ -1,43 +1,50 @@
 # Wallpaper and motion
 
-Right-click empty space or open **Widgets**. Choose **Change wallpaper**, then **Northlight**. Select **Done** to see the full scene. This is an original [animated SVG](../assets/wallpapers/aurora.svg) bundled into Aster. Choose **Dusk**, **Night** or **Plain** for a still background.
+Press **Ctrl+Alt+S → Wallpaper**, or right-click empty desktop space and choose **Change wallpaper**. Select a tile to apply it, then **Done** to close. The check mark follows the current choice, including a change made while the gallery was minimized. Each [workspace](workspaces.md) remembers its own background, fit and playback settings.
 
-![Northlight on the private Wayland desktop](media/phase-1/canvas.png)
+![Aster’s wallpaper gallery and playback controls](media/wallpaper-gallery.png)
 
-## Tuning motion
+## Choose a scene
 
-Open the wallpaper panel while the animation plays. After about a second, the number beside **Animated SVG** shows how many distinct frames Aster drew per second. **GPU** indicates accelerated drawing and **CPU** indicates software drawing. The counter runs only while this panel is visible. It measures the app's output, which can differ from the physical monitor's refresh rate.
+[Watch the four animated wallpapers](media/aster-wallpapers.mp4). The shipped scenes are editable SVGs.
 
-![Wallpaper controls and frame rate](media/phase-1/motion.png)
+| Wallpaper | What moves |
+| --- | --- |
+| [Northlight](../assets/wallpapers/aurora.svg) | Curtains of light above snow-covered ridges and a moonlit inlet |
+| [Emberfall](../assets/wallpapers/emberfall.svg) | High clouds, swifts and copper reflections on a glacier lake |
+| [Tidelight](../assets/wallpapers/tidelight.svg) | Gulls and breaking waves below a lighthouse |
+| [Starveil](../assets/wallpapers/starveil.svg) | A meteor, constellations and starlight on a winding river |
+
+For a still background choose **Dusk**, **Night** or **Plain**. Dusk and Night render off the UI thread. While you resize the desktop, Aster scales the last image and draws a sharp replacement when the size settles. Plain draws a single gradient. A saved SVG can briefly show that gradient while loading.
+
+## Tune playback
 
 | Control | Effect |
 | --- | --- |
-| **Sync** | Follows the current window's Wayland frame clock. This is the default for new profiles. |
-| **60, 30, 20 or 12 fps** | Caps new vector frames. Existing profiles keep their saved rate. |
-| **Smooth motion between frames** | Enabled by default. Cached artwork can still move at display speed. Other animations blend consecutive rendered frames. Turn this off to enforce a lower presentation rate and reduce power use. |
-| **Pause animation** | Freezes the current picture and stops playback work. Resume continues from that position. The pause setting survives restart. The timeline starts at zero on the next launch. |
-| **Cover** | Fill the canvas and crop excess at the edges. |
-| **Contain** | Keep the entire image visible with dark bars as needed. |
-| **Stretch** | Fit both axes exactly. The original proportions can change. |
+| **Cover** | Fills the screen, cropping the edges if necessary. The default. |
+| **Contain** | Shows the entire composition with navy margins where needed. |
+| **Stretch** | Fills both axes independently. This can distort shapes. |
+| **Sync** | Follows the window’s Wayland frame clock. The default for new profiles. |
+| **60, 30, 20 or 12 fps** | Limits new vector samples. Smoothing can still present intermediate positions. |
+| **Smooth motion between frames** | Enabled by default. Cached layers move at display cadence. Other animations blend successive frames. |
+| **Pause animation** | Holds the visible frame. **Resume animation** continues from that position. The pause setting persists, but returning to a workspace or restarting begins its timeline at zero. |
 
-Start with **Sync** and smoothing enabled. For a quick comparison, choose **12 fps**, then toggle smoothing. On the 60 Hz test display, Northlight moved through 60 positions per second with smoothing and 12 without it. The selected rate limits the expensive work of rendering new vector pictures. Cached layers can move between those pictures at very little extra cost. Blending detailed shape changes can soften fast edges, so try a higher rate if those edges look blurry.
+Start with **Sync** and smoothing. To conserve power, try **20 fps** or **12 fps** and switch smoothing off. If fast shapes look blurred, raise the sampling rate or disable blending. For detailed artwork on a narrow screen, try **Contain**.
 
-Aster follows the frame callbacks delivered to its window. To compare against your host display, try the lighter `./run` window directly in Plasma. The nested display in this COSMIC build advertises 60 Hz. [COSMIC winit output mode](https://github.com/pop-os/cosmic-comp/blob/epoch-1.12.0/src/backend/winit.rs#L137-L158)
+The counter beside **Animated SVG** measures distinct frames drawn by Aster over roughly a second. It runs while visible. Actual frame delivery depends on the window, compositor and driver. Compare `./run` with `./run --nested` to separate the cost of the nested session.
 
 ## Bring your own SVG
 
-1. Select **Choose SVG…** to open the browser inside Aster. Pick a local UTF-8 SVG up to 2 MiB. Try [Drift](../examples/drift.svg) for a small CSS example. **Cancel** or **Escape** returns to wallpaper settings.
-2. Select **Use wallpaper**. Aster checks the file and renders a first frame before replacing the current background. An unsuccessful import keeps the previous picture.
-3. Adjust fit and motion. Colors and placement update immediately. The widgets stay above the wallpaper.
+1. Select **Choose SVG…** and pick a self-contained UTF-8 SVG up to 2 MiB. Try [Drift](../examples/drift.svg). Check the path and select **Use wallpaper**. **Cancel** or **Escape** returns to the gallery.
+2. Aster validates and prepares the artwork before replacing the current picture. A failed import keeps that picture. Switching workspaces cancels a pending import.
+3. Aster saves a private copy as `wallpaper.svg` beside `wallpaper.json` in the [workspace configuration directory](widgets.md#reuse-and-share). Reimport after editing the original. **Use saved SVG** recalls the last successful import, even after choosing a preset. The next successful import replaces that copy.
 
-![The wallpaper browser with Drift.svg selected and its path visible](media/svg-picker.png)
+An unreadable saved SVG falls back to the workspace’s still background without overwriting the saved choice. See the [SVG animation reference](svg-animation.md) and [CSS keyframes](svg-css.md) for supported features and limits.
 
-Aster saves one private copy named `wallpaper.svg` beside `wallpaper.json` in the [active profile](usage.md#files-and-limitations). Moving or editing the original has no effect. Reimport to pick up edits. **Use saved SVG** restores the last import after switching backgrounds. A subsequent successful import replaces that copy.
+## Check rendering and performance
 
-## Make a lightweight animated wallpaper
+Open **Aster Settings → Graphics**. **Current wallpaper** reports what the player actually uses. **Check graphics support** probes the driver separately. A successful probe can coexist with a still background or CPU rendering. **Use hardware acceleration when available** applies across this profile’s workspaces. It controls Aster wallpaper playback only.
 
-Use a `viewBox` and collect objects that move together in a top-level `<g>`. Keep shared gradients and symbols in `<defs>`. Animate that group's transform or opacity. Consecutive still objects share one cached layer. Northlight uses several slow, independent, eased cycles.
+Aster tries OpenGL for animated playback and can fall back to Cairo. For troubleshooting, close the current desktop and start `ASTER_WALLPAPER_RENDERER=cairo ./run` or add `--nested`. This override disables the acceleration switch for that run. `ASTER_DEBUG_WALLPAPER=1` prints renderer and cache diagnostics.
 
-The player supports a subset of declarative [SVG animation](svg-animation.md) and [CSS keyframes](svg-css.md). Matching path commands can change shape. Scripts, external resources, event handlers, embedded images, filters and motion paths are outside the supported subset. Aster opens no browser or network connection to play a wallpaper.
-
-When possible Aster uploads the cached layers to the graphics driver once. If OpenGL is unavailable the same scene can be drawn with Cairo. To diagnose a driver problem, start a fresh instance from a terminal with `ASTER_WALLPAPER_RENDERER=cairo ./run --cosmic`. Use `ASTER_DEBUG_WALLPAPER=1` to log a graphics fallback. These variables affect only the process you launch.
+The four bundled scenes use reusable image layers. At high resolutions Aster prioritizes the static background and small details within a 64 MiB layer pixel budget. Broad translucent overlays can use fewer pixels. More complex imported animations may need new CPU-rendered SVG frames even when the GPU blends them. The [authoring guide](svg-animation.md#keeping-motion-lightweight) explains how to make reusable layers.

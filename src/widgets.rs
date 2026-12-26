@@ -1,16 +1,21 @@
 //! The widget canvas contains no desktop-file scanner or application icons.
 //! The board owns one persistent GTK canvas and refresh timer. Its workspace
 //! owns the cards, their saved state and the currently playing wallpaper.
+mod activity;
+mod changes;
 mod data;
 mod editor;
+mod git;
 mod layout;
 mod model;
 mod views;
-mod wallpaper;
+pub(crate) mod wallpaper;
+mod watch;
 
 use crate::{config, landscape};
 use data::Readings;
 use gtk::prelude::*;
+pub(crate) use model::Kind;
 use model::{Card, Desktop, Recipe};
 use std::{
     cell::{Cell, RefCell},
@@ -32,6 +37,7 @@ pub struct Board {
     layout: gtk::Layout,
     active: RefCell<Rc<Workspace>>,
     reflow_queued: Cell<bool>,
+    windows: std::cell::OnceCell<Weak<crate::windows::Windows>>,
 }
 
 /// Only the board keeps this model alive. Every project-specific callback
@@ -42,7 +48,11 @@ struct Workspace {
     canvas: gtk::Overlay,
     layout: gtk::Layout,
     desktop: RefCell<Desktop>,
+    library_revision: Cell<u64>,
     wall: wallpaper::State,
+    git: Rc<git::State>,
+    changes: Rc<changes::Changes>,
+    agents: activity::Agents,
     drag: Cell<Option<Drag>>,
     views: RefCell<Vec<views::View>>,
     metrics: RefCell<Readings>,
@@ -65,7 +75,9 @@ impl Board {
             layout,
             active: RefCell::new(active),
             reflow_queued: Cell::new(false),
+            windows: std::cell::OnceCell::new(),
         });
+        crate::locale::bind_board(&board);
         board.active.borrow().restore_wallpaper();
         board.canvas.add_overlay(&board.layout);
         board.layout.style_context().add_class("canvas");
@@ -115,6 +127,21 @@ impl Board {
         board
     }
 
+    /// A regional preference changes only presentation. Reuse the current
+    /// readings so refreshing clock faces and custom date fields does not
+    /// sample sensors, refresh Git metadata or interrupt an in-progress note.
+    pub(crate) fn refresh_clock(&self) {
+        let workspace = self.active.borrow();
+        let metrics = workspace.metrics.borrow();
+        let desktop = workspace.desktop.borrow();
+        let views = workspace.views.borrow();
+        for (card, view) in desktop.widgets.iter().zip(views.iter()) {
+            if matches!(card.recipe.kind, model::Kind::Clock | model::Kind::Custom) {
+                (view.refresh)(&metrics);
+            }
+        }
+    }
+
     pub fn panel(&self, index: Option<usize>, close: Rc<dyn Fn()>) -> gtk::Widget {
         let active = self.active.borrow().clone();
         // A queued Cancel from an old editor must not close an unrelated
@@ -148,17 +175,20 @@ impl Board {
                 return;
             }
             current.drag.set(None);
-            Workspace::load(
+            let next = Workspace::load(
                 id,
                 &self.canvas,
                 &self.layout,
                 current.open.clone(),
                 current.report.clone(),
-            )
+            );
+            next.agents.inherit(&current.agents);
+            next
         };
         // Drop the old player and its frame clock before swapping children.
         // Reuse the overlay and layout so shell parenting and insets survive.
         self.active.replace(next.clone());
+        self.update_coverage();
         next.restore_wallpaper();
         next.rebuild();
     }
@@ -184,7 +214,11 @@ impl Workspace {
             canvas: canvas.clone(),
             layout: layout.clone(),
             desktop: RefCell::new(config::load_for(id, "desktop")),
+            library_revision: Cell::default(),
             wall: wallpaper::State::default(),
+            git: Rc::default(),
+            changes: Rc::default(),
+            agents: activity::Agents::default(),
             drag: Cell::new(None),
             views: RefCell::new(Vec::new()),
             metrics: RefCell::new(Readings::default()),
@@ -202,17 +236,21 @@ impl Workspace {
         )
     }
 
-    fn background(&self) {
+    fn background(&self, style: landscape::Wallpaper) {
         if let Some(old) = self.canvas.child() {
             self.canvas.remove(&old);
         }
-        let wallpaper = landscape::wallpaper(self.desktop.borrow().wallpaper);
+        let wallpaper = landscape::wallpaper(style);
         self.canvas.add(&wallpaper);
         wallpaper.show();
     }
 
     fn rebuild(self: &Rc<Self>) {
+        self.library_changed();
         self.drag.set(None);
+        self.git.detach();
+        self.changes.detach();
+        self.agents.detach();
         let mut views = self.views.borrow_mut();
         views.clear();
         // On a project switch the previous model has already been dropped.
@@ -304,6 +342,13 @@ impl Workspace {
     }
 
     fn refresh(&self) {
+        // A background layer can stay mapped beneath a fullscreen app.
+        // Do not repaint hidden clocks and gauges or sample /proc there.
+        // Event-driven project watchers and note saves stay independent.
+        if self.wall.covered.get() {
+            self.metrics.borrow_mut().skip_interval();
+            return;
+        }
         let views = self.views.borrow();
         let mut metrics = self.metrics.borrow_mut();
         if views.iter().any(|view| view.samples_metrics) {
@@ -317,10 +362,10 @@ impl Workspace {
     fn apply(self: &Rc<Self>, index: Option<usize>, recipe: Recipe) {
         let mut desktop = self.desktop.borrow_mut();
         match index {
-            Some(i) => desktop.widgets[i].recipe = recipe,
+            Some(i) => desktop.widgets[i].edit(recipe),
             None => {
                 let spot = desktop.place(&recipe, self.space());
-                desktop.widgets.push(Card { recipe, spot });
+                desktop.widgets.push(Card::new(recipe, spot));
             }
         }
         drop(desktop);

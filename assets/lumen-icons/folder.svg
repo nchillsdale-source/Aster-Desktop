@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <title>Lumen · folder</title>
+  <defs>
+    <linearGradient id="cover" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#ffd49f"/>
+      <stop offset="1" stop-color="#f08e4f"/>
+    </linearGradient>
+    <linearGradient id="tab" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#ffac77"/>
+      <stop offset="1" stop-color="#b65b32"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tab)" stroke="#ffffff" stroke-opacity=".38" stroke-width=".7" stroke-linejoin="round"
+    d="M2 10.5A5.5 5.5 0 0 1 7.5 5H17Q19.3 5 21 7L23 9H39Q43 9 43 13V37H2Z"/>
+  <path fill="#8e3c22" opacity=".24" d="M21 7 23 9H39Q43 9 43 13V19H30Z"/>
+  <path fill="url(#cover)" stroke="#ffffff" stroke-opacity=".38" stroke-width=".7" stroke-linejoin="round"
+    d="M2 20Q2 13 8 13H41Q46 13 46 18V38Q46 43 41 43H7Q2 43 2 38Z"/>
+  <path fill="none" stroke="#fff" stroke-opacity=".46" stroke-width=".85" d="M3 16Q4.8 13 8 13H41Q43 13 44 14.3"/>
+</svg>

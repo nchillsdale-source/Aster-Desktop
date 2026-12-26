@@ -1,8 +1,17 @@
 //! Window-level coordination. Feature modules build content while this
 //! layer manages popup ownership, keyboard routing and focus restoration.
+pub(crate) mod actions;
+mod frame;
 mod hints;
+mod keyboard;
 mod layout;
+mod overview;
+mod palette;
 mod projects;
+mod prompt;
+mod session;
+mod settings;
+mod status;
 use crate::{
     assistant::Assistant, launcher::Launcher, nested::Layers, panel::Panel, shortcuts::Capture,
     terminal::Terminal, tray::Tray, ui, widgets::Board,
@@ -19,9 +28,13 @@ use std::{
 pub enum Page {
     Menu,
     MenuSettings,
+    Settings,
     Taskbar,
     Quick,
+    Palette,
+    Overview,
     Clipboard,
+    Status(bool),
     Trash,
     Calendar,
     Widgets(Option<usize>),
@@ -40,6 +53,7 @@ struct Popup {
     layer: gtk::Overlay,
     surface: gtk::Box,
     anchor_x: Cell<Option<i32>>,
+    panel_inset: Cell<(bool, i32)>,
     previous: glib::WeakRef<gtk::Widget>,
 }
 
@@ -48,6 +62,7 @@ pub struct Shell {
     pub nested: bool,
     stage: gtk::Overlay,
     layers: Option<Layers>,
+    device_prompt: RefCell<Option<prompt::Watch>>,
     pub panel: OnceCell<Rc<Panel>>,
     board: Rc<Board>,
     terminal: Terminal,
@@ -56,9 +71,24 @@ pub struct Shell {
     agents: Rc<crate::agents::Center>,
     bridge: Rc<crate::mcp::Bridge>,
     workspaces: RefCell<crate::workspaces::Registry>,
+    // Invalidate a confirmation even if the user switches away and back.
+    workspace_revision: Cell<u64>,
     pub tray: Tray,
+    notifications: Rc<crate::tray::notifications::Notifications>,
+    calendar: Rc<crate::calendar::Calendar>,
+    unread: Cell<usize>,
+    banner: glib::WeakRef<gtk::Box>,
+    banner_timeout: Rc<RefCell<Option<glib::SourceId>>>,
     popup: RefCell<Option<Popup>>,
+    minimized: RefCell<Vec<Popup>>,
     capture: RefCell<Option<Capture>>,
+    settings_search: glib::WeakRef<gtk::SearchEntry>,
+    shortcut_search: glib::WeakRef<gtk::SearchEntry>,
+    shortcut_capture: glib::WeakRef<gtk::Button>,
+    guide_search: glib::WeakRef<gtk::SearchEntry>,
+    palette_search: glib::WeakRef<gtk::Entry>,
+    overview: overview::Overview,
+    settings_browser: RefCell<Weak<settings::Browser>>,
     pub capture_button: glib::WeakRef<gtk::Button>,
     toast: glib::WeakRef<gtk::Label>,
     hints: hints::Hints,
@@ -71,7 +101,7 @@ impl Shell {
             .then(|| {
                 Layers::new(window).map_err(|err| {
                     eprintln!(
-                        "Unable to configure COSMIC layers ({err}). Using a maximized window."
+                        "Unable to configure Aster layers ({err}). Using a maximized window."
                     );
                     window.maximize();
                 })
@@ -87,6 +117,7 @@ impl Shell {
                 window: window.clone(),
                 nested: layers.is_some(),
                 layers,
+                device_prompt: RefCell::default(),
                 panel: OnceCell::new(),
                 stage: gtk::Overlay::new(),
                 board,
@@ -96,17 +127,61 @@ impl Shell {
                 agents: crate::agents::Center::new(weak.clone()),
                 bridge: crate::mcp::Bridge::new(weak.clone()),
                 workspaces: RefCell::new(registry),
+                workspace_revision: Cell::new(0),
                 tray: Tray::new(),
+                notifications: crate::tray::notifications::Notifications::new(nested),
+                calendar: crate::calendar::Calendar::new(),
+                unread: Cell::new(0),
+                banner: glib::WeakRef::new(),
+                banner_timeout: Rc::default(),
                 popup: RefCell::new(None),
+                minimized: RefCell::default(),
                 capture: RefCell::new(None),
+                settings_search: glib::WeakRef::new(),
+                shortcut_search: glib::WeakRef::new(),
+                shortcut_capture: glib::WeakRef::new(),
+                guide_search: glib::WeakRef::new(),
+                palette_search: glib::WeakRef::new(),
+                overview: overview::Overview::default(),
+                settings_browser: RefCell::default(),
                 capture_button: glib::WeakRef::new(),
                 toast: glib::WeakRef::new(),
                 hints: hints::Hints::default(),
                 quitting: Cell::new(false),
             }
         });
+        shell
+            .launcher
+            .set_open_settings(Rc::new(glib::clone!(@weak shell => move || {
+                shell.show(Page::Settings);
+            })));
+        shell
+            .launcher
+            .set_open_files(Rc::new(glib::clone!(@weak shell => move || shell.files())));
+        shell.launcher.set_open_overview(Rc::new(
+            glib::clone!(@weak shell => move || shell.show(Page::Overview)),
+        ));
+        shell.launcher.set_open_palette(Rc::new(
+            glib::clone!(@weak shell => move || shell.show(Page::Palette)),
+        ));
+        shell
+            .board
+            .on_agents(glib::clone!(@weak shell => move || shell.show(Page::Agents)));
+        shell.launcher.set_open_menu_page(Rc::new(
+            glib::clone!(@weak shell => move |preferences| {
+                shell.show(if preferences { Page::MenuSettings } else { Page::Menu });
+            }),
+        ));
+        settings::windows::configure();
         shell.layout();
+        shell.board.track_fullscreen(shell.taskbar().windows());
+        shell.bind_overview();
+        shell.bind_device_prompts();
         shell.attach();
+        shell.setup_status();
+        if let Ok(now) = glib::DateTime::now_local() {
+            shell.calendar_tick(&now);
+        }
         shell.mount_project();
         if let Some(notice) = notice {
             shell.message(&notice);
@@ -125,16 +200,26 @@ impl Shell {
             bind(&layers.panel);
             bind(&layers.controls);
         }
+        // A monitor change can replace the Wayland surface under a live
+        // window. Drop the old surface's inhibitor before GTK tears it down.
+        // A new surface requires a fresh, explicit capture request.
         self.window
             .connect_unrealize(glib::clone!(@weak self as shell => move |_| {
-                shell.capture.take();
+                if shell.capture.take().is_some() {
+                    shell.refresh_capture();
+                }
+            }));
+        // Only final destruction ends profile services.
+        self.window
+            .connect_destroy(glib::clone!(@weak self as shell => move |_| {
+                crate::portals::stop();
                 shell.bridge.disable();
                 shell.taskbar().flush();
                 if let Some(layers) = &shell.layers { layers.shutdown(); }
                 shell.board.flush();
             }));
         self.window.connect_delete_event(glib::clone!(@weak self as shell => @default-return glib::Propagation::Proceed, move |_,_| {
-            if !shell.quitting.get() && (shell.terminal.has_running_sessions() || shell.agents.count(None)>0) {
+            if !shell.quitting.get() && (crate::session::standalone() || shell.terminal.has_running_sessions() || shell.agents.count(None)>0) {
                 shell.show(Page::Quit);
                 glib::Propagation::Stop
             } else {
@@ -149,7 +234,10 @@ impl Shell {
         match action {
             "terminal" => self.terminal(),
             "launcher" => self.show(Page::Quick),
+            "palette" => self.show(Page::Palette),
+            "overview" => self.show(Page::Overview),
             "taskbar" => self.show(Page::Taskbar),
+            "settings" => self.show(Page::Settings),
             "workspaces" => self.show(Page::Workspaces),
             "agents" => self.show(Page::Agents),
             "local-mcp" => self.show(Page::LocalMcp),
@@ -164,23 +252,75 @@ impl Shell {
     /// KDE may intercept Meta+A and F12 before they reach the GTK event
     /// queue. Keep both normal shortcuts and local alternatives available.
     fn key(self: &Rc<Self>, event: &gdk::EventKey) -> bool {
+        // A compositor can deliver a final key to a layer while focus is
+        // moving to the device dialog. Never edit the search field with it.
+        if self.layers.as_ref().is_some_and(Layers::is_behind_clients) {
+            return true;
+        }
         let state = event.state();
         let k = event.keyval().to_lower();
         let ctrl = state.contains(Mod::CONTROL_MASK);
         let shift = state.contains(Mod::SHIFT_MASK);
         let alt = state.contains(Mod::MOD1_MASK);
         let meta = state.intersects(Mod::SUPER_MASK | Mod::MOD4_MASK | Mod::META_MASK);
+        if meta && !ctrl && !alt && !shift && k == key::Tab {
+            self.toggle(Page::Overview);
+            return true;
+        }
+        if shift && !alt && (ctrl != meta) && k == key::p {
+            self.toggle(Page::Palette);
+            return true;
+        }
+        if alt
+            && !ctrl
+            && !shift
+            && !meta
+            && self
+                .settings_search
+                .upgrade()
+                .is_some_and(|s| s.is_mapped())
+            && self
+                .settings_browser
+                .borrow()
+                .upgrade()
+                .is_some_and(|browser| browser.key(k))
+        {
+            return true;
+        }
+        if ctrl && !alt && !shift && !meta && k == key::f {
+            if let Some(entry) = [
+                self.settings_search.upgrade(),
+                self.shortcut_search.upgrade(),
+                self.guide_search.upgrade(),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|entry| entry.is_mapped())
+            {
+                entry.grab_focus();
+                entry.select_region(0, -1);
+                return true;
+            }
+        }
         if ctrl && alt && !shift && !meta {
             match k {
+                key::Delete if crate::session::standalone() => self.toggle(Page::Quit),
                 key::w => self.toggle(Page::Workspaces),
+                key::e => self.files(),
                 key::a => self.toggle(Page::Agents),
                 key::m => self.toggle(Page::LocalMcp),
+                key::n => self.toggle_status(),
                 key::Left => self.cycle(false),
                 key::Right => self.cycle(true),
                 key::p => self.toggle(Page::Taskbar),
+                key::s => self.toggle(Page::Settings),
                 key::k => self.toggle_capture(),
                 _ => return false,
             }
+            return true;
+        }
+        if meta && !ctrl && !alt && !shift && k == key::e {
+            self.files();
             return true;
         }
         if !ctrl && !alt && !shift && !meta && k == key::F1 {
@@ -191,6 +331,26 @@ impl Shell {
                 _ => self.show(Page::Guide(current == Some(Page::Agents))),
             }
             return true;
+        }
+        let frame = self
+            .popup
+            .borrow()
+            .as_ref()
+            .and_then(|p| p.surface.action_group("aster-frame"));
+        if let Some(group) = frame {
+            let action = match (alt, meta, ctrl, shift, k) {
+                (true, false, false, false, key::F4) => Some("close"),
+                (true, false, false, false, key::F9) => Some("minimize"),
+                (true, false, false, false, key::F10) => Some("maximize"),
+                (false, true, false, false, key::Left) => Some("snap-left"),
+                (false, true, false, false, key::Right) => Some("snap-right"),
+                (false, true, false, false, key::Down) => Some("restore"),
+                _ => None,
+            };
+            if let Some(action) = action {
+                group.activate_action(action, None);
+                return true;
+            }
         }
         if alt && !ctrl && !meta && k == key::F4 {
             self.window.close();
@@ -210,8 +370,28 @@ impl Shell {
             return true;
         }
         if self.popup.borrow().is_some() && k == key::Escape {
+            if self
+                .popup
+                .borrow()
+                .as_ref()
+                .is_some_and(|p| p.page == Page::Calendar)
+                && self.calendar.back()
+            {
+                return true;
+            }
             if let Some(picker) = self.controls().action_group("aster-picker") {
                 picker.activate_action("cancel", None);
+            } else if let Some(entry) = [
+                self.shortcut_search.upgrade(),
+                self.guide_search.upgrade(),
+                self.settings_search.upgrade(),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|entry| entry.is_mapped() && !entry.text().is_empty())
+            {
+                entry.set_text("");
+                entry.grab_focus();
             } else {
                 self.close();
             }
@@ -234,9 +414,22 @@ impl Shell {
         false
     }
 
+    pub(crate) fn calendar_tick(&self, now: &glib::DateTime) -> i64 {
+        // The panel schedules its first tick during construction, before
+        // notifications have a view. The first scan runs after setup_status.
+        if self.panel.get().is_some() {
+            self.calendar.tick(now, &self.notifications);
+        }
+        self.calendar.next_wake(now)
+    }
+
     pub fn fullscreen(&self) {
         if self.nested {
-            self.message("Maximize the outer COSMIC window to enlarge this desktop.");
+            self.message(if crate::session::standalone() {
+                "Use Aster Settings → Displays to adjust desktop size."
+            } else {
+                "Maximize the outer Aster window to enlarge this desktop."
+            });
             return;
         }
         if self
@@ -250,9 +443,56 @@ impl Shell {
         }
     }
 
+    /// COSMIC can have no keyboard target left after unlocking an empty
+    /// workspace. Changing an already mapped idle layer to Exclusive may
+    /// then produce no enter event. Remap it only for a deliberate open.
+    /// Never unmap a visible terminal, steal focus on hover or interrupt
+    /// a running terminal session as a side effect of changing menus.
+    fn prepare_interactive(&self) {
+        if let Some(layers) = &self.layers {
+            if !self.terminal.widget().get_visible()
+                && layers.controls.is_mapped()
+                && !layers.controls.is_active()
+            {
+                layers.controls.hide();
+            }
+        }
+    }
+
     pub fn terminal(self: &Rc<Self>) {
         self.close();
+        self.prepare_interactive();
         self.terminal.toggle();
+    }
+
+    /// Lumen lives on its own toplevel and reads only the requested folder.
+    /// No GTK browser, thumbnailer or directory monitor is created here.
+    pub fn files(self: &Rc<Self>) {
+        let project = self.project();
+        if let Err(error) = project.check_folder() {
+            self.message(&error);
+            return;
+        }
+        let folder = project.root.unwrap_or_else(glib::home_dir);
+        match crate::launch_view("--files", &folder) {
+            Ok(_) => self.application_launched(),
+            Err(error) => self.message(&format!("Could not open Lumen. {error}")),
+        }
+    }
+
+    /// A successful spawn does not guarantee a window. The app might
+    /// finish in the background or open its first window much later.
+    /// Restore the focused app when there is one. On an empty desktop,
+    /// keep an idle, on-demand surface for local shortcuts until a client
+    /// takes focus. Never reserve Ctrl+Space globally.
+    pub(crate) fn application_launched(self: &Rc<Self>) {
+        if !self.nested {
+            self.close();
+        } else if self.taskbar().windows().has_focus_target() {
+            self.yield_to_application();
+        } else {
+            self.dismiss_for_application();
+        }
     }
 
     pub fn toggle(self: &Rc<Self>, page: Page) {
@@ -273,7 +513,7 @@ impl Shell {
         let popup = self.popup.take();
         if let Some(popup) = popup {
             self.stage.remove(&popup.layer);
-            if popup.page == Page::Taskbar {
+            if matches!(popup.page, Page::Taskbar | Page::Settings) {
                 self.taskbar().flush();
             }
             self.update_overlays();
@@ -289,7 +529,30 @@ impl Shell {
     }
 
     pub fn show(self: &Rc<Self>, page: Page) {
-        self.close();
+        self.show_at(page, None);
+    }
+
+    // A direct Settings link must choose its page before the window maps.
+    // Mapping another page first would start its observers just to stop them.
+    fn show_at(self: &Rc<Self>, page: Page, setting: settings::Destination) {
+        // Both switchers can return to a tool or take the user directly
+        // to a settings page. Preserve drafts as on an explicit minimize.
+        let save_tool = matches!(page, Page::Overview | Page::Palette)
+            && self
+                .popup
+                .borrow()
+                .as_ref()
+                .is_some_and(|popup| popup.page.frame().is_some());
+        if save_tool {
+            self.minimize();
+        } else {
+            self.close();
+        }
+        self.prepare_interactive();
+        self.banner("", "", 0);
+        if page.frame().is_some() && self.restore_tool(page, setting) {
+            return;
+        }
         // Once the user has opened the approval page its reminder should
         // no longer overlap the controls, even on a small desktop.
         if page == Page::LocalMcp {
@@ -297,42 +560,45 @@ impl Shell {
                 toast.hide();
             }
         }
-        if page == Page::Assistant && !self.project().access.local_ai {
-            self.show(Page::WorkspaceSettings(self.project().id, false));
-            self.message("Local AI is off for this workspace.");
-            return;
-        }
+        // Desktop commands run without a model. The assistant checks its
+        // project's AI permissions before discovery and again before sending.
         let previous = glib::WeakRef::new();
         previous.set(self.controls().focused_widget().as_ref());
         self.controls().set_focus(gtk::Widget::NONE);
         let close: Rc<dyn Fn()> =
             Rc::new(glib::clone!(@weak self as shell => move ||shell.close()));
+        let launched = || -> Rc<dyn Fn()> {
+            Rc::new(glib::clone!(@weak self as shell => move || shell.application_launched()))
+        };
         let content: gtk::Widget = match page {
-            Page::Menu => self.launcher.menu(close.clone()),
+            Page::Menu => self.launcher.menu(launched()),
             Page::MenuSettings => self.launcher.settings(close.clone()),
-            Page::Taskbar => self.taskbar().preferences(close.clone()),
-            Page::Quick => self.launcher.quick(close.clone()),
+            Page::Settings => self.settings_panel(setting),
+            Page::Taskbar => self.taskbar().preferences_window(close.clone()),
+            Page::Quick => self.launcher.quick(launched()),
+            Page::Palette => self.command_palette(),
+            Page::Overview => self.overview_panel(),
             Page::Widgets(index) => self.board.panel(index, close.clone()),
             Page::Clipboard => self.tray.clipboard(close.clone()),
+            Page::Status(inbox) => self.status(inbox),
             Page::Trash => self.tray.trash(close.clone()),
-            Page::Calendar => gtk::Calendar::new().upcast(),
-            Page::Assistant => self.assistant.panel(close.clone()),
+            Page::Calendar => self.calendar.panel(self.taskbar().hours24()),
+            Page::Assistant => self.assistant.panel(),
             Page::Workspaces => self.workspace_panel(None),
             Page::WorkspaceSettings(id, back) => self.workspace_panel(Some((id, back))),
             Page::Agents => self.agents.panel(&self.project()),
             Page::LocalMcp => self.bridge.panel(),
-            Page::Guide(from_agents) => crate::guidance::page(self, from_agents),
-            Page::Keys => self.keyboard_menu(),
+            Page::Guide(from_agents) => {
+                let search = gtk::SearchEntry::new();
+                self.guide_search.set(Some(&search));
+                search.connect_map(glib::clone!(@weak self as shell => move |search| shell.guide_search.set(Some(search))));
+                crate::guidance::page(self, from_agents, &search)
+            }
+            Page::Keys => self.keyboard_menu(true),
             Page::Quit => self.quit_menu(),
         };
-        let wide = matches!(
-            page,
-            Page::Workspaces
-                | Page::WorkspaceSettings(..)
-                | Page::Agents
-                | Page::LocalMcp
-                | Page::Guide(_)
-        );
+        let frame = page.frame();
+        let wide = frame.is_some() || matches!(page, Page::Overview | Page::Palette);
         let layer = gtk::Overlay::new();
         let outside = gtk::EventBox::new();
         if wide || matches!(page, Page::Quick | Page::Quit) {
@@ -345,29 +611,38 @@ impl Shell {
         layer.add(&outside);
         let surface = ui::vbox(0);
         surface.style_context().add_class("surface");
-        if matches!(
-            page,
-            Page::Taskbar | Page::Menu | Page::MenuSettings | Page::Keys | Page::Widgets(_)
-        ) {
+        if page == Page::Menu {
             // The taskbar may be taller than usual, or the user may have
             // enlarged text. Permit scrolling instead of losing the footer.
-            let fit = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
-            fit.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            fit.set_shadow_type(gtk::ShadowType::None);
+            let fit = crate::ui::scroller();
             fit.set_propagate_natural_height(true);
             fit.set_propagate_natural_width(true);
             fit.set_can_focus(false);
             fit.add(&content);
             surface.pack_start(&fit, true, true, 0);
         } else {
-            surface.pack_start(&content, wide || page == Page::Assistant, true, 0);
+            surface.pack_start(&content, wide, true, 0);
         }
-        let anchor_x = self.taskbar().anchor_x(page);
-        if wide {
-            self.fit_workspace(&layer, page);
+        let anchor_x = if wide {
+            None
+        } else {
+            self.taskbar().anchor_x(page)
+        };
+        if matches!(page, Page::Palette | Page::Overview) {
+            self.fit_center(
+                &layer,
+                if page == Page::Overview {
+                    (870, 550)
+                } else {
+                    (628, 454)
+                },
+            );
+        } else if frame.is_some() {
+            // Frame geometry is attached after the surface below so the
+            // resize edges are on top of the visible controls.
         } else if anchor_x.is_some() {
             self.anchor_popup(&layer, page);
-        } else if page != Page::Assistant {
+        } else {
             surface.set_margin(12);
             self.place_popup(&surface, page);
         }
@@ -375,8 +650,8 @@ impl Shell {
         if let Some(layers) = &self.layers {
             layers.track_shadow(&layer, &surface);
         }
-        if page == Page::Assistant {
-            self.assistant.frame(&layer, &surface, self.taskbar());
+        if let Some(spec) = frame {
+            self.frame_window(&layer, &surface, spec);
         }
         self.stage.add_overlay(&layer);
         self.popup.replace(Some(Popup {
@@ -384,12 +659,68 @@ impl Shell {
             layer: layer.clone(),
             surface: surface.clone(),
             anchor_x: Cell::new(anchor_x),
+            panel_inset: Cell::new((self.taskbar().top(), self.taskbar().height())),
             previous,
         }));
         self.taskbar().refresh();
         layer.show_all();
         self.update_overlays();
-        surface.child_focus(gtk::DirectionType::TabForward);
+        // A mapped layer can have an entry focused already. Advancing the
+        // tab chain here would silently move the caret to the close button.
+        match page {
+            Page::Overview => self.focus_overview(),
+            Page::Calendar => self.calendar.focus_selected(),
+            Page::Guide(_) => {
+                if let Some(entry) = self.guide_search.upgrade().filter(|s| s.is_mapped()) {
+                    entry.grab_focus();
+                }
+            }
+            Page::Keys => {
+                if let Some(input) = self.shortcut_search.upgrade() {
+                    input.grab_focus();
+                }
+            }
+            Page::Palette => {
+                if let Some(input) = self.palette_search.upgrade() {
+                    input.grab_focus();
+                }
+            }
+            Page::Settings => {
+                if let Some(input) = self.settings_search.upgrade() {
+                    input.grab_focus();
+                }
+            }
+            _ => {
+                surface.child_focus(gtk::DirectionType::TabForward);
+            }
+        }
+    }
+
+    pub(crate) fn stage_agent_task(self: &Rc<Self>, text: &str) -> Result<(), String> {
+        self.agents.stage_draft(&self.project(), text)?;
+        self.show(Page::Agents);
+        Ok(())
+    }
+
+    /// Print comes from Aster's own compositor binding. A desktop portal
+    /// presents the actual picker and handles the result. No image or URI
+    /// is sent to a shell command, a chat or an MCP method.
+    pub(crate) fn capture_screen(self: &Rc<Self>) {
+        if !crate::session::standalone() {
+            self.message("Use your host desktop’s screenshot shortcut in a preview.");
+            return;
+        }
+        self.close();
+        let done = glib::clone!(@weak self as shell => move |result: Result<(),String>| {
+            match result {
+                Ok(()) => shell.message("Screenshot request completed."),
+                Err(message) if !message.is_empty() => shell.message(&message),
+                Err(_) => {}
+            }
+        });
+        if let Err(message) = crate::portals::screenshot(done) {
+            self.message(&message);
+        }
     }
 
     pub fn message(&self, message: &str) {
@@ -426,49 +757,6 @@ impl Shell {
         );
     }
 
-    fn keyboard_menu(self: &Rc<Self>) -> gtk::Widget {
-        let root = ui::vbox(10);
-        root.set_width_request(375);
-        root.add(&ui::label("Keyboard shortcuts", "title"));
-        for (name, binding) in [
-            ("Quick launcher", "Super+A  /  Ctrl+Space"),
-            ("Terminal", "F12  /  Ctrl+`"),
-            ("Widgets", "Ctrl+Shift+W"),
-            ("Project workspaces", "Ctrl+Alt+W"),
-            ("Switch workspace", "Ctrl+Alt+← / →"),
-            ("Agent Center", "Ctrl+Alt+A"),
-            ("Local MCP", "Ctrl+Alt+M"),
-            ("Aster guide", "F1"),
-            ("Assistant", "Ctrl+Shift+I"),
-            ("Clipboard", "Ctrl+Shift+V"),
-            ("Taskbar & Dock", "Ctrl+Alt+P"),
-            ("Fullscreen", "F11"),
-            ("Capture or release keys", "Ctrl+Alt+K"),
-        ] {
-            let row = ui::hbox(16);
-            row.pack_start(&ui::label(name, "tool-text"), true, true, 0);
-            row.add(&ui::label(binding, "keycap"));
-            root.add(&row);
-        }
-        root.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let detail=ui::label("Plasma may reserve Super+A and F12. Capture asks Wayland to send system shortcuts to Aster while this window has focus. Ctrl+Alt+K releases them.","caption");
-        detail.set_line_wrap(true);
-        detail.set_max_width_chars(50);
-        root.add(&detail);
-        let enabled = self.capture.borrow().is_some();
-        let action = ui::button(
-            if enabled {
-                "Release shortcuts"
-            } else {
-                "Capture shortcuts"
-            },
-            "primary",
-        );
-        action.connect_clicked(glib::clone!(@weak self as shell =>move |_| shell.toggle_capture()));
-        root.add(&action);
-        root.upcast()
-    }
-
     fn toggle_capture(&self) {
         self.close();
         let message = if self.capture.take().is_some() {
@@ -484,17 +772,14 @@ impl Shell {
         } else {
             "Shortcut capture unavailable. Use Ctrl+Space and Ctrl+`."
         };
-        if let Some(button) = self.capture_button.upgrade() {
-            if self.capture.borrow().is_some() {
-                button.style_context().add_class("capturing");
-            } else {
-                button.style_context().remove_class("capturing");
-            }
-        }
+        self.refresh_capture();
         self.message(message);
     }
 
     fn quit_menu(self: &Rc<Self>) -> gtk::Widget {
+        if crate::session::standalone() {
+            return self.session_menu();
+        }
         let body = ui::vbox(14);
         body.add(&ui::label("Close Aster?", "title"));
         body.add(&ui::paragraph(
@@ -505,7 +790,8 @@ impl Shell {
         let cancel = ui::button("Keep open", "secondary");
         cancel.connect_clicked(glib::clone!(@weak self as shell =>move |_|shell.close()));
         let quit = ui::button("Close Aster", "danger");
-        quit.connect_clicked(glib::clone!(@weak self as shell =>move |_| {
+        quit.connect_clicked(glib::clone!(@weak self as shell =>move |button| {
+            if !button.is_mapped() {return;}
             shell.quitting.set(true);
             shell.window.close();
         }));

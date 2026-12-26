@@ -1,9 +1,13 @@
 # COSMIC Wayland wire protocols
 
-The three XML files in this directory come unchanged from the
-[cosmic-protocols 0.2.0 source archive](https://crates.io/crates/cosmic-protocols/0.2.0),
+The three XML files in this directory come unchanged from
+[cosmic-protocols 0.2.0](https://docs.rs/crate/cosmic-protocols/0.2.0/source/),
 [upstream revision 882e24ff](https://github.com/pop-os/cosmic-protocols/tree/882e24ff7a9c188d666b78a2e0abeba6520ea100/unstable).
 Each XML file includes its original copyright and permission notice.
+
+To verify the files, download the [published crate](https://static.crates.io/crates/cosmic-protocols/cosmic-protocols-0.2.0.crate)
+and check its SHA-256 digest against `fa7c156d3b5815830a795eb35d6bac833a72cede4861e9eda935d4ffa37415ff`.
+Compare the files under `unstable/` in that archive with the copies below.
 
 | File | What Aster uses it for |
 | --- | --- |

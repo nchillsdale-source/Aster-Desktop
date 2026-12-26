@@ -17,9 +17,6 @@
     color: #dee0ea;
     font-size: 12px;
 }
-calendar { background: transparent; color: #f6f6f7; border: none; padding: 8px; }
-calendar:selected { color: #1d202b; background: #ffb38b; }
-calendar:indeterminate { color: #8c93a7; }
 .assistant combobox button { background: rgba(255,255,255,.075); padding: 9px 12px; border-radius: 9px; }
 .assistant combobox button:hover { background: rgba(255,255,255,.13); }
 .chat-heading { font-weight: 600; font-size: 16px; }
@@ -34,3 +31,19 @@ calendar:indeterminate { color: #8c93a7; }
     font-weight: 500;
 }
 .resize-grip { background: transparent; }
+.status-tab { padding: 8px 12px; color: #b7bed0; }
+.status-tab.selected { background-color: #3f302d; color: #ffbd98; }
+.desktop-banner {
+    min-width: 285px;
+    padding: 15px 17px;
+    color: #fff;
+    background: #20232e;
+    border: 1px solid #444a56;
+    border-radius: 14px;
+}
+.desktop-banner .notification-heading { font-size: 14px; font-weight: 600; }
+.desktop-banner .notification-body { font-size: 13px; color: #c6cbd6; }
+
+/* Keep shortcut labels and their key caps in separate columns. */
+.shortcut-group { font-size: 13px; font-weight: 600; color: #ffbb97; }
+.shortcut-label { color: #e8ebf2; font-size: 13px; }

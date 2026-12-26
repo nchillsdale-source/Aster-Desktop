@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <title>Lumen · vector</title>
+  <defs>
+    <linearGradient id="cover" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#a3f4ee"/>
+      <stop offset="1" stop-color="#45c9c5"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="12%" y1="0%" x2="68%" y2="100%">
+      <stop stop-color="#fff3e8"/>
+      <stop offset="1" stop-color="#ffd3ad"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#cover)" stroke="#ffffff" stroke-opacity=".38" stroke-width=".7" stroke-linejoin="round"
+    d="M10 2H31L42 13V42A4 4 0 0 1 38 46H10A4 4 0 0 1 6 42V6A4 4 0 0 1 10 2Z"/>
+  <path fill="#3d2534" opacity=".14" d="M30 2.6 42 13V15H34Q30 15 30 10Z"/>
+  <path fill="#442023" opacity=".16" d="M31 3 42 13V14H34Q31 14 31 10Z"/>
+  <path fill="url(#fold)" stroke="#fff" stroke-width=".55" stroke-opacity=".55"
+    d="M31 2 42 13H34Q31 13 31 10Z"/>
+  <g transform="translate(12 15)" fill="#0b1730" fill-rule="evenodd">
+    <path d="M11 0H10L1.8 13.7 6 19.8H18L22.2 13.7 14 0H13V10A3.1 3.1 0 1 1 11 10Z"/>
+    <rect x="6.1" y="21.1" width="11.8" height="3.5" rx="0.6"/>
+  </g>
+</svg>

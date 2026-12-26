@@ -1,16 +1,33 @@
 //! Compact GTK helpers shared by the desktop, panels and feature popups.
 pub mod picker;
+pub(crate) mod preferences;
+pub(crate) mod reorder;
+pub(crate) mod system_icons;
+pub(crate) mod window;
 use gtk::prelude::*;
 
 pub fn icon(name: &str, size: i32) -> gtk::Image {
+    if let Some(artwork) = system_icons::lookup(name) {
+        return artwork.image(size);
+    }
     let image = gtk::Image::from_icon_name(Some(name), gtk::IconSize::Button);
     image.set_pixel_size(size);
     image
 }
 
+/// GTK's widget name is a CSS selector. Placeholder text also disappears
+/// as soon as someone types. Give controls without a permanent, associated
+/// label a separate name that AT-SPI can still read when they have a value.
+pub(crate) fn accessible_name(widget: &impl IsA<gtk::Widget>, name: &str) {
+    if let Some(accessible) = widget.accessible() {
+        accessible.set_name(name);
+    }
+}
+
 pub fn icon_button(name: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::new();
     button.set_tooltip_text(Some(tooltip));
+    accessible_name(&button, tooltip);
     button.style_context().add_class("icon-button");
     button.add(&icon(name, 16));
     button
@@ -55,12 +72,25 @@ pub fn paragraph(text: &str, class: &str) -> gtk::Label {
     label
 }
 
+/// A slim scrollbar still needs its own column. With GTK's overlay default,
+/// showing the thumb covers the last characters of right-aligned values
+/// (especially RAM usage), list icons and code. Reserve the full draggable
+/// area only on overflow. Keep kinetic scrolling and wheel handling intact.
+///
+/// Apply this on Aster views only. A global GTK setting would also leak
+/// policy into unrelated components or apps launched by the desktop.
+pub(crate) fn scroller() -> gtk::ScrolledWindow {
+    let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    scroll.set_overlay_scrolling(false);
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_shadow_type(gtk::ShadowType::None);
+    scroll
+}
+
 /// Use a real scroller for dynamic panes so the action row stays reachable
 /// on the minimum-height desktop, even when a model returns pages of code.
 pub fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
-    let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scroll.set_shadow_type(gtk::ShadowType::None);
+    let scroll = scroller();
     scroll.set_can_focus(false);
     scroll.add(child);
     scroll

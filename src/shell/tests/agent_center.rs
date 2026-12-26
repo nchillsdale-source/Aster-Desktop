@@ -19,6 +19,8 @@ pub(super) fn body(n: usize) -> Value {
     until("captured loopback request", || path.exists());
     let request: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(request["model"], "sample-local:latest");
+    assert_eq!(request["truncate"], false);
+    assert_eq!(request["shift"], false);
     let messages = request["messages"].as_array().unwrap();
     assert_eq!(messages[0]["role"], "system");
     assert_eq!(messages.iter().filter(|m| m["role"] == "system").count(), 1);
@@ -93,16 +95,26 @@ fn workflow() {
     assert!(!fixture("tags-1").exists());
     shell.close();
     shell.show(Page::Assistant);
-    assert_eq!(opened(&shell), Some(Page::WorkspaceSettings(id, false)));
+    // An AI-disabled project still has offline desktop controls. Opening
+    // them must never start model discovery.
+    assert_eq!(opened(&shell), Some(Page::Assistant));
+    assert!(named(&shell, "assistant-prompt").is_some());
+    assert!(!fixture("tags-1").exists());
     shell.close();
     access.local_ai = true;
+    access.local_context = crate::assistant::ollama::ContextWindow::SixteenK;
     access.keep_results = true;
     access.files = true;
     shell.edit_workspace(id, "Iterator Lab", access).unwrap();
     if let Some(toast) = shell.toast.upgrade() {
         toast.hide();
     }
-    press(&shell, shortcut, key::a);
+    // An Activity deep link does not contact Ollama. The first visit to
+    // New task must load models without requiring a manual Refresh click.
+    shell.show_agent_activity();
+    pump(65);
+    assert!(!fixture("tags-1").exists());
+    click(&shell, "agent-new");
     compose(&shell, PROMPT);
     click(&shell, "Reviewer");
     screenshot(&shell, "agents");
@@ -113,6 +125,18 @@ fn workflow() {
     screenshot(&shell, "agent-overview");
     click(&shell, "Choose file");
     assert!(named(&shell, "agent-file-secrets.json").is_none());
+    // Unmap before the main loop can start the queued file read. A restored
+    // panel must offer the picker again, without a hidden read or spinner.
+    let mut panel = button(&shell, "agent-file-src/lib.rs").upcast::<gtk::Widget>();
+    while !panel.style_context().has_class("agent-center") {
+        panel = panel.parent().unwrap();
+    }
+    button(&shell, "agent-file-src/lib.rs").clicked();
+    panel.hide();
+    pump(80);
+    panel.show();
+    pump(80);
+    assert!(named(&shell, "agent-preview").is_none());
     let search = named(&shell, "agent-file-search")
         .unwrap()
         .downcast::<gtk::SearchEntry>()
@@ -136,6 +160,26 @@ fn workflow() {
     assert_eq!(opened(&shell), Some(Page::Guide(true)));
     assert!(named(&shell, "aster-guide").is_some());
     screenshot(&shell, "aster-guide");
+    let input = shell.guide_search.upgrade().unwrap();
+    press(&shell, Mod::CONTROL_MASK, key::f);
+    assert!(input.is_focus());
+    input.set_text("no-such-documentation-topic");
+    assert!(named(&shell, "guide-empty").unwrap().is_mapped());
+    input.set_text("wifi");
+    assert!(named(&shell, "guide-empty").is_none());
+    screenshot(&shell, "guide-search");
+    click(&shell, "guide-inspect");
+    let prompt = named(&shell, "guide-prompt")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(prompt.text().contains("[[aster:network]]"));
+    assert!(prompt.text().contains(crate::guidance::MANUAL));
+    assert!(!prompt.text().contains("/case/fixture"));
+    click(&shell, "guide-inspect");
+    assert_eq!(input.text().as_str(), "wifi");
+    press(&shell, Mod::empty(), key::Escape);
+    assert!(input.text().is_empty());
     click(&shell, "Back from Aster guide");
     assert_eq!(text_content(&shell, "agent-request"), approved);
     fs::write(dir.join("src/lib.rs"), "edited after review").unwrap();
@@ -144,7 +188,9 @@ fn workflow() {
     // of the queued item must never reach the network or cancel the first.
     fs::write(fixture("pause-1"), "").unwrap();
     click(&shell, "Run task");
-    assert_eq!(body(1)["messages"][1]["content"], approved);
+    let first = body(1);
+    assert_eq!(first["options"]["num_ctx"], 16384);
+    assert_eq!(first["messages"][1]["content"], approved);
     assert_eq!(shell.job_count(id), 1);
     assert!(shell.archive_workspace(id).is_err());
     let mut denied = access;
@@ -157,7 +203,20 @@ fn workflow() {
     click(&shell, "Run task");
     assert_eq!(shell.job_count(id), 2);
     assert!(!fixture("chat-2.json").exists());
-    click(&shell, "Stop task");
+    // Activity must target the queued ID even when a different task is
+    // running. After cancellation, keyboard focus goes to a safe control.
+    click(&shell, "agent-activity");
+    assert_eq!(
+        button(&shell, "activity-stop-1").label().as_deref(),
+        Some("Stop")
+    );
+    let queued = button(&shell, "activity-stop-2");
+    assert_eq!(queued.label().as_deref(), Some("Cancel"));
+    queued.grab_focus();
+    click(&shell, "activity-stop-2");
+    assert!(named(&shell, "activity-stop-2").is_none());
+    assert!(button(&shell, "activity-settings").is_focus());
+    queued.clicked();
     assert_eq!(shell.job_count(id), 1);
     assert!(!fixture("chat-2.json").exists());
 
@@ -174,6 +233,9 @@ fn workflow() {
     fs::write(fixture("pause-2"), "").unwrap();
     fs::remove_file(fixture("pause-1")).unwrap();
     let second = body(2);
+    // Home keeps its own budget even though the request waited behind
+    // another workspace and was picked up by the same dispatcher.
+    assert_eq!(second["options"]["num_ctx"], 8192);
     assert!(second["messages"][0]["content"]
         .as_str()
         .unwrap()
@@ -215,20 +277,77 @@ fn workflow() {
     assert!(!text_content(&shell, "agent-request").contains(EXAMPLE));
     click(&shell, "Edit task");
     click(&shell, "Clear");
+    // Block the atomic writer in this disposable profile. The user must
+    // still see the saved task and have a way to retry deleting it.
+    click(&shell, "agent-job-1");
+    let blocker = history.with_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir(&blocker).unwrap();
+    click(&shell, "agent-remove-result");
+    assert!(named(&shell, "agent-notice").is_some());
+    assert!(named(&shell, "agent-answer").is_some());
+    assert_eq!(fs::read_to_string(&history).unwrap(), saved);
+    fs::remove_dir(blocker).unwrap();
+    click(&shell, "agent-remove-result");
+    assert!(named(&shell, "agent-job-1").is_none());
+    assert!(!fs::read_to_string(&history).unwrap().contains(PROMPT));
     shell.close();
 
     // Two chat exchanges each receive exactly one fresh guide. Clear
     // drops the conversation but never the embedded operator instructions.
     shell.show(Page::Assistant);
     until("assistant discovery", || !shell.assistant.busy(id));
+    // Successful discovery must never divert a desktop request to Ollama.
+    // Switching to Desktop only also handles unknown input entirely locally.
+    text_buffer(&shell, "assistant-prompt").set_text("Switch my wallpaper to Northlight.");
+    assert_eq!(
+        button(&shell, "assistant-send").label().as_deref(),
+        Some("Review")
+    );
+    click(&shell, "assistant-send");
+    assert!(named(&shell, "assistant-action-review").is_some());
+    click(&shell, "assistant-action-back");
+    assert_eq!(
+        button(&shell, "assistant-send").label().as_deref(),
+        Some("Review")
+    );
+    let menu = || {
+        named(&shell, "assistant-destination")
+            .unwrap()
+            .downcast::<gtk::ComboBoxText>()
+            .unwrap()
+    };
+    let original = menu().active_id().unwrap();
+    menu().set_active(Some(0));
+    pump(60);
+    assert!(menu().active_id().is_none());
+    text_buffer(&shell, "assistant-prompt").set_text("What is recursion?");
+    click(&shell, "assistant-send");
+    assert!(!shell.assistant.busy(id));
+    assert!(menu().set_active_id(Some(&original)));
+    pump(60);
+    text_buffer(&shell, "assistant-prompt").set_text("/aster unknown action");
+    click(&shell, "assistant-send");
+    assert!(!shell.assistant.busy(id));
+    assert!(!fixture("chat-3.json").exists());
     for n in 3..=5 {
         if n == 5 {
+            let chat = config::directory_for(id).join("assistant-history.json");
+            let saved = fs::read(&chat).unwrap();
+            let blocker = chat.with_extension(format!("{}.tmp", std::process::id()));
+            fs::create_dir(&blocker).unwrap();
             click(&shell, "Clear this chat");
+            assert!(named(&shell, "assistant-reply-heading").is_some());
+            assert_eq!(fs::read(&chat).unwrap(), saved);
+            fs::remove_dir(blocker).unwrap();
+            click(&shell, "Clear this chat");
+            assert!(named(&shell, "assistant-reply-heading").is_none());
+            assert_eq!(fs::read_to_string(&chat).unwrap().trim(), "[]");
         }
         text_buffer(&shell, "assistant-prompt").set_text("How do I switch to the Dock?");
         click(&shell, "Send");
         until("chat reply", || !shell.assistant.busy(id));
         let request = body(n);
+        assert_eq!(request["options"]["num_ctx"], 16384);
         assert_eq!(
             request["messages"].as_array().unwrap().len(),
             if n == 4 { 4 } else { 2 }
@@ -244,9 +363,25 @@ fn workflow() {
     click(&shell, "Copy reply as Markdown");
     let answer = clipboard.wait_for_text().unwrap();
     assert!(answer.contains("Dock") && !answer.contains("[[aster:"));
+    let detached = button(&shell, "aster-suggestion");
     click(&shell, "aster-suggestion");
     assert_eq!(shell.panel_status()["layout"], "dock");
     assert_eq!(opened(&shell), None);
+    detached.clicked();
+    shell.show_agent_activity();
+    pump(65);
+    let labels = activity_labels(&shell);
+    // Only the actual click counts. Rendering three suggestions and replaying
+    // a detached control must not produce additional entries.
+    assert_eq!(labels.iter().filter(|s| *s == "Switch to Dock").count(), 1);
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|s| s.starts_with("Ollama suggestion"))
+            .count(),
+        1
+    );
+    shell.close();
     access.keep_results = false;
     shell.edit_workspace(id, "Iterator Lab", access).unwrap();
     for record in [history, chat] {
@@ -284,7 +419,7 @@ fn workflow() {
         };
         check("Review task");
         screenshot(&shell, "agents-compact");
-        click(&shell, "Review task");
+        handoffs::review_step(&shell, "Review task", "agent-submit", "Edit task");
         check("Run task");
         press(&shell, Mod::empty(), key::F1);
         check("aster-guide");

@@ -1,0 +1,44 @@
+/* One title bar for native GTK windows and Aster's in-desktop tools.
+ * Keep native decoration and overlay metrics synchronized at any scale. */
+headerbar.window-header, .window-header {
+    background: #1d212b;
+    color: #f4f5fb;
+    min-height: 46px;
+    padding: 2px 12px;
+    border: 0;
+    border-bottom: 1px solid #303541;
+    box-shadow: none;
+}
+.window-header button.titlebutton {
+    color: #eef1f8;
+    padding: 6px;
+}
+.window-header button.titlebutton.close:hover { background-color: #ad463e; }
+.window-brand { color: #ffbd96; padding: 0 8px; }
+.window-name { font-size: 16px; font-weight: 700; }
+
+/* The outer frame owns the shadow. The header draws only the top corners,
+ * and the body keeps a constant readable inset as the workspace is resized. */
+.surface.aster-window {
+    background: #161922;
+    border: 1px solid #333846;
+    border-radius: 12px;
+    padding: 0;
+}
+.aster-window .window-header { border-radius: 11px 11px 0 0; }
+.aster-window .window-body { padding: 16px 18px 18px; }
+.aster-window .window-controls { margin-left: 6px; }
+.aster-window .window-controls button.titlebutton {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 6px;
+    border-radius: 7px;
+}
+.aster-window .window-controls button:checked { background: transparent; }
+.aster-window .window-controls button:hover { background: rgba(255,255,255,.1); }
+.aster-window .window-controls button.close:hover { background: #ad463e; }
+.aster-window .window-header button.secondary,
+.aster-window .window-header button.primary { padding: 7px 12px; }
+.surface.aster-window.snap-left { border-left-color: #ffbd96; }
+.surface.aster-window.snap-right { border-right-color: #ffbd96; }
+.surface.aster-window.snap-full { border-top-color: #ffbd96; }

@@ -122,7 +122,7 @@ fn original_path(path: &Path) -> Option<PathBuf> {
 }
 
 impl Entry {
-    fn read(root: &Path, id: &str) -> Option<Self> {
+    pub(crate) fn read(root: &Path, id: &str) -> Option<Self> {
         // Never accept a path here. It must be one exact filename from files/.
         if Path::new(id).file_name()? != id {
             return None;

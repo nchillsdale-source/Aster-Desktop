@@ -3,6 +3,8 @@
 //! A failed operation leaves the current form and its input intact.
 use super::{Access, Project};
 use crate::{
+    assistant::ollama::ContextWindow,
+    locale::tr,
     shell::{Page, Shell},
     ui,
 };
@@ -23,11 +25,24 @@ impl Shell {
         if let Some((project, agents)) =
             edit.and_then(|(id, back)| book.find(id).map(|p| (p, back)))
         {
-            mount(&root, settings(self, project, agents));
+            let back = if agents {
+                Page::Agents
+            } else {
+                Page::Workspaces
+            };
+            mount(&root, settings(self, project, Some(back)));
         } else {
             mount(&root, list(self, &root, book.list(), book.active().id));
         }
         root.upcast()
+    }
+
+    /// The settings window supplies its own navigation. Reuse this form so
+    /// a direct edit and an edit from Settings share all permission checks.
+    pub(crate) fn workspace_preferences(self: &Rc<Self>) -> gtk::Widget {
+        let page = settings(self, &self.project(), None);
+        page.style_context().add_class("workspace-picker");
+        page.upcast()
     }
 }
 
@@ -49,16 +64,12 @@ fn focus(widget: &impl IsA<gtk::Widget>) {
 }
 
 fn header(shell: &Rc<Shell>, text: &str, back: Option<Page>) -> gtk::Box {
-    let row = ui::hbox(10);
+    let row = ui::window::header(text, "folder-symbolic", "Close workspaces");
     if let Some(page) = back {
         let button = ui::icon_button("go-previous-symbolic", "Back");
         button.connect_clicked(clone!(@weak shell => move |_| shell.show(page)));
         row.add(&button);
     }
-    row.pack_start(&ui::label(text, "title"), true, true, 0);
-    let close = ui::icon_button("window-close-symbolic", "Close workspaces");
-    close.connect_clicked(clone!(@weak shell => move |_| shell.close()));
-    row.pack_end(&close, false, false, 0);
     row
 }
 
@@ -153,7 +164,8 @@ impl Row {
         let select = ui::button(action, "workspace-select");
         select.set_widget_name(&format!("workspace-switch-{id}"));
         select.set_tooltip_text(Some(&format!("{action} · {}", project.name)));
-        select.connect_clicked(clone!(@weak shell, @weak error => move |_| {
+        select.connect_clicked(clone!(@weak shell, @weak error => move |button| {
+            if !button.is_mapped() || !button.is_sensitive() { return; }
             if current {
                 shell.close();
             } else if let Err(message) = shell.switch_workspace(id) {
@@ -213,8 +225,8 @@ impl Row {
     }
 
     fn refresh(&self, shell: &Rc<Shell>) {
-        let busy = shell.workspace_busy(self.id);
-        let state = match shell.job_count(self.id) {
+        let (jobs, busy) = shell.workspace_activity(self.id);
+        let state = match jobs {
             _ if self.archived => "Archived".into(),
             0 if busy => "Active".into(),
             // The highlighted Current button already identifies this row.
@@ -248,7 +260,7 @@ impl Row {
 
 fn list(shell: &Rc<Shell>, root: &gtk::Box, projects: &[Project], current: u64) -> gtk::Box {
     let page = ui::vbox(12);
-    let head = header(shell, "Project workspaces", None);
+    let head = header(shell, "Project Workspaces", None);
     let add = ui::button("Open folder", "primary");
     add.set_widget_name("workspace-open-folder");
     let icon = ui::icon("folder-open-symbolic", 16);
@@ -259,7 +271,6 @@ fn list(shell: &Rc<Shell>, root: &gtk::Box, projects: &[Project], current: u64) 
         clone!(@weak shell, @weak root => move |_| mount(&root, open_folder(&shell, &root))),
     );
     head.add(&add);
-    page.add(&head);
 
     let controls = ui::hbox(14);
     let filter = gtk::Entry::new();
@@ -281,12 +292,8 @@ fn list(shell: &Rc<Shell>, root: &gtk::Box, projects: &[Project], current: u64) 
     let rows: Rc<Vec<_>> = Rc::new(
         sorted
             .into_iter()
-            .map(|p| {
-                let row = Row::new(shell, root, p, p.id == current, &error);
-                row.refresh(shell);
-                body.add(&row.widget);
-                row
-            })
+            .map(|p| Row::new(shell, root, p, p.id == current, &error))
+            .inspect(|row| body.add(&row.widget))
             .collect(),
     );
 
@@ -350,16 +357,22 @@ fn list(shell: &Rc<Shell>, root: &gtk::Box, projects: &[Project], current: u64) 
             row.select.emit_clicked();
         }
     }));
-    // Shells and requests can finish while the picker is visible. Keep
-    // archive availability current, with no polling once the list closes.
-    glib::timeout_add_seconds_local(
-        1,
-        clone!(@weak shell, @weak page, @weak rows => @default-return glib::ControlFlow::Break, move || {
-            if !page.is_mapped() { return glib::ControlFlow::Break; }
+    // Restoring a minimized picker must refresh archive eligibility even
+    // if a terminal or AI job ended while the picker wasn't polling.
+    let timer = Rc::new(std::cell::Cell::new(None));
+    page.connect_map(clone!(@weak shell, @strong timer, @strong rows => move |_| {
+        let refresh = clone!(@weak shell, @weak rows => @default-return glib::ControlFlow::Break, move || {
             for row in rows.iter() { row.refresh(&shell); }
             glib::ControlFlow::Continue
-        }),
-    );
+        });
+        refresh();
+        timer.set(Some(glib::timeout_add_seconds_local(1, refresh)));
+    }));
+    page.connect_unmap(move |_| {
+        if let Some(source) = timer.take() {
+            source.remove();
+        }
+    });
 
     let foot = ui::hbox(8);
     foot.pack_start(
@@ -374,7 +387,7 @@ fn list(shell: &Rc<Shell>, root: &gtk::Box, projects: &[Project], current: u64) 
     foot.add(&agents);
     page.add(&foot);
     focus(&filter);
-    page
+    ui::window::wrap(&head, &page)
 }
 
 fn folder_path(raw: &str, home: &Path) -> PathBuf {
@@ -396,8 +409,12 @@ fn name_entry(name: &str) -> gtk::Entry {
 }
 
 fn open_folder(shell: &Rc<Shell>, root: &gtk::Box) -> gtk::Box {
-    let page = ui::vbox(12);
-    page.add(&header(shell, "Open folder", Some(Page::Workspaces)));
+    let body = ui::vbox(12);
+    let head = header(shell, "Open folder", Some(Page::Workspaces));
+    // The picker temporarily replaces the whole page. Retain the wrapper
+    // along with its body, so the form and title controls survive unmount
+    // and remount together on either Accept or Cancel.
+    let page = ui::window::wrap(&head, &body);
     let form = ui::vbox(10);
     form.set_margin_end(6);
     form.add(&ui::label("Project folder", "workspace-name"));
@@ -447,8 +464,8 @@ fn open_folder(shell: &Rc<Shell>, root: &gtk::Box) -> gtk::Box {
     let note = ui::paragraph("Opening a known folder restores its workspace. New projects allow a folder overview and local AI. File previews and saved AI history start off.", "caption");
     note.set_max_width_chars(72);
     form.add(&note);
-    page.pack_start(&ui::scroll(&form), true, true, 0);
-    page.add(&error);
+    body.pack_start(&ui::scroll(&form), true, true, 0);
+    body.add(&error);
     let submit = ui::button("Open workspace", "primary");
     submit.set_widget_name("workspace-open");
     submit.set_halign(gtk::Align::End);
@@ -458,7 +475,8 @@ fn open_folder(shell: &Rc<Shell>, root: &gtk::Box) -> gtk::Box {
         error.hide();
     }));
     submit.connect_clicked(
-        clone!(@weak shell, @weak path, @weak error, @weak name => move |_| {
+        clone!(@weak shell, @weak path, @weak error, @weak name => move |button| {
+            if !button.is_mapped() || !button.is_sensitive() { return; }
             let folder = folder_path(&path.text(), &glib::home_dir());
             if let Err(message) = shell.open_project(&folder, &name.text()) {
                 show_error(&error, &message);
@@ -470,117 +488,557 @@ fn open_folder(shell: &Rc<Shell>, root: &gtk::Box) -> gtk::Box {
             if submit.is_sensitive() { submit.emit_clicked(); }
         }));
     }
-    page.add(&submit);
+    body.add(&submit);
     focus(&path);
     page
 }
 
-fn option(form: &gtk::Box, id: &str, label: &str, hint: &str, active: bool) -> gtk::CheckButton {
-    let group = ui::vbox(1);
-    let button = gtk::CheckButton::with_label(label);
+/// The separate pending label tells keyboard and high-contrast users which
+/// values differ from the saved project, independently of the accent color.
+struct Permission {
+    check: gtk::CheckButton,
+    pending: gtk::Label,
+    title: String,
+}
+
+fn option(form: &gtk::Box, id: &str, label: &str, hint: &str, active: bool) -> Permission {
+    let (label, hint) = (tr(label), tr(hint));
+    // The explanation is part of the hit target. Retain an explicit
+    // accessible name because the check button now has a custom child.
+    let button = gtk::CheckButton::new();
     button.set_widget_name(id);
     button.set_active(active);
     button.style_context().add_class("workspace-option");
-    group.add(&button);
-    let description = ui::paragraph(hint, "caption");
-    description.set_max_width_chars(72);
-    description.set_margin_start(27);
-    group.add(&description);
-    form.add(&group);
-    button
+    if let Some(a) = button.accessible() {
+        a.set_name(label);
+        a.set_description(if hint.is_empty() {
+            tr("Requires a project folder.")
+        } else {
+            hint
+        });
+    }
+    let labels = ui::vbox(3);
+    let line = ui::hbox(9);
+    line.pack_start(
+        &ui::paragraph(label, "workspace-option-name"),
+        true,
+        true,
+        0,
+    );
+    let pending = ui::label("", "pref-value");
+    pending.set_widget_name(&format!("{id}-pending"));
+    pending.set_no_show_all(true);
+    line.add(&pending);
+    labels.add(&line);
+    if !hint.is_empty() {
+        labels.add(&ui::paragraph(hint, "pref-help"));
+    }
+    button.add(&labels);
+    form.add(&button);
+    Permission {
+        check: button,
+        pending,
+        title: label.into(),
+    }
 }
 
-fn settings(shell: &Rc<Shell>, project: &Project, agents: bool) -> gtk::Box {
+// The order belongs to the model. Neither a translated label nor the
+// position of the server default should determine the saved preference.
+fn context_index(value: ContextWindow) -> Option<u32> {
+    ContextWindow::ALL
+        .iter()
+        .position(|&option| option == value)
+        .map(|index| index as u32)
+}
+
+fn context_row(form: &gtk::Box, value: ContextWindow) -> (gtk::ComboBoxText, gtk::Label) {
+    // Stack the selector below its heading so the longest translation can
+    // use the whole row in the compact editor and with enlarged text.
+    let row = ui::vbox(4);
+    row.set_margin_start(6);
+    row.set_margin_end(6);
+    let heading = ui::hbox(9);
+    let title = ui::paragraph(tr("Ollama context"), "workspace-option-name");
+    heading.pack_start(&title, true, true, 0);
+    let pending = ui::label(tr("Unsaved changes"), "pref-value");
+    pending.set_widget_name("workspace-local-context-pending");
+    pending.set_no_show_all(true);
+    heading.add(&pending);
+    row.add(&heading);
+
+    let choice = gtk::ComboBoxText::new();
+    choice.set_widget_name("workspace-local-context");
+    for option in ContextWindow::ALL {
+        if let Some(tokens) = option.tokens() {
+            choice.append_text(&format!("{}K tokens", tokens / 1024));
+        } else {
+            choice.append_text(tr("Server default"));
+        }
+    }
+    choice.set_active(context_index(value));
+    title.set_mnemonic_widget(Some(&choice));
+    let help = tr(
+        "The guide, chat, attachments and reply share this limit. Higher limits use more memory.",
+    );
+    if let Some(a) = choice.accessible() {
+        a.set_description(help);
+    }
+    // GTK scrolls just far enough to expose the focused control when
+    // tabbing down. Keep the memory tradeoff in view on that first visit.
+    let caption = ui::paragraph(help, "pref-help");
+    caption.set_widget_name("workspace-local-context-help");
+    row.add(&caption);
+    row.add(&choice);
+    form.add(&row);
+    (choice, pending)
+}
+
+/// Access stays a draft until the shell commits it. The same controls may
+/// be detached and shown again when returning from another Settings page.
+/// Keep one baseline and never reconstruct it from a partially edited form.
+struct Permissions {
+    saved: std::cell::RefCell<Project>,
+    name: gtk::Entry,
+    overview: Permission,
+    files: Permission,
+    edits: Permission,
+    commands: Permission,
+    local: Permission,
+    context: gtk::ComboBoxText,
+    context_pending: gtk::Label,
+    external: Permission,
+    history: Permission,
+    save: gtk::Button,
+    clear: gtk::Button,
+    owner: gtk::Label,
+    cleanup: gtk::Box,
+    cancel: gtk::Button,
+    manage: Option<gtk::Button>,
+    state: gtk::Label,
+    error: gtk::Label,
+}
+
+impl Permissions {
+    fn options(&self, access: Access) -> [(&Permission, bool); 7] {
+        [
+            (&self.overview, access.overview),
+            (&self.files, access.files),
+            (&self.edits, access.edits),
+            (&self.commands, access.commands),
+            (&self.local, access.local_ai),
+            (&self.external, access.external_ai),
+            (&self.history, access.keep_results),
+        ]
+    }
+
+    fn access(&self) -> Access {
+        let overview = self.saved.borrow().id != 0 && self.overview.check.is_active();
+        let files = overview && self.files.check.is_active();
+        Access {
+            overview,
+            files,
+            edits: files && self.edits.check.is_active(),
+            commands: files && self.commands.check.is_active(),
+            local_ai: self.local.check.is_active(),
+            local_context: self
+                .context
+                .active()
+                .and_then(|i| ContextWindow::ALL.get(i as usize).copied())
+                .unwrap_or(self.saved.borrow().access.local_context),
+            external_ai: self.external.check.is_active(),
+            keep_results: self.history.check.is_active(),
+        }
+    }
+
+    fn set_pending(&self, pending: bool) {
+        self.cleanup.set_visible(pending);
+        self.history.check.set_sensitive(!pending);
+    }
+
+    fn clears_history(&self) -> bool {
+        self.saved.borrow().access.keep_results && !self.history.check.is_active()
+    }
+
+    fn changed(&self) {
+        // An explicit deletion belongs to this exact draft. Navigating
+        // away or editing anything requires a fresh confirmation.
+        self.clear.hide();
+        self.save.show();
+        self.error.hide();
+        let saved = self.saved.borrow();
+        let access = self.access();
+        // Turning Local AI off disables the selector without losing the
+        // user's preference for future local requests.
+        self.context.set_sensitive(access.local_ai);
+        let context_changed = access.local_context != saved.access.local_context;
+        self.context_pending.set_visible(context_changed);
+        if let Some(a) = self.context.accessible() {
+            let title = tr("Ollama context");
+            if context_changed {
+                a.set_name(&format!("{title} · {}", self.context_pending.text()));
+            } else {
+                a.set_name(title);
+            }
+        }
+        // Disabling a prerequisite also withdraws the dependent permissions.
+        // Turning it on again must never silently grant them again.
+        for (permission, enabled) in [
+            (&self.files, access.overview),
+            (&self.edits, access.files),
+            (&self.commands, access.files),
+        ] {
+            permission.check.set_sensitive(enabled);
+            if !enabled && permission.check.is_active() {
+                permission.check.set_active(false);
+            }
+        }
+        for (option, previous) in self.options(saved.access) {
+            let active = option.check.is_active();
+            let changed = active != previous;
+            let note = if active {
+                tr("On after saving")
+            } else {
+                tr("Off after saving")
+            };
+            option.pending.set_text(note);
+            option.pending.set_visible(changed);
+            if changed {
+                option.check.style_context().add_class("changed");
+            } else {
+                option.check.style_context().remove_class("changed");
+            }
+            if let Some(a) = option.check.accessible() {
+                let name = if changed {
+                    format!("{} · {note}", option.title)
+                } else {
+                    option.title.clone()
+                };
+                a.set_name(&name);
+            }
+        }
+        let dirty = self.name.text().as_str() != saved.name || saved.access != access;
+        self.owner.set_text(&saved.name);
+        self.owner.set_tooltip_text(Some(&saved.name));
+        self.state.set_text(tr(if !dirty {
+            "Saved"
+        } else if saved.access.keep_results && !access.keep_results {
+            "Saving clears stored AI history"
+        } else {
+            "Unsaved changes"
+        }));
+        if dirty {
+            self.state.style_context().add_class("changed");
+        } else {
+            self.state.style_context().remove_class("changed");
+        }
+        self.save.set_sensitive(dirty);
+        if let Some(manage) = &self.manage {
+            self.cancel.set_sensitive(dirty);
+            manage.set_sensitive(!dirty);
+        }
+    }
+
+    fn reset(&self) {
+        let saved = self.saved.borrow();
+        self.name.set_text(&saved.name);
+        // Restore prerequisites first so callbacks never discard a saved
+        // permission while resetting the dependent controls.
+        for (button, enabled) in self.options(saved.access) {
+            button.check.set_active(enabled);
+        }
+        self.context
+            .set_active(context_index(saved.access.local_context));
+        self.changed();
+    }
+}
+
+fn settings(shell: &Rc<Shell>, project: &Project, back: Option<Page>) -> gtk::Box {
     let id = project.id;
     let home = id == 0;
-    let back = if agents {
-        Page::Agents
-    } else {
-        Page::Workspaces
-    };
-    let page = ui::vbox(10);
-    page.add(&header(shell, "Workspace settings", Some(back)));
-    let form = ui::vbox(10);
+    let page = ui::vbox(12);
+    let form = ui::vbox(14);
     form.set_margin_end(10);
     let name = name_entry(&project.name);
     name.set_sensitive(!home);
+    let identity = ui::vbox(7);
     let row = ui::hbox(10);
-    row.add(&ui::label("Display name", "workspace-name"));
+    let caption = ui::label(tr("Display name"), "pref-title");
+    caption.set_mnemonic_widget(Some(&name));
+    if let Some(a) = name.accessible() {
+        a.set_name(tr("Display name"));
+    }
+    row.add(&caption);
     row.pack_start(&name, true, true, 0);
-    form.add(&row);
-    form.add(&location(project, 66));
-    form.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    identity.add(&row);
+    let details = ui::hbox(10);
+    details.add(&ui::icon("folder-symbolic", 16));
+    let path = if home {
+        ui::short(tr("Original desktop"), "caption", 42)
+    } else {
+        location(project, 60)
+    };
+    path.style_context().add_class("pref-help");
+    details.pack_start(&path, true, true, 0);
+    let manage = back.is_none().then(|| {
+        let manage = ui::button(tr("Manage workspaces"), "secondary");
+        manage.set_widget_name("workspace-manage");
+        manage.connect_clicked(clone!(@weak shell => move |b| {
+            if b.is_mapped() && b.is_sensitive() { shell.show(Page::Workspaces); }
+        }));
+        details.add(&manage);
+        manage
+    });
+    identity.add(&details);
+    form.add(&identity);
 
+    let group = |title: &str, symbol: &str| {
+        let group = ui::vbox(8);
+        group.style_context().add_class("pref-group");
+        let heading = ui::hbox(8);
+        heading.add(&ui::icon(symbol, 17));
+        heading.add(&ui::label(tr(title), "pref-title"));
+        group.add(&heading);
+        form.add(&group);
+        group
+    };
     let access = project.access;
+    let folder = group("Folder access", "folder-symbolic");
+    if home {
+        folder.add(&ui::paragraph(
+            tr("Home has no project folder. Open a project to enable these permissions."),
+            "pref-help",
+        ));
+    } else {
+        folder.add(&ui::paragraph(tr("These permissions apply to Aster’s project tools. Other apps and terminals keep their own access."), "pref-help"));
+    }
+    let hint = |text| if home { "" } else { text };
     let overview = option(
-        &form,
+        &folder,
         "workspace-overview",
         "Project overview",
-        if home {
-            "Home has no project folder. Open a project to enable folder access."
-        } else {
-            "Inspect names, sizes and file types when you request an overview."
-        },
+        hint("Inspect names, sizes and file types on request."),
         access.overview,
     );
+    overview.check.set_sensitive(!home);
     let files = option(
-        &form,
+        &folder,
         "workspace-files",
         "File previews",
-        "Preview selected text files for review. Requires Project overview.",
+        hint("Read selected text files for review. Requires Project overview."),
         access.files,
     );
-    overview.set_sensitive(!home);
-    files.set_sensitive(!home && access.overview);
-    overview.connect_toggled(clone!(@weak files => move |check| {
-        let enabled = !home && check.is_active();
-        if !enabled { files.set_active(false); }
-        files.set_sensitive(enabled);
-    }));
+    let edits = option(
+        &folder,
+        "workspace-edits",
+        "Reviewed file edits",
+        hint(
+            "Review a diff and approve each file creation or replacement. Requires File previews.",
+        ),
+        access.edits,
+    );
+    let commands = option(&folder, "workspace-commands", "Sandboxed commands",
+        hint("Approve each check on read-only copies, without network access. Requires File previews."), access.commands);
+    let ai = group("AI access", "aster-share");
+    ai.add(&ui::paragraph(tr("Saving new permissions clears prepared attachments and edits. Finish active AI requests first."),"pref-help"));
     let local = option(
-        &form,
+        &ai,
         "workspace-local-ai",
         "Local AI",
-        "Allow chat and agent requests to the local Ollama service.",
+        "Send chat and agent requests to the local Ollama service.",
         access.local_ai,
     );
-    let history = option(&form, "workspace-history", "Save AI history",
-        "Keep the last 8 chat exchanges and 12 tasks in private, unencrypted JSON. Prompts and answers may include file content. Raw attachments are excluded. Turning this off clears saved copies.", access.keep_results);
+    let (context, context_pending) = context_row(&ai, access.local_context);
+    let external = option(
+        &ai,
+        "workspace-external-ai",
+        "External AI clients",
+        "Approve each text-only handoff. Providers may receive your text and charge for requests.",
+        access.external_ai,
+    );
+    let history = option(&ai, "workspace-history", "Save AI history",
+        "Store 8 chat exchanges and 12 tasks in private, unencrypted JSON. Answers may quote files. Raw attachments stay out. Turning this off clears saved copies.", access.keep_results);
     page.pack_start(&ui::scroll(&form), true, true, 0);
     let error = error_label();
     page.add(&error);
 
-    let save = ui::button("Save changes", "primary");
+    // A committed opt-out stays off even if storage prevented erasure.
+    // Offer a retry without forcing a rename or a new permission grant.
+    let cleanup = ui::hbox(10);
+    cleanup.set_widget_name("workspace-history-pending");
+    let warning =
+        tr("Saving is off. Some history may remain on disk. Check profile storage, then retry.");
+    let notice = ui::paragraph(warning, "warning");
+    notice.set_width_chars(20);
+    cleanup.pack_start(&notice, true, true, 0);
+    let retry = ui::button(tr("Retry cleanup"), "secondary");
+    retry.set_widget_name("workspace-history-retry");
+    retry.set_valign(gtk::Align::Center);
+    if let Some(a) = retry.accessible() {
+        a.set_description(warning);
+    }
+    cleanup.add(&retry);
+    cleanup.show_all();
+    cleanup.set_no_show_all(true);
+    page.add(&cleanup);
+    let actions = ui::hbox(10);
+    let info = ui::vbox(2);
+    let owner = ui::short(&project.name, "pref-title", 28);
+    owner.set_widget_name("workspace-owner");
+    info.add(&owner);
+    let state = ui::paragraph(tr("Saved"), "pref-help");
+    // Preserve a readable minimum for the wrapping warning next to the
+    // actions at larger font sizes. Otherwise GTK may request a separate
+    // line for nearly every word during the frame's size negotiation.
+    state.set_width_chars(16);
+    state.set_widget_name("workspace-dirty");
+    info.add(&state);
+    actions.pack_start(&info, true, true, 0);
+    // Replace Save with a distinct, separately positioned destructive
+    // action. Double-clicking Save and pressing Enter can never confirm.
+    let clear = ui::button(tr("Save and clear"), "danger");
+    clear.set_widget_name("workspace-clear-history");
+    clear.set_no_show_all(true);
+    actions.add(&clear);
+    let cancel = ui::button(tr("Cancel"), "secondary");
+    cancel.set_widget_name("workspace-cancel");
+    actions.add(&cancel);
+    let save = ui::button(tr("Save changes"), "primary");
     save.set_widget_name("workspace-save");
-    save.set_halign(gtk::Align::End);
-    save.connect_clicked(clone!(@weak shell, @weak name, @weak error => move |_| {
-        let next = Access {
-            overview: !home && overview.is_active(),
-            files: !home && overview.is_active() && files.is_active(),
-            local_ai: local.is_active(),
-            keep_results: history.is_active(),
-        };
-        // The shell rechecks active requests at commit time, including jobs
-        // that started after this form was built. Keep the draft on failure.
-        match shell.edit_workspace(id, &name.text(), next) {
-            Ok(()) => shell.show(back),
-            Err(message) => show_error(&error, &message),
+    actions.add(&save);
+    // On confirmation Cancel moves to the right edge. Reserve the full
+    // width of Save there even with long translations or enlarged text,
+    // so a second click anywhere in its old position can only cancel.
+    let safe_target = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+    safe_target.add_widget(&cancel);
+    safe_target.add_widget(&save);
+    for control in [&clear, &cancel, &save] {
+        control.set_valign(gtk::Align::Center);
+    }
+    page.add(&actions);
+    let draft = Rc::new(Permissions {
+        saved: std::cell::RefCell::new(project.clone()),
+        name,
+        overview,
+        files,
+        edits,
+        commands,
+        local,
+        context,
+        context_pending,
+        external,
+        history,
+        save,
+        owner,
+        cleanup,
+        clear,
+        cancel,
+        manage,
+        state,
+        error,
+    });
+    draft
+        .name
+        .connect_changed(clone!(@weak draft => move |_| draft.changed()));
+    draft
+        .context
+        .connect_changed(clone!(@weak draft => move |_| draft.changed()));
+    for (button, _) in draft.options(access) {
+        button
+            .check
+            .connect_toggled(clone!(@weak draft => move |_| draft.changed()));
+    }
+    draft
+        .cancel
+        .connect_clicked(clone!(@weak draft, @weak shell => move |button| {
+            if !button.is_mapped() || !button.is_sensitive() { return; }
+            if draft.clear.is_visible() {
+                draft.changed();
+                draft.save.grab_focus();
+            } else if let Some(page) = back {
+                shell.show(page);
+            } else {
+                draft.reset();
+            }
+        }));
+    retry.connect_clicked(clone!(@weak shell,@weak draft=>move|button|{
+        if !button.is_mapped(){return;}
+        let cleared = shell.retry_history_cleanup(id);
+        draft.set_pending(!cleared);
+        if cleared {
+            shell.message(tr("Saved AI history cleared."));
+            draft.history.check.grab_focus();
+        } else {
+            shell.message(tr("Could not finish clearing history. Saving is still off."));
         }
     }));
-    name.connect_activate(clone!(@weak save => move |_| save.emit_clicked()));
-    page.add(&save);
-    if home {
-        focus(&save);
-    } else {
-        focus(&name);
+    for (button, confirmed) in [(&draft.save, false), (&draft.clear, true)] {
+        button.connect_clicked(clone!(@weak shell, @weak draft => move |button| {
+            if !button.is_mapped() || !button.is_sensitive() { return; }
+            if (back.is_none() && shell.project().id!=id) || shell.workspace_registry().find(id) != Some(&*draft.saved.borrow()) {
+                show_error(&draft.error, tr("Workspace settings changed elsewhere. Reopen this form."));
+                return;
+            }
+            if draft.clears_history() != confirmed {
+                if !confirmed {
+                    draft.error.hide();
+                    draft.state.set_text(tr("Delete saved chat and task history? This cannot be undone."));
+                    draft.save.hide();
+                    draft.clear.show();
+                    draft.cancel.grab_focus();
+                }
+                return;
+            }
+            draft.changed();
+            // The shell rechecks active requests at commit time. Failed saves
+            // preserve the entire draft so the user can retry or cancel.
+            match shell.edit_workspace(id, &draft.name.text(), draft.access()) {
+                Ok(()) => {
+                    let registry=shell.workspace_registry();
+                    let pending=registry.history_pending(id);
+                    if let Some(previous)=back.filter(|_| !pending) {
+                        shell.show(previous);
+                    } else if let Some(saved)=registry.find(id) {
+                        // A standalone editor may belong to a different
+                        // workspace than the one currently on screen.
+                        draft.saved.replace(saved.clone());
+                        // The persistent footer now says Saved. A transient toast
+                        // would cover a subsequent warning in a tall frame.
+                        draft.reset();
+                        draft.set_pending(pending);
+                    }
+                },
+                Err(message) => show_error(&draft.error, tr(&message)),
+            }
+        }));
     }
-    page
+    draft.name.connect_activate(clone!(@weak draft => move |_| {
+        if draft.save.is_mapped() && draft.save.is_sensitive() { draft.save.emit_clicked(); }
+    }));
+    draft.changed();
+    if back.is_some() {
+        if home {
+            focus(&draft.cancel);
+        } else {
+            focus(&draft.name);
+        }
+    }
+    // Only the complete page owns the editor. Retaining an old child
+    // button cannot keep an editor alive or commit a stale permission.
+    page.connect_map(clone!(@weak shell,@strong draft=>move |_| {
+        draft.set_pending(shell.workspace_registry().history_pending(id));
+        draft.changed();
+    }));
+    if back.is_some() {
+        ui::window::wrap(&header(shell, tr("Workspace settings"), back), &page)
+    } else {
+        page
+    }
 }
 
 fn confirm_archive(shell: &Rc<Shell>, project: &Project) -> gtk::Box {
     let id = project.id;
     let page = ui::vbox(12);
-    page.add(&header(shell, "Archive workspace?", Some(Page::Workspaces)));
+    let head = header(shell, "Archive workspace?", Some(Page::Workspaces));
     let form = ui::vbox(12);
     form.add(&ui::short(&project.name, "workspace-name", 60));
     form.add(&location(project, 64));
@@ -598,7 +1056,8 @@ fn confirm_archive(shell: &Rc<Shell>, project: &Project) -> gtk::Box {
     let actions = ui::hbox(8);
     let confirm = ui::button("Archive workspace", "workspace-confirm");
     confirm.set_widget_name("workspace-confirm-archive");
-    confirm.connect_clicked(clone!(@weak shell, @weak error => move |_| {
+    confirm.connect_clicked(clone!(@weak shell, @weak error => move |button| {
+        if !button.is_mapped() || !button.is_sensitive() { return; }
         if let Err(message) = shell.archive_workspace(id) {
             show_error(&error, &message);
         }
@@ -609,7 +1068,7 @@ fn confirm_archive(shell: &Rc<Shell>, project: &Project) -> gtk::Box {
     actions.pack_end(&cancel, false, false, 0);
     page.add(&actions);
     focus(&cancel);
-    page
+    ui::window::wrap(&head, &page)
 }
 
 #[cfg(test)]

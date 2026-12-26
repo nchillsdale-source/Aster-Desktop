@@ -1,0 +1,18 @@
+.backups .backup-label { font-weight: 600; }
+.backups .backup-active {
+    background-color: rgba(255,179,139,.12);
+    color: #ffc39e;
+}
+.backups .pref-group checkbutton { padding: 3px 5px; }
+.backups .pref-group checkbutton:hover {
+    background: rgba(255,255,255,.035);
+    border-radius: 6px;
+}
+.backups expander > title { padding: 6px 0; }
+.backups textview text { padding: 8px; font-size: 13px; }
+.backups .pref-group checkbutton check { margin-right: 6px; }
+.backups .pref-group checkbutton check:checked {
+    color: #30201c;
+    background: #ffb38b;
+    border-color: #ffb38b;
+}

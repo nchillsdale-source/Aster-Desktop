@@ -92,6 +92,8 @@ fn exercise(home: &Path) {
     let styles = gtk::CssProvider::new();
     let css = concat!(
         include_str!("../../assets/base.css"),
+        include_str!("../../assets/settings.css"),
+        include_str!("../../assets/panel.css"),
         include_str!("../../assets/launcher.css")
     );
     styles.load_from_data(css.as_bytes()).unwrap();
@@ -103,6 +105,19 @@ fn exercise(home: &Path) {
     let launcher = Launcher::new();
     let apps = launcher.catalog.snapshot();
     assert_eq!(apps.len(), 24, "NoDisplay and host apps must be excluded");
+    // The names starting with "Fixture 1" come before the other matches
+    // "Fixture 01" and "Fixture 21". Retain order within each rank even
+    // when the caller restricts the list to favorites.
+    let matches =
+        super::catalog::search(&apps, "fixture 1", false, |id| id != "fixture-12.desktop");
+    assert_eq!(
+        matches,
+        (10..20)
+            .filter(|&i| i != 12)
+            .chain([1, 21])
+            .map(super::catalog::Hit::App)
+            .collect::<Vec<_>>()
+    );
     for app in apps.iter() {
         assert!(app.id.starts_with("fixture-"));
         assert_eq!(app.info.executable(), Path::new("/usr/bin/touch"));
@@ -115,6 +130,7 @@ fn exercise(home: &Path) {
     let closed = Rc::new(Cell::new(0));
     let close = Rc::new(glib::clone!(@strong closed => move || closed.set(closed.get() + 1)));
     let window = gtk::OffscreenWindow::new();
+    retired_rows(&launcher, &window);
     let menu = launcher.menu(close.clone());
     show(&window, &menu);
     assert_eq!(count(&menu), 6);
@@ -125,6 +141,10 @@ fn exercise(home: &Path) {
     assert!(launcher.pins().is_empty());
     press(&menu, key::p, true);
     press(&menu, key::Down, false);
+    assert!(entry(&menu)
+        .accessible()
+        .and_then(|a| a.description())
+        .is_some_and(|text| text.contains("Fixture 01, 2 of 24")));
     press(&menu, key::d, true);
     press(&menu, key::_2, true);
     assert_eq!(count(&menu), 1);
@@ -216,8 +236,136 @@ fn exercise(home: &Path) {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+    window.remove(&quick);
+    settings_navigation(&launcher, &window);
     window.close();
     workspace_round_trip(&launcher);
+}
+
+fn retired_rows(launcher: &Launcher, window: &gtk::OffscreenWindow) {
+    let closed = Rc::new(Cell::new(false));
+    let menu = launcher.menu(Rc::new(
+        glib::clone!(@strong closed => move || closed.set(true)),
+    ));
+    show(window, &menu);
+    let search = entry(&menu);
+    // These shell shortcuts overlap the pin shortcut. Neither is Ctrl+P.
+    // Consume the synthetic event before GTK's keymap handler, which
+    // expects a native GDK window and hardware keycode.
+    let passed = Rc::new(Cell::new(0));
+    let tail = search.connect_key_press_event(glib::clone!(@strong passed => move |_, _| {
+        passed.set(passed.get() + 1);
+        glib::Propagation::Stop
+    }));
+    for extra in [gdk::ModifierType::SHIFT_MASK, gdk::ModifierType::MOD1_MASK] {
+        let mut event = gdk::Event::new(gdk::EventType::KeyPress);
+        let fields = event.downcast_mut::<gdk::EventKey>().unwrap().as_mut();
+        fields.keyval = *key::p;
+        fields.state = (gdk::ModifierType::CONTROL_MASK | extra).bits();
+        search.emit_by_name::<bool>("key-press-event", &[&event]);
+        assert!(launcher.pins().is_empty());
+    }
+    search.disconnect(tail);
+    assert_eq!(passed.get(), 2);
+    // Retain an entire row while a new query replaces it, then deliver the
+    // old signals. The search field is still mapped, but these buttons are not.
+    let row = widgets(&menu)
+        .into_iter()
+        .find(|w| w.is::<gtk::Overlay>() && w.style_context().has_class("launch-active"))
+        .unwrap();
+    search.set_text("Fixture 07");
+    assert_eq!(selected(&menu), "Fixture 07");
+    click(&row, "Fixture 00");
+    click(&row, "Pin to taskbar");
+    click(&row, "Add to favorites");
+    assert!(!closed.get());
+    window.remove(&menu);
+    search.emit_activate();
+    press(&menu, key::p, true);
+    press(&menu, key::d, true);
+    assert!(!closed.get(), "dismissing Start invalidates its entry");
+    assert!(launcher.pins().is_empty());
+    assert!(launcher.prefs.borrow().favorites.is_empty());
+}
+
+fn settings_navigation(launcher: &Launcher, window: &gtk::OffscreenWindow) {
+    let opened = Rc::new(Cell::new(0));
+    launcher.set_open_settings(Rc::new(
+        glib::clone!(@strong opened => move || opened.set(opened.get() + 1)),
+    ));
+    let menu = launcher.menu(Rc::new(|| {}));
+    show(window, &menu);
+    assert_eq!(count(&menu), 6, "keep every application slot");
+    click(&menu, "Aster Settings");
+    assert_eq!(opened.get(), 1);
+    window.remove(&menu);
+    click(&menu, "Aster Settings");
+    assert_eq!(opened.get(), 1, "ignore a detached Start button");
+
+    let quick = launcher.quick(Rc::new(|| {}));
+    show(window, &quick);
+    let search = entry(&quick);
+    assert_eq!(count(&quick), 5);
+    search.set_text("Aster se");
+    assert_eq!(selected(&quick), "Aster Settings");
+    search.emit_activate();
+    search.set_text("ASTER SETTINGS");
+    click(&quick, "Aster Settings");
+    assert_eq!(opened.get(), 3, "Enter and click use the shell callback");
+    search.set_text("settings");
+    assert_eq!(count(&quick), 0);
+    search.set_text("Fixture 01");
+    assert_eq!(selected(&quick), "Fixture 01");
+    window.remove(&quick);
+
+    let preferences = launcher.preferences(None);
+    show(window, &preferences);
+    assert_eq!(titlebars(&preferences), 0, "Settings owns the only frame");
+    assert!(widgets(&preferences)
+        .iter()
+        .any(|w| w.widget_name() == "start-preview"));
+    assert!(!widgets(&preferences)
+        .iter()
+        .filter_map(|w| w.downcast_ref::<gtk::Button>())
+        .any(|b| b.label().as_deref() == Some("Done")));
+    click(&preferences, "Grid");
+    assert!(Launcher::new().prefs.borrow().grid, "save immediately");
+    click(&preferences, "Reset defaults");
+    assert!(!Launcher::new().prefs.borrow().grid);
+    assert_eq!(count(&preferences), 0, "Reset stays within Aster Settings");
+    window.remove(&preferences);
+
+    // In the shell, the gear and Done cross the boundary between an
+    // anchored popup and a movable window. Reset stays on the same frame.
+    let routed = Launcher::new();
+    let routes = Rc::new(RefCell::new(Vec::new()));
+    routed.set_open_menu_page(Rc::new(glib::clone!(@strong routes => move |settings| {
+        routes.borrow_mut().push(settings);
+    })));
+    let menu = routed.menu(Rc::new(|| {}));
+    show(window, &menu);
+    click(&menu, "Customize Start menu");
+    assert_eq!(*routes.borrow(), [true]);
+    assert_eq!(titlebars(&menu), 0, "Start remains an anchored popup");
+    window.remove(&menu);
+    click(&menu, "Customize Start menu");
+    let settings = routed.settings(Rc::new(|| {}));
+    show(window, &settings);
+    assert_eq!(titlebars(&settings), 1);
+    click(&settings, "Reset defaults");
+    assert_eq!(titlebars(&settings), 1);
+    assert_eq!(*routes.borrow(), [true]);
+    click(&settings, "Done");
+    window.remove(&settings);
+    click(&settings, "Done");
+    assert_eq!(*routes.borrow(), [true, false], "ignore detached controls");
+}
+
+fn titlebars(root: &gtk::Widget) -> usize {
+    widgets(root)
+        .iter()
+        .filter(|w| w.widget_name() == "aster-titlebar")
+        .count()
 }
 
 fn workspace_round_trip(launcher: &Launcher) {
@@ -260,12 +408,17 @@ fn workspace_round_trip(launcher: &Launcher) {
     fs::remove_dir(&blocked).unwrap();
     launcher.flush_for_switch().unwrap();
     let menu = launcher.menu(Rc::new(|| {}));
+    // A valid edit comes from a mapped menu. Detached controls above
+    // represent delayed events from a previous workspace and are inert.
+    let window = gtk::OffscreenWindow::new();
+    show(&window, &menu);
     press(&menu, key::Down, false);
     press(&menu, key::d, true);
     click(&menu, "Customize Start menu");
     click(&menu, "Grid");
     click(&menu, "Done");
     assert_eq!(count(&menu), 12);
+    window.remove(&menu);
     launcher.switch_workspace(0);
     press(&old_menu, key::p, true);
     press(&old_menu, key::d, true);

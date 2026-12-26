@@ -1,0 +1,3 @@
+# Aster-only fallback. Personal defaults always take precedence.
+[Default Applications]
+inode/directory=io.asterdesktop.Lumen.desktop;

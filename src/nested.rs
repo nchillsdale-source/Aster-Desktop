@@ -2,6 +2,9 @@
 //! Inside our private COSMIC compositor the wallpaper, taskbar and open
 //! overlays have different stacking and input requirements. Keep them on
 //! separate native Wayland surfaces so real windows fit between them.
+mod outputs;
+pub(crate) use outputs::{current_connector, primary, refresh_backgrounds, set_primary};
+
 use glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 use libloading::Library;
@@ -30,6 +33,7 @@ struct Api {
     layer: Set,
     anchor: Anchor,
     keyboard: Set,
+    monitor: unsafe extern "C" fn(Window, *mut gdk::ffi::GdkMonitor),
     zone: Set,
 }
 
@@ -55,6 +59,7 @@ impl Api {
                 layer: symbol!("set_layer"),
                 anchor: symbol!("set_anchor"),
                 keyboard: symbol!("set_keyboard_mode"),
+                monitor: symbol!("set_monitor"),
                 zone: symbol!("set_exclusive_zone"),
                 _library: lib,
             })
@@ -86,7 +91,9 @@ pub struct Layers {
     api: &'static Api,
     pub panel: gtk::Window,
     pub controls: gtk::Window,
+    behind_clients: Cell<bool>,
     reservation: Cell<Option<(bool, i32)>>,
+    outputs: std::cell::OnceCell<std::rc::Rc<outputs::Outputs>>,
 }
 
 impl Layers {
@@ -114,8 +121,21 @@ impl Layers {
             api,
             panel,
             controls,
+            behind_clients: Cell::new(false),
             reservation: Cell::new(None),
+            outputs: std::cell::OnceCell::new(),
         })
+    }
+
+    pub fn watch_outputs(
+        &self,
+        background: &gtk::Window,
+        board: &std::rc::Rc<crate::widgets::Board>,
+    ) {
+        if crate::session::standalone() {
+            self.outputs
+                .get_or_init(|| outputs::Outputs::new(self, background, board));
+        }
     }
 
     pub fn reserve(&self, top: bool, pixels: i32) {
@@ -192,9 +212,36 @@ impl Layers {
         unsafe {
             (self.api.keyboard)(self.controls.to_glib_none().0, 0);
         }
-        self.controls.show_all();
+        self.controls.show();
         self.controls
             .input_shape_combine_region(Some(&cairo::Region::create()));
+    }
+
+    /// Let a system agent open a normal Wayland window above Settings.
+    /// Changing layer on COSMIC preserves the surface and its mapped child
+    /// widgets. Hiding the surface instead would cancel the device request.
+    pub fn behind_clients(&self, behind: bool) {
+        if self.behind_clients.replace(behind) == behind {
+            return;
+        }
+        let raw = self.controls.to_glib_none().0;
+        // SAFETY: Main-thread call on the initialized layer surface. Layer
+        // shell's bottom (1) sits below clients, overlay (3) above them.
+        unsafe {
+            if behind {
+                (self.api.keyboard)(raw, 0);
+            }
+            (self.api.layer)(raw, if behind { 1 } else { 3 });
+        }
+        // Keep the pointer region. The lowered surface cannot intercept
+        // clicks on clients above it, and its exposed area must not leak
+        // clicks through Settings into the desktop widgets underneath.
+        self.controls.queue_draw();
+        self.controls.display().flush();
+    }
+
+    pub fn is_behind_clients(&self) -> bool {
+        self.behind_clients.get()
     }
 
     /// Keep the overlay unmapped until its first use. Some compositors
@@ -203,6 +250,9 @@ impl Layers {
     /// instead. It then receives no pointer events, and a click on any
     /// client, widget or the panel transfers keyboard focus as usual.
     pub fn overlay(&self, open: bool, menu: bool) {
+        if self.behind_clients.get() {
+            return;
+        }
         if !open && !self.controls.is_mapped() {
             return;
         }
@@ -219,7 +269,7 @@ impl Layers {
             return;
         }
         if !self.controls.is_visible() {
-            self.controls.show_all();
+            self.controls.show();
         }
     }
 
@@ -234,6 +284,9 @@ impl Layers {
     }
 
     pub fn shutdown(&self) {
+        if let Some(outputs) = self.outputs.get() {
+            outputs.shutdown();
+        }
         self.controls.hide();
         self.panel.hide();
     }

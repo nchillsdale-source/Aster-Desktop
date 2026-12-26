@@ -48,8 +48,8 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, recipe: &Recipe) -> Vie
     let menu = ui::icon_button("view-more-horizontal-symbolic", "Edit widget");
     menu.style_context().add_class("widget-edit");
     let weak = Rc::downgrade(board);
-    menu.connect_clicked(move |_| {
-        if let Some(board) = weak.upgrade() {
+    menu.connect_clicked(move |button| {
+        if let Some(board) = weak.upgrade().filter(|_| button.is_mapped()) {
             (board.open)(Some(index));
         }
     });
@@ -63,6 +63,9 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, recipe: &Recipe) -> Vie
             view.samples_metrics = true;
         }
         Kind::Note => note(&outer, recipe, board, index),
+        Kind::GitOverview => board.git.attach(&outer, board, index, recipe.live_git),
+        Kind::AgentQueue => board.agent_card(&outer),
+        Kind::FileChanges => board.changes.attach(&outer),
         Kind::Custom => {
             let body = ui::label("", "custom-text");
             body.set_line_wrap(true);
@@ -193,13 +196,13 @@ fn monitor(recipe: &Recipe) -> Live {
 fn note(parent: &gtk::Box, recipe: &Recipe, board: &Rc<Workspace>, index: usize) {
     let area = gtk::Overlay::new();
     let text = gtk::TextView::new();
+    ui::accessible_name(&text, &recipe.title);
     text.set_wrap_mode(gtk::WrapMode::WordChar);
     text.set_pixels_below_lines(4);
     text.style_context().add_class("note-text");
     let buffer = text.buffer().expect("GTK creates a text buffer");
     buffer.set_text(&recipe.text);
-    let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    let scroll = crate::ui::scroller();
     scroll.add(&text);
     area.add(&scroll);
     let hint = ui::label("Write a note…", "note-placeholder");

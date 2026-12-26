@@ -6,7 +6,7 @@
 //! surface through `ImageSurfaceDataOwned::into_inner` without copying pixels.
 
 use super::Fit;
-use cairo::{Context, Format, ImageSurface, ImageSurfaceDataOwned};
+use cairo::{Content, Context, Format, ImageSurface, ImageSurfaceDataOwned, RecordingSurface};
 use glib::translate::{from_glib_full, ToGlibPtr};
 use libloading::Library;
 use std::{ptr, sync::OnceLock};
@@ -106,7 +106,25 @@ fn message(error: *mut glib::ffi::GError, fallback: &str) -> String {
     )
 }
 
-fn canvas(xml: &str, width: i32, height: i32) -> Result<ImageSurface, String> {
+/// Rasterize a small, trusted, compile-time SVG on a transparent square.
+/// Lumen supplies only bundled artwork. User-selected documents must keep
+/// going through their separate validation and isolated preview pipeline.
+pub(crate) fn icon(xml: &'static str, size: i32) -> Option<ImageSurface> {
+    let api = Api::get().ok()?;
+    check_canvas(xml, size, size).ok()?;
+    let surface = ImageSurface::create(Format::ARgb32, size, size).ok()?;
+    let cr = Context::new(&surface).ok()?;
+    let viewport = Viewport {
+        x: 0.,
+        y: 0.,
+        width: f64::from(size),
+        height: f64::from(size),
+    };
+    api.paint(xml, &cr, &viewport).ok()?;
+    Some(surface)
+}
+
+fn check_canvas(xml: &str, width: i32, height: i32) -> Result<(), String> {
     // An 8K frame fits in 128 MiB. Reject impossible allocations before
     // multiplying dimensions or passing an invalid canvas to Cairo.
     if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > 32 * 1024 * 1024 {
@@ -115,7 +133,7 @@ fn canvas(xml: &str, width: i32, height: i32) -> Result<ImageSurface, String> {
     if xml.trim().is_empty() {
         return Err("The SVG document is empty".into());
     }
-    ImageSurface::create(Format::ARgb32, width, height).map_err(|e| e.to_string())
+    Ok(())
 }
 
 pub(super) fn render(
@@ -126,7 +144,8 @@ pub(super) fn render(
     fit: Fit,
 ) -> Result<ImageSurfaceDataOwned, String> {
     let api = Api::get()?;
-    let surface = canvas(xml, width, height)?;
+    check_canvas(xml, width, height)?;
+    let surface = ImageSurface::create(Format::ARgb32, width, height).map_err(|e| e.to_string())?;
     {
         let cr = Context::new(&surface).map_err(|e| e.to_string())?;
         cr.set_source_rgb(12.0 / 255.0, 20.0 / 255.0, 37.0 / 255.0);
@@ -179,29 +198,149 @@ pub(super) fn render(
 /// Cairo stores premultiplied ARGB32, including partially covered edges.
 pub(super) struct Layer {
     pub pixels: ImageSurfaceDataOwned,
-    pub x: i32,
-    pub y: i32,
+    pub x: f64,
+    pub y: f64,
+    pub step: (f64, f64),
     // A moving object touching our enlarged offscreen canvas might have
     // artwork outside it. The full vector renderer can still draw it safely.
     pub clipped: bool,
 }
 
-/// Rasterize a reusable piece of the artwork once at load time. A newly
-/// allocated Cairo image is transparent, so the other pieces can show
-/// through it. The caller supplies the full artwork's aspect and size.
-pub(super) fn layer(xml: &str, width: i32, height: i32) -> Result<Option<Layer>, String> {
-    let api = Api::get()?;
-    let surface = canvas(xml, width, height)?;
-    let viewport = Viewport {
-        x: 0.0,
-        y: 0.0,
-        width: f64::from(width),
-        height: f64::from(height),
-    };
+const ALPHA: usize = if cfg!(target_endian = "little") { 3 } else { 0 };
+
+impl Layer {
+    /// Check once on the worker, before CPU playback. A single translucent
+    /// pixel or a cropped edge still requires the normal backdrop.
+    pub fn opaque_canvas(&self, width: i32, height: i32) -> bool {
+        let pixels = self.pixels.as_ref().as_chunks::<4>().0;
+        pixels.len() == width as usize * height as usize
+            && pixels.iter().all(|pixel| pixel[ALPHA] == 255)
+    }
+}
+
+/// A fixed bottom layer gets its full allocation before dividing the
+/// remaining space. Render it directly to avoid retaining a display list
+/// for what is usually the most complex artwork in the scene.
+pub(super) fn background(xml: &str, width: i32, height: i32) -> Result<Option<Layer>, String> {
+    check_canvas(xml, width, height)?;
+    let surface = ImageSurface::create(Format::ARgb32, width, height).map_err(|e| e.to_string())?;
     {
         let cr = Context::new(&surface).map_err(|e| e.to_string())?;
-        api.paint(xml, &cr, &viewport)?;
+        Api::get()?.paint(
+            xml,
+            &cr,
+            &Viewport {
+                x: 0.,
+                y: 0.,
+                width: f64::from(width),
+                height: f64::from(height),
+            },
+        )?;
     }
+    trim(surface)
+}
+
+/// Record vector commands on the worker before allocating pixels. A small
+/// moving light should cost the size of its ink, even on a 4K display.
+/// Keeping these recordings only until rasterization also lets us divide
+/// the texture budget using actual drawing bounds, without parsing twice.
+pub(super) struct Picture {
+    drawing: RecordingSurface,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+impl Picture {
+    pub fn record(xml: &str, width: i32, height: i32, moving: bool) -> Result<Self, String> {
+        check_canvas(xml, width, height)?;
+        let (w, h) = (f64::from(width), f64::from(height));
+        // Capture every command in a moving group before deciding if its
+        // ink fits. Clipping here could discard an isolated offscreen shape
+        // without leaving a single edge pixel to warn us. Recording commands
+        // allocates no canvas bitmap. Fixed groups can be clipped immediately.
+        let bounds = (!moving).then(|| cairo::Rectangle::new(0., 0., w, h));
+        let drawing =
+            RecordingSurface::create(Content::ColorAlpha, bounds).map_err(|e| e.to_string())?;
+        {
+            let cr = Context::new(&drawing).map_err(|e| e.to_string())?;
+            Api::get()?.paint(
+                xml,
+                &cr,
+                &Viewport {
+                    x: 0.,
+                    y: 0.,
+                    width: w,
+                    height: h,
+                },
+            )?;
+        }
+        // Allow for subpixel coverage and keep a transparent gutter even
+        // after the largest overlays are reduced to a fraction of their
+        // nominal density. trim() removes excess space after rasterizing.
+        const MARGIN: f64 = 16.;
+        let (x, y, iw, ih) = drawing.ink_extents();
+        // Keep the same 15% offscreen allowance on each edge. A wider
+        // motion needs whole-document rendering so a later pan or rotation
+        // can bring every shape into view. Bound before converting to i32
+        // or allocating a pixel buffer, even for extreme SVG coordinates.
+        let apron = if moving { 0.15 } else { 0. };
+        let (mx, my) = ((apron * w).ceil(), (apron * h).ceil());
+        if ![x, y, iw, ih].into_iter().all(f64::is_finite)
+            || (moving && (x < -mx || y < -my || x + iw > w + mx || y + ih > h + my))
+        {
+            return Err("Moving artwork extends beyond the layer cache".into());
+        }
+        let left = (x.floor() - MARGIN).clamp(-mx, w + mx);
+        let top = (y.floor() - MARGIN).clamp(-my, h + my);
+        let right = ((x + iw).ceil() + MARGIN).clamp(left, w + mx);
+        let bottom = ((y + ih).ceil() + MARGIN).clamp(top, h + my);
+        Ok(Self {
+            drawing,
+            x: left as i32,
+            y: top as i32,
+            w: ((right - left) as i32).max(1),
+            h: ((bottom - top) as i32).max(1),
+        })
+    }
+
+    pub fn pixels(&self) -> usize {
+        self.w as usize * self.h as usize
+    }
+
+    /// Render just the ink rectangle. Return its coordinates and the
+    /// distance per texel in the original full-density picture so resizing
+    /// a large overlay never changes its location or the path of its motion.
+    pub fn rasterize(self, budget: usize) -> Result<Option<Layer>, String> {
+        let shrink = (budget as f64 / self.pixels() as f64)
+            .sqrt()
+            .min(8192. / f64::from(self.w.max(self.h)))
+            .min(1.);
+        let w = (f64::from(self.w) * shrink).floor().max(1.) as i32;
+        let h = (f64::from(self.h) * shrink).floor().max(1.) as i32;
+        let dx = f64::from(self.w) / f64::from(w);
+        let dy = f64::from(self.h) / f64::from(h);
+        let surface = ImageSurface::create(Format::ARgb32, w, h).map_err(|e| e.to_string())?;
+        {
+            let cr = Context::new(&surface).map_err(|e| e.to_string())?;
+            cr.scale(1. / dx, 1. / dy);
+            cr.set_source_surface(&self.drawing, -f64::from(self.x), -f64::from(self.y))
+                .map_err(|e| e.to_string())?;
+            cr.paint().map_err(|e| e.to_string())?;
+        }
+        let mut layer = trim(surface)?;
+        if let Some(layer) = &mut layer {
+            layer.x = f64::from(self.x) + layer.x * dx;
+            layer.y = f64::from(self.y) + layer.y * dy;
+            layer.step = (dx, dy);
+        }
+        Ok(layer)
+    }
+}
+
+fn trim(surface: ImageSurface) -> Result<Option<Layer>, String> {
+    let (width, height) = (surface.width(), surface.height());
 
     // A small moving shape can occupy a tiny fraction of the display.
     // Find nontransparent bounds from the actual raster, so gradients,
@@ -209,7 +348,7 @@ pub(super) fn layer(xml: &str, width: i32, height: i32) -> Result<Option<Layer>,
     let stride = surface.stride() as usize;
     let pixels = surface.take_data().map_err(|e| e.to_string())?;
     let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
-    let visible = |pixel: &[u8; 4]| pixel[if cfg!(target_endian = "little") { 3 } else { 0 }] != 0;
+    let visible = |pixel: &[u8; 4]| pixel[ALPHA] != 0;
     for (y, row) in pixels.chunks_exact(stride).enumerate() {
         let row = row[..width as usize * 4].as_chunks::<4>().0;
         if let Some(first) = row.iter().position(visible) {
@@ -234,8 +373,9 @@ pub(super) fn layer(xml: &str, width: i32, height: i32) -> Result<Option<Layer>,
     if (w, h) == (width, height) {
         return Ok(Some(Layer {
             pixels,
-            x: 0,
-            y: 0,
+            x: 0.,
+            y: 0.,
+            step: (1., 1.),
             clipped,
         }));
     }
@@ -254,8 +394,9 @@ pub(super) fn layer(xml: &str, width: i32, height: i32) -> Result<Option<Layer>,
     }
     Ok(Some(Layer {
         pixels: cropped.take_data().map_err(|e| e.to_string())?,
-        x,
-        y,
+        x: f64::from(x),
+        y: f64::from(y),
+        step: (1., 1.),
         clipped,
     }))
 }
@@ -263,6 +404,12 @@ pub(super) fn layer(xml: &str, width: i32, height: i32) -> Result<Option<Layer>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn layer(xml: &str, width: i32, height: i32) -> Result<Option<Layer>, String> {
+        let picture = Picture::record(xml, width, height, false)?;
+        let budget = picture.pixels();
+        picture.rasterize(budget)
+    }
 
     const STRIPES: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">
         <rect width="20" height="10" fill="lime"/>
@@ -332,7 +479,7 @@ mod tests {
             pixels: data, x, y, ..
         } = layer(svg, 20, 12).unwrap().unwrap();
         let surface = data.into_inner();
-        assert_eq!((x, y, surface.width(), surface.height()), (7, 3, 4, 6));
+        assert_eq!((x, y, surface.width(), surface.height()), (7., 3., 4, 6));
         let pixels = surface.take_data().unwrap();
         for (i, bytes) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let pixel = u32::from_ne_bytes(*bytes);
@@ -353,7 +500,7 @@ mod tests {
         </svg>"#;
         let Layer { pixels, x, y, .. } = layer(svg, 10, 5).unwrap().unwrap();
         let surface = pixels.into_inner();
-        assert_eq!((x, y, surface.width(), surface.height()), (8, 0, 2, 2));
+        assert_eq!((x, y, surface.width(), surface.height()), (8., 0., 2, 2));
         let pixels = surface.take_data().unwrap();
         assert_eq!(
             u32::from_ne_bytes(pixels[4..8].try_into().unwrap()),
@@ -362,7 +509,7 @@ mod tests {
 
         let Layer { pixels, x, y, .. } = layer(STRIPES, 20, 10).unwrap().unwrap();
         let surface = pixels.into_inner();
-        assert_eq!((x, y, surface.width(), surface.height()), (0, 0, 20, 10));
+        assert_eq!((x, y, surface.width(), surface.height()), (0., 0., 20, 10));
     }
 
     #[test]

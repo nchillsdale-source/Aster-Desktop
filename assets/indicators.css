@@ -1,0 +1,23 @@
+/* Fixed logical dimensions. Client artwork cannot change the bar height. */
+#app-indicators button {
+    padding: 5px;
+    min-width: 18px;
+    min-height: 18px;
+}
+#app-indicators button.indicator-attention,
+#app-indicator-menu button.indicator-attention {
+    background: rgba(255, 179, 139, .13);
+    box-shadow: inset 0 -2px #ffb38b;
+}
+#app-indicator-menu button { padding: 7px 10px; }
+#app-indicator-menu button:disabled { opacity: .5; }
+#app-indicator-menu .indicator-heading {
+    color: #a5acb9;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 5px 8px;
+}
+#app-indicator-menu .indicator-toggle {
+    color: #ffb38b;
+    min-width: 16px;
+}

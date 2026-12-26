@@ -1,0 +1,293 @@
+//! Compositor-free fixtures. These are always safe to run on Plasma.
+use super::layout::*;
+
+fn sample(count: u64) -> Layout {
+    let mode = Mode {
+        w: 1920,
+        h: 1080,
+        mhz: 59_940,
+    };
+    Layout {
+        serial: 10,
+        outputs: (0..count)
+            .map(|index| Output {
+                id: index + 1,
+                name: format!("DP-{}", index + 1),
+                model: "Same model".into(),
+                modes: vec![
+                    mode,
+                    Mode {
+                        mhz: 60_000,
+                        ..mode
+                    },
+                    Mode {
+                        w: 1280,
+                        h: 720,
+                        ..mode
+                    },
+                ],
+                preferred: Some(mode),
+                mirrored: false,
+                current: Choice {
+                    mode,
+                    x: 1920 * index as i32,
+                    y: 0,
+                    on: true,
+                    scale: 1000,
+                    transform: 0,
+                },
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn effective_pixel_size_and_rotation_are_precise() {
+    let layout = sample(2);
+    let mut values = layout.choices();
+    assert_eq!(values[0].mode.rate(), "59.94 Hz");
+    assert_eq!(layout.outputs[0].modes[1].rate(), "60 Hz");
+    let old = values[0];
+    values[0].scale = 1250;
+    layout.adapt(&mut values, 0, old);
+    assert_eq!(layout.outputs[0].logical(values[0]), (1536, 864));
+    assert_eq!(values[1].x, 1536);
+    assert!(layout.validate(Scope::Login, &values).is_ok());
+    let old = values[0];
+    values[0].transform = 1;
+    layout.adapt(&mut values, 0, old);
+    assert_eq!(layout.outputs[0].logical(values[0]), (864, 1536));
+    assert_eq!(values[1].x, 864);
+    assert!(layout.validate(Scope::Login, &values).is_ok());
+    values[0].transform = 5; // can't introduce a reflection
+    assert!(layout.validate(Scope::Login, &values).is_err());
+}
+
+#[test]
+fn scope_cannot_be_expanded_by_a_configuration_request() {
+    let mut private = sample(1);
+    assert!(private.editable(Scope::Virtual).is_err());
+    private.outputs[0].name = "WINIT-0".into();
+    private.outputs[0].current.transform = 6;
+    assert!(private.editable(Scope::Login).is_err());
+    let valid = Choice {
+        scale: 1250,
+        ..private.outputs[0].current
+    };
+    assert!(private.validate(Scope::Virtual, &[valid]).is_ok());
+    for candidate in [
+        Choice { on: false, ..valid },
+        Choice { x: 5, ..valid },
+        Choice { y: 5, ..valid },
+        Choice {
+            mode: private.outputs[0].modes[1],
+            ..valid
+        },
+        Choice {
+            transform: 7,
+            ..valid
+        },
+        Choice {
+            scale: 4500,
+            ..valid
+        },
+    ] {
+        assert!(private.validate(Scope::Virtual, &[candidate]).is_err());
+    }
+    private.outputs.push(sample(1).outputs.remove(0));
+    assert!(private.editable(Scope::Virtual).is_err());
+    // This is independent of any ambient login environment.
+    assert!(super::guard::endpoint(false).is_none());
+}
+
+#[test]
+fn malformed_and_unrestorable_layouts_are_read_only() {
+    let mut layout = sample(1);
+    let old = layout.outputs[0].current;
+    assert!(layout.validate(Scope::Login, &[]).is_err());
+    for candidate in [
+        Choice { on: false, ..old },
+        Choice { x: -1, ..old },
+        Choice { scale: 0, ..old },
+        Choice {
+            transform: 22,
+            ..old
+        },
+        Choice { scale: 4000, ..old }, // no space for settings
+        Choice {
+            mode: Mode {
+                mhz: 75_000,
+                ..old.mode
+            },
+            ..old
+        },
+    ] {
+        assert!(layout.validate(Scope::Login, &[candidate]).is_err());
+    }
+    layout.outputs[0].mirrored = true;
+    assert!(layout.editable(Scope::Login).is_err());
+    layout.outputs[0].mirrored = false;
+    layout.outputs[0].modes.clear();
+    assert!(layout.editable(Scope::Login).is_err());
+    assert!(sample(0).editable(Scope::Login).is_err());
+}
+
+#[test]
+fn arrangement_requires_a_connected_path_with_positive_crossing_width() {
+    let layout = sample(3);
+    let mut v = layout.choices();
+    assert!(layout.validate(Scope::Login, &v).is_ok());
+    for (x, y) in [(3839, 0), (3841, 0), (3840, 1080)] {
+        (v[2].x, v[2].y) = (x, y);
+        assert!(layout.validate(Scope::Login, &v).is_err());
+    }
+    (v[2].x, v[2].y) = (-1920, 0);
+    normalize(&mut v);
+    assert_eq!(v[2].x, 0);
+    assert_eq!(v[0].x, 1920);
+    assert!(layout.validate(Scope::Login, &v).is_ok());
+    layout.arrange(&mut v, true);
+    assert_eq!((v[2].x, v[2].y), (0, 2160));
+    layout.toggle(&mut v, 1, false);
+    assert!(!v[1].on);
+    assert!(layout.validate(Scope::Login, &v).is_ok());
+    layout.toggle(&mut v, 1, true);
+    assert!(layout.validate(Scope::Login, &v).is_ok());
+    assert_eq!(v[1].x, 3840);
+}
+
+#[test]
+fn rollback_does_not_inherit_a_reused_port_or_overwrite_later_changes() {
+    let old = sample(2);
+    let mut trial = old.clone();
+    trial.serial += 1;
+    trial.outputs[0].current.mode = old.outputs[0].modes[1];
+    trial.outputs[1].current.scale = 1250;
+    let mut now = trial.clone();
+    assert_eq!(
+        now.rollback(Scope::Login, &old, &trial),
+        Some(old.choices())
+    );
+    now.outputs[1].id = 4; // same port, same model, different monitor
+    assert!(!now.same_heads(&old));
+    let values = now.rollback(Scope::Login, &old, &trial).unwrap();
+    assert_eq!(values[0], old.outputs[0].current);
+    assert_eq!(values[1], trial.outputs[1].current);
+    now.outputs[0].current.scale = 1500;
+    assert_eq!(now.rollback(Scope::Login, &old, &trial), None);
+    now.outputs[0].current = trial.outputs[0].current;
+    now.outputs[0].modes.remove(0);
+    assert_eq!(now.rollback(Scope::Login, &old, &trial), None);
+}
+
+#[test]
+fn cancelled_commits_do_not_enter_the_rollback_path() {
+    use super::{guard::confirmation, wire::Commit};
+    let old = sample(1);
+    let mut trial = old.clone();
+    trial.serial += 1;
+    trial.outputs[0].current.scale = 1250;
+    let values = trial.choices();
+    let check = |result| confirmation(&old, &values, result);
+    assert_eq!(check(Err("cancelled")), Err("cancelled"));
+    assert_eq!(check(Ok(Commit::Late)), Ok(None));
+    assert_eq!(check(Ok(Commit::Confirmed(old.clone()))), Ok(None));
+    assert_eq!(
+        check(Ok(Commit::Confirmed(trial.clone()))),
+        Ok(Some(trial.clone()))
+    );
+    trial.outputs[0].id += 1; // Replugged at the same scale.
+    assert_eq!(check(Ok(Commit::Confirmed(trial))), Ok(None));
+}
+
+#[test]
+fn rollback_checks_the_merged_geometry_after_replacement_or_another_edit() {
+    let old = sample(2);
+    let mut trial = old.clone();
+    trial.outputs[0].current.mode = old.outputs[0].modes[2]; // 1280 x 720
+    trial.outputs[1].current.x = 1280;
+    let mut now = trial.clone();
+    now.outputs[1].id += 10;
+    // Expanding the left screen would cover 640 pixels of its replacement
+    // neighbour. The reverse change would leave a 640-pixel gap.
+    assert!(now.validate(Scope::Login, &now.choices()).is_ok());
+    assert_eq!(now.rollback(Scope::Login, &old, &trial), None);
+    let mut reverse = old.clone();
+    reverse.outputs[1].id += 10;
+    assert_eq!(reverse.rollback(Scope::Login, &trial, &old), None);
+    // A new rate from another client also protects this head from edits.
+    now = trial.clone();
+    now.outputs[1].current.mode = old.outputs[1].modes[1];
+    assert_eq!(now.rollback(Scope::Login, &old, &trial), None);
+
+    // If the right screen was unplugged, the original left mode is safe.
+    now.outputs.pop();
+    assert_eq!(
+        now.rollback(Scope::Login, &old, &trial),
+        Some(vec![old.outputs[0].current])
+    );
+}
+
+#[test]
+fn rollback_never_turns_off_the_last_live_output() {
+    let mut old = sample(2);
+    old.outputs[1].current.on = false;
+    let mut trial = sample(2);
+    trial.outputs[0].current.on = false;
+    let mut now = trial.clone();
+    now.outputs.remove(0);
+    assert_eq!(now.rollback(Scope::Login, &old, &trial), None);
+}
+
+#[test]
+fn a_resize_during_preview_preserves_the_new_virtual_size() {
+    let mut old = sample(1);
+    old.outputs[0].name = "WINIT-0".into();
+    let mut trial = old.clone();
+    trial.outputs[0].current.scale = 1250;
+    let mut now = trial.clone();
+    now.outputs[0].current.mode = old.outputs[0].modes[2];
+    let values = now.rollback(Scope::Virtual, &old, &trial).unwrap();
+    assert_eq!(values[0].scale, 1000);
+    assert_eq!(values[0].mode, now.outputs[0].current.mode);
+    assert!(now.validate(Scope::Virtual, &values).is_ok());
+}
+
+/// Exercise the physical editor's widgets under a private KWin test. There
+/// is deliberately no display helper in this fixture. The whole draft
+/// stays in memory and no KMS configuration can be submitted.
+pub(crate) fn sample_panel() -> gtk::Box {
+    use gtk::prelude::*;
+    let (root, page) = super::view(true, Some(Scope::Login));
+    root.connect_map(move |_| {
+        page.updated(super::Update {
+            layout: sample(2),
+            confirming: false,
+            message: "Two-screen layout test".into(),
+        })
+    });
+    root
+}
+
+#[test]
+fn only_an_all_virtual_guest_can_refresh_modes_after_resume() {
+    use super::resume::virtual_only;
+    assert!(!virtual_only(&sample(0)));
+    let mut layout = sample(2);
+    assert!(!virtual_only(&layout));
+    for o in &mut layout.outputs {
+        o.name = format!("Virtual-{}", o.id);
+        o.model = "QEMU Monitor".into();
+    }
+    assert!(virtual_only(&layout));
+    layout.outputs[1].mirrored = true;
+    assert!(!virtual_only(&layout));
+    layout.outputs[1].mirrored = false;
+    layout.outputs[1].model = "Physical display".into();
+    assert!(!virtual_only(&layout));
+    layout.outputs[1].model = "QEMU Monitor".into();
+    for connector in ["DP-1", "Virtual-", "Virtual-1a", "WINIT-0"] {
+        layout.outputs[1].name = connector.into();
+        assert!(!virtual_only(&layout));
+    }
+}

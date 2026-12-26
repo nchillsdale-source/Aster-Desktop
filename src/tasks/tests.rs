@@ -6,6 +6,7 @@
 //! Use only the disposable application catalog and virtual input device
 //! provided by the Wayland test harness.
 
+mod projects;
 use super::*;
 use std::{
     env, fs,
@@ -186,6 +187,15 @@ fn task_strip() {
 
     strip.style(31, false, true, true, 450);
     pump(130);
+    // A pin-editor change can occur while the user navigates with Tab.
+    // Focus follows the app, even when its old slot goes to another pin.
+    buttons(&strip.content)[2].grab_focus();
+    assert!(buttons(&strip.content)[2].is_focus());
+    assert!(launcher.move_pin("dev-terms.desktop", "dev-notes.desktop"));
+    assert!(buttons(&strip.content)[3].is_focus());
+    assert!(launcher.move_pin("dev-terms.desktop", "dev-web.desktop"));
+    assert!(buttons(&strip.content)[2].is_focus());
+    pump(100);
     let first = &buttons(&strip.content)[0];
     let width = first.allocated_width();
     let image = first
@@ -212,6 +222,13 @@ fn task_strip() {
     pointer(b"bKLu");
     pump(200);
     assert!(!marker.exists(), "dragging must not launch an application");
+    assert!(!first.is_mapped());
+    first.clicked();
+    pump(100);
+    assert!(
+        !marker.exists(),
+        "retired pin must ignore delayed activation"
+    );
     assert_eq!(
         Launcher::new().pins()[1],
         "tests.desktop",
@@ -229,6 +246,8 @@ fn task_strip() {
     assert!(strip.menu_open());
     action(&menu, "Move right");
     assert!(!strip.menu_open());
+    action(&menu, "Unpin from taskbar");
+    assert_eq!(launcher.pins().len(), 4, "closed menu cannot act twice");
     assert_eq!(menu_events.get(), 2);
     assert_eq!(Launcher::new().pins()[0], "tests.desktop");
     let menu = context(&strip, &buttons(&strip.content)[1]);
@@ -251,8 +270,12 @@ fn task_strip() {
         pump(140);
         pointer(b"Jbu");
         let group = popup(&strip);
-        action(&group, "Source editor");
+        // Focus can change after the menu decides which verb to display.
+        // Its Activate command must not turn into a Minimize on delivery.
+        windows.activate(windows.list()[0].id);
         until(|| windows.list()[0].active);
+        action(&group, "Source editor");
+        assert!(windows.list()[0].active && !windows.list()[0].minimized);
         strip.style(20, true, false, false, 630);
         assert_eq!(buttons(&strip.content).len(), 4);
         pump(140);

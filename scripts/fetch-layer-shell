@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# A source checkout needs only GTK Layer Shell in addition to aster-comp.
+# Download one Fedora package, stage only its ABI 0 library and replace
+# the file atomically. No system install, RPM scriptlets or desktop access.
+set -euo pipefail
+unset CDPATH CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+cd -P -- "$(dirname -- "$0")/.."
+fail() { printf 'fetch-layer-shell: %s\n' "$*" >&2; exit 1; }
+case ${1:-} in
+    --help|-h) echo 'Usage: scripts/fetch-layer-shell   Download GTK Layer Shell for ./run --nested on Fedora.'; exit ;;
+esac
+(( $# == 0 )) || fail 'Usage: scripts/fetch-layer-shell'
+for tool in dnf5 rpmkeys rpm rpm2cpio cpio readelf nm; do
+    type -P "$tool" >/dev/null || fail "Missing tool $tool"
+done
+[[ ! -L build ]] || fail 'Refusing a linked build directory.'
+mkdir -p build
+stage=$(mktemp -d "$PWD/build/layer.XXXXXXXX")
+trap 'rm -rf --one-file-system -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$stage"/{tree,home}
+clean=(env -i PATH="$PATH" HOME="$stage/home" LC_ALL=C)
+arch=$(uname -m)
+"${clean[@]}" dnf5 --repo=fedora --repo=updates download --arch="$arch" \
+    --destdir="$stage" gtk-layer-shell
+
+# Require signatures as well as digests. An otherwise valid signed RPM for
+# another package or architecture must never become a desktop library.
+files=("$stage"/*.rpm)
+(( ${#files[@]} == 1 )) && [[ -f ${files[0]} && ! -L ${files[0]} ]] ||
+    fail 'Expected exactly one GTK Layer Shell RPM.'
+rpm=${files[0]}
+"${clean[@]}" rpmkeys --define '_pkgverify_level all' --checksig "$rpm"
+[[ $("${clean[@]}" rpm -qp --qf '%{NAME}.%{ARCH}' "$rpm") == "gtk-layer-shell.$arch" ]] ||
+    fail 'Unexpected package name or architecture.'
+soname=libgtk-layer-shell.so.0
+"${clean[@]}" rpm2cpio "$rpm" |
+    (cd "$stage/tree" && cpio --quiet -id --no-absolute-filenames --no-preserve-owner "./usr/lib64/$soname*" "usr/lib64/$soname*")
+lib="$stage/tree/usr/lib64"
+layer=$(realpath -e -- "$lib/$soname") || fail 'Missing GTK Layer Shell.'
+[[ -f $layer && ${layer%/*} == "$lib" ]] || fail 'Unexpected library path.'
+
+# Check exactly the entry points loaded by src/nested.rs. Inspect the ELF
+# without executing it or requiring a Wayland connection at build time.
+dynamic=$("${clean[@]}" readelf -d "$layer")
+[[ $dynamic == *"(SONAME)"*"[$soname]"* ]] || fail 'Wrong GTK Layer Shell ABI.'
+"${clean[@]}" nm -D --defined-only --format=just-symbols "$layer" >"$stage/symbols"
+for api in is_supported init_for_window set_namespace set_layer set_anchor \
+           set_keyboard_mode set_monitor set_exclusive_zone; do
+    grep -Fxq "gtk_layer_$api" "$stage/symbols" || fail "Missing gtk_layer_$api."
+done
+
+# Keep the historical search path for existing checkouts. Replacing the
+# SONAME itself also upgrades old symlink installs without writing through
+# the link or touching unrelated binaries, settings or previous targets.
+for dir in build/cosmic build/cosmic/usr build/cosmic/usr/lib64; do
+    [[ ! -L $dir ]] || fail 'Refusing a linked installation directory.'
+    mkdir -p -- "$dir"
+done
+dest=build/cosmic/usr/lib64/$soname
+mv -T --no-copy -- "$layer" "$dest" || fail 'Could not publish GTK Layer Shell. Previous version preserved.'
+printf 'Verified GTK Layer Shell at %s\n' "$dest"

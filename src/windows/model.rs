@@ -15,13 +15,18 @@ use super::{
             ZcosmicToplevelManagerV1 as Manager,
         },
     },
-    Task,
+    Placement, Task,
 };
+use std::rc::Rc;
 use wayland_client::{
     delegate_noop, event_created_child,
     globals::{registry_queue_init, GlobalListContents},
-    protocol::{wl_output::WlOutput, wl_registry, wl_seat::WlSeat},
-    Connection, Dispatch, EventQueue, QueueHandle,
+    protocol::{
+        wl_output::{self, WlOutput},
+        wl_registry,
+        wl_seat::WlSeat,
+    },
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
 };
 use wayland_protocols::ext::{
     foreign_toplevel_list::v1::client::{
@@ -42,6 +47,28 @@ struct Window {
     workspaces: Vec<Workspace>,
     previous_space: Option<Workspace>,
     sticky: bool,
+    refreshing: bool,
+}
+
+struct Output {
+    global: u32,
+    object: WlOutput,
+    connector: Option<Rc<str>>,
+}
+
+impl Output {
+    fn bind(
+        registry: &wl_registry::WlRegistry,
+        global: u32,
+        version: u32,
+        qh: &QueueHandle<Model>,
+    ) -> Self {
+        Self {
+            global,
+            object: registry.bind(global, version.min(4), qh, global),
+            connector: None,
+        }
+    }
 }
 
 pub(super) struct Model {
@@ -50,6 +77,7 @@ pub(super) struct Model {
     seat: WlSeat,
     active: Vec<Workspace>,
     windows: Vec<Window>,
+    outputs: Vec<Output>,
     last_id: u32,
     changed: bool,
     pub(super) available: bool,
@@ -65,13 +93,18 @@ impl Model {
         let (globals, mut queue) = registry_queue_init::<Self>(&conn).ok()?;
         let qh = queue.handle();
 
-        // The nested winit backend exposes a single, permanent seat and
-        // output. Bind the output before requesting window details or the
-        // compositor has no wl_output object to reference in geometry events.
+        // Bind every output before requesting window details. COSMIC can
+        // only mention wl_output objects already owned by this connection.
         let info = globals.bind(&qh, 3..=3, ()).ok()?;
         let manager = globals.bind(&qh, 1..=4, ()).ok()?;
         let seat = globals.bind(&qh, 1..=7, ()).ok()?;
-        let _: WlOutput = globals.bind(&qh, 1..=4, ()).ok()?;
+        let outputs = globals.contents().with_list(|available| {
+            available
+                .iter()
+                .filter(|g| g.interface == WlOutput::interface().name)
+                .map(|g| Output::bind(globals.registry(), g.name, g.version, &qh))
+                .collect()
+        });
         let _: Spaces = globals.bind(&qh, 1..=1, ()).ok()?;
         let _: List = globals.bind(&qh, 1..=1, ()).ok()?;
 
@@ -80,6 +113,7 @@ impl Model {
             manager,
             seat,
             windows: Vec::new(),
+            outputs,
             active: Vec::new(),
             last_id: 0,
             changed: false,
@@ -123,12 +157,15 @@ impl Model {
                 .is_some_and(|space| self.active.contains(space))
     }
 
-    pub(super) fn visible(&self) -> Vec<Task> {
+    pub(super) fn visible(&self) -> impl Iterator<Item = &Task> {
         self.windows
             .iter()
             .filter(|window| self.is_visible(window))
-            .map(|window| window.task.clone())
-            .collect()
+            .map(|window| &window.task)
+    }
+
+    pub(super) fn tracks(&self, id: u32) -> bool {
+        self.windows.iter().any(|window| window.task.id == id)
     }
 
     fn find(&self, id: u32) -> Option<&Window> {
@@ -142,10 +179,26 @@ impl Model {
         if window.task.active && !window.task.minimized {
             self.manager.set_minimized(&window.detail);
         } else {
-            if window.task.minimized {
-                self.manager.unset_minimized(&window.detail);
-            }
-            self.manager.activate(&window.detail, &self.seat);
+            self.focus(window);
+        }
+    }
+
+    fn focus(&self, window: &Window) {
+        if window.task.minimized {
+            self.manager.unset_minimized(&window.detail);
+        }
+        self.manager.activate(&window.detail, &self.seat);
+    }
+
+    pub(super) fn activate(&self, id: u32) {
+        if let Some(window) = self.find(id) {
+            self.focus(window);
+        }
+    }
+
+    pub(super) fn minimize(&self, id: u32) {
+        if let Some(window) = self.find(id) {
+            self.manager.set_minimized(&window.detail);
         }
     }
 
@@ -206,6 +259,7 @@ impl Dispatch<List, ()> for Model {
                     workspaces: Vec::new(),
                     previous_space: None,
                     sticky: false,
+                    refreshing: false,
                 });
             }
             list::Event::Finished => {
@@ -232,7 +286,7 @@ impl Dispatch<Handle, ()> for Model {
             return;
         };
         match event {
-            handle::Event::Title { title } => state.windows[i].task.title = title,
+            handle::Event::Title { title } => state.windows[i].task.title = super::caption(&title),
             handle::Event::AppId { app_id } => state.windows[i].task.app_id = app_id,
             handle::Event::Done => state.changed = true,
             handle::Event::Closed => {
@@ -273,6 +327,13 @@ impl Dispatch<Detail, ()> for Model {
         let Some(window) = state.windows.iter_mut().find(|w| &w.detail == handle) else {
             return;
         };
+        if std::mem::take(&mut window.refreshing) {
+            // New detail handles report a complete membership snapshot.
+            // Keep the old one visible until that first event arrives.
+            window.workspaces.clear();
+            window.task.outputs.clear();
+            window.task.rect = None;
+        }
         match event {
             detail::Event::State { state } => {
                 window.task.active = contains(&state, State::Activated as u32);
@@ -281,17 +342,44 @@ impl Dispatch<Detail, ()> for Model {
                 window.task.fullscreen = contains(&state, State::Fullscreen as u32);
                 window.sticky = contains(&state, State::Sticky as u32);
             }
+            detail::Event::OutputEnter { output } => {
+                let Some(bound) = state.outputs.iter().find(|o| o.object == output) else {
+                    return;
+                };
+                if !window.task.outputs.iter().any(|p| p.global == bound.global) {
+                    window.task.outputs.push(Placement {
+                        global: bound.global,
+                        connector: bound.connector.clone(),
+                        rect: None,
+                    });
+                }
+            }
             detail::Event::Geometry {
+                output,
                 x,
                 y,
                 width,
                 height,
-                ..
             } => {
                 // Preserve negative origins for partially off-screen windows.
-                window.task.rect = (width > 0 && height > 0).then_some((x, y, width, height));
+                let Some(bound) = state.outputs.iter().find(|o| o.object == output) else {
+                    return;
+                };
+                if let Some(place) = window
+                    .task
+                    .outputs
+                    .iter_mut()
+                    .find(|p| p.global == bound.global)
+                {
+                    place.rect = (width > 0 && height > 0).then_some((x, y, width, height));
+                    window.task.rect = window.task.outputs.iter().find_map(|p| p.rect);
+                }
             }
-            detail::Event::OutputLeave { .. } => window.task.rect = None,
+            detail::Event::OutputLeave { output } => {
+                if let Some(bound) = state.outputs.iter().find(|o| o.object == output) {
+                    window.task.leave(bound.global);
+                }
+            }
             detail::Event::ExtWorkspaceEnter { workspace } => {
                 window.previous_space = None;
                 window.workspaces.push(workspace);
@@ -373,19 +461,123 @@ impl Dispatch<Group, ()> for Model {
     }
 }
 
-delegate_noop!(Model: ignore WlOutput);
 delegate_noop!(Model: ignore WlSeat);
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Model {
+impl Task {
+    fn leave(&mut self, global: u32) {
+        self.outputs.retain(|p| p.global != global);
+        self.rect = self.outputs.iter().find_map(|p| p.rect);
+    }
+}
+
+impl Dispatch<WlOutput, u32> for Model {
     fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
+        s: &mut Self,
+        proxy: &WlOutput,
+        event: wl_output::Event,
+        global: &u32,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_output::Event::Name { name } = event {
+            let Some(bound) = s.outputs.iter_mut().find(|o| o.object == *proxy) else {
+                return;
+            };
+            let connector = Rc::<str>::from(name);
+            bound.connector = Some(connector.clone());
+            // wl_output.name (v4) may arrive after the first output_enter.
+            for window in &mut s.windows {
+                if let Some(place) = window.task.outputs.iter_mut().find(|p| p.global == *global) {
+                    place.connector = Some(connector.clone());
+                    s.changed = true;
+                }
+            }
+        }
     }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Model {
+    fn event(
+        s: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == WlOutput::interface().name => {
+                if s.outputs.iter().any(|o| o.global == name) {
+                    return;
+                }
+                s.outputs.push(Output::bind(registry, name, version, qh));
+                // If COSMIC moved a window before this bind arrived, its
+                // original geometry event could not name the new monitor.
+                // Re-request only the extension. Stable IDs, foreign
+                // handles, task assignments and focus history stay intact.
+                for window in &mut s.windows {
+                    window.detail.destroy();
+                    window.detail = s.info.get_cosmic_toplevel(&window.handle, qh, ());
+                    window.refreshing = true;
+                }
+            }
+            wl_registry::Event::GlobalRemove { name } => {
+                let Some(i) = s.outputs.iter().position(|o| o.global == name) else {
+                    return;
+                };
+                let output = s.outputs.remove(i);
+                for window in &mut s.windows {
+                    window.task.leave(name);
+                }
+                if output.object.version() >= 3 {
+                    output.object.release();
+                }
+                s.changed = true;
+            }
+            _ => (),
+        }
+    }
+}
+
+#[test]
+fn coverage_follows_the_live_panel_output() {
+    let full = |task: &Task, _: Option<super::Rect>| task.fullscreen;
+    let mut task = Task {
+        fullscreen: true,
+        outputs: vec![Placement {
+            global: 8,
+            connector: Some("HDMI-A-1".into()),
+            rect: None,
+        }],
+        ..Task::default()
+    };
+    // Fullscreen can arrive before the geometry event. A window on the
+    // second screen still must not hide the panel on the first.
+    assert!(!task.covers(Some("DP-1"), &full));
+    assert!(task.covers(Some("HDMI-A-1"), &full));
+    assert!(task.covers(None, &full));
+    task.fullscreen = false;
+    task.outputs[0].rect = Some((-100, 80, 400, 550));
+    task.outputs.push(Placement {
+        global: 11,
+        connector: Some("DP-1".into()),
+        rect: Some((1820, 80, 400, 550)),
+    });
+    // Spanning geometry is output-local. The same window can touch a
+    // dock on just one display, even when both displays have equal size.
+    let at_left = |_: &Task, rect: Option<super::Rect>| rect.is_some_and(|r| r.0 < 0);
+    assert!(!task.covers(Some("DP-1"), &at_left));
+    assert!(task.covers(Some("HDMI-A-1"), &at_left));
+    task.leave(8);
+    assert!(!task.covers(Some("HDMI-A-1"), &|_, _| true));
+    assert_eq!(task.rect, Some((1820, 80, 400, 550)));
+    task.leave(11);
+    assert!(task.rect.is_none());
+    assert!(!task.covers(Some("DP-1"), &|_, _| true));
 }
 
 #[test]

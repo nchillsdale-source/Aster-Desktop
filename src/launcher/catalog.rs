@@ -61,6 +61,18 @@ pub(crate) struct App {
 }
 
 impl App {
+    /// Only the installed Aster browser has a matching built-in action.
+    /// Names are localized and unrelated applications can also be called Lumen.
+    pub(crate) fn is_lumen(&self) -> bool {
+        self.id.strip_suffix(".desktop") == Some(crate::lumen::APP_ID)
+    }
+
+    /// Shared by the palette and launchers. The query has already been
+    /// Unicode-folded once for this update.
+    pub(crate) fn rank(&self, query: &str) -> Option<u8> {
+        score(&self.folded, &self.aliases, query)
+    }
+
     fn new(info: gio::AppInfo) -> Option<Self> {
         let id = info.id()?.to_string();
         let name = info.display_name().to_string();
@@ -106,13 +118,13 @@ impl App {
     }
 }
 
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     glib::normalize(glib::casefold(text), glib::NormalizeMode::AllCompose).to_string()
 }
 
 /// Every token must occur. As the user types, exact names outrank prefixes,
 /// then name substrings, then keyword matches. A tie retains catalog order.
-fn score(name: &str, aliases: &str, query: &str) -> Option<u8> {
+pub(crate) fn score(name: &str, aliases: &str, query: &str) -> Option<u8> {
     if name == query {
         return Some(0);
     }
@@ -131,21 +143,60 @@ fn score(name: &str, aliases: &str, query: &str) -> Option<u8> {
     Some(score)
 }
 
-pub(super) fn search(apps: &[App], text: &str, include: impl Fn(&str) -> bool) -> Vec<usize> {
+pub(super) const SETTINGS: &str = "Aster Settings";
+
+// A built-in opens through the shell. It has no executable, desktop ID,
+// favorite or pin and must never be confused with a catalog index.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Hit {
+    App(usize),
+    Settings,
+    Files,
+}
+
+pub(super) fn search(
+    apps: &[App],
+    text: &str,
+    settings: bool,
+    include: impl Fn(&str) -> bool,
+) -> Vec<Hit> {
     let query = fold(text.trim());
-    let mut matches = Vec::new();
+    // The catalog is sorted once at discovery. Four rank buckets preserve
+    // that order within a rank without sorting the whole list on each key.
+    // With a blank search, collect the visible apps directly in one pass.
+    let mut ranked: [Vec<Hit>; 4] = Default::default();
+    let mut results = Vec::new();
     for (index, app) in apps.iter().enumerate() {
-        if include(&app.id) {
-            if let Some(rank) = score(&app.folded, &app.aliases, &query) {
-                matches.push((rank, index));
-            }
+        if !include(&app.id) {
+            continue;
+        }
+        if query.is_empty() {
+            results.push(Hit::App(index));
+        } else if let Some(rank) = app.rank(&query) {
+            ranked[rank as usize].push(Hit::App(index));
         }
     }
-    // The unique index tie-breaker makes an unstable, in-place sort safe.
     if !query.is_empty() {
-        matches.sort_unstable();
+        results = ranked.into_iter().flatten().collect();
     }
-    matches.into_iter().map(|(_, index)| index).collect()
+    // Keep the default list, generic "settings" searches and short prefixes
+    // entirely for installed apps. Only offer Aster on an explicit query.
+    if settings {
+        let mut terms = query.split_whitespace();
+        let requested = match (terms.next(), terms.next(), terms.next()) {
+            (Some("aster"), None, None) => results.is_empty(),
+            (Some("aster"), Some(prefix), None) => "settings".starts_with(prefix),
+            _ => false,
+        };
+        // Preserve the explicit English shortcut in every language. A full
+        // localized title is equally unambiguous, unlike a generic "settings"
+        // query which should still find ordinary desktop applications.
+        let title = crate::locale::tr(SETTINGS);
+        if requested || (title != SETTINGS && query == fold(title)) {
+            results.insert(0, Hit::Settings);
+        }
+    }
+    results
 }
 
 #[cfg(test)]
@@ -176,5 +227,22 @@ mod tests {
         assert_eq!(score("konsole", "terminal", "terminal shell"), None);
         assert_eq!(score("konsole", "terminal", ""), Some(1));
         assert_eq!(score("konsole", "terminal", "ko; echo"), None);
+    }
+
+    #[test]
+    fn settings_need_an_explicit_query_and_a_registered_action() {
+        for query in ["Aster", "aster se", " ASTER Settings ", "Aster  settings"] {
+            assert_eq!(search(&[], query, true, |_| true), [Hit::Settings]);
+            assert!(search(&[], query, false, |_| true).is_empty());
+        }
+        for query in [
+            "",
+            "as",
+            "settings",
+            "Aster Studios",
+            "aster settings --run",
+        ] {
+            assert!(search(&[], query, true, |_| true).is_empty());
+        }
     }
 }

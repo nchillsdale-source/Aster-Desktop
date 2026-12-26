@@ -1,0 +1,10 @@
+/* Native command search. Paint selection without moving adjacent results. */
+.command-palette entry { font-size: 16px; background-color: #242933; padding: 10px 13px; }
+.command-palette .palette-filter { padding: 6px 11px; color: #bac1d0; font-size: 13px; }
+.command-palette .palette-filter.selected { color: #ffc49f; background-color: rgba(255,179,139,.13); }
+.command-palette .palette-row { padding: 10px 13px; border-radius: 10px; }
+.command-palette .palette-row.selected { background-color: #38313a; box-shadow: inset 3px 0 0 #ffb38b; }
+.command-palette .palette-row image { color: #aab3c8; }
+.command-palette .palette-row.selected image { color: #ffb38b; }
+.command-palette .palette-detail { color: #a5adc0; font-size: 12px; }
+.command-palette .palette-row.selected .palette-detail { color: #f6c9b6; }

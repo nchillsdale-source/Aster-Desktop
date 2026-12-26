@@ -1,4 +1,6 @@
-//! Linux descriptor boundary shared by discovery and preview.
+//! Linux descriptor boundary shared by discovery, preview and Git overview.
+//! Each caller supplies its own allowlist. Sharing the low-level reads never
+//! makes hidden metadata available in the file picker or model attachments.
 //!
 //! A canonical path or a symlink_metadata check followed by File::open
 //! leaves a race if a checkout changes between those operations. Ask Linux
@@ -22,7 +24,7 @@ use std::{
 /// O_PATH takes a stable reference to a filesystem object without reading
 /// it or invoking a device driver. Reject symlinks even at the last component
 /// by deliberately omitting O_NOFOLLOW, which would pin a final symlink.
-fn pin(root: Option<&File>, path: &OsStr) -> io::Result<File> {
+pub(crate) fn pin(root: Option<&File>, path: &OsStr) -> io::Result<File> {
     let name = CString::new(path.as_bytes())?;
     // SAFETY: open_how contains integer fields whose reserved bits and mode
     // must start at zero when no file creation flags are requested.
@@ -80,7 +82,7 @@ fn ordinary_filesystem(file: &File) -> bool {
     )
 }
 
-pub(super) fn project(path: &Path) -> Result<File, String> {
+pub(crate) fn project(path: &Path) -> Result<File, String> {
     if !path.is_absolute()
         || path.file_name().is_none()
         || path.components().any(|part| part == Component::ParentDir)
@@ -103,7 +105,7 @@ pub(super) fn project(path: &Path) -> Result<File, String> {
 /// Reopen only the kernel's reference to an object we already hold. No user
 /// path is appended to this string. The original descriptor remains live
 /// until the read handle is open, so its number cannot be reused meanwhile.
-fn descriptor(file: &File) -> String {
+pub(in crate::agents) fn descriptor(file: &File) -> String {
     format!("/proc/self/fd/{}", file.as_raw_fd())
 }
 
@@ -115,7 +117,7 @@ pub(super) fn entries(root: &File, folder: &str) -> io::Result<ReadDir> {
     fs::read_dir(descriptor(&dir))
 }
 
-pub(super) fn metadata(root: &File, relative: &str) -> io::Result<Metadata> {
+pub(crate) fn metadata(root: &File, relative: &str) -> io::Result<Metadata> {
     pin(Some(root), OsStr::new(relative))?.metadata()
 }
 
@@ -128,7 +130,7 @@ pub(super) fn regular(metadata: &Metadata) -> bool {
 const UNAVAILABLE: &str = "This file is unavailable or has changed. Refresh the overview.";
 const TOO_LARGE: &str = "This file exceeds the 16 KiB preview limit. Choose a smaller file.";
 
-pub(super) fn read(root: &File, relative: &str) -> Result<String, String> {
+pub(crate) fn read(root: &File, relative: &str) -> Result<String, String> {
     let pinned = pin(Some(root), OsStr::new(relative)).map_err(|_| UNAVAILABLE)?;
     let before = pinned.metadata().map_err(|_| UNAVAILABLE)?;
     if !regular(&before) {

@@ -50,10 +50,10 @@ fn assistant_resize() {
     let saved: serde_json::Value = crate::config::load("assistant-window");
     assert_eq!(saved["width"], resized.0);
     assert_eq!(saved["height"], resized.1);
-    click(&shell, "Expand assistant");
+    click(&shell, "frame-maximize");
     assert_eq!(surface.allocated_width(), 1576);
     assert_eq!(surface.allocated_height(), initial.1);
-    click(&shell, "Restore assistant size");
+    click(&shell, "frame-maximize");
     assert_eq!(
         (surface.allocated_width(), surface.allocated_height()),
         resized
@@ -95,6 +95,20 @@ fn assistant_resize() {
     let scroll = lookup("assistant-history")
         .downcast::<gtk::ScrolledWindow>()
         .unwrap();
+    // Test the actual viewport edge, since an overlay can look fine until
+    // the first scroll places its thumb across code and copy controls.
+    assert!(!scroll.is_overlay_scrolling());
+    let text = scroll.child().unwrap();
+    let bar = scroll.vscrollbar().unwrap();
+    assert!(bar.is_mapped());
+    let (right, _) = text
+        .translate_coordinates(&scroll, text.allocated_width(), 0)
+        .unwrap();
+    let (left, _) = bar.translate_coordinates(&scroll, 0, 0).unwrap();
+    assert!(
+        right <= left,
+        "reply ends at {right}, scrollbar starts at {left}"
+    );
     let heading = lookup("assistant-reply-heading");
     let (_, y) = heading.translate_coordinates(&scroll, 0, 0).unwrap();
     assert!(y.abs() < 4, "newest answer starts at y={y}");

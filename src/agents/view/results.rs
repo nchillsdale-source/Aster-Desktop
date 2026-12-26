@@ -28,11 +28,14 @@ impl Desk {
         let foot = ui::hbox(6);
         if job.status.pending() {
             let status = if job.status == Status::Running {
-                "Waiting for a reply from Ollama…"
+                format!(
+                    "Waiting for a reply from {}…",
+                    job.client.map_or("Ollama", |c| c.label())
+                )
             } else {
-                "Waiting for the current local task to finish…"
+                "Waiting for the current task to finish…".to_owned()
             };
-            log.add(&ui::paragraph(status, "muted"));
+            log.add(&ui::paragraph(&status, "muted"));
             log.add(&ui::paragraph(
                 "You can close Agent Center or switch projects. The result will stay here.",
                 "caption",
@@ -52,11 +55,33 @@ impl Desk {
             );
         } else {
             if job.status == Status::Completed {
-                let reply = crate::guidance::reply(&job.answer, self.shell().as_ref());
+                // External replies are always inert. Even a well-formed
+                // action tag must remain plain, copyable text.
+                let reply = if let Some(kind) = job.proposal.filter(|_| job.client.is_none()) {
+                    // JSON stays untrusted, literal text. The only action
+                    // here imports a draft, never a review or a command.
+                    if kind.allowed(&self.project.borrow()) {
+                        let open = self
+                            .action("Inspect proposal", "primary", move |d| d.open_proposal(id));
+                        open.set_widget_name("action-import");
+                        log.add(&open);
+                    }
+                    let plain = ui::paragraph(&job.answer, "job-question");
+                    plain.set_selectable(true);
+                    plain.upcast()
+                } else if job.client.is_none() {
+                    crate::guidance::reply(&job.answer, self.shell().as_ref())
+                } else {
+                    crate::assistant::markdown::reply(&job.answer)
+                };
                 reply.set_widget_name("agent-answer");
                 log.add(&reply);
                 let copy = ui::icon_button("edit-copy-symbolic", "Copy task result");
-                let text = crate::guidance::visible_text(&job.answer).to_owned();
+                let text = if job.client.is_some() || job.proposal.is_some() {
+                    job.answer.clone()
+                } else {
+                    crate::guidance::visible_text(&job.answer).to_owned()
+                };
                 copy.connect_clicked(move |b| {
                     b.clipboard(&gdk::SELECTION_CLIPBOARD).set_text(&text);
                     b.set_tooltip_text(Some("Copied"));
@@ -68,9 +93,16 @@ impl Desk {
                 log.add(&detail);
             }
             let remove = ui::icon_button("edit-delete-symbolic", "Remove this result");
+            remove.set_widget_name("agent-remove-result");
             self.bind(&remove, move |d| {
+                if d.write_history(Some(id)).is_err() {
+                    d.warn(
+                        "Could not remove the saved result. Check profile storage and try again."
+                            .into(),
+                    );
+                    return;
+                }
                 d.jobs.borrow_mut().retain(|j| j.id != id);
-                d.save();
                 d.go(Screen::New);
             });
             foot.add(&remove);
@@ -82,7 +114,8 @@ impl Desk {
                 reuse.set_sensitive(false);
                 reuse.set_tooltip_text(Some("Finish or clear the current draft first"));
             }
-            if self.project.borrow().access.local_ai {
+            let access = self.project.borrow().access;
+            if access.local_ai || access.external_ai {
                 foot.pack_end(&reuse, false, false, 0);
             }
         }
@@ -99,7 +132,12 @@ impl Desk {
             let mut draft = self.draft.borrow_mut();
             draft.prompt.clone_from(&job.prompt);
             draft.role = job.role;
-            if self.models.borrow().contains(&job.model) {
+            draft.proposal = None;
+            if draft.client != job.client {
+                self.reset_probe();
+                draft.client = job.client;
+            }
+            if job.client.is_none() && self.models.borrow().contains(&job.model) {
                 draft.model.clone_from(&job.model);
             }
             job.attachments > 0

@@ -1,0 +1,15 @@
+[Unit]
+Description=Aster idle and sleep lock watcher
+PartOf=aster-session.target
+After=graphical-session.target
+ConditionEnvironment=XDG_CURRENT_DESKTOP=Aster
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/aster-desktop/scripts/session-idle
+# swayidle can exit successfully when the system bus disconnects. The
+# watcher should remain available until Aster explicitly stops the unit.
+Restart=always
+RestartSec=2
+TimeoutStopSec=3
+Slice=session.slice

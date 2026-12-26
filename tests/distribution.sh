@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Test the checkout launchers and installed file list without a display,
+# package manager, real application binary or personal configuration.
+set -euo pipefail
+unset CDPATH
+cd -P -- "${BASH_SOURCE[0]%/*}/.."
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+# The path and the expected desktop entries contain a literal dollar sign.
+# shellcheck disable=SC2016
+tree="$work/"'source \ $50% off'
+mkdir -p "$tree"/{scripts,assets,dist} "$work"/{home,bin}
+cp run lumen aster-mcp LICENSE.txt "$tree/"
+cp scripts/{launchers,stage-session,doctor,start-aster,compositor-settings,session-environment,update-session,session-idle,session-lock} "$tree/scripts/"
+cp -R packaging "$tree/"
+mkdir "$tree/compositor"
+cp -R compositor/licenses "$tree/compositor/"
+cp -R assets/{cosmic,icons,aster.svg,lumen.svg,lock-screen.png,shortcuts.ron} "$tree/assets/"
+cd "$work"
+clean=(env -i PATH=/usr/bin:/bin HOME="$work/home" TMPDIR="$work" CODEX_API_KEY=fixture
+    ANTHROPIC_API_KEY=fixture GEMINI_API_KEY=fixture)
+display=(WAYLAND_DISPLAY=fixture XDG_RUNTIME_DIR="$work/home")
+
+# Help and a refused headless launch must never start a Cargo build.
+# Expand HOME in the child with its disposable profile.
+# shellcheck disable=SC2016
+printf '#!/usr/bin/bash\ntouch "$HOME/built"\nexit 42\n' > "$tree/scripts/build"
+chmod +x "$tree/scripts/build"
+[[ $("${clean[@]}" "$tree/run" --help) == 'Usage: ./run '* ]]
+if "${clean[@]}" "$tree/run" >log 2>&1; then exit 1; fi
+[[ ! -e home/built && $(<log) == *'active Wayland'* ]]
+
+# Only the shell should receive provider keys, never Lumen or MCP.
+cat > "$tree/dist/aster-desktop" <<'APP'
+#!/usr/bin/bash
+set -euo pipefail
+if [[ ${ASTER_SAFE_MODE:-} == 1 ]]; then
+    [[ $1 == --files && $XDG_CONFIG_HOME == "$XDG_RUNTIME_DIR"/aster.*/safe ]]
+    [[ -d $XDG_CONFIG_HOME && -n $DBUS_SESSION_BUS_ADDRESS ]]
+    echo "$XDG_CONFIG_HOME" > "$HOME/safe-path"
+    mkdir -p "$XDG_CONFIG_HOME/aster-desktop"
+    echo temporary > "$XDG_CONFIG_HOME/aster-desktop/lumen.json"
+fi
+if [[ $1 == --agents ]]; then
+    [[ $CODEX_API_KEY == fixture && $ANTHROPIC_API_KEY == fixture && $GEMINI_API_KEY == fixture ]]
+else
+    [[ ! -v CODEX_API_KEY && ! -v ANTHROPIC_API_KEY && ! -v GEMINI_API_KEY ]]
+fi
+printf '%s\n' "$@"
+APP
+chmod +x "$tree/dist/aster-desktop"
+cp "$tree/dist/aster-desktop" "$tree/dist/aster-comp"
+[[ $("${clean[@]}" "$tree/aster-mcp" --nested) == $'--mcp\n--nested' ]]
+[[ $("${clean[@]}" "${display[@]}" "$tree/run" --agents) == --agents ]]
+[[ $("${clean[@]}" "${display[@]}" "$tree/run" --mcp) == --mcp ]]
+[[ $("${clean[@]}" "${display[@]}" "$tree/lumen" 'folder name') == $'--files\nfolder name' ]]
+
+mkdir -p home/.config/aster-desktop
+echo normal > home/.config/aster-desktop/lumen.json
+[[ $("${clean[@]}" "${display[@]}" "$tree/run" --safe --files 'private folder') == $'--files\nprivate folder' ]]
+[[ $(<home/.config/aster-desktop/lumen.json) == normal && ! -e $(<home/safe-path) ]]
+if "${clean[@]}" "${display[@]}" "$tree/run" --safe --mcp >log 2>&1; then exit 1; fi
+grep -Fq 'Use ./aster-mcp [--nested]' log
+
+# A second rename failure must restore all three previous shortcuts.
+shortcuts=("$tree"/io.asterdesktop.{Shell,Nested,Lumen}.desktop)
+for entry in "${shortcuts[@]}"; do printf 'previous' > "$entry"; done
+cat > bin/mv <<'MV'
+#!/usr/bin/bash
+if [[ ${!#} == io.asterdesktop.Nested.desktop ]]; then
+    touch "$HOME/second-rename"
+    exit 1
+fi
+exec /usr/bin/mv "$@"
+MV
+chmod +x bin/mv
+if "${clean[@]}" PATH="$work/bin:/usr/bin:/bin" "$tree/scripts/launchers"; then exit 1; fi
+[[ -f home/second-rename ]]
+for entry in "${shortcuts[@]}"; do [[ $(<"$entry") == previous && ! -x $entry ]]; done
+mv "${shortcuts[2]}" original
+ln -s "$work/original" "${shortcuts[2]}"
+if "${clean[@]}" "$tree/scripts/launchers" >log 2>&1; then exit 1; fi
+[[ -L ${shortcuts[2]} && $(<original) == previous && ! -x original ]]
+rm "${shortcuts[2]}"
+"${clean[@]}" "$tree/scripts/launchers"
+for entry in "${shortcuts[@]}"; do
+    [[ -x $entry ]]
+    # shellcheck disable=SC2016
+    grep -Fq 'source \\\\ \\$50%% off/run"' "$entry"
+    # shellcheck disable=SC2016
+    grep -Fq 'source \\ $50% off/assets/' "$entry"
+done
+if type -P desktop-file-validate >/dev/null; then
+    "${clean[@]}" desktop-file-validate "${shortcuts[@]}"
+fi
+
+# The staging list must not grow when a local icon preference or a test
+# service is present. It must also refuse occupied and linked destinations.
+touch "$tree/assets/icons/Aster/.directory" "$tree/packaging/session/aster-private.service"
+"${clean[@]}" "$tree/scripts/stage-session" "login tree" >log
+app='login tree/usr/libexec/aster-desktop'
+cmp "$tree/dist/aster-desktop" "$app/dist/aster-desktop"
+cmp "$tree/dist/aster-comp" "login tree/usr/bin/aster-comp"
+[[ -x $app/aster-mcp && -x $app/scripts/doctor && -x $app/scripts/update-session ]]
+[[ -r $app/scripts/session-environment && -r "login tree/usr/share/wayland-sessions/aster-safe.desktop" ]]
+cmp "$tree/compositor/licenses/LICENSE" "login tree/usr/share/licenses/aster-desktop/aster-comp/LICENSE"
+[[ -f "$app/assets/icons/Aster/16x16/actions/window-minimize-symbolic.svg" ]]
+[[ ! -e "$app/assets/icons/Aster/.directory" && ! -e "login tree/usr/lib/systemd/user/aster-private.service" ]]
+if "${clean[@]}" "$tree/scripts/stage-session" "login tree" >log 2>&1; then exit 1; fi
+mkdir empty
+ln -s empty linked
+if "${clean[@]}" "$tree/scripts/stage-session" linked >log 2>&1; then exit 1; fi
+[[ ! -e empty/usr ]]
+# Simulate logind with both a lingering user manager and an unrelated
+# login. Never query or stop a graphical session on the developer's host.
+(
+    # shellcheck source=scripts/session-environment
+    source "$tree/scripts/session-environment"
+    XDG_SESSION_ID=1
+    timeout() {
+        [[ $1 == 2s && $2 == loginctl ]] || return 1
+        case $3:$4 in
+            show-user:"$UID") echo '1 2 3' ;;
+            show-session:2) echo unspecified ;;
+            show-session:3) [[ $other != failure ]] || return 1; echo "$other" ;;
+            *) return 1 ;;
+        esac
+    }
+    other='tty'
+    aster_only_graphical_login
+    for other in wayland x11 mir failure; do
+        if aster_only_graphical_login; then exit 1; fi
+    done
+)
+echo 'PASS  isolated launcher, shortcut rollback, login ownership and staging checks'

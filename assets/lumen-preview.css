@@ -1,0 +1,73 @@
+/* The sidebar owns its typography, source viewer and transport controls.
+ * Keep the selectors local so a Lumen window can share Aster's GTK process. */
+.lumen-preview {
+    background-color: #191d26;
+    /* The permanent 12px vertical scrollbar slot completes the right
+     * inset. Its thumb is invisible when all metadata fits. */
+    padding: 17px 4px 17px 16px;
+}
+.lumen-preview-heading, .lumen-preview-name {
+    font-size: 15px;
+    font-weight: 600;
+}
+.lumen-preview .muted, .lumen-preview-value, .lumen-preview-key { font-size: 13px; }
+.lumen-preview-key { color: #a5acb9; }
+.lumen-preview-idle { color: #747f97; }
+.lumen-preview-icon {
+    color: #ffb38b;
+    padding: 32px 0;
+    border-radius: 10px;
+    background-color: #101420;
+}
+.lumen-preview-source {
+    background-color: #101420;
+    border-radius: 10px;
+    font-size: 13px;
+}
+.lumen-preview-source textview { font-family: "JetBrains Mono", "Noto Sans Mono", monospace; }
+.lumen-preview-clock { color: #d5dae4; font-size: 12px; }
+#lumen-preview-play {
+    color: #ffb38b;
+    border-radius: 20px;
+    background-color: rgba(255,179,139,.11);
+}
+#lumen-preview-play:hover { background-color: rgba(255,179,139,.2); }
+#lumen-preview-seek { padding: 8px 6px; }
+#lumen-preview-seek trough, #lumen-preview-seek highlight {
+    min-height: 4px;
+    border-radius: 4px;
+    border: none;
+    background: #3d4453;
+}
+#lumen-preview-seek highlight, #lumen-preview-seek slider {
+    border: none;
+    background: #ffb38b;
+}
+#lumen-preview-seek slider {
+    min-height: 12px;
+    min-width: 12px;
+    margin: -4px;
+    border-radius: 50%;
+}
+#lumen-preview-seek:focus slider { box-shadow: 0 0 0 3px rgba(255,179,139,.4); }
+#lumen-preview-seek:disabled { opacity: .45; }
+/* The thumbnail is one keyboard-focusable button, with a corner glyph
+ * that stays legible over both a white PDF and a dark photo. */
+#lumen-preview-expand {
+    background: transparent;
+    padding: 0;
+    border-radius: 10px;
+}
+#lumen-preview-expand image {
+    margin: 8px;
+    color: #f6f6f7;
+    background-color: rgba(15,19,27,.78);
+    border-radius: 8px;
+    padding: 7px;
+}
+#lumen-preview-expand:hover image, #lumen-preview-expand:focus image {
+    background-color: #ffb38b;
+    color: #241b18;
+}
+#lumen-detail .lumen-detail-tools { padding: 9px 13px; }
+#lumen-detail-fit { padding: 6px 12px; font-size: 13px; }

@@ -1,0 +1,19 @@
+/* A compact, plain-text inbox confined to the disposable nested session. */
+.notifications .notification-header { font-size: 13px; font-weight: 600; color: #c4cce0; }
+.notifications .notification-item {
+    background-color: rgba(242,245,255,.055);
+    border-radius: 10px;
+    padding: 8px 12px 12px;
+}
+.notifications .notification-item.urgent { box-shadow: inset 3px 0 #ffb38b; }
+.notifications .notification-item button { padding: 5px; }
+.notifications .notification-heading { font-weight: 600; }
+.notifications .notification-body { font-size: 13px; color: #c6cbd6; }
+.notifications button.secondary { padding: 6px 10px; }
+.notifications checkbutton check {
+    background: #222731;
+    border: 1px solid #626979;
+    border-radius: 4px;
+    box-shadow: none;
+}
+.notifications checkbutton check:checked { background: #ffb38b; border-color: #ffb38b; color: #30201c; }

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Aster Desktop
+Name[es]=Escritorio Aster
+Comment=Open Aster Settings
+Comment[es]=Abrir los ajustes de Aster
+Exec=/usr/libexec/aster-desktop/dist/aster-desktop --settings
+Icon=io.asterdesktop.Shell
+Terminal=false
+NoDisplay=true
+Categories=System;

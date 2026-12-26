@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Aster
+Comment=Wayland desktop for development and local agents
+Exec=/usr/libexec/aster-desktop/scripts/start-aster
+TryExec=/usr/libexec/aster-desktop/scripts/start-aster
+Type=Application
+DesktopNames=Aster

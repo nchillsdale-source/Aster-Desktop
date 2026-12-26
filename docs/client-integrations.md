@@ -1,28 +1,61 @@
-# Sending work from Aster to an AI client
+# Sending a task from Aster to a client
 
-**Proposal for a later phase.** Today [Local MCP](mcp-clients.md) lets a client call Aster. The AI widget cannot type into another app, steer its open chat or send tasks through that connection. An approval in Aster authorizes one desktop action. It grants no permission to send project data to a provider.
+Open **Agent Center → New task** with **Ctrl+Alt+A**. To bring in a draft, use **Agent task** in Assistant or press **Ctrl+Enter** in the command palette. Aster can send a fresh text-only task to a supported command-line client and display its Markdown reply. Your existing client conversations stay separate.
 
-## Proposed first handoff
+[Local MCP](mcp-clients.md) works in the other direction. A client asks Aster for a permitted action. Leave MCP off if you only want to send tasks.
 
-Start with a text-only question in a new, short-lived Codex session. The same Rust application could start a local child process on demand, read its response and stop it without installing a background service. The target is a separate task on the user's chosen client. Continuation of a specific GUI conversation would need a documented interface and a separate decision.
+## Choose a destination
 
-1. Choose a client in the current workspace. Detect an installed executable, show its exact path and version, and explain whether the selected model can contact a provider. Keep the current local Ollama route as the default.
-2. Review the prompt, optional attachments and destination. Nothing is attached automatically. The user must approve any handoff. A local pipe only limits the connection to the client. In a fully offline workspace, refuse providers that cannot run without the network.
-3. Start a fresh process in an empty temporary working directory, using an argument list and a pipe for the prompt. Never interpolate a prompt into a shell command. Confirm that the client can disable tool execution, implicit workspace access, other MCP servers, project instructions and hooks. If those restrictions cannot be enforced, keep the integration unavailable for this mode.
-4. Return bounded, inert Markdown in the originating workspace. Show **Stop**, timeout and clear error states. A failed call must never silently switch providers, retry a paid request or submit a partially reviewed draft.
-5. Add read-only project access only after the text-only path passes tests. Require separate consent for each wider permission. Never let an external agent approve its own requests through Aster.
-
-## Client-specific options
-
-| Target | Interface to evaluate | First acceptance check |
+| Destination | What happens | Requirements |
 | --- | --- | --- |
-| ChatGPT desktop users with Codex | Start with a short-lived `codex exec` job. Its CLI can read standard input and stream JSON events. Consider the local app server over stdio later for interactive sessions. [Non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) · [App server](https://learn.chatgpt.com/docs/app-server) | Receive the final answer and handle a cancelled job. Verify an explicitly restricted run cannot edit files, load another project or grant tools through the shared host. |
-| Claude | Evaluate Claude Code's non-interactive `claude -p` and JSON output. Use the Agent SDK only if one-shot operation cannot enforce the required restrictions. [Claude Code programmatic usage](https://code.claude.com/docs/en/headless) | Check sign-in status without collecting credentials. Test tool denial, spending limits and session persistence before enabling it. |
-| Google Antigravity | Test `agy acp`, a local Agent Client Protocol subprocess over stdio. An ACP client handles prompts, streamed responses and permission requests. [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/) | Start a new isolated session, decline all tool and file requests, cancel cleanly and leave the IDE untouched. |
-| Gemini CLI | For existing eligible installations, assess non-interactive prompts and structured output. Prioritize Antigravity for new integrations because Google is transitioning CLI users. [Headless mode](https://geminicli.com/docs/cli/headless/) · [Gemini CLI transition](https://geminicli.com/) | Detect unsupported versions and sign-in types before a handoff. Give a clear explanation without attempting a different client. |
+| Ollama | Optional project attachments and [action proposals](agents.md#ask-ollama-for-a-proposal). | [Local AI setup](usage.md#local-ai). |
+| Codex CLI | A new ephemeral Codex App Server session on stdin and stdout. Aster checks the negotiated model, empty tool set and empty execution environments before a turn. | Native Linux `codex` with explicit tool isolation support. Tested with 0.180.0-alpha.5.1. Set `CODEX_API_KEY`. |
+| Claude Code | One non-interactive request with tools and MCP disabled. The provider resolves the `sonnet` model alias. | Native Linux `claude` 2.x from 2.1.286 with the required print, safe mode and bare flags. Tested with 2.1.310. Set `ANTHROPIC_API_KEY`. |
+| Gemini CLI | Run the exact supported release in a disposable profile with a deny-all tool policy. The model is `gemini-3.8-flash`. | The pinned ZIP below, Node.js 22.18 or newer and `/usr/bin/unzip`. Set `GEMINI_API_KEY`. |
+| Antigravity | **Review copy → Copy prompt**. Paste the reviewed text into your chosen client. | The tested 1.6.4 CLI retained a built-in task tool in an isolated test. Direct sending stays disabled. |
+| Other desktop apps | Use the same manual copy flow from an external destination. | The receiving app controls its own tools, retention, model and billing. |
 
-The order after Codex depends on which installed clients can meet the permission and privacy checks. The planned adapters must work without simulating key presses, scraping another window, opening a network listener, copying login tokens or requiring a user to enable remote MCP.
+## Prepare the workspace
 
-## Test plan
+In **Aster Settings → Workspace & AI**, turn on **External AI clients** and choose **Save changes**. This starts off in each workspace, including Home. **Local AI** can stay off. In Agent Center, choose **Leave proposal** if needed and remove all attachments before selecting an external destination. Aster remembers your destination even with history off.
 
-Use disposable clients with a private home and no network first. Check rejection, an empty response, invalid output, project switches, cancellation and a second simultaneous task. Confirm the optional history setting controls each workspace independently. Then verify the installed client's local transport with a throwaway configuration. Run an actual provider request only after explicit opt-in for that client and its data policy.
+### Copy a prompt
+
+Select an external destination, choose a role and enter your task. Select **Review copy → Copy prompt** to put the role instructions, task and public [Aster guide](aster-guide.md) on the clipboard. This works without a supported CLI or key. Copying adds no job and sends nothing. Clipboard managers may retain the text. Check the receiving app’s tools, permissions and costs before pasting.
+
+## Set up a direct handoff
+
+1. Install a trusted client and `/usr/bin/bwrap` with `--ro-bind-fd` and `--disable-userns` support. Linux user namespaces must be available. On Fedora, `sudo dnf install bubblewrap` installs the sandbox tool. The client must be owned by you or root without group or public write access.
+2. Start the [desktop profile](workspaces.md#profiles) with only the relevant provider key in its environment. Use your secret manager. Keep keys out of prompts, launch arguments, desktop entries and settings. Aster uses no saved browser sign-in or subscription session. Keys apply to that running desktop. Save your work and restart it to change keys.
+3. Select the destination in Agent Center. Aster checks the selected installation locally. Use **Check client** to refresh. For Codex and Claude it searches absolute PATH entries and `~/.local/bin`, plus the bundled Codex location when available. An npm wrapper may lack a standalone executable.
+4. Choose a role, enter one task up to **8 KiB** and click **Review task**. Verify the destination, model, installation and complete text. Choose **Edit task** to return or **Send to…** to approve one queued task. The provider may store the text and charge your account. Claude’s client-side budget check is advisory.
+5. Read or copy the reply. The client has **180 seconds** and a **64 KiB** reply limit. **Stop task** cancels queued work or stops the local client. It cannot recall a sent request or reverse charges. **Reuse task** returns the prompt for a fresh review.
+
+[![Aster shows the destination, cost warning, exact task and guide before sending through a disposable test client](media/client-review.png)](media/client-review.png)
+
+## Optional Gemini bundle
+
+Download the unmodified **gemini-cli-bundle.zip** from [Google's v0.74.0 release](https://github.com/google-gemini/gemini-cli/releases/tag/v0.74.0). From the folder containing the ZIP, use the following commands.
+
+```bash
+sudo dnf install nodejs unzip bubblewrap
+sha256sum gemini-cli-bundle.zip
+install -Dm600 gemini-cli-bundle.zip "${XDG_DATA_HOME:-$HOME/.local/share}/aster-desktop/clients/gemini-cli-bundle.zip"
+```
+
+The expected SHA-256 is `b4c6e1f7eec331d17c8b1dc96506953c35c7dc1af3e1b2ecb4d47f62ae2ba552`. Aster checks the exact bytes before extracting the headless components inside temporary storage. It checks the system Node runtime or the bundled runtime from an installed desktop client. Aster never downloads or upgrades the client for you.
+
+Gemini expands file references even inside email addresses. Escape a literal at-sign as `\@` or select a different destination. Unescaped references are rejected before review. Provider model availability still depends on your account.
+
+## What leaves the desktop
+
+- The reviewed request includes the role instructions, task and public guide. Aster adds no chats, files, terminal output, clipboard contents, permission flags or workspace paths. Anything you type or paste is part of the task. The client adds its own protocol instructions and metadata.
+- Aster checks the installation without network access or credentials. If it changes before execution, check the client and review again. A failed check never switches providers.
+- The launcher keeps provider keys out of the ordinary environment inherited by apps and terminal tabs. An approved client gets one provider key, a temporary home and an empty working directory. Aster mounts neither your checkout nor the desktop socket. **The client has network access** with no provider-only restriction.
+- External replies cannot trigger desktop actions. The [workspace history setting](workspaces.md#access-and-history) applies to finished external tasks, including prompts and results.
+
+## Verification
+
+A private Wayland test uses a disposable [client fixture](../tests/wayland/client.sh) for approval, cancellation, workspace changes and secret handling. Offline probes and simulated HTTP responses verify the supported clients' local behavior. These checks do not validate a paid account, remote model access or a real bill.
+
+See the [Codex App Server reference](https://developers.openai.com/codex/app-server/), [Claude Code headless mode](https://code.claude.com/docs/en/headless), [Gemini policy engine](https://geminicli.com/docs/reference/policy-engine/) and [Antigravity agents](https://antigravity.google/docs/subagents/).

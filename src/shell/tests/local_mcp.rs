@@ -4,8 +4,8 @@ use super::*;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
-    os::unix::fs::MetadataExt,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::{fs::MetadataExt, net::UnixStream},
     process::{Child, Command, Stdio},
     sync::mpsc::{channel, Receiver},
 };
@@ -98,6 +98,232 @@ fn toggle(shell: &Shell, name: &str, enable: bool) {
     assert_ne!(switch.is_active(), enable);
     switch.set_active(enable);
     pump(75);
+}
+
+fn proposal(s: &Rc<Shell>, client: &mut Client, id: i32, tool: &str, args: Value) {
+    if opened(s) != Some(Page::LocalMcp) {
+        s.show(Page::LocalMcp);
+        pump(90);
+    }
+    client.call(id, tool, args);
+    until(tool, || {
+        s.bridge.waiting() && named(s, "mcp-allow-once").is_some()
+    });
+}
+
+/// Exercise the real adapter with name sharing off. Every change needs an
+/// explicit click and replies contain neither local nor proposed content.
+fn decide(s: &Rc<Shell>, client: &Client, id: i32, approve: bool, success: bool) {
+    click(
+        s,
+        if approve {
+            "mcp-allow-once"
+        } else {
+            "mcp-decline"
+        },
+    );
+    let reply = client.result(id, success);
+    for private in [
+        "Embedding Lab",
+        "private-lab",
+        "/case/",
+        "Private trip",
+        "Cabin",
+    ] {
+        assert!(!reply.contains(private), "MCP data leak: {reply}");
+    }
+    assert!(!s.bridge.waiting());
+}
+
+fn calendar_drafts(s: &Rc<Shell>, client: &mut Client) {
+    let entry = |id| {
+        named(s, id)
+            .unwrap()
+            .downcast::<gtk::Entry>()
+            .unwrap()
+            .text()
+    };
+    let path = crate::config::directory().join("calendar.json");
+    let original = fs::read(&path).ok();
+    let trip = json!({"kind":"event","title":"Private trip","notes":"Cabin",
+        "date":"2032-02-01","end_date":"2032-02-28","color":"#51D8DD"});
+    proposal(s, client, 50, "aster_prepare_calendar", trip.clone());
+    assert!(text_content(s, "mcp-draft").contains("2032-02-28"));
+    assert!(text_content(s, "mcp-draft").contains("Cabin"));
+    decide(s, client, 50, false, false);
+    assert_eq!(opened(s), Some(Page::LocalMcp));
+    proposal(s, client, 51, "aster_prepare_calendar", trip);
+    decide(s, client, 51, true, true);
+    assert_eq!(opened(s), Some(Page::Calendar));
+    assert_eq!(entry("calendar-title"), "Private trip");
+    assert_eq!(entry("calendar-end-date"), "2032-02-28");
+    assert_eq!(entry("calendar-color"), "#51D8DD");
+    assert!(named(s, "calendar-time").is_none());
+    click(s, "calendar-cancel");
+    assert_eq!(fs::read(&path).ok(), original);
+
+    // The fresh form normally suggests one hour. A reviewed interval keeps
+    // both endpoints across midnight, even after editing the start date.
+    proposal(
+        s,
+        client,
+        52,
+        "aster_prepare_calendar",
+        json!({
+        "kind":"event","title":"Private trip","date":"2032-02-01","time":"23:45",
+        "end_date":"2032-02-02","end_time":"04:15","reminder_minutes":37}),
+    );
+    assert!(text_content(s, "mcp-draft").contains("23:45"));
+    decide(s, client, 52, true, true);
+    assert_eq!(entry("calendar-time"), "23:45");
+    assert_eq!(entry("calendar-end-time"), "04:15");
+    named(s, "calendar-time")
+        .unwrap()
+        .downcast::<gtk::Entry>()
+        .unwrap()
+        .set_text("22:45");
+    assert_eq!(entry("calendar-end-date"), "2032-02-02");
+    assert_eq!(entry("calendar-end-time"), "04:15");
+    assert_eq!(fs::read(&path).ok(), original);
+    click(s, "calendar-save");
+    let saved: Value = crate::config::load("calendar");
+    assert_eq!(saved["items"][0]["end"]["minute"], 255);
+    assert_eq!(saved["items"][0]["reminder"], 37);
+
+    proposal(s, client, 53, "aster_set_clock", json!({"format":"12h"}));
+    decide(s, client, 53, true, true);
+    proposal(
+        s,
+        client,
+        54,
+        "aster_prepare_calendar",
+        json!({
+        "kind":"alarm","title":"Wake","date":"2032-02-28","time":"14:35","sound":false}),
+    );
+    assert!(text_content(s, "mcp-draft").contains("2:35"));
+    decide(s, client, 54, true, true);
+    assert!(entry("calendar-time").ends_with("2:35"));
+    assert!(named(s, "calendar-time-period").is_some());
+    click(s, "calendar-cancel");
+    proposal(
+        s,
+        client,
+        55,
+        "aster_prepare_calendar",
+        json!({
+        "kind":"task","title":"Pack","date":"2032-02-28"}),
+    );
+    decide(s, client, 55, true, true);
+    assert_eq!(entry("calendar-title"), "Pack");
+    click(s, "calendar-cancel");
+    assert_eq!(crate::config::load::<Value>("calendar"), saved);
+}
+
+fn desktop_controls(s: &Rc<Shell>, client: &mut Client, folder: &Path) {
+    // A device or access page may be opened, but a remote value cannot be
+    // inserted. Even direct Unix-socket requests use the same validation.
+    client.call(
+        30,
+        "aster_open_settings",
+        json!({"page":"network","enabled":true}),
+    );
+    client.result(30, false);
+    assert!(!s.bridge.waiting());
+    for (i, page) in ["windows", "compatibility", "updates", "agent-activity"]
+        .iter()
+        .enumerate()
+    {
+        let id = 31 + i as i32;
+        proposal(s, client, id, "aster_open_settings", json!({"page":page}));
+        assert_eq!(opened(s), Some(Page::LocalMcp));
+        decide(s, client, id, true, true);
+        assert_eq!(opened(s), Some(Page::Settings));
+        assert!(named(s, &format!("settings-page-{page}")).is_some());
+    }
+    proposal(
+        s,
+        client,
+        35,
+        "aster_set_do_not_disturb",
+        json!({"enabled":true}),
+    );
+    assert!(!s.do_not_disturb());
+    decide(s, client, 35, true, true);
+    assert!(s.do_not_disturb());
+    proposal(
+        s,
+        client,
+        36,
+        "aster_set_do_not_disturb",
+        json!({"enabled":true}),
+    );
+    s.set_do_not_disturb(false);
+    decide(s, client, 36, true, false);
+    assert!(!s.do_not_disturb());
+    proposal(s, client, 37, "aster_set_clock", json!({"format":"24h"}));
+    decide(s, client, 37, true, true);
+    assert!(s.taskbar().hours24());
+    calendar_drafts(s, client);
+
+    // A folder replacement between display and approval must invalidate
+    // the exact path, even when the new directory has the same name.
+    proposal(s, client, 38, "aster_open", json!({"view":"lumen"}));
+    assert!(named(s, "mcp-destination").is_some());
+    let old = folder.with_file_name("previous-lab");
+    fs::rename(folder, &old).unwrap();
+    fs::create_dir(folder).unwrap();
+    decide(s, client, 38, true, false);
+    fs::remove_dir(folder).unwrap();
+    fs::rename(old, folder).unwrap();
+    proposal(s, client, 39, "aster_open", json!({"view":"lumen-bin"}));
+    decide(s, client, 39, false, false);
+    proposal(
+        s,
+        client,
+        40,
+        "aster_set_wallpaper",
+        json!({"preset":"Night"}),
+    );
+    decide(s, client, 40, true, true);
+    let desktop: Value = crate::config::load_for(s.project().id, "desktop");
+    assert_eq!(desktop["wallpaper"], "night");
+    proposal(
+        s,
+        client,
+        41,
+        "aster_add_widget",
+        json!({"kind":"agent-queue"}),
+    );
+    decide(s, client, 41, true, true);
+    assert!(named(s, "agent-queue-running").is_some());
+    client.call(42, "aster_add_widget", json!({"kind":"agent-queue"}));
+    client.result(42, false);
+    assert!(!s.bridge.waiting());
+    proposal(
+        s,
+        client,
+        43,
+        "aster_open",
+        json!({"view":"agent-activity"}),
+    );
+    decide(s, client, 43, true, true);
+    let log = activity_labels(s).join("\n");
+    assert!(log.contains("Local MCP"), "{log}");
+    assert!(!log.contains("Private trip") && !log.contains("Cabin"));
+    proposal(s, client, 44, "aster_open_terminal", json!({"tabs":2}));
+    assert!(!s.terminal.is_visible());
+    decide(s, client, 44, true, true);
+    assert_eq!(
+        s.terminal
+            .widget()
+            .downcast::<gtk::Notebook>()
+            .unwrap()
+            .n_pages(),
+        2
+    );
+    s.terminal.hide();
+    s.show(Page::LocalMcp);
+    pump(80);
 }
 
 #[test]
@@ -199,8 +425,31 @@ fn approvals() {
     until("project switch", || s.bridge.waiting());
     assert_eq!(s.project().id, project);
     assert_eq!(opened(&s), None);
+    // Leave a second request part-way through its bounded IPC frame.
+    // Cancelling the visible approval alone would let this delayed draft
+    // reappear against the newly selected project.
+    let mut late = UnixStream::connect(&socket).unwrap();
+    let call = serde_json::to_vec(&json!({
+        "name":"aster_prepare_task",
+        "args":{"role":"Planner","prompt":"Plan an offline test."}
+    }))
+    .unwrap();
+    late.write_all(&(call.len() as u32).to_be_bytes()).unwrap();
+    pump(100);
     s.switch_workspace(0).unwrap();
     assert!(client.result(8, false).contains("workspace changed"));
+    late.write_all(&call).unwrap();
+    late.set_nonblocking(true).unwrap();
+    let mut reply = Vec::new();
+    until("withdrawal of the delayed request", || {
+        match late.read_to_end(&mut reply) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Err(e) => panic!("delayed request: {e}"),
+        }
+    });
+    let result: Result<String, String> = serde_json::from_slice(&reply[4..]).unwrap();
+    assert!(result.unwrap_err().contains("changed"));
     assert!(!s.bridge.waiting());
     client.call(9, "aster_switch_workspace", json!({"id":project}));
     until("explicit switch", || s.bridge.waiting());
@@ -209,6 +458,11 @@ fn approvals() {
     assert!(client.result(9, true).contains("switched"));
     assert_eq!(s.project().id, project);
 
+    // A reused panel must display the source of the proposed text even
+    // when its map hook has no reason to discard and rebuild its content.
+    s.show_agent_activity();
+    pump(65);
+    s.minimize();
     let draft = "List the checks needed before our next release.";
     let args = json!({"role":"Reviewer","prompt":draft});
     client.call(10, "aster_prepare_task", args.clone());
@@ -218,6 +472,11 @@ fn approvals() {
     assert!(client.result(10, true).contains("review"));
     assert_eq!(opened(&s), Some(Page::Agents));
     assert_eq!(text_content(&s, "agent-prompt"), draft);
+    let note = named(&s, "agent-notice")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(note.text().contains("local MCP client"));
     assert_eq!(s.job_count(project), 0);
     client.call(11, "aster_prepare_task", args);
     until("second draft", || s.bridge.waiting());
@@ -239,6 +498,7 @@ fn approvals() {
     // Test the human approval window with a real timer so that reopening
     // the popup or changing focus cannot restart the original deadline.
     toggle(&s, "Allow desktop requests", true);
+    desktop_controls(&s, &mut client, folder);
     client.call(16, "aster_set_panel", json!({"setting":"taskbar"}));
     until("proposal deadline", || s.bridge.waiting());
     let start = Instant::now();
@@ -255,6 +515,102 @@ fn approvals() {
     toggle(&s, "Enable local MCP", false);
     assert!(!socket.exists());
     s.close();
+
+    // Show a translated request inside the compact Settings window. The
+    // original draft is plain text. Neither HTML-looking content nor UI
+    // words are interpreted, and Decline has initial keyboard focus.
+    crate::config::save("language", &json!({"language":"spanish"})).unwrap();
+    crate::config::save("settings-window", &json!({"width":700,"height":450})).unwrap();
+    crate::locale::initialize();
+    s.show_setting("mcp");
+    pump(180);
+    toggle(&s, "Enable local MCP", true);
+    toggle(&s, "Allow desktop requests", true);
+    let frame = s.popup.borrow().as_ref().unwrap().surface.clone();
+    let end = button(&s, "mcp-disconnect")
+        .translate_coordinates(&frame, 0, 0)
+        .unwrap()
+        .0;
+    let draft = "<b>Aster Settings</b>\nOpen calendar";
+    client.call(
+        17,
+        "aster_prepare_task",
+        json!({"role":"Reviewer","prompt":draft}),
+    );
+    until("Spanish request", || named(&s, "mcp-decline").is_some());
+    pump(120);
+    let label = named(&s, "mcp-review-action")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(label.text(), "Preparar un borrador editable · Revisión");
+    let decline = button(&s, "mcp-decline");
+    assert_eq!(decline.label().as_deref(), Some("Rechazar"));
+    assert!(decline.is_focus() || decline.has_focus());
+    assert_eq!(text_content(&s, "mcp-draft"), draft);
+    let once = button(&s, "mcp-allow-once");
+    let (x, y) = once.translate_coordinates(&frame, 0, 0).unwrap();
+    assert!(
+        x + once.allocated_width() < end,
+        "Approve replaced Disconnect"
+    );
+    assert!(y + once.allocated_height() <= frame.allocated_height() - 8);
+    screenshot(&s, "mcp-review-es");
+    click(&s, "mcp-decline");
+    assert!(client.result(17, false).contains("declined"));
+    once.clicked();
+    assert!(!s.bridge.waiting() && s.bridge.enabled());
+    click(&s, "mcp-disconnect");
+    assert!(!socket.exists());
+    s.close();
     s.window.close();
     pump(100);
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--nested] mcp_preferences"]
+fn mcp_preferences() {
+    let shell = private_shell("mcp-preferences");
+    shell.show_setting("mcp");
+    pump(180);
+    let state = || {
+        named(&shell, "mcp-access")
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text()
+    };
+    assert_eq!(state(), "Off");
+    assert!(!named(&shell, "Share workspace names")
+        .unwrap()
+        .is_sensitive());
+    assert!(!named(&shell, "Allow desktop requests")
+        .unwrap()
+        .is_sensitive());
+    toggle(&shell, "Enable local MCP", true);
+    assert_eq!(state(), "Read only");
+    let requests = named(&shell, "Allow desktop requests").unwrap();
+    requests.grab_focus();
+    toggle(&shell, "Allow desktop requests", true);
+    assert_eq!(requests, named(&shell, "Allow desktop requests").unwrap());
+    assert!(requests.has_focus() || requests.is_focus());
+    assert_eq!(state(), "Ask each time");
+    screenshot(&shell, "mcp-preferences");
+    click(&shell, "mcp-disconnect");
+    assert_eq!(state(), "Off");
+    assert!(!shell.bridge.enabled());
+    // A late animation signal from the old control cannot silently re-enable
+    // an optional grant after the user has chosen Disconnect.
+    let names = named(&shell, "Share workspace names")
+        .unwrap()
+        .downcast::<gtk::Switch>()
+        .unwrap();
+    names.set_active(true);
+    pump(75);
+    assert!(!names.is_active());
+    toggle(&shell, "Enable local MCP", true);
+    assert_eq!(state(), "Read only");
+    toggle(&shell, "Enable local MCP", false);
+    assert!(!shell.bridge.enabled());
+    shell.close();
 }
