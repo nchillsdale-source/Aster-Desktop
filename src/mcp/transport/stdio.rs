@@ -9,7 +9,13 @@ use crate::mcp::{
     protocol::{Invocation, Protocol},
     tools,
 };
-use std::os::fd::RawFd;
+use std::{collections::VecDeque, os::fd::RawFd};
+
+// Leave room for a maximum-size request ID plus a batch of guide replies.
+// A client that stops reading must never stall a withdrawal or grow the queue
+// indefinitely. A healthy, idle connection has no timer.
+const MAX_OUTPUT: usize = 2 * MAX_LINE;
+const OUTPUT_STALL: Duration = Duration::from_secs(5);
 
 struct Pending {
     job: Invocation,
@@ -43,14 +49,14 @@ impl Pending {
     }
 }
 
-struct Session<W> {
+struct Session {
     protocol: Protocol,
     pending: Option<Pending>,
-    output: W,
+    output: VecDeque<u8>,
     nested: bool,
 }
 
-impl<W: Write> Session<W> {
+impl Session {
     fn consume(&mut self, bytes: &[u8], line: &mut Vec<u8>) -> io::Result<()> {
         for piece in bytes.split_inclusive(|b| *b == b'\n') {
             if let Some(end) = piece.strip_suffix(b"\n") {
@@ -66,11 +72,47 @@ impl<W: Write> Session<W> {
 
     fn emit(&mut self, reply: Option<Value>) -> io::Result<()> {
         if let Some(reply) = reply {
-            serde_json::to_writer(&mut self.output, &reply).map_err(io::Error::other)?;
-            self.output.write_all(b"\n")?;
-            self.output.flush()?;
+            let bytes = serde_json::to_vec(&reply).map_err(io::Error::other)?;
+            if self.output.len() + bytes.len() + 1 > MAX_OUTPUT {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            self.output.extend(bytes);
+            self.output.push_back(b'\n');
         }
         Ok(())
+    }
+
+    fn flush_ready(&mut self, output: &impl AsRawFd) -> io::Result<bool> {
+        let bytes = self.output.as_slices().0;
+        let fd = output.as_raw_fd();
+        // POLLOUT promises some space, not enough for a whole guide. Write
+        // once without stdio buffering, then restore shared descriptor flags
+        // before waiting for more input (stdout may also be a terminal).
+        // SAFETY: output holds fd live, fcntl takes integer flags, and bytes
+        // remains readable until the single write has returned.
+        let written = unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let n = libc::write(fd, bytes.as_ptr().cast(), bytes.len());
+            let error = (n < 0).then(io::Error::last_os_error);
+            if libc::fcntl(fd, libc::F_SETFL, flags) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if let Some(err) = error {
+                return match err.kind() {
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock => Ok(false),
+                    _ => Err(err),
+                };
+            }
+            n as usize
+        };
+        if written == 0 {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        self.output.drain(..written);
+        Ok(true)
     }
 
     fn finish(&mut self, answer: Option<Result<String, String>>) -> io::Result<()> {
@@ -156,39 +198,54 @@ fn fd(raw: RawFd, events: libc::c_short) -> libc::pollfd {
 
 pub(in crate::mcp) fn serve(
     mut input: impl BufRead + AsRawFd,
-    output: impl Write + AsRawFd,
+    output: impl AsRawFd,
     nested: bool,
 ) -> io::Result<()> {
     let mut session = Session {
         protocol: Protocol::new(instructions(), tools::catalog()),
         pending: None,
-        output,
+        output: VecDeque::new(),
         nested,
     };
     let mut line = Vec::new();
     let mut eof = false;
+    let mut write_deadline = None;
     loop {
+        let now = Instant::now();
+        let write = if session.output.is_empty() {
+            0
+        } else {
+            if *write_deadline.get_or_insert(now + OUTPUT_STALL) <= now {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            libc::POLLOUT
+        };
         let mut desktop = -1;
-        let mut timeout = -1;
         if let Some(pending) = &session.pending {
             if eof && pending.needs_approval() {
-                return Ok(()); // Drop the channel and withdraw the proposal.
+                session.finish(None)?; // Withdraw now, before draining stdout.
+                continue;
             }
-            let left = pending.deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            if pending.deadline <= now {
                 session.finish(Some(Err("The local request timed out.".into())))?;
                 continue;
             }
             desktop = pending.stream.as_raw_fd();
-            timeout = left.as_millis().max(1) as i32;
-        } else if eof {
+        } else if eof && session.output.is_empty() {
             return Ok(());
         }
+        let timeout = session
+            .pending
+            .iter()
+            .map(|p| p.deadline)
+            .chain(write_deadline)
+            .min()
+            .map_or(-1, |until| (until - now).as_millis().max(1) as i32);
         // poll reports pipe errors even with events=0. A dead stdout reader
         // means the client has left. A negative fd disables an unused slot.
         let mut fds = [
             fd(if eof { -1 } else { input.as_raw_fd() }, libc::POLLIN),
-            fd(session.output.as_raw_fd(), 0),
+            fd(output.as_raw_fd(), write),
             fd(desktop, libc::POLLIN),
         ];
         // SAFETY: every fd belongs to a live owner above or is the ignored
@@ -200,7 +257,9 @@ pub(in crate::mcp) fn serve(
             }
             return Err(err);
         }
-        if fds[1].revents != 0 || fds[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+        if fds[1].revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP) != 0
+            || fds[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0
+        {
             return Ok(());
         }
         if fds[0].revents != 0 {
@@ -222,6 +281,9 @@ pub(in crate::mcp) fn serve(
         if fds[2].revents != 0 {
             session.desktop_reply()?;
         }
+        if fds[1].revents & libc::POLLOUT != 0 && session.flush_ready(&output)? {
+            write_deadline = None;
+        }
     }
 }
 
@@ -229,14 +291,76 @@ pub(in crate::mcp) fn serve(
 mod tests {
     use super::*;
 
+    fn fixture() -> Session {
+        Session {
+            protocol: Protocol::new(String::new(), tools::catalog()),
+            pending: None,
+            output: VecDeque::new(),
+            nested: false,
+        }
+    }
+
+    #[test]
+    fn a_full_output_pipe_does_not_hold_an_approval_open() {
+        let mut session = fixture();
+        let job = session
+            .protocol
+            .decode(
+                br#"{
+            "jsonrpc":"2.0","id":7,"method":"tools/call",
+            "params":{"name":"aster_set_panel","arguments":{"setting":"dock"},"_meta":{
+                "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities":{}
+            }}
+        }"#,
+            )
+            .tool
+            .unwrap();
+        let (stream, mut desktop) = UnixStream::pair().unwrap();
+        desktop.set_nonblocking(true).unwrap();
+        session.pending = Some(Pending {
+            stream,
+            job,
+            frame: Frame::new(),
+            deadline: Instant::now() + Duration::from_secs(45),
+        });
+        let (mut reader, writer) = io::pipe().unwrap();
+        let payload = Value::String("a".repeat(MAX_LINE));
+        session.emit(Some(payload.clone())).unwrap();
+        let length = session.output.len();
+        assert_eq!(
+            session.emit(Some(payload.clone())).unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        assert_eq!(session.output.len(), length);
+        // A partial write, then a full pipe. The very next incoming
+        // cancellation still closes the socket, before the client reads.
+        assert!(session.flush_ready(&writer).unwrap());
+        assert!(session.output.len() < length && !session.output.is_empty());
+        assert!(!session.flush_ready(&writer).unwrap());
+        session
+            .message(
+                br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}"#,
+            )
+            .unwrap();
+        assert!(session.pending.is_none());
+        assert_eq!(desktop.read(&mut [0; 1]).unwrap(), 0);
+        let mut reply = Vec::new();
+        while !session.output.is_empty() {
+            let mut buf = [0; 8192];
+            let n = reader.read(&mut buf).unwrap();
+            reply.extend_from_slice(&buf[..n]);
+            session.flush_ready(&writer).unwrap();
+        }
+        drop(writer);
+        reader.read_to_end(&mut reply).unwrap();
+        assert_eq!(reply.len(), length);
+        assert_eq!(serde_json::from_slice::<Value>(&reply).unwrap(), payload);
+    }
+
     #[test]
     fn oversize_input_does_not_inject_a_second_line() {
-        let mut session = Session {
-            protocol: Protocol::new(String::new(), vec![]),
-            pending: None,
-            output: Vec::new(),
-            nested: false,
-        };
+        let mut session = fixture();
         let ping = b"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}\n";
         let mut line = vec![b' '; MAX_LINE];
         for piece in ping.chunks(7) {
@@ -245,7 +369,7 @@ mod tests {
         }
         assert!(line.is_empty());
         session.consume(ping, &mut line).unwrap();
-        let replies = serde_json::Deserializer::from_slice(&session.output)
+        let replies = serde_json::Deserializer::from_slice(session.output.make_contiguous())
             .into_iter::<Value>()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
