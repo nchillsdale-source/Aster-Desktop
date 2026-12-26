@@ -47,6 +47,58 @@ pub(crate) fn reduce_motion() -> bool {
     CURRENT.get().reduce_motion
 }
 
+/// Quick Setup can change the motion policy while Settings stays mapped.
+/// The panel already receives accessibility changes to update its own
+/// animation. Reuse that notification, ignoring ordinary panel edits.
+pub(crate) fn observe_motion(
+    panel: &Panel,
+    owner: &impl IsA<gtk::Widget>,
+    update: impl Fn(bool) + 'static,
+) {
+    let seen = Cell::new(None);
+    panel.observe_preferences(owner, move || {
+        let reduced = reduce_motion();
+        if seen.replace(Some(reduced)) != Some(reduced) {
+            update(reduced);
+        }
+    });
+}
+
+/// Use the same motion policy in Quick Setup and Accessibility. Save before
+/// notifying either surface, and preserve text size and contrast preferences.
+pub(crate) fn stage_reduce_motion<'a>(
+    setup: &mut config::setup::Setup<'a>,
+    enabled: bool,
+    board: &'a Board,
+    panel: &'a Panel,
+) -> std::io::Result<()> {
+    let next = Preferences {
+        reduce_motion: enabled,
+        ..CURRENT.get()
+    };
+    if next != CURRENT.get() {
+        setup.stage(0, "accessibility", &next)?;
+        setup.after_commit(move || apply(next, Some(board), Some(panel)));
+    }
+    Ok(())
+}
+
+fn apply(next: Preferences, board: Option<&Board>, panel: Option<&Panel>) {
+    let old = CURRENT.get();
+    style::apply(next);
+    if old.reduce_motion != next.reduce_motion {
+        crate::effects::sync();
+        if let Some(board) = board {
+            board.apply_motion_preference();
+        }
+    }
+    if old.reduce_motion != next.reduce_motion || old.size != next.size {
+        if let Some(panel) = panel {
+            panel.refresh_accessibility();
+        }
+    }
+}
+
 /// Layout breakpoints use logical room at the current text size. No change
 /// to a physical display's DPI, resolution, scaling or refresh is involved.
 pub(crate) fn sidebar_width() -> i32 {
@@ -101,17 +153,11 @@ impl Controls {
             return;
         }
         self.status.hide();
-        style::apply(next);
-        if old.reduce_motion != next.reduce_motion {
-            if let Some(board) = self.board.upgrade() {
-                board.apply_motion_preference();
-            }
-        }
-        if old.reduce_motion != next.reduce_motion || old.size != next.size {
-            if let Some(panel) = self.panel.upgrade() {
-                panel.refresh_accessibility();
-            }
-        }
+        apply(
+            next,
+            self.board.upgrade().as_deref(),
+            self.panel.upgrade().as_deref(),
+        );
         self.reflect(next);
     }
 }
@@ -136,7 +182,7 @@ pub(crate) fn panel(board: &Rc<Board>, panel: &Rc<Panel>) -> gtk::Widget {
     let type_group = ui::preferences::group("");
     let title = ui::hbox(9);
     title.add(&ui::icon("aster-zoom-text", 20));
-    title.add(&ui::label(tr("Text size"), "pref-title"));
+    title.add(&ui::label(tr("Text Size"), "pref-title"));
     type_group.add(&title);
     type_group.add(&ui::paragraph(
         tr("Adjust menus and labels in Aster and Lumen. The terminal keeps its own font size."),
@@ -155,7 +201,7 @@ pub(crate) fn panel(board: &Rc<Board>, panel: &Rc<Panel>) -> gtk::Widget {
         }
         button.set_mode(false);
         if let Some(a) = button.accessible() {
-            a.set_name(&format!("{}, {percent}%", tr("Text size")));
+            a.set_name(&format!("{}, {percent}%", tr("Text Size")));
         }
         options.add(&button);
         sizes.push(button);
@@ -167,15 +213,15 @@ pub(crate) fn panel(board: &Rc<Board>, panel: &Rc<Panel>) -> gtk::Widget {
     let contrast = option(
         &appearance,
         "access-contrast",
-        "High contrast",
+        "High Contrast",
         "Brighten text, control edges and keyboard focus. Scrollbars stay in their own space.",
     );
     appearance.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    let still=option(&appearance,"access-motion","Reduce motion","Pause animated wallpapers, disable Dock magnification and reduce transitions. Your workspace preferences are preserved.");
+    let still=option(&appearance,"access-motion","Reduce Motion","Pause animated wallpapers, disable Dock magnification and reduce transitions. Your workspace preferences are preserved.");
     root.add(&appearance);
 
     let row = ui::hbox(12);
-    let reset = ui::button(tr("Use defaults"), "secondary");
+    let reset = ui::button(tr("Use Defaults"), "secondary");
     reset.set_widget_name("access-reset");
     reset.set_valign(gtk::Align::Center);
     let help = ui::paragraph(tr("These options only affect Aster apps."), "pref-help");
@@ -216,7 +262,7 @@ pub(crate) fn panel(board: &Rc<Board>, panel: &Rc<Panel>) -> gtk::Widget {
         }));
     // The page alone owns the controls. Its buttons and live board
     // references are weak, including through a Settings close and reopen.
-    root.connect_map(move |_| form.reflect(CURRENT.get()));
+    observe_motion(panel, &root, move |_| form.reflect(CURRENT.get()));
     root.upcast()
 }
 
