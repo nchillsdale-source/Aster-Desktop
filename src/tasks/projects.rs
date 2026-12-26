@@ -85,7 +85,6 @@ impl Tasks {
     }
 
     pub(crate) fn sync_projects(&self, registry: &Registry) {
-        self.dismiss_menu();
         self.projects.borrow_mut().sync(registry);
         self.render();
         self.notify_projects();
@@ -173,7 +172,7 @@ impl Tasks {
                         project,
                         label: project
                             .and_then(|id| state.label(id))
-                            .unwrap_or("All workspaces")
+                            .unwrap_or("All Workspaces")
                             .to_owned(),
                     }
                 })
@@ -214,7 +213,7 @@ impl Tasks {
         let state = self.projects.borrow();
         let first = state.assigned.get(members.first()?);
         if members.iter().any(|id| state.assigned.get(id) != first) {
-            return Some("Multiple workspaces".into());
+            return Some("Multiple Workspaces".into());
         }
         state.label(*first?).map(str::to_owned)
     }
@@ -233,9 +232,9 @@ impl Tasks {
         }
         let show_all = !state.all;
         let text = if show_all {
-            format!("Show windows from all workspaces  ·  {other} more")
+            format!("Show Windows from All Workspaces  ·  {other} more")
         } else {
-            "Show current and shared windows".into()
+            "Show Current and Shared Windows".into()
         };
         let button = gtk::Button::new();
         button.set_widget_name("task-show-all");
@@ -291,11 +290,11 @@ impl Tasks {
         let assigned = state.assigned.get(&id).copied();
         let label = assigned
             .and_then(|project| state.label(project))
-            .unwrap_or("All workspaces");
+            .unwrap_or("All Workspaces");
         let row = ui::hbox(2);
         let choose = gtk::Button::new();
         choose.set_widget_name(&format!("task-assign-{id}"));
-        choose.set_tooltip_text(Some(&format!("Assign window · {title}")));
+        choose.set_tooltip_text(Some(&format!("Assign Window · {title}")));
         choose.style_context().add_class("task-project-pick");
         let inner = ui::hbox(7);
         inner.add(&ui::icon("folder-symbolic", 14));
@@ -336,14 +335,14 @@ impl Tasks {
             stack.remove(&old);
         }
         let page = ui::vbox(4);
-        let back = ui::button("‹  Assign window", "task-project-back");
+        let back = ui::button("‹  Assign Window", "task-project-back");
         back.connect_clicked(clone!(@weak stack => move |_| stack.set_visible_child_name("tasks")));
         page.add(&back);
         page.add(&ui::short(title, "task-name", 28));
         let rows = ui::vbox(2);
         let state = self.projects.borrow();
         let assigned = state.assigned.get(&window).copied();
-        let projects = std::iter::once((None, "All workspaces".to_owned())).chain(
+        let projects = std::iter::once((None, "All Workspaces".to_owned())).chain(
             state.names.iter().map(|(id, name)| {
                 let name = if *id == state.active {
                     format!("{name} · current")
