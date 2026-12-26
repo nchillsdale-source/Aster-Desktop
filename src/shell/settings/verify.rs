@@ -16,8 +16,8 @@ const FAILED: &str =
     "Verification failed. Check the package, public key and fingerprint. Do not install this file.";
 const PREVIEWS: [(&str, &str); 3] = [
     ("upgrade", "Upgrade"),
-    ("rollback", "Roll back"),
-    ("install", "First install"),
+    ("rollback", "Roll Back"),
+    ("install", "First Install"),
 ];
 
 /// Installed and source builds share the dist/ layout. Cargo places the
@@ -193,7 +193,7 @@ fn file(
     let title = if name == "update-package" {
         tr("Choose an Aster RPM")
     } else {
-        tr("Choose a public key")
+        tr("Choose a Public Key")
     };
     browse.connect_clicked(clone!(@weak stack, @weak entry, @weak status => move |button| {
         if !button.is_mapped() || !button.is_sensitive() { return; }
@@ -233,9 +233,9 @@ fn preview(request: Request) -> gtk::Box {
     }
     action.set_active(Some(0));
     if let Some(info) = action.accessible() {
-        info.set_name(tr("Preview action"));
+        info.set_name(tr("Preview Action"));
     }
-    let copy = ui::button(tr("Copy preview"), "secondary");
+    let copy = ui::button(tr("Copy Preview"), "secondary");
     copy.set_widget_name("update-copy");
     row.pack_start(&action, true, true, 0);
     row.add(&copy);
@@ -245,12 +245,12 @@ fn preview(request: Request) -> gtk::Box {
     command.set_editable(false);
     command.set_text(&request.preview(0));
     if let Some(info) = command.accessible() {
-        info.set_name(tr("Preview command"));
+        info.set_name(tr("Preview Command"));
     }
     action.connect_changed(clone!(@weak command, @weak copy => move |combo| {
         if let Some(index) = combo.active() {
             command.set_text(&request.preview(index));
-            copy.set_label(tr("Copy preview"));
+            copy.set_label(tr("Copy Preview"));
         }
     }));
     copy.connect_clicked(clone!(@weak command => move |button| {
@@ -271,7 +271,7 @@ pub(super) fn panel() -> gtk::Widget {
 fn panel_for(exe: Option<PathBuf>) -> gtk::Widget {
     let stack = gtk::Stack::new();
     stack.set_homogeneous(false);
-    let card = ui::preferences::group(tr("Verify a local package"));
+    let card = ui::preferences::group(tr("Verify a Local Package"));
     card.add(&ui::paragraph(tr("Use a signed Aster RPM and its public key. Confirm the fingerprint with the signer through a separate trusted channel."), "pref-help"));
     let form = ui::vbox(6);
     card.add(&form);
@@ -285,7 +285,7 @@ fn panel_for(exe: Option<PathBuf>) -> gtk::Widget {
         &form,
         &status,
         "update-package",
-        "Aster package",
+        "Aster Package",
         "~/Downloads/aster-desktop.rpm",
         &["*.[rR][pP][mM]"],
     );
@@ -294,18 +294,18 @@ fn panel_for(exe: Option<PathBuf>) -> gtk::Widget {
         &form,
         &status,
         "update-key",
-        "Public key",
+        "Public Key",
         "~/Downloads/aster.asc",
         &["*.asc", "*.pgp", "*.gpg", "*.pub"],
     );
     let (pin, _) = field(
         &form,
         "update-pin",
-        "Signer fingerprint",
+        "Signer Fingerprint",
         tr("40 or 64 hexadecimal characters"),
     );
     let actions = ui::hbox(10);
-    let verify = ui::button(tr("Verify package"), "primary");
+    let verify = ui::button(tr("Verify Package"), "primary");
     verify.set_widget_name("update-verify");
     actions.add(&verify);
     actions.pack_start(&status, true, true, 0);
@@ -539,7 +539,7 @@ printf 'Verified aster-desktop.x86_64  0:0.10.0~alpha.1-1.fc45\nPinned key  %s\n
         let pin = entry("update-pin");
         assert_eq!(
             pin.accessible().unwrap().name().as_deref(),
-            Some("Signer fingerprint")
+            Some("Signer Fingerprint")
         );
         verify.clicked();
         assert_eq!(status.text(), BAD_PIN);
