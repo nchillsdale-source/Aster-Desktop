@@ -15,6 +15,7 @@ use self::{
     service::{Endpoint, Preferences},
 };
 use crate::{
+    effects,
     locale::tr,
     ui::{self, preferences as pref},
 };
@@ -41,6 +42,49 @@ pub(in crate::shell) fn configure() {
     SNAP.set(prefs.options.snap);
     if let Some(endpoint) = Endpoint::current() {
         endpoint.configure(&prefs.options);
+    }
+}
+
+/// Reuse the authenticated window endpoint. A Plasma preview has no
+/// compositor endpoint and must never change the host's window behavior.
+pub(crate) fn send_effects(value: effects::Effects) -> bool {
+    match Endpoint::current() {
+        Some(endpoint) => endpoint.effects(value),
+        None => {
+            std::env::var_os("ASTER_SESSION_DIR").is_none()
+                || std::env::var("ASTER_NESTED").as_deref() != Ok("1")
+        }
+    }
+}
+
+/// Ask the compositor that owns these windows. The wallpaper can run on
+/// another context or be a still image, so its status is not useful here.
+/// A missing or older compositor leaves the rest of Settings functional.
+pub(super) fn window_renderer(done: impl FnOnce(String) + 'static) {
+    if let Some(endpoint) = Endpoint::current() {
+        endpoint.request(Request::WindowRenderer, move |reply| {
+            done(renderer_name(reply))
+        });
+    } else {
+        done(tr("Unavailable").to_owned());
+    }
+}
+
+fn renderer_name(reply: Reply) -> String {
+    match reply {
+        Reply::WindowRenderer(WindowRenderer::OpenGlEs(name)) if valid_id(&name) => {
+            let path = if crate::svg::software_renderer(&name) {
+                tr("Software Rendering")
+            } else {
+                "OpenGL ES"
+            };
+            format!("{path} · {name}")
+        }
+        Reply::WindowRenderer(WindowRenderer::PrimaryDrmNode(node)) if valid_id(&node) => {
+            format!("{} · {node}", tr("Primary Graphics Device"))
+        }
+        Reply::WindowRenderer(WindowRenderer::Software) => tr("Software Rendering").to_owned(),
+        _ => tr("Unavailable").to_owned(),
     }
 }
 
@@ -90,8 +134,8 @@ pub(super) fn panel() -> gtk::Widget {
         prefs: RefCell::new(Preferences::load()),
         windows: RefCell::default(),
         pick: gtk::ComboBoxText::new(),
-        apply: action("Move window", "window-move", "primary"),
-        remember: action("Save app rule", "window-remember", "secondary"),
+        apply: action("Move Window", "window-move", "primary"),
+        remember: action("Save App Rule", "window-remember", "secondary"),
         position: ui::label(tiles::title(Zone::Left), "pref-value"),
         zone: Cell::new(Zone::Left),
         rules: ui::vbox(7),
@@ -103,7 +147,7 @@ pub(super) fn panel() -> gtk::Widget {
     });
 
     let snap = pref::group("");
-    let toggle = gtk::CheckButton::with_label(tr("Snap windows at screen edges"));
+    let toggle = gtk::CheckButton::with_label(tr("Snap Windows at Screen Edges"));
     toggle.set_widget_name("windows-snap");
     toggle.style_context().add_class("pref-check");
     toggle.set_active(controls.prefs.borrow().options.snap);
@@ -129,7 +173,7 @@ pub(super) fn panel() -> gtk::Widget {
     let pages = ["arrange", "layouts", "rules"];
     let switch = pref::choices(
         "",
-        &[tr("Arrange"), tr("Saved layouts"), tr("App rules")],
+        &[tr("Arrange"), tr("Saved Layouts"), tr("App Rules")],
         0,
         glib::clone!(@weak views => move |index| views.set_visible_child_name(pages[index])),
     );
@@ -273,14 +317,14 @@ impl Controls {
     }
 
     fn arrange(self: &Rc<Self>) -> gtk::Box {
-        let body = pref::group(tr("Choose a window"));
+        let body = pref::group(tr("Choose a Window"));
         let row = ui::hbox(8);
         self.pick.set_widget_name("windows-list");
         self.pick.append_text(tr("No floating windows"));
         self.pick.set_active(Some(0));
         self.pick.set_sensitive(false);
         if let Some(a) = self.pick.accessible() {
-            a.set_name(tr("Choose a window"));
+            a.set_name(tr("Choose a Window"));
         }
         self.pick
             .connect_changed(glib::clone!(@weak self as this => move |_| this.sensitive()));
@@ -334,11 +378,11 @@ impl Controls {
 
     fn saved(self: &Rc<Self>) -> gtk::Box {
         let page = ui::vbox(12);
-        let form = pref::group(tr("Save current positions"));
+        let form = pref::group(tr("Save Current Positions"));
         form.add(&ui::paragraph(tr("Save up to 32 floating windows. Restore moves matching open apps on the same display. It never launches apps."), "pref-help"));
         let row = ui::hbox(9);
         let name = self.layout_name.clone();
-        let save = action("Save layout", "window-save", "primary");
+        let save = action("Save Layout", "window-save", "primary");
         row.pack_start(&name, true, true, 0);
         row.add(&save);
         save.set_sensitive(self.endpoint.is_some());
@@ -370,7 +414,7 @@ impl Controls {
 
     fn app_rules(self: &Rc<Self>) -> gtk::Box {
         let page = ui::vbox(12);
-        let form = pref::group(tr("Position new windows"));
+        let form = pref::group(tr("Position New Windows"));
         form.add(&ui::paragraph(tr("Match the exact application ID, or choose an open window under Arrange. Dialogs and full-screen apps keep their own position."), "pref-help"));
         let app = self.rule_app.clone();
         app.set_placeholder_text(Some("io.asterdesktop.Lumen"));
@@ -381,13 +425,13 @@ impl Controls {
         let zone = gtk::ComboBoxText::new();
         zone.set_widget_name("window-rule-position");
         if let Some(a) = zone.accessible() {
-            a.set_name(tr("Window position"));
+            a.set_name(tr("Window Position"));
         }
         for (_, label) in tiles::TILES {
             zone.append_text(tr(label));
         }
         zone.set_active(Some(3));
-        let save = action("Save app rule", "window-save-rule", "primary");
+        let save = action("Save App Rule", "window-save-rule", "primary");
         save.connect_clicked(glib::clone!(@weak self as this, @weak app, @weak zone => move |_| {
             let Some(i) = zone.active() else { return };
             let Some((pos,_)) = tiles::TILES.get(i as usize) else { return };
@@ -424,7 +468,7 @@ impl Controls {
             let app = rule.app.clone();
             let remove = ui::icon_button(
                 "user-trash-symbolic",
-                &format!("{} · {}", tr("Remove rule"), app),
+                &format!("{} · {}", tr("Remove Rule"), app),
             );
             remove.set_widget_name("window-remove-rule");
             remove.connect_clicked(glib::clone!(@weak self as this => move |b| {
@@ -464,7 +508,7 @@ impl Controls {
             row.add(&restore);
             let remove = ui::icon_button(
                 "user-trash-symbolic",
-                &format!("{} · {}", tr("Remove layout"), layout.name),
+                &format!("{} · {}", tr("Remove Layout"), layout.name),
             );
             remove.set_widget_name("window-remove-layout");
             let confirm = action("Remove", "window-confirm-remove", "danger");
@@ -494,5 +538,41 @@ impl Controls {
         }
         self.rules.show_all();
         self.layouts.show_all();
+    }
+}
+
+#[cfg(test)]
+mod renderer_tests {
+    use super::*;
+
+    #[test]
+    fn renderer_reply_preserves_the_driver_without_guessing_hardware() {
+        let report = |driver: &str| {
+            let reply = Reply::WindowRenderer(WindowRenderer::OpenGlEs(driver.to_owned()));
+            let packet = serde_json::to_vec(&reply).unwrap();
+            renderer_name(serde_json::from_slice(&packet).unwrap())
+        };
+        assert_eq!(
+            report("Mesa Intel(R) Graphics"),
+            "OpenGL ES · Mesa Intel(R) Graphics"
+        );
+        assert_eq!(report("llvmpipe"), "Software Rendering · llvmpipe");
+        assert_eq!(report(""), "Unavailable");
+        assert_eq!(report("GPU\nother text"), "Unavailable");
+        assert_eq!(report(&"x".repeat(161)), "Unavailable");
+        assert_eq!(renderer_name(Reply::Configured), "Unavailable");
+    }
+
+    #[test]
+    fn login_reports_the_primary_device_or_explicit_software_fallback() {
+        let hardware = WindowRenderer::PrimaryDrmNode("renderD128".to_owned());
+        assert_eq!(
+            renderer_name(Reply::WindowRenderer(hardware)),
+            "Primary Graphics Device · renderD128"
+        );
+        assert_eq!(
+            renderer_name(Reply::WindowRenderer(WindowRenderer::Software)),
+            "Software Rendering"
+        );
     }
 }
