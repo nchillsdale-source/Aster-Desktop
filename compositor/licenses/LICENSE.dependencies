@@ -1,0 +1,482 @@
+
+(Apache-2.0 OR MIT) AND BSD-3-Clause: encoding_rs v0.8.44
+(MIT OR Apache-2.0) AND BSD-3-Clause: tracy-client-sys v0.29.0
+(MIT OR Apache-2.0) AND Unicode-3.0: unicode-ident v1.0.27
+(MIT OR Apache-2.0) AND Unicode-3.0: unicode-properties v0.1.5
+0BSD OR MIT OR Apache-2.0: adler2 v2.0.1
+: apply v0.3.0
+: cosmic-comp-config v1.0.0 ( OR builddir OR build OR BUILD OR cosmic-comp-1.12.0-build OR cosmic-comp-epoch-1.12.0 OR cosmic-comp-config)
+: cosmic-comp-ipc v0.1.0 ( OR builddir OR build OR BUILD OR cosmic-comp-1.12.0-build OR cosmic-comp-epoch-1.12.0 OR cosmic-comp-ipc)
+: cosmic-config v1.0.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+: cosmic-settings-config v1.11.0 (https: OR  OR github.com OR pop-os OR cosmic-settings-daemon#2df041e6)
+: cosmic-settings-daemon-config v1.11.0 (https: OR  OR github.com OR pop-os OR cosmic-settings-daemon#2df041e6)
+: cosmic-theme v1.0.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+: dnd v0.1.0 (https: OR  OR github.com OR pop-os OR window_clipboard.git?tag=sctk-0.20#f68595ee)
+: libcosmic v1.0.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+: mime v0.1.0 (https: OR  OR github.com OR pop-os OR window_clipboard.git?tag=sctk-0.20#f68595ee)
+Apache-2.0 AND MIT: dpi v0.1.2
+Apache-2.0 OR GPL-2.0-only: self_cell v1.3.0
+Apache-2.0 OR MIT: addr2line v0.27.1
+Apache-2.0 OR MIT: async-task v4.7.1
+Apache-2.0 OR MIT: atomic-waker v1.1.2
+Apache-2.0 OR MIT: concurrent-queue v2.5.0
+Apache-2.0 OR MIT: const-oid v0.10.2
+Apache-2.0 OR MIT: ctor v0.10.1
+Apache-2.0 OR MIT: equivalent v1.0.3
+Apache-2.0 OR MIT: fastrand v2.5.0
+Apache-2.0 OR MIT: fluent v0.17.0
+Apache-2.0 OR MIT: fluent-bundle v0.16.0
+Apache-2.0 OR MIT: fluent-langneg v0.13.1
+Apache-2.0 OR MIT: fluent-syntax v0.12.0
+Apache-2.0 OR MIT: idna_adapter v1.2.2
+Apache-2.0 OR MIT: indexmap v2.14.2
+Apache-2.0 OR MIT: intl-memoizer v0.5.3
+Apache-2.0 OR MIT: intl_pluralrules v7.0.2
+Apache-2.0 OR MIT: known-folders v1.4.2
+Apache-2.0 OR MIT: kurbo v0.11.3
+Apache-2.0 OR MIT: linebender_resource_handle v0.1.1
+Apache-2.0 OR MIT: object v0.40.0
+Apache-2.0 OR MIT: pin-project v1.1.13
+Apache-2.0 OR MIT: pin-project-lite v0.2.17
+Apache-2.0 OR MIT: polling v3.11.0
+Apache-2.0 OR MIT: portable-atomic v1.15.0
+Apache-2.0 OR MIT: portable-atomic-util v0.2.8
+Apache-2.0 OR MIT: resvg v0.45.1
+Apache-2.0 OR MIT: rustc-hash v2.1.3
+Apache-2.0 OR MIT: simd_cesu8 v1.2.0
+Apache-2.0 OR MIT: simplecss v0.2.2
+Apache-2.0 OR MIT: svgtypes v0.15.3
+Apache-2.0 OR MIT: swash v0.2.10
+Apache-2.0 OR MIT: usvg v0.45.1
+Apache-2.0 OR MIT: utf8_iter v1.1.0
+Apache-2.0 OR MIT: utf_types v1.0.0
+Apache-2.0 OR MIT: uuid v1.29.0
+Apache-2.0 OR MIT: xdg v3.0.0
+Apache-2.0 OR MIT: yazi v0.2.2
+Apache-2.0 OR MIT: zeno v0.3.3
+Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT: io-lifetimes v1.0.11
+Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT: linux-raw-sys v0.12.1
+Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT: linux-raw-sys v0.4.15
+Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT: linux-raw-sys v0.6.5
+Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT: linux-raw-sys v0.9.4
+Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT: rustix v0.38.44
+Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT: rustix v1.1.6
+Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT: wasi v0.11.1+wasi-snapshot-preview1
+Apache-2.0: approx v0.5.1
+Apache-2.0: clipboard_macos v0.1.0 (https: OR  OR github.com OR pop-os OR window_clipboard.git?tag=sctk-0.20#f68595ee)
+Apache-2.0: clipboard_wayland v0.2.2 (https: OR  OR github.com OR pop-os OR window_clipboard.git?tag=sctk-0.20#f68595ee)
+Apache-2.0: gethostname v1.1.0
+Apache-2.0: unicode-linebreak v0.1.5
+Apache-2.0: winit v0.31.0-beta.3
+Apache-2.0: winit-android v0.31.0-beta.3
+Apache-2.0: winit-appkit v0.31.0-beta.3
+Apache-2.0: winit-common v0.31.0-beta.3
+Apache-2.0: winit-core v0.31.0-beta.3
+Apache-2.0: winit-orbital v0.31.0-beta.3
+Apache-2.0: winit-uikit v0.31.0-beta.3
+Apache-2.0: winit-wayland v0.31.0-beta.3
+Apache-2.0: winit-web v0.31.0-beta.3
+Apache-2.0: winit-win32 v0.31.0-beta.3
+Apache-2.0: winit-x11 v0.31.0-beta.3
+BSD-2-Clause OR Apache-2.0 OR MIT: zerocopy v0.8.63
+BSD-2-Clause: arrayref v0.3.9
+BSD-2-Clause: kamadak-exif v0.6.2
+BSD-2-Clause: mutate_once v0.1.2
+BSD-3-Clause OR Apache-2.0: moxcms v0.8.1
+BSD-3-Clause OR Apache-2.0: pxfm v0.1.30
+BSD-3-Clause OR MIT OR Apache-2.0: num_enum v0.7.6
+BSD-3-Clause: subtle v2.6.1
+BSD-3-Clause: tiny-skia v0.11.4
+BSD-3-Clause: tiny-skia-path v0.11.4
+BSL-1.0: clipboard-win v5.4.3
+BSL-1.0: error-code v3.4.0
+CC0-1.0: almost v0.2.0
+CC0-1.0: notify v8.2.1
+GPL-3.0-only: cosmic-comp v1.0.0
+ISC: inotify v0.11.5
+ISC: inotify-sys v0.1.8
+ISC: libloading v0.8.9
+MIT OR Apache-2.0 OR LGPL-2.1-or-later: r-efi v6.0.0
+MIT OR Apache-2.0 OR Zlib: cursor-icon v1.2.0
+MIT OR Apache-2.0 OR Zlib: glow v0.16.0
+MIT OR Apache-2.0 OR Zlib: raw-window-handle v0.6.2
+MIT OR Apache-2.0 OR Zlib: tiny-xlib v0.2.5
+MIT OR Apache-2.0 OR Zlib: xkeysym v0.2.1
+MIT OR Apache-2.0 OR Zlib: zune-core v0.4.12
+MIT OR Apache-2.0 OR Zlib: zune-core v0.5.3
+MIT OR Apache-2.0 OR Zlib: zune-jpeg v0.4.21
+MIT OR Apache-2.0 OR Zlib: zune-jpeg v0.5.15
+MIT OR Apache-2.0: android-activity v0.6.1
+MIT OR Apache-2.0: anyhow v1.0.104
+MIT OR Apache-2.0: arc-swap v1.9.3
+MIT OR Apache-2.0: arrayvec v0.7.8
+MIT OR Apache-2.0: as-raw-xcb-connection v1.0.1
+MIT OR Apache-2.0: ash v0.38.0+1.3.281
+MIT OR Apache-2.0: backtrace v0.3.77
+MIT OR Apache-2.0: base64 v0.22.1
+MIT OR Apache-2.0: bitflags v1.3.2
+MIT OR Apache-2.0: bitflags v2.13.2
+MIT OR Apache-2.0: block-buffer v0.10.4
+MIT OR Apache-2.0: block-buffer v0.12.1
+MIT OR Apache-2.0: bstr v1.13.1
+MIT OR Apache-2.0: btoi v0.5.0
+MIT OR Apache-2.0: cfg-if v1.0.5
+MIT OR Apache-2.0: chacha20 v0.10.2
+MIT OR Apache-2.0: clap_lex v1.1.1
+MIT OR Apache-2.0: cocoa v0.25.0
+MIT OR Apache-2.0: cocoa-foundation v0.1.2
+MIT OR Apache-2.0: core-foundation v0.9.4
+MIT OR Apache-2.0: core-foundation-sys v0.8.7
+MIT OR Apache-2.0: core-graphics v0.23.2
+MIT OR Apache-2.0: core-graphics-types v0.1.3
+MIT OR Apache-2.0: core_detect v1.0.0
+MIT OR Apache-2.0: cosmic-text v0.19.0
+MIT OR Apache-2.0: cpufeatures v0.2.17
+MIT OR Apache-2.0: cpufeatures v0.3.1
+MIT OR Apache-2.0: crc32fast v1.5.4
+MIT OR Apache-2.0: crossbeam-utils v0.8.23
+MIT OR Apache-2.0: crypto-common v0.1.7
+MIT OR Apache-2.0: crypto-common v0.2.2
+MIT OR Apache-2.0: css-color v0.2.8
+MIT OR Apache-2.0: data-url v0.3.2
+MIT OR Apache-2.0: digest v0.10.7
+MIT OR Apache-2.0: digest v0.11.3
+MIT OR Apache-2.0: dirs v7.0.0
+MIT OR Apache-2.0: dirs-sys v0.5.0
+MIT OR Apache-2.0: downcast-rs v1.2.1
+MIT OR Apache-2.0: enumflags2 v0.7.12
+MIT OR Apache-2.0: errno v0.3.14
+MIT OR Apache-2.0: euclid v0.22.14
+MIT OR Apache-2.0: fdeflate v0.3.7
+MIT OR Apache-2.0: flate2 v1.1.11
+MIT OR Apache-2.0: font-types v0.11.3
+MIT OR Apache-2.0: font-types v0.12.7
+MIT OR Apache-2.0: foreign-types v0.5.0
+MIT OR Apache-2.0: foreign-types-shared v0.3.1
+MIT OR Apache-2.0: form_urlencoded v1.2.2
+MIT OR Apache-2.0: futures v0.3.34
+MIT OR Apache-2.0: futures-channel v0.3.34
+MIT OR Apache-2.0: futures-core v0.3.34
+MIT OR Apache-2.0: futures-executor v0.3.34
+MIT OR Apache-2.0: futures-io v0.3.34
+MIT OR Apache-2.0: futures-sink v0.3.34
+MIT OR Apache-2.0: futures-task v0.3.34
+MIT OR Apache-2.0: futures-util v0.3.34
+MIT OR Apache-2.0: generator v0.8.12
+MIT OR Apache-2.0: getrandom v0.4.3
+MIT OR Apache-2.0: gif v0.13.3
+MIT OR Apache-2.0: gimli v0.34.0
+MIT OR Apache-2.0: glam v0.25.0
+MIT OR Apache-2.0: glam v0.33.12
+MIT OR Apache-2.0: half v2.7.1
+MIT OR Apache-2.0: hashbrown v0.17.1
+MIT OR Apache-2.0: hermit-abi v0.3.9
+MIT OR Apache-2.0: hermit-abi v0.5.3
+MIT OR Apache-2.0: hex v0.4.3
+MIT OR Apache-2.0: hex_color v3.0.0
+MIT OR Apache-2.0: hmac v0.12.1
+MIT OR Apache-2.0: home v0.5.12
+MIT OR Apache-2.0: hybrid-array v0.4.15
+MIT OR Apache-2.0: idna v1.1.0
+MIT OR Apache-2.0: image v0.25.10
+MIT OR Apache-2.0: image-webp v0.2.4
+MIT OR Apache-2.0: itoa v1.0.18
+MIT OR Apache-2.0: jni v0.22.4
+MIT OR Apache-2.0: jni-sys v0.3.1
+MIT OR Apache-2.0: jni-sys v0.4.1
+MIT OR Apache-2.0: js-sys v0.3.107
+MIT OR Apache-2.0: keyboard-types v0.8.3
+MIT OR Apache-2.0: kurbo v0.10.4
+MIT OR Apache-2.0: lazy_static v1.5.1
+MIT OR Apache-2.0: libc v0.2.191
+MIT OR Apache-2.0: libsystemd v0.7.2
+MIT OR Apache-2.0: lock_api v0.4.14
+MIT OR Apache-2.0: log v0.4.35
+MIT OR Apache-2.0: log-panics v2.1.0
+MIT OR Apache-2.0: lyon_geom v1.0.20
+MIT OR Apache-2.0: lyon_path v1.0.19
+MIT OR Apache-2.0: memmap2 v0.9.12
+MIT OR Apache-2.0: ndk v0.9.0
+MIT OR Apache-2.0: ndk-context v0.1.1
+MIT OR Apache-2.0: ndk-sys v0.6.0+11769913
+MIT OR Apache-2.0: notify-types v2.2.0
+MIT OR Apache-2.0: num-traits v0.2.19
+MIT OR Apache-2.0: once_cell v1.21.4
+MIT OR Apache-2.0: ordered-stream v0.2.0
+MIT OR Apache-2.0: ouroboros v0.18.5
+MIT OR Apache-2.0: palette v0.7.7
+MIT OR Apache-2.0: palette_math v0.7.7
+MIT OR Apache-2.0: parking_lot v0.12.5
+MIT OR Apache-2.0: parking_lot_core v0.9.12
+MIT OR Apache-2.0: percent-encoding v2.3.2
+MIT OR Apache-2.0: plain v0.2.3
+MIT OR Apache-2.0: png v0.17.16
+MIT OR Apache-2.0: png v0.18.1
+MIT OR Apache-2.0: proc-macro2 v1.0.107
+MIT OR Apache-2.0: profiling v1.0.18
+MIT OR Apache-2.0: quick-error v2.0.1
+MIT OR Apache-2.0: quote v1.0.47
+MIT OR Apache-2.0: rand v0.10.3
+MIT OR Apache-2.0: rand_core v0.10.1
+MIT OR Apache-2.0: rangemap v1.8.0
+MIT OR Apache-2.0: read-fonts v0.37.0
+MIT OR Apache-2.0: read-fonts v0.41.0
+MIT OR Apache-2.0: regex v1.13.1
+MIT OR Apache-2.0: regex-automata v0.4.18
+MIT OR Apache-2.0: regex-syntax v0.8.11
+MIT OR Apache-2.0: ron v0.12.3
+MIT OR Apache-2.0: roxmltree v0.20.0
+MIT OR Apache-2.0: roxmltree v0.21.2
+MIT OR Apache-2.0: rustc-demangle v0.1.28
+MIT OR Apache-2.0: scoped-tls v1.0.1
+MIT OR Apache-2.0: scopeguard v1.2.0
+MIT OR Apache-2.0: serde v1.0.229
+MIT OR Apache-2.0: serde_core v1.0.229
+MIT OR Apache-2.0: serde_json v1.0.154
+MIT OR Apache-2.0: serde_with v3.24.0
+MIT OR Apache-2.0: sha2 v0.10.9
+MIT OR Apache-2.0: sha2 v0.11.1
+MIT OR Apache-2.0: simdutf8 v0.1.5
+MIT OR Apache-2.0: siphasher v1.0.4
+MIT OR Apache-2.0: skrifa v0.40.0
+MIT OR Apache-2.0: skrifa v0.44.0
+MIT OR Apache-2.0: smallvec v1.16.5
+MIT OR Apache-2.0: smol_str v0.3.7
+MIT OR Apache-2.0: snowflake v1.3.0
+MIT OR Apache-2.0: socket2 v0.6.5
+MIT OR Apache-2.0: softbuffer v0.4.1 (https: OR  OR github.com OR pop-os OR softbuffer?tag=cosmic-4.0#c2b2c19d)
+MIT OR Apache-2.0: stable_deref_trait v1.2.1
+MIT OR Apache-2.0: static_assertions v1.1.0
+MIT OR Apache-2.0: syn v3.0.9
+MIT OR Apache-2.0: sys-locale v0.3.2
+MIT OR Apache-2.0: tempfile v3.27.0
+MIT OR Apache-2.0: thiserror v1.0.69
+MIT OR Apache-2.0: thiserror v2.0.21
+MIT OR Apache-2.0: thread_local v1.1.10
+MIT OR Apache-2.0: tracy-client v0.18.5
+MIT OR Apache-2.0: ttf-parser v0.25.1
+MIT OR Apache-2.0: type-map v0.5.1
+MIT OR Apache-2.0: typeid v1.0.3
+MIT OR Apache-2.0: typenum v1.20.1
+MIT OR Apache-2.0: unic-langid v0.9.6
+MIT OR Apache-2.0: unic-langid-impl v0.9.6
+MIT OR Apache-2.0: unicode-bidi v0.3.18
+MIT OR Apache-2.0: unicode-bidi-mirroring v0.4.0
+MIT OR Apache-2.0: unicode-ccc v0.4.0
+MIT OR Apache-2.0: unicode-script v0.5.9
+MIT OR Apache-2.0: unicode-segmentation v1.13.3
+MIT OR Apache-2.0: unicode-vo v0.1.0
+MIT OR Apache-2.0: url v2.5.8
+MIT OR Apache-2.0: wasm-bindgen v0.2.130
+MIT OR Apache-2.0: wasm-bindgen-futures v0.4.80
+MIT OR Apache-2.0: wasm-bindgen-shared v0.2.130
+MIT OR Apache-2.0: web-sys v0.3.107
+MIT OR Apache-2.0: web-time v1.1.0
+MIT OR Apache-2.0: weezl v0.1.12
+MIT OR Apache-2.0: windows-core v0.100.0
+MIT OR Apache-2.0: windows-link v0.100.0
+MIT OR Apache-2.0: windows-link v0.2.1
+MIT OR Apache-2.0: windows-result v0.100.0
+MIT OR Apache-2.0: windows-strings v0.100.0
+MIT OR Apache-2.0: windows-sys v0.48.0
+MIT OR Apache-2.0: windows-sys v0.52.0
+MIT OR Apache-2.0: windows-sys v0.59.0
+MIT OR Apache-2.0: windows-sys v0.61.2
+MIT OR Apache-2.0: windows-targets v0.48.5
+MIT OR Apache-2.0: windows-targets v0.52.6
+MIT OR Apache-2.0: windows_aarch64_gnullvm v0.48.5
+MIT OR Apache-2.0: windows_aarch64_gnullvm v0.52.6
+MIT OR Apache-2.0: windows_aarch64_msvc v0.48.5
+MIT OR Apache-2.0: windows_aarch64_msvc v0.52.6
+MIT OR Apache-2.0: windows_i686_gnu v0.48.5
+MIT OR Apache-2.0: windows_i686_gnu v0.52.6
+MIT OR Apache-2.0: windows_i686_gnullvm v0.52.6
+MIT OR Apache-2.0: windows_i686_msvc v0.48.5
+MIT OR Apache-2.0: windows_i686_msvc v0.52.6
+MIT OR Apache-2.0: windows_x86_64_gnu v0.48.5
+MIT OR Apache-2.0: windows_x86_64_gnu v0.52.6
+MIT OR Apache-2.0: windows_x86_64_gnullvm v0.48.5
+MIT OR Apache-2.0: windows_x86_64_gnullvm v0.52.6
+MIT OR Apache-2.0: windows_x86_64_msvc v0.48.5
+MIT OR Apache-2.0: windows_x86_64_msvc v0.52.6
+MIT OR Apache-2.0: x11rb v0.13.2
+MIT OR Apache-2.0: x11rb-protocol v0.13.2
+MIT OR Apache-2.0: xdg-user v0.2.1
+MIT OR LGPL-3.0-or-later: configparser v3.3.0
+MIT OR Zlib OR Apache-2.0: miniz_oxide v0.8.9
+MIT OR Zlib OR Apache-2.0: miniz_oxide v0.9.1
+MIT: aliasable v0.1.3
+MIT: android-properties v0.2.2
+MIT: appendlist v1.4.0
+MIT: atomicwrites v0.4.2 (https: OR  OR github.com OR jackpot51 OR rust-atomicwrites#043ab485)
+MIT: block v0.1.6
+MIT: block2 v0.6.2
+MIT: bytes v1.12.1
+MIT: calloop v0.14.5
+MIT: calloop-wayland-source v0.4.1
+MIT: clipboard_x11 v0.4.2 (https: OR  OR github.com OR pop-os OR window_clipboard.git?tag=sctk-0.20#f68595ee)
+MIT: color_quant v1.1.0
+MIT: combine v4.6.9
+MIT: core_maths v0.1.1
+MIT: cosmic-freedesktop-icons v0.4.0 (https: OR  OR github.com OR pop-os OR freedesktop-icons#ab4c57b8)
+MIT: cosmic-protocols v0.2.0 (https: OR  OR github.com OR pop-os OR cosmic-protocols#c0cff4db)
+MIT: crunchy v0.2.4
+MIT: dlib v0.5.3
+MIT: drm v0.11.1
+MIT: drm v0.14.1
+MIT: drm-ffi v0.7.1
+MIT: drm-ffi v0.9.1
+MIT: drm-fourcc v2.2.0
+MIT: drm-sys v0.6.1
+MIT: drm-sys v0.8.1
+MIT: endi v1.1.1
+MIT: float-cmp v0.10.0
+MIT: float-cmp v0.9.0
+MIT: fontconfig-parser v0.5.8
+MIT: fontdb v0.23.0
+MIT: gbm v0.18.0
+MIT: gbm-sys v0.4.0
+MIT: generic-array v0.14.7
+MIT: harfrust v0.5.2
+MIT: i18n-embed v0.16.0
+MIT: iced v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_core v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_debug v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_futures v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_graphics v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_program v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_renderer v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_runtime v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_tiny_skia v0.14.0 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: iced_widget v0.14.2 (https: OR  OR github.com OR pop-os OR libcosmic#dd108aa9)
+MIT: id_tree v1.8.0 (https: OR  OR github.com OR Drakulix OR id-tree.git?branch=feature%2Fcopy_clone#632a57d6)
+MIT: imagesize v0.13.0
+MIT: input v0.10.0
+MIT: input-sys v1.19.0
+MIT: keyframe v1.1.1
+MIT: kqueue v1.2.1
+MIT: kqueue-sys v1.1.2
+MIT: libdisplay-info v0.3.0
+MIT: libdisplay-info-sys v0.3.0
+MIT: libm v0.2.16
+MIT: libredox v0.1.25
+MIT: libseat v0.2.4
+MIT: libseat-sys v0.2.0
+MIT: libudev-sys v0.1.4
+MIT: lilt v0.8.2
+MIT: loom v0.7.2
+MIT: malloc_buf v0.0.6
+MIT: matchers v0.2.0
+MIT: memoffset v0.9.1
+MIT: mint v0.5.9
+MIT: mio v1.2.4
+MIT: nix v0.29.0
+MIT: nom v8.0.0
+MIT: nu-ansi-term v0.50.3
+MIT: objc v0.2.7
+MIT: objc-foundation v0.1.1
+MIT: objc2 v0.6.5
+MIT: objc2-encode v4.1.0
+MIT: objc2-foundation v0.3.2
+MIT: objc_id v0.1.1
+MIT: orbclient v0.4.6
+MIT: ordered-float v5.5.1
+MIT: phf v0.13.1
+MIT: phf v0.14.0
+MIT: phf_shared v0.13.1
+MIT: phf_shared v0.14.0
+MIT: pico-args v0.5.0
+MIT: pixman v0.2.1
+MIT: pixman-sys v0.1.0
+MIT: redox_event v0.4.8
+MIT: redox_syscall v0.5.18
+MIT: redox_syscall v0.9.5
+MIT: redox_users v0.5.3
+MIT: reis v0.7.1
+MIT: rgb v0.8.53
+MIT: rust-embed v8.13.0
+MIT: rust-embed-utils v8.13.0
+MIT: rustybuzz v0.20.1
+MIT: sanitize-filename v0.6.0
+MIT: sharded-slab v0.1.7
+MIT: simd-adler32 v0.3.10
+MIT: slab v0.4.12
+MIT: smithay v0.7.0 (https: OR  OR github.com OR smithay OR smithay.git?rev=8a27023#8a270232)
+MIT: smithay-client-toolkit v0.20.0
+MIT: smithay-client-toolkit v0.21.1
+MIT: smithay-clipboard v0.8.0 (https: OR  OR github.com OR pop-os OR smithay-clipboard?tag=sctk-0.20#859b02c8)
+MIT: strict-num v0.1.1
+MIT: taffy v0.15.1
+MIT: tokio v1.54.1
+MIT: tracing v0.1.44
+MIT: tracing-core v0.1.36
+MIT: tracing-journald v0.3.2
+MIT: tracing-log v0.2.0
+MIT: tracing-subscriber v0.3.23
+MIT: udev v0.9.3
+MIT: uds_windows v1.2.1
+MIT: wasmtimer v0.4.5
+MIT: wayland-backend v0.3.17
+MIT: wayland-client v0.31.15
+MIT: wayland-csd-frame v0.3.0
+MIT: wayland-cursor v0.31.14
+MIT: wayland-egl v0.32.11
+MIT: wayland-protocols v0.32.13
+MIT: wayland-protocols-experimental v20250721.0.1
+MIT: wayland-protocols-experimental v20251230.0.3
+MIT: wayland-protocols-misc v0.3.12
+MIT: wayland-protocols-plasma v0.3.12
+MIT: wayland-protocols-wlr v0.3.12
+MIT: wayland-server v0.31.14
+MIT: wayland-sys v0.31.11
+MIT: window_clipboard v0.4.1 (https: OR  OR github.com OR pop-os OR window_clipboard.git?tag=sctk-0.20#f68595ee)
+MIT: winnow v1.0.5
+MIT: x11-dl v2.21.0
+MIT: xcursor v0.3.11
+MIT: xkbcommon v0.9.0
+MIT: xkbcommon-dl v0.4.2
+MIT: xmlwriter v0.1.0
+MIT: zbus v6.2.1
+MIT: zbus_utils v6.1.0
+MIT: zcheapstr v1.2.0
+MIT: zmij v1.0.23
+MIT: zruntime v0.2.2
+MPL-2.0: cosmic-login1-zbus v1.0.0 (https: OR  OR github.com OR pop-os OR dbus-settings-bindings#6ccc9fbf)
+MPL-2.0: cosmic-settings-daemon-zbus v1.0.0 (https: OR  OR github.com OR pop-os OR dbus-settings-bindings#6ccc9fbf)
+MPL-2.0: option-ext v0.2.0
+Unicode-3.0: icu_collections v2.4.0
+Unicode-3.0: icu_locale_core v2.4.0
+Unicode-3.0: icu_normalizer v2.4.0
+Unicode-3.0: icu_normalizer_data v2.4.0
+Unicode-3.0: icu_properties v2.4.0
+Unicode-3.0: icu_properties_data v2.4.0
+Unicode-3.0: icu_provider v2.4.0
+Unicode-3.0: litemap v0.8.3
+Unicode-3.0: potential_utf v0.1.6
+Unicode-3.0: tinystr v0.8.5
+Unicode-3.0: writeable v0.6.4
+Unicode-3.0: yoke v0.8.4
+Unicode-3.0: zerofrom v0.1.8
+Unicode-3.0: zerotrie v0.2.5
+Unicode-3.0: zerovec v0.11.9
+Unlicense OR MIT: aho-corasick v1.1.5
+Unlicense OR MIT: byteorder-lite v0.1.0
+Unlicense OR MIT: jiff v0.2.39
+Unlicense OR MIT: jiff-core v0.1.2
+Unlicense OR MIT: jiff-tzdb v0.1.9
+Unlicense OR MIT: jiff-tzdb-platform v0.1.3
+Unlicense OR MIT: memchr v2.8.3
+Unlicense OR MIT: same-file v1.0.6
+Unlicense OR MIT: walkdir v2.5.0
+Unlicense OR MIT: winapi-util v0.1.11
+Zlib OR Apache-2.0 OR MIT: bytemuck v1.25.2
+Zlib OR Apache-2.0 OR MIT: dispatch2 v0.3.1
+Zlib OR Apache-2.0 OR MIT: objc2-app-kit v0.3.2
+Zlib OR Apache-2.0 OR MIT: objc2-core-foundation v0.3.2
+Zlib OR Apache-2.0 OR MIT: objc2-core-graphics v0.3.2
+Zlib OR Apache-2.0 OR MIT: objc2-core-services v0.3.2
+Zlib OR Apache-2.0 OR MIT: objc2-core-video v0.3.2
+Zlib OR Apache-2.0 OR MIT: objc2-ui-kit v0.3.2
+Zlib OR Apache-2.0 OR MIT: tinyvec v1.13.3
+Zlib: foldhash v0.2.0
+Zlib: slotmap v1.1.1
