@@ -9,12 +9,14 @@ pub(super) enum Glyph {
     Logo,
     Search,
     Projects,
+    Files,
     Agents,
     Terminal,
     Assistant,
     Widgets,
     Clipboard,
     Bin,
+    Status,
     Settings,
     Power,
     Keyboard,
@@ -45,6 +47,30 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
             f64::from(area.allocated_width() - size) / 2.,
             f64::from(area.allocated_height() - size) / 2.,
         );
+        // Use the same vector masters as Settings. The drawing area keeps
+        // the dock's fixed hit target and paints at the hovered size only.
+        // The manual paths below also cover a missing librsvg installation.
+        let asset = match mark {
+            Glyph::Bin if area.style_context().has_class("full") => "aster-bin-full",
+            Glyph::Status if area.style_context().has_class("unread") => "aster-unread",
+            Glyph::Bin => "aster-bin",
+            Glyph::Clipboard => "aster-clipboard",
+            Glyph::Files => "aster-files",
+            Glyph::Keyboard => "aster-keyboard",
+            Glyph::Widgets => "aster-widgets",
+            Glyph::Terminal => "aster-terminal",
+            Glyph::Settings => "aster-settings",
+            Glyph::Power => "aster-power",
+            Glyph::Status => "aster-notifications",
+            _ => "",
+        };
+        if let Some(surface) =
+            ui::system_icons::lookup(asset).and_then(|art| art.surface(size, area.scale_factor()))
+        {
+            if c.set_source_surface(&surface, 0., 0.).is_ok() && c.paint().is_ok() {
+                return glib::Propagation::Stop;
+            }
+        }
         c.scale(size as f64 / 24., size as f64 / 24.);
         c.set_line_width(1.75);
         c.set_line_cap(cairo::LineCap::Round);
@@ -84,6 +110,28 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
                 c.arc(10.4, 10.4, 7., 0., TAU);
                 let _ = c.stroke();
                 line(&[(15.6, 15.6), (21., 21.)]);
+            }
+            Glyph::Files => {
+                c.set_source_rgb(1., 0.79, 0.58);
+                line(&[
+                    (2., 18.),
+                    (2., 5.),
+                    (4., 3.5),
+                    (9., 3.5),
+                    (11.5, 6.),
+                    (19., 6.),
+                    (20., 7.),
+                    (20., 9.),
+                ]);
+                line(&[
+                    (2., 18.),
+                    (5., 10.),
+                    (22., 10.),
+                    (19., 19.),
+                    (18., 20.),
+                    (3., 20.),
+                    (2., 18.),
+                ]);
             }
             Glyph::Projects => {
                 if area.style_context().has_class("project-active") {
@@ -176,6 +224,22 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
                     let _ = c.fill();
                 }
             }
+            Glyph::Status => {
+                c.move_to(5., 10.);
+                c.curve_to(5., 1., 19., 1., 19., 10.);
+                c.line_to(19., 13.);
+                c.line_to(21., 17.);
+                c.line_to(3., 17.);
+                c.line_to(5., 13.);
+                c.close_path();
+                let _ = c.stroke();
+                line(&[(10., 20.), (11., 21.), (13., 21.), (14., 20.)]);
+                if area.style_context().has_class("unread") {
+                    c.set_source_rgb(1., 0.7, 0.52);
+                    c.arc(19., 5., 3.75, 0., TAU);
+                    let _ = c.fill();
+                }
+            }
             Glyph::Settings => {
                 for (y, x) in [(5., 8.), (12., 16.), (19., 10.)] {
                     line(&[(2., y), (x - 2.5, y)]);
@@ -235,7 +299,8 @@ impl Tool {
         button.set_no_show_all(true);
         let content = ui::hbox(8);
         let image = glyph(mark, &button);
-        let label = ui::label(title, "tool-text");
+        let label = ui::label(crate::locale::tr(title), "tool-text");
+        let hint = crate::locale::tr(hint);
         label.set_no_show_all(true);
         content.add(&image);
         if !title.is_empty() {
