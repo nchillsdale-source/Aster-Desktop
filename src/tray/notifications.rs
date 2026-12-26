@@ -277,7 +277,7 @@ impl Notifications {
         let head = ui::hbox(9);
         head.add(&ui::icon("preferences-system-notifications-symbolic", 20));
         head.pack_start(&ui::label("Notifications", "title"), true, true, 0);
-        let clear = ui::button("Clear all", "secondary");
+        let clear = ui::button("Clear All", "secondary");
         clear.set_widget_name("notification-clear");
         clear.connect_clicked(glib::clone!(@weak self as service => move |button| {
             if button.is_mapped() { service.dismiss(None); }
@@ -409,7 +409,7 @@ impl View {
             empty.set_valign(gtk::Align::Center);
             empty.set_halign(gtk::Align::Center);
             empty.add(&ui::icon("notifications-disabled-symbolic", 26));
-            empty.add(&ui::label("No notifications", "muted"));
+            empty.add(&ui::label("No Notifications", "muted"));
             self.rows.pack_start(&empty, true, true, 0);
             empty.show_all();
         }
@@ -432,7 +432,7 @@ impl View {
             if let Some(when) = &entry.received {
                 line.add(&ui::label(&crate::locale::timestamp(when), "caption"));
             }
-            let dismiss = ui::icon_button("window-close-symbolic", "Dismiss notification");
+            let dismiss = ui::icon_button("window-close-symbolic", "Dismiss Notification");
             if let Some(accessible) = dismiss.accessible() {
                 accessible
                     .set_description(&format!("{} · {}", entry.notice.app, entry.notice.heading));
