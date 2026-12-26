@@ -2,7 +2,17 @@
 
 [Project home](../README.md) · [Demo and screenshots](preview.md) · [Verified configurations](verification.md)
 
-Start with [Using Aster](usage.md) for keyboard shortcuts and everyday tasks. Press **F1** inside Aster for the [offline guide](aster-guide.md). To try the desktop on Fedora 45, [build a windowed preview](../README.md#try-it-on-plasma) first.
+Start with [Using Aster](usage.md) for keyboard shortcuts and everyday tasks. Press **F1** inside Aster for the [offline guide](aster-guide.md).
+
+## Try the Alpha
+
+Choose a download from the [1.0 Alpha release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.1). The [file list](packaging.md#release-files) explains the checksums and offline build inputs.
+
+| Goal | First step |
+| --- | --- |
+| Explore without installing | Extract `Aster-Desktop-1.0-Alpha.zip` and open [Preview.html](../Preview.html) locally. |
+| Run inside Plasma | On Fedora 45 x86-64, [build a windowed preview](../README.md#try-it-on-plasma). Your current desktop keeps managing applications. |
+| Test a separate login | Read the [installation](packaging.md#try-the-package-in-a-test-machine) and [recovery](packaging.md#recover-a-session) steps first. The Fedora RPM is unsigned. Use a disposable VM and keep a working fallback desktop. |
 
 ## Work on a project
 
