@@ -232,7 +232,7 @@ impl Page {
         let widget = gtk::DrawingArea::new();
         widget.set_widget_name("display-diagram");
         if let Some(a) = widget.accessible() {
-            a.set_name("Display arrangement");
+            a.set_name("Display Arrangement");
         }
         let map = Rc::new(Map {
             screens: d
