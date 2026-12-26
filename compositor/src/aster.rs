@@ -3,8 +3,26 @@
 //! Commands only run on the compositor's event loop. No polling, threads,
 //! file watchers or child programs are needed to manage normal windows.
 mod geometry;
+mod motion;
 mod placement;
 mod protocol;
+
+/// The render path can run on another thread (KMS). Copy a small snapshot,
+/// never a reference to mutable shell state or a guard held across drawing.
+pub(crate) mod effects {
+    pub(crate) use super::motion::*;
+    use parking_lot::RwLock;
+
+    static SETTINGS: RwLock<Option<Effects>> = RwLock::new(None);
+
+    pub(crate) fn current() -> Effects {
+        SETTINGS.read().unwrap_or_default()
+    }
+
+    pub(super) fn set(value: Effects) {
+        *SETTINGS.write() = Some(value.effective(false));
+    }
+}
 
 pub(super) use self::protocol::Options;
 use self::protocol::{PACKET_BYTES, Reply, Request};
@@ -110,6 +128,10 @@ pub(crate) fn install(common: &Common) -> Result<()> {
                         let mut shell = state.common.shell.write();
                         if shell.session_lock.is_some() {
                             Reply::Unavailable
+                        } else if matches!(request, Request::WindowRenderer) {
+                            // Layout and renderer snapshots are independent.
+                            drop(shell);
+                            window_renderer(&state.backend)
                         } else {
                             shell.aster_request(request)
                         }
@@ -126,4 +148,72 @@ pub(crate) fn install(common: &Common) -> Result<()> {
         )
         .map_err(|e| e.error)?;
     Ok(())
+}
+
+/// Take a copy at winit initialization. A later with_context call would
+/// leave EGL without the draw surface expected by the next age query.
+/// Never construct a second context or probe individual application GPUs.
+pub(crate) fn renderer_name(
+    renderer: &mut smithay::backend::renderer::gles::GlesRenderer,
+) -> Option<String> {
+    use smithay::backend::renderer::gles::ffi;
+    use std::ffi::CStr;
+    renderer
+        .with_context(|gl| {
+            // SAFETY: Smithay made the renderer current. OpenGL ES supplies a
+            // static NUL-terminated driver string or a null pointer on failure.
+            // Copy the text now. No pointer escapes this context.
+            let ptr = unsafe { gl.GetString(ffi::RENDERER) };
+            if ptr.is_null() {
+                return None;
+            }
+            let name = unsafe { CStr::from_ptr(ptr.cast()) }.to_str().ok()?;
+            protocol::valid_id(name).then(|| name.to_owned())
+        })
+        .ok()
+        .flatten()
+}
+
+/// A direct-rendering session can use different devices on different
+/// outputs. Its primary node is an honest identifier, not a measurement of
+/// scanout. KMS render threads own the contexts, so never bind one here.
+fn window_renderer(backend: &crate::state::BackendData) -> Reply {
+    use self::protocol::WindowRenderer;
+    use crate::state::BackendData;
+    use smithay::backend::drm::NodeType;
+
+    let info = match backend {
+        BackendData::Winit(state) => match &state.renderer_name {
+            Some(name) => WindowRenderer::OpenGlEs(name.clone()),
+            None => return Reply::Unavailable,
+        },
+        BackendData::Kms(state) => {
+            let Ok(primary) = state.primary_node.try_read() else {
+                return Reply::Unavailable;
+            };
+            if let Some(node) = *primary {
+                let prefix = match node.ty() {
+                    NodeType::Render => "renderD",
+                    NodeType::Primary => "card",
+                    _ => return Reply::Unavailable,
+                };
+                WindowRenderer::PrimaryDrmNode(format!("{prefix}{}", node.minor()))
+            } else {
+                // A fallback renderer for offscreen capture does not imply
+                // all displays are rendered in software. Inspect only devices
+                // with live output surfaces, and leave mixed results unknown.
+                let mut active = state
+                    .drm_devices
+                    .values()
+                    .filter(|d| !d.inner.surfaces.is_empty())
+                    .peekable();
+                if active.peek().is_none() || !active.all(|d| d.inner.is_software) {
+                    return Reply::Unavailable;
+                }
+                WindowRenderer::Software
+            }
+        }
+        _ => return Reply::Unavailable,
+    };
+    Reply::WindowRenderer(info)
 }
