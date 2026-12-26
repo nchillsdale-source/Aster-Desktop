@@ -55,6 +55,16 @@ sleep 3.2
 printf 'Idle shell CPU ticks over 3.2 s: %d at %d Hz\n' "$(( $(ticks) - before ))" "$(getconf CLK_TCK)" >> "$out-memory.txt"
 
 step() { printf %s "$1" >"$ASTER_TEST_PULSE"; sleep 0.12; }
+# These 840×630 tools are centered in the preview. On the private
+# compositor's 1600×1000 seat they open alongside the existing editor.
+# Send offsets relative to the frame, keeping the actual clicks, clipboard
+# contents and socket operations as the checks.
+tool_point() {
+    local left=380 top=156
+    if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then left=248; top=165; fi
+    printf '%s %s\n' "$((left+$1))" "$((top+$2))" > "/case/fixture/runtime/aster-window-point"
+    step :
+}
 await_file() {
     for _ in {1..60}; do
         if [[ -f $1 ]]; then return; fi
@@ -103,7 +113,13 @@ step 0
 step v
 step s
 capture_output start-settings
-step g
+if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
+    # The native tool follows the compositor's placement policy.
+    printf '%s\n' '990 216' > "/case/fixture/runtime/aster-window-point"
+    step :
+else
+    step g
+fi
 step b
 step u
 await_file "$profile/launcher.json" 'choosing grid layout'
@@ -241,7 +257,7 @@ fi
 step Z
 sleep 0.35
 capture_output local-mcp
-step X
+tool_point 760 365 # Copy JSON
 step b
 step u
 if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then
@@ -254,7 +270,7 @@ else
 fi
 jq -e --arg exe "$bridge" '.mcpServers.aster.command == $exe' <<<"$copied" >/dev/null
 echo 'Local MCP client command and runtime directory passed'
-step E
+tool_point 782 99 # Enable Local MCP
 step b
 step u
 for _ in {1..35}; do
@@ -321,14 +337,18 @@ echo 'MCP keyboard shortcut, private route, read-only status and revocation pass
 mkdir "$HOME/Aster project"
 step W
 sleep 0.25
-for target in O w S; do
-    step "$target"
+for target in open browse first; do
+    case "$target" in
+        open)   tool_point 642 26 ;;   # Open Folder
+        browse) tool_point 773 114 ;;  # Browse
+        first)  tool_point 336 169 ;;  # first folder in the private home
+    esac
     step b
     step u
     sleep 0.25
 done
 capture_output project-folders
-step y
+tool_point 642 26 # Choose Folder
 step b
 step u
 capture_output project-selection
