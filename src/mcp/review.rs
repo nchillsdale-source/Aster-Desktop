@@ -91,15 +91,15 @@ impl Tool {
             Self::Open(_, label) => label,
             Self::Setting { .. } => "Open Aster Settings",
             Self::CenteredDock => "Center Dock",
-            Self::Switch(_) => "Switch workspace",
-            Self::Draft { .. } => "Open Agent Center draft",
-            Self::Calendar(_) => "Open calendar draft",
-            Self::Wallpaper(_) => "Set wallpaper",
-            Self::Terminal(_) => "Open terminal tabs",
-            Self::Widget(_) => "Add widget",
-            Self::Clock(_) => "Set clock format",
+            Self::Switch(_) => "Switch Workspace",
+            Self::Draft { .. } => "Open Agent Center Draft",
+            Self::Calendar(_) => "Open Calendar Draft",
+            Self::Wallpaper(_) => "Set Wallpaper",
+            Self::Terminal(_) => "Open Terminal Tabs",
+            Self::Widget(_) => "Add Widget",
+            Self::Clock(_) => "Set Clock Format",
             Self::Silent(_) => "Set Do Not Disturb",
-            Self::Status | Self::Workspaces => "Read desktop status",
+            Self::Status | Self::Workspaces => "Read Desktop Status",
         }
     }
 
