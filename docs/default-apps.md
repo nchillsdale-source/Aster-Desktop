@@ -1,13 +1,13 @@
 # Default apps
 
-Open **Aster Settings** with **Ctrl+Alt+S**, then select **Apps & tools → Default apps**. These settings affect other apps sharing your XDG profile. A window on Plasma and an Aster login normally share your account’s preferences. The nested Aster preview uses its own profile in `aster-desktop/nested`.
+Open **Aster Settings** with **Ctrl+Alt+S**, then select **Apps & Tools → Default Apps**. These settings affect other apps sharing your XDG profile. A window on Plasma and an Aster login normally share your account’s preferences. The nested Aster preview uses its own profile in `aster-desktop/nested`.
 
 1. Click **Choose** next to a role. **Varies by format** means some types have different defaults. The next view shows each type separately.
 2. Check the app name, desktop ID and supported formats. Click **Review**. Only types that would change appear.
 3. Check the types to change. HTTP and HTTPS start checked when available. Clear either to keep its current browser. Single-type roles start checked. For media, explicitly select each format.
-4. Click **Set default** or **Cancel**. Aster verifies each save and shows the current defaults. To switch back, choose the previous app again.
+4. Click **Set Default** or **Cancel**. Aster verifies each save and shows the current defaults. To switch back, choose the previous app again.
 
-For example, to open PNGs in a different viewer while keeping your current JPEG viewer, choose **Image viewer**, review an app and check only **PNG**. Settings never launches a sample or opens your files. For one file, use [Lumen’s Open with → Open once](lumen.md#choose-an-app).
+For example, to open PNGs in a different viewer while keeping your current JPEG viewer, choose **Image Viewer**, review an app and check only **PNG**. Settings never launches a sample or opens your files. For one file, use [Lumen’s Open with → Open once](lumen.md#choose-an-app).
 
 ## Exact scope
 
