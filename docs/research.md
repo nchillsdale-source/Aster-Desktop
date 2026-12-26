@@ -1,4 +1,4 @@
-# Aster Desktop 1.0 Alpha maintainer references
+# Aster Desktop 1.0 Alpha 2 maintainer references
 
 Use this guide to trace a change from Aster’s implementation to its upstream specification and choose a regression check. The [development guide](development.md) covers the build and private Wayland test environment.
 
@@ -49,6 +49,10 @@ Use [GTK accessible objects](https://docs.gtk.org/gtk3/method.Widget.get_accessi
 
 [Ollama model discovery](https://docs.ollama.com/api/tags) and [chat](https://docs.ollama.com/api/chat) use [loopback HTTP](../src/assistant/ollama.rs). Verify the model’s routing for offline use because [Ollama can serve cloud models through its local API](https://docs.ollama.com/cloud).
 
-Aster asks Ollama to keep the full prompt using the [chat request’s truncation and context shift options](https://github.com/ollama/ollama/blob/v0.40.15/api/types.go) and lets the user choose the [context length](https://docs.ollama.com/context-length). The [server’s chat handler](https://github.com/ollama/ollama/blob/v0.40.15/server/routes.go) checks these flags when preparing the prompt and generating a reply. Aster leaves `num_ctx` unset for **Server default**. Check the installed version if you use an older or compatible server.
+Aster asks Ollama to keep the full prompt using the [chat request’s truncation and context shift options](https://github.com/ollama/ollama/blob/v0.40.15/api/types.go) and lets the user choose the [context length](https://docs.ollama.com/context-length). The [server’s chat handler](https://github.com/ollama/ollama/blob/v0.40.15/server/routes.go) checks these flags when preparing the prompt and generating a reply. Aster leaves `num_ctx` unset for **Server Default**. Check the installed version if you use an older or compatible server.
+
+[Model Monitor](../src/assistant/monitor.rs) reads Ollama’s [running models endpoint](https://docs.ollama.com/api/ps) for loaded size and video memory. Check missing fields and inconsistent `size` and `size_vram` before reporting a difference. Aster calculates tokens per second from [chat response timing](https://docs.ollama.com/api/chat) as `eval_count × 1,000,000,000 / eval_duration`. Only a completed reply for the same model and workspace supplies a speed sample. Refreshing the list sends no benchmark prompt.
+
+The [terminal troubleshooting adapter](../src/terminal/vte.rs) uses the GTK 3 VTE [selection](https://gnome.pages.gitlab.gnome.org/vte/gtk3/method.Terminal.get_text_selected.html) and [range](https://gnome.pages.gitlab.gnome.org/vte/gtk3/method.Terminal.get_text_range_format.html) APIs. Test the explicit selection, optional cursor-relative rows and empty draft paths independently. The [project search](../src/agents/context/search.rs) and [session handoff](../src/shell/handoff.rs) paths work with AI disabled. Check that changing workspaces never carries results or notes into another project.
 
 For [local MCP](mcp-clients.md), the client launches a helper over [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio). Aster uses a separate [same-user Unix socket](../src/mcp/transport.rs) for desktop requests. After changing [version negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning), exercise legacy initialization and modern discovery with `python3 tests/wayland/mcp.py` after building. Check desktop approval and disconnect behavior with `scripts/test-wayland local_mcp::approvals`.
