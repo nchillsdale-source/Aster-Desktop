@@ -14,9 +14,13 @@ With Aster focused, press **F12** to slide the drawer into view. Press **F12** a
 | Reorder | Drag a tab in the tab strip |
 | Copy selected text | **Ctrl+Shift+C** |
 | Paste the clipboard | **Ctrl+Shift+V** |
-| Change font, size, opacity or layout | Gear button in the upper right |
+| Change font, size, opacity or layout | **Ctrl+Shift+,** with the terminal focused, the sliders in the upper right or **Aster Settings → Terminal** |
 
-Open **Terminal settings** with the gear. Changes preview immediately across all tabs, including tabs you open later. Choose **Done** or click outside the panel to save. **Reset** restores the original appearance and centered, top-docked layout.
+In **Aster Settings → Terminal**, use the sample text to check the font, size and opacity. Drag the miniature drawer, click a position in the preview or use the sliders. You can set up the terminal before opening a shell. Leaving the page saves your choices.
+
+From the drawer, open **Terminal settings** beside the new tab button. Use **Tab** and **Shift+Tab** to move between controls and the arrow keys to adjust sliders. Choose **Done**, press **Escape** or click outside the panel to save. In the shell, **Tab** and **Shift+Tab** still go to the running program.
+
+Both editors update all open tabs and future tabs across workspaces. **Reset** in the drawer and **Reset defaults** in Aster Settings restore the original appearance and centered, top-docked layout.
 
 | Setting | What it changes | Default |
 | --- | --- | --- |
@@ -30,7 +34,9 @@ Try **85% opacity** for a hint of the workspace behind the text. Programs that e
 
 Position is a percentage of the space left after sizing. Horizontal at 0% means left, 50% centers the drawer, and 100% puts it against the right edge. Vertical follows the same rule from top to bottom. A full-width drawer has no horizontal travel. For a bottom-right terminal, try width 50%, height 40%, horizontal 100% and vertical 100%.
 
-Keyboard handling stays inside Aster. **Escape**, **Ctrl+C** and **Ctrl+D** reach the active terminal program. The drawer occupies the workspace inside the prototype window. If Plasma or another program already owns **F12**, use Aster's terminal button or its optional shortcut capture while Aster has focus. Capture can temporarily intercept other desktop shortcuts too. It leaves the saved Plasma bindings unchanged.
+Keyboard handling stays inside Aster. **Escape**, **Ctrl+C** and **Ctrl+D** reach the active terminal program. In a nested session, the drawer stays inside the Aster window. If Plasma or another program already owns **F12**, use Aster's terminal button or its optional shortcut capture while Aster has focus. Capture can temporarily intercept other desktop shortcuts too. It leaves the saved Plasma bindings unchanged.
+
+Terminal shortcuts require the indicated modifiers. Holding **Super** with **Ctrl+Shift+V** or **Ctrl+Shift+W** prevents Aster from pasting into a tab or closing it.
 
 ## Project workspaces
 
@@ -50,6 +56,8 @@ Before archiving a workspace, close the shell tabs in that workspace. Even a she
 Each tab runs the executable named by `$SHELL`. A missing or nonabsolute shell path falls back to `/bin/sh`. Terminal commands execute as your Linux user. Normal shell startup files and history settings still apply. Workspace separation organizes tabs and starting folders. It provides no filesystem sandbox. Shells have separate environments and independent scrollback limited to 5,000 lines each.
 
 Closing an individual tab checks the foreground process group on the PTY. If a foreground job is detected, Aster asks first. This cannot detect every process, including background tasks and a program launched with `exec` in place of the shell. Hide the drawer to preserve running work. Closing the last tab hides the terminal. A future **F12** opens a fresh shell.
+
+If the shell exits while the confirmation is open, Aster dismisses the question and returns focus to the surviving tab. A hidden tab's close button cannot interrupt the running shell.
 
 Aster keeps two independent files in `$XDG_CONFIG_HOME/aster-desktop/`, normally `~/.config/aster-desktop/`. Existing layouts continue to work without conversion. Neither file records terminal text, commands or shell sessions.
 
@@ -81,7 +89,7 @@ Width ranges from 25 to 100 and height from 20 to 100. Position values range fro
 - `src/terminal.rs` controls the notebook, keyboard routing, positioning, focus and lifetime of each page. A page widget identifies a tab, so reordering cannot redirect a close action to another shell.
 - `src/terminal/workspaces.rs` moves pages and tab labels between a single notebook and an in-memory map keyed by workspace ID. The map stores only nonempty inactive workspaces. A deferred exit identifies both its workspace and page, so it cannot remove a newer tab at the same index. The existing PTY keeps draining output while the page is detached.
 - `src/terminal/geometry.rs` validates percentages and computes the rectangle inside the current workspace.
-- `src/terminal/settings.rs` builds the popover on the stationary workspace. It queries Pango for installed fixed-width fonts only when the gear is opened. On dismissal, it writes each changed section once.
+- `src/terminal/settings.rs` builds the drawer popover and the embedded editor. Both query Pango for installed fixed-width fonts when opened and save changed sections on dismissal. `src/terminal/settings/preview.rs` draws the sample text and converts drag positions to percentages using the drawer’s geometry.
 - `src/terminal/appearance.rs` builds Pango font descriptions and updates existing VTE views. One local CSS provider paints the entire notebook background, including the margins. [VTE's background setting](https://gnome.pages.gitlab.gnome.org/vte/gtk3/method.Terminal.set_clear_background.html) lets that fill show through the text area. Changing opacity does not resize the PTY.
 - `src/terminal/vte.rs` is the native boundary. It uses GTK 3 VTE from `libvte-2.91.so.0`, packaged as `vte291` on Fedora. The [VTE asynchronous spawn API](https://gnome.pages.gitlab.gnome.org/vte/gtk3/method.Terminal.spawn_async.html) handles PTY creation, shell launch and child monitoring. The adapter must run on GTK's main thread.
 - `assets/terminal.css` scopes the appearance of the drawer and popovers. Keep the terminal background consistent with the VTE palette if changing colors.
@@ -100,7 +108,7 @@ The workspace checks switch projects during launch and a foreground job. They ve
 
 ```sh
 scripts/test-wayland terminal
-scripts/test-wayland --cosmic terminal
+scripts/test-wayland --nested terminal
 ```
 
 For a quick offscreen check in a graphical development session, GTK can also draw to a hidden window with a temporary home.
