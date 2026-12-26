@@ -10,20 +10,20 @@ impl Desk {
         let edit = Kind::Edit.allowed(&project);
         let check = Kind::Check.allowed(&project);
         if !edit && !check {
-            body.add(&ui::label("Project actions", "title"));
+            body.add(&ui::label("Project Actions", "title"));
             if project.root.is_none() {
                 body.add(&ui::paragraph(
                     "Home has no project folder. Open a workspace to edit files or run checks.",
                     "muted",
                 ));
-                body.add(&self.action("Open workspaces", "secondary", |desk| {
+                body.add(&self.action("Open Workspaces", "secondary", |desk| {
                     if let Some(shell) = desk.shell() {
                         shell.show(Page::Workspaces);
                     }
                 }));
             } else {
                 body.add(&ui::paragraph("Choose File previews, then enable Reviewed file edits or Sandboxed commands for this project. You approve each change or check separately.", "muted"));
-                body.add(&self.action("Workspace permissions", "primary", |desk| {
+                body.add(&self.action("Workspace Permissions", "primary", |desk| {
                     desk.permissions()
                 }));
             }
@@ -55,7 +55,7 @@ impl Desk {
             body.add(&ui::paragraph("You can close Agent Center. Return to Project actions in this workspace to see the result.", "muted"));
             if checking {
                 let token = run.cancel.clone();
-                let stop = self.action("Stop check", "danger", move |_| {
+                let stop = self.action("Stop Check", "danger", move |_| {
                     token.store(true, Ordering::Release)
                 });
                 stop.set_widget_name("action-stop");
@@ -82,7 +82,7 @@ impl Desk {
             body.add(&ui::label(status, class));
             body.pack_start(&plain(text, "action-output"), true, true, 0);
             let footer = ui::hbox(7);
-            let back = self.action("Back to actions", "secondary", |desk| {
+            let back = self.action("Back to Actions", "secondary", |desk| {
                 desk.actions.borrow_mut().result.take();
                 desk.go(Screen::Actions);
             });
@@ -141,7 +141,7 @@ impl Desk {
     }
 
     fn undo_button(self: &Rc<Self>, row: &gtk::Box, id: u64) {
-        let undo = self.action("Review undo", "secondary", move |d| {
+        let undo = self.action("Review Undo", "secondary", move |d| {
             d.read_action(Read::Undo(id))
         });
         undo.set_widget_name("action-undo");
@@ -157,9 +157,9 @@ impl Desk {
         editor.set_wrap_mode(gtk::WrapMode::WordChar);
         if let Some(info) = editor.accessible() {
             info.set_name(if kind == Kind::Edit {
-                "Replacement text"
+                "Replacement Text"
             } else {
-                "Project file paths"
+                "Project File Paths"
             });
         }
         let buffer = editor.buffer().unwrap();
@@ -168,7 +168,7 @@ impl Desk {
             let path = gtk::Entry::new();
             path.set_widget_name("action-path");
             if let Some(info) = path.accessible() {
-                info.set_name("Relative project path");
+                info.set_name("Relative Project Path");
             }
             path.set_placeholder_text(Some("src/main.rs"));
             path.set_text(&form.path);
@@ -176,7 +176,7 @@ impl Desk {
                 desk.actions.borrow_mut().form.path = entry.text().into();
             }));
             row.pack_start(&path, true, true, 0);
-            let load = self.action("Load file", "secondary", |desk| {
+            let load = self.action("Load File", "secondary", |desk| {
                 desk.read_action(Read::Load)
             });
             load.set_widget_name("action-load");
@@ -194,7 +194,7 @@ impl Desk {
             let tool = gtk::ComboBoxText::new();
             tool.set_widget_name("action-tool");
             if let Some(info) = tool.accessible() {
-                info.set_name("Choose a sandboxed check");
+                info.set_name("Choose a Sandboxed Check");
             }
             for (i, choice) in Tool::ALL.into_iter().enumerate() {
                 tool.append_text(choice.label());
@@ -212,7 +212,7 @@ impl Desk {
             editor.set_widget_name("action-files");
             buffer.set_text(&form.paths);
         }
-        let browse = ui::icon_button("folder-open-symbolic", "List eligible project files");
+        let browse = ui::icon_button("folder-open-symbolic", "List Eligible Project Files");
         browse.set_widget_name("action-browse");
         self.bind(&browse, |d| d.scan(Screen::Actions));
         row.add(&browse);
@@ -221,9 +221,9 @@ impl Desk {
             let choose = gtk::ComboBoxText::new();
             choose.set_widget_name("action-picker");
             choose.append_text(if kind == Kind::Edit {
-                "Choose a project file…"
+                "Choose a Project File…"
             } else {
-                "Add a project file…"
+                "Add a Project File…"
             });
             for path in &overview.files {
                 let label = if path.chars().count() > 46 {
@@ -253,7 +253,7 @@ impl Desk {
         }
         body.add(&ui::label(
             if kind == Kind::Edit {
-                "Replacement text"
+                "Replacement Text"
             } else {
                 "Relative paths · One per line · Up to 12 files"
             },
