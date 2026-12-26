@@ -122,6 +122,56 @@ impl Session {
         });
     }
 
+    /// Both the tray and Settings pause the same listener. Invalidate any
+    /// in-flight read before it can retain a copy made during a pause.
+    fn set_paused(&self, paused: bool) -> bool {
+        self.invalidate();
+        self.paused.set(paused);
+        self.board.is_none() || config::save("tray", &Preferences { paused }).is_ok()
+    }
+
+    /// This page deliberately omits clipboard contents. Opening Settings
+    /// should never put someone's recent copies on a shared screen.
+    pub(super) fn preferences(self: &Rc<Self>) -> gtk::Widget {
+        use crate::ui;
+        let root = ui::preferences::group("Clipboard privacy");
+        let capture = gtk::CheckButton::with_label("Keep clipboard history");
+        capture.set_widget_name("settings-clipboard-history");
+        capture.style_context().add_class("workspace-option");
+        capture.set_active(!self.paused.get());
+        root.add(&capture);
+        root.add(&ui::paragraph(
+            "Aster keeps up to 24 text or image copies in memory. Turn history off to stop collecting new items. Existing copies stay until you clear them or quit Aster.",
+            "pref-help",
+        ));
+        let status = ui::paragraph("", "warning");
+        status.set_no_show_all(true);
+        root.add(&status);
+        // Minimized Settings keeps this exact widget. While it is hidden
+        // the tray can change capture in either direction. Reflect that
+        // decision when the page returns, without saving again or dropping
+        // a clipboard transfer that is already in flight.
+        capture.connect_map(
+            glib::clone!(@weak self as session, @weak status => move |button| {
+            let recording = !session.paused.get();
+            if button.is_active() != recording {
+                    status.hide();
+                    button.set_active(recording);
+                }
+            }),
+        );
+        capture.connect_toggled(
+            glib::clone!(@weak self as session, @weak status => move |button| {
+                let paused = !button.is_active();
+                if !button.is_mapped() || paused == session.paused.get() { return; }
+                let saved = session.set_paused(paused);
+                status.set_text("Could not save. This setting applies until exit.");
+                status.set_visible(!saved);
+            }),
+        );
+        root.upcast()
+    }
+
     pub fn popup(self: &Rc<Self>, close: Rc<dyn Fn()>) -> gtk::Widget {
         let (root, head) = panel("Clipboard", "edit-paste-symbolic");
         let count = label("0", "tray-count");
@@ -272,24 +322,27 @@ impl View {
     fn bind(self: &Rc<Self>) {
         self.search
             .connect_changed(glib::clone!(@weak self as view => move |_| view.render()));
-        self.search.connect_activate(glib::clone!(@weak self as view => move |_| {
+        self.search.connect_activate(glib::clone!(@weak self as view => move |search| {
+            if !search.is_mapped() { return; }
             let query = view.query();
             let first = view.session.history.borrow().items.iter().find(|item| item.matches(&query)).cloned();
             if let Some(item) = first {
                 view.recall(&item);
             }
         }));
-        self.pause.connect_clicked(glib::clone!(@weak self as view => move |_| {
-            let paused = !view.session.paused.get();
-            view.session.invalidate();
-            view.session.paused.set(paused);
-            view.render();
-            if view.session.board.is_some() && config::save("tray", &Preferences { paused }).is_err() {
-                view.status.set_text("Setting applies until exit");
-            }
-        }));
+        self.pause
+            .connect_clicked(glib::clone!(@weak self as view => move |button| {
+                if !button.is_mapped() { return; }
+                let paused = !view.session.paused.get();
+                let saved = view.session.set_paused(paused);
+                view.render();
+                if !saved {
+                    view.status.set_text("Setting applies until exit");
+                }
+            }));
         self.clear
-            .connect_clicked(glib::clone!(@weak self as view => move |_| {
+            .connect_clicked(glib::clone!(@weak self as view => move |button| {
+                if !button.is_mapped() || !button.is_sensitive() { return; }
                 view.session.invalidate();
                 view.session.history.borrow_mut().items.clear();
                 view.search.set_text("");
@@ -333,6 +386,9 @@ impl View {
         };
         self.pause.set_image(Some(&icon(glyph, 16)));
         self.pause.set_tooltip_text(Some(tip));
+        if let Some(accessible) = self.pause.accessible() {
+            accessible.set_name(tip);
+        }
         self.status.set_text(status);
         let history = self.session.history.borrow();
         self.clear.set_sensitive(!history.items.is_empty());
@@ -345,14 +401,21 @@ impl View {
             recall.set_tooltip_text(Some("Copy to clipboard"));
             let (symbol, title, subtitle) = item.description();
             recall.add(&row(symbol, &title, &subtitle));
+            // A click can arrive after a clear, filter change or newer copy.
+            // Detached rows must neither hold the old payload alive nor put
+            // it back onto the system clipboard. The clipboard provider can
+            // still own the item, so the weak reference alone is insufficient.
             recall.connect_clicked(
-                glib::clone!(@weak self as view, @strong item => move |_| view.recall(&item)),
+                glib::clone!(@weak self as view, @weak item => move |button| {
+                    if button.is_mapped() { view.recall(&item); }
+                }),
             );
             line.pack_start(&recall, true, true, 0);
             let remove = icon_button("window-close-symbolic", "Remove from Aster history");
             remove.set_valign(gtk::Align::Center);
-            remove.connect_clicked(glib::clone!(@weak self as view, @strong item => move |_| {
-                view.session.history.borrow_mut().items.retain(|other| other != &item);
+            remove.connect_clicked(glib::clone!(@weak self as view, @weak item => move |button| {
+                if !button.is_mapped() { return; }
+                view.session.history.borrow_mut().items.retain(|other| !Rc::ptr_eq(other, &item));
                 view.render();
             }));
             line.add(&remove);
