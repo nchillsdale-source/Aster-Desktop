@@ -15,8 +15,8 @@ impl Desk {
     }
 
     pub(super) fn copy_view(self: &Rc<Self>, body: &gtk::Box) {
-        body.add(&ui::label("Review before copying", "title"));
-        let edit = self.action("Edit task", "secondary", |d| d.go(Screen::New));
+        body.add(&ui::label("Review Before Copying", "title"));
+        let edit = self.action("Edit Task", "secondary", |d| d.go(Screen::New));
         match self.copy_text() {
             Ok(expected) => {
                 body.add(&ui::paragraph(
@@ -26,7 +26,7 @@ impl Desk {
                 body.pack_start(&plain(&expected, "agent-copy-text"), true, true, 0);
                 let foot = ui::hbox(8);
                 foot.add(&edit);
-                let copy = self.action("Copy prompt", "primary", move |desk| {
+                let copy = self.action("Copy Prompt", "primary", move |desk| {
                     if desk.screen.get() != Screen::Copy
                         || desk.copy_text().as_deref() != Ok(&expected)
                     {
