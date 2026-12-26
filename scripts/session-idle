@@ -1,0 +1,17 @@
+#!/usr/bin/bash
+# This watch survives Aster shell restarts. An administrator can set the
+# system-wide sleep inhibitor timeout separately in logind. Our own suspend
+# command always requires a positive lock acknowledgement first.
+set -euo pipefail
+[[ ${XDG_CURRENT_DESKTOP:-} == Aster && ${XDG_SESSION_TYPE:-} == wayland ]] || exit 1
+[[ ${ASTER_IDLE_CONFIG_HOME:-} == /* ]] || exit 1
+seconds=$(XDG_CONFIG_HOME="$ASTER_IDLE_CONFIG_HOME" /usr/libexec/aster-desktop/dist/aster-desktop --idle-seconds)
+[[ $seconds =~ ^[0-9]{1,5}$ ]] || exit 1
+lock='/usr/bin/systemctl --user start aster-lock.service'
+# No user data or configurable command is evaluated here. Setting the idle
+# timer to zero still handles a logind Lock signal and external suspend.
+events=(lock "$lock" before-sleep "$lock")
+if (( seconds > 0 )); then
+    events+=(timeout "$seconds" "$lock" idlehint "$seconds")
+fi
+exec /usr/bin/swayidle -C /dev/null -w "${events[@]}"
