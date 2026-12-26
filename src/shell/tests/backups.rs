@@ -56,6 +56,8 @@ fn portable_preferences() {
         "terminal",
         "taskbar",
         "agents-window",
+        "desktop-effects",
+        "lumen-views",
         "language",
         "accessibility",
     ] {
@@ -68,10 +70,10 @@ fn portable_preferences() {
     assert!(button(&shell, "backup-save").is_sensitive());
     choice("wallpaper").set_active(false);
     click(&shell, "backup-browse");
-    assert!(shell.controls().action_group("aster-picker").is_some());
+    assert!(shell.picker_actions().is_some());
     press(&shell, Mod::empty(), key::Escape);
     pump(100);
-    assert!(shell.controls().action_group("aster-picker").is_none());
+    assert!(shell.picker_actions().is_none());
     assert!(!choice("wallpaper").is_active());
     entry().set_text("~/portable-preferences.json");
     click(&shell, "backup-save");
@@ -144,9 +146,9 @@ fn portable_preferences() {
     pump(130);
     click(&shell, "backup-restore");
     click(&shell, "backup-browse");
-    assert!(shell.controls().action_group("aster-picker").is_some());
+    assert!(shell.picker_actions().is_some());
     super::settings::visit(&shell, "start");
-    assert!(shell.controls().action_group("aster-picker").is_none());
+    assert!(shell.picker_actions().is_none());
     assert!(crate::backups::startup().is_none());
     shell.close();
 }
