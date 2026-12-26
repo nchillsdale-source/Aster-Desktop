@@ -1,55 +1,404 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:02.333
-A widget desktop built around projects · Fedora Wayland session
+00:00:00.000 --> 00:00:03.733
+Aster Desktop 1.0 Alpha 2 · Fedora 45   /   Wayland
 
-00:00:02.333 --> 00:00:06.133
-Switch workspaces · Ctrl + Alt + W
+00:00:03.733 --> 00:00:07.267
+Choose the Aster session at login · SDDM in a test VM
 
-00:00:06.133 --> 00:00:08.333
-Return to Signal Lab · Ctrl + Alt + Right
+00:00:07.267 --> 00:00:15.200
+Set your layout and clock · Quick Setup
 
-00:00:08.333 --> 00:00:11.133
-Browse the project in Lumen · Super + E
+00:00:15.200 --> 00:00:19.333
+Right-click empty wallpaper · Desktop Menu
 
-00:00:11.133 --> 00:00:16.267
-Preview files without opening another app · Lumen
+00:00:19.333 --> 00:00:26.033
+Search the built-in guide offline · F1 in Aster
 
-00:00:16.267 --> 00:00:19.467
-Open a terminal in the project · F12
+00:00:26.033 --> 00:00:29.667
+Browse installed apps · Start Menu
 
-00:00:19.467 --> 00:00:22.800
-Set the font, opacity and size · Terminal settings
+00:00:29.667 --> 00:00:33.267
+Customize how Start looks and opens · Right-click Start
 
-00:00:22.800 --> 00:00:26.933
-Find a setting · Ctrl + Alt + S
+00:00:33.267 --> 00:00:37.533
+Find an app as you type · Super + A
 
-00:00:26.933 --> 00:00:29.733
-Move Lumen to the right half · Window management
+00:00:37.533 --> 00:00:41.633
+Search actions, windows and projects · Super + Shift + P
 
-00:00:29.733 --> 00:00:35.100
-Save the layout for next time · Saved layouts
+00:00:41.633 --> 00:00:45.433
+Choose a widget for your desktop · Widgets
 
-00:00:35.100 --> 00:00:38.067
-Find Agent Center in the command palette · Super + Shift + P
+00:00:45.433 --> 00:00:49.333
+Build a reusable widget from live fields · Create Widget
 
-00:00:38.067 --> 00:00:44.267
-Ask a review question · Simulated AI reply
+00:00:49.333 --> 00:00:53.433
+Drag a note into place · Widget desktop
 
-00:00:44.267 --> 00:00:48.067
-Review the exact request before sending · Simulated AI reply
+00:00:53.433 --> 00:00:57.933
+Track tasks, Git and file changes · Sample project
 
-00:00:48.067 --> 00:00:52.533
-Read the reply beside your files · Simulated AI reply
+00:00:57.933 --> 00:01:01.600
+Choose a scene or import an SVG · Wallpaper
 
-00:00:52.533 --> 00:00:55.700
-Check approved actions for this project · Agent activity
+00:01:01.600 --> 00:01:04.933
+Watch the animated layers in Northlight · SVG wallpaper
 
-00:00:55.700 --> 00:01:00.300
-Choose what a local client can access · Ctrl + Alt + M
+00:01:04.933 --> 00:01:08.267
+Watch the animated layers in Emberfall · SVG wallpaper
 
-00:01:00.300 --> 00:01:06.367
-Pick an animated SVG background · Aster Settings
+00:01:08.267 --> 00:01:11.600
+Watch the animated layers in Tidelight · SVG wallpaper
 
-00:01:06.367 --> 00:01:09.167
-Try it in Plasma or sign in to Aster · Fedora 45
+00:01:11.600 --> 00:01:14.933
+Watch the animated layers in Starveil · SVG wallpaper
+
+00:01:14.933 --> 00:01:20.133
+Switch between Dock and full taskbar · Ctrl + Alt + P
+
+00:01:20.133 --> 00:01:23.633
+Control visibility and reveal timing · Behavior
+
+00:01:23.633 --> 00:01:29.400
+Choose shortcuts and tray items · Taskbar & Dock
+
+00:01:29.400 --> 00:01:33.000
+Reorder shortcuts by dragging · Dock
+
+00:01:33.000 --> 00:01:36.300
+Inspect memory use and quick controls · Ctrl + Alt + N
+
+00:01:36.300 --> 00:01:40.500
+Review alerts or use Do Not Disturb · Notifications
+
+00:01:40.500 --> 00:01:44.700
+Filter clipboard history · Ctrl + Shift + V
+
+00:01:44.700 --> 00:01:48.667
+Access Lumen from the tray · Right-click Recycle Bin
+
+00:01:48.667 --> 00:01:51.800
+Open the calendar from the clock · Calendar
+
+00:01:51.800 --> 00:01:59.233
+Set a name, color and date range · New Event
+
+00:01:59.233 --> 00:02:04.133
+Follow the color across several days · Events
+
+00:02:04.133 --> 00:02:09.467
+Keep a task with the day’s agenda · Tasks
+
+00:02:09.467 --> 00:02:14.333
+Use the system clock format for alarms · Alarms
+
+00:02:14.333 --> 00:02:17.467
+Snooze or dismiss a reminder · Alarm controls
+
+00:02:17.467 --> 00:02:21.533
+Open folders as project workspaces · Ctrl + Alt + W
+
+00:02:21.533 --> 00:02:26.200
+Switch to a different project · Render Tools
+
+00:02:26.200 --> 00:02:30.067
+Return to your saved desktop · Ctrl + Alt + Right
+
+00:02:30.067 --> 00:02:34.167
+Choose apps for the current project · Project Apps
+
+00:02:34.167 --> 00:02:38.267
+Preview files in the project folder · Super + E
+
+00:02:38.267 --> 00:02:41.933
+Open a folder in a second tab · Ctrl + T
+
+00:02:41.933 --> 00:02:44.367
+Compare the Icons view · Ctrl + 2
+
+00:02:44.367 --> 00:02:46.800
+Compare the Compact view · Ctrl + 3
+
+00:02:46.800 --> 00:02:49.233
+Compare the Tiles view · Ctrl + 4
+
+00:02:49.233 --> 00:02:51.667
+Compare the Gallery view · Ctrl + 5
+
+00:02:51.667 --> 00:02:54.900
+Inspect an image in Gallery · Lumen
+
+00:02:54.900 --> 00:03:00.800
+Keep your preview width across files · Drag the divider
+
+00:03:00.800 --> 00:03:04.733
+Adjust icon size and spacing per view · View Options
+
+00:03:04.733 --> 00:03:10.833
+Play and seek through local video · WebM   /   VP9
+
+00:03:10.833 --> 00:03:14.067
+Search the current folder · Ctrl + F
+
+00:03:14.067 --> 00:03:17.367
+Recognize documents, code and media · File icons
+
+00:03:17.367 --> 00:03:24.167
+Find and raise open windows · Super + Tab
+
+00:03:24.167 --> 00:03:30.600
+Choose Lumen and snap it to a side · Arrange
+
+00:03:30.600 --> 00:03:36.400
+Remember a position for new windows · App Rules
+
+00:03:36.400 --> 00:03:41.533
+Save the current window positions · Saved Layouts
+
+00:03:41.533 --> 00:03:47.600
+Find Desktop Effects in Settings · Ctrl + F
+
+00:03:47.600 --> 00:03:51.467
+Check the active window renderer · Nested Aster   /   RTX 4090
+
+00:03:51.467 --> 00:03:55.667
+Drag with wobble and transparency · RTX 4090   /   OpenGL ES
+
+00:03:55.667 --> 00:03:58.467
+Maximize and restore with Spring · Desktop Effects
+
+00:03:58.467 --> 00:04:02.000
+Minimize and reactivate with Zoom · Desktop Effects
+
+00:04:02.000 --> 00:04:05.333
+Release to restore full opacity · Desktop Effects
+
+00:04:05.333 --> 00:04:08.533
+Open a shell in the current project · F12
+
+00:04:08.533 --> 00:04:11.833
+Add a terminal tab · Ctrl + Shift + T
+
+00:04:11.833 --> 00:04:17.200
+Drag to detach and toggle back · Ctrl + Shift + D
+
+00:04:17.200 --> 00:04:22.000
+Set font, opacity, size and position · Terminal Settings
+
+00:04:22.000 --> 00:04:25.267
+Start with an everyday terminal error · Terminal
+
+00:04:25.267 --> 00:04:28.300
+Select exactly what to share · Terminal
+
+00:04:28.300 --> 00:04:32.367
+Edit the diagnostic draft · Ctrl + Shift + J
+
+00:04:32.367 --> 00:04:36.100
+Review before sending anything · Debugger
+
+00:04:36.100 --> 00:04:39.700
+Inspect access for one project · Workspace Settings
+
+00:04:39.700 --> 00:04:47.500
+Grant specific folder permissions · Signal Lab
+
+00:04:47.500 --> 00:04:52.533
+Inspect project structure offline · Ctrl + Alt + A
+
+00:04:52.533 --> 00:04:58.200
+Search project files locally · Project Overview
+
+00:04:58.200 --> 00:05:02.600
+Read a match before attaching it · src/main.rs
+
+00:05:02.600 --> 00:05:09.433
+Ask the Reviewer about edge cases · Attach Excerpt
+
+00:05:09.433 --> 00:05:14.133
+Check the prompt, model and exact lines · Review Task
+
+00:05:14.133 --> 00:05:20.200
+Read the result of the approved request · Simulated local reply
+
+00:05:20.200 --> 00:05:25.800
+Snap the review beside Lumen · Simulated local reply
+
+00:05:25.800 --> 00:05:30.267
+Keep multiple tools open together · Simulated local reply
+
+00:05:30.267 --> 00:05:35.167
+Inspect a file’s properties · Alt + Enter
+
+00:05:35.167 --> 00:05:38.300
+Review the rename dialog · F2
+
+00:05:38.300 --> 00:05:41.933
+Move one sample to the bin · Delete
+
+00:05:41.933 --> 00:05:46.200
+Choose Restore in the Recycle Bin · Lumen
+
+00:05:46.200 --> 00:05:52.000
+Confirm the original destination · Restore   /   ktrash6
+
+00:05:52.000 --> 00:05:55.300
+Open project tools for reviewed work · Project Actions
+
+00:05:55.300 --> 00:06:00.600
+Draft a file for this project · Edit File
+
+00:06:00.600 --> 00:06:05.033
+Check the exact path and change · Review
+
+00:06:05.033 --> 00:06:09.133
+Approve the change once · Apply Once
+
+00:06:09.133 --> 00:06:13.400
+Choose inputs for a project check · Run Checks
+
+00:06:13.400 --> 00:06:17.767
+Inspect command limits and file copies · Read-only inputs
+
+00:06:17.767 --> 00:06:21.967
+Run once without network access · Sandboxed check
+
+00:06:21.967 --> 00:06:26.367
+Follow completed operations · Agent Activity
+
+00:06:26.367 --> 00:06:33.200
+Review and undo the sample change · Undo Once
+
+00:06:33.200 --> 00:06:37.367
+Inspect the local stdio configuration · Ctrl + Alt + M
+
+00:06:37.367 --> 00:06:40.667
+Enable local access for this session · Read Only
+
+00:06:40.667 --> 00:06:44.767
+Allow requests with desktop review · Ask Each Time
+
+00:06:44.767 --> 00:06:49.667
+Review a local process request · Approve Once
+
+00:06:49.667 --> 00:06:53.300
+Open AI Tools with one approval · Aster Settings
+
+00:06:53.300 --> 00:06:59.033
+Inspect model memory and context · Simulated model data
+
+00:06:59.033 --> 00:07:03.233
+Check unfinished work · Session Handoff
+
+00:07:03.233 --> 00:07:10.133
+Save next steps for the project · Ctrl + S
+
+00:07:10.133 --> 00:07:14.300
+Review a handoff to an external client · Sample client
+
+00:07:14.300 --> 00:07:17.900
+Choose how much context to include · Ollama
+
+00:07:17.900 --> 00:07:21.400
+Open Assistant above the workspace · Ctrl + Shift + I
+
+00:07:21.400 --> 00:07:25.033
+Position Assistant beside Settings · Drag the title bar
+
+00:07:25.033 --> 00:07:31.533
+Read a formatted local answer · Simulated reply
+
+00:07:31.533 --> 00:07:36.233
+Ask Aster to open a setting · Desktop action
+
+00:07:36.233 --> 00:07:40.833
+Approve the page without changing Wi-Fi · Review Action
+
+00:07:40.833 --> 00:07:45.500
+Find all seven groups in Settings · Settings Home
+
+00:07:45.500 --> 00:07:49.267
+Review scale, output and refresh rate · Displays
+
+00:07:49.267 --> 00:07:52.900
+Arrange multiple displays · Simulated displays
+
+00:07:52.900 --> 00:07:57.000
+Check wallpaper rendering and fallback · Graphics
+
+00:07:57.000 --> 00:08:00.633
+Inspect available networks · Simulated devices
+
+00:08:00.633 --> 00:08:04.267
+Choose speakers and microphone · Simulated devices
+
+00:08:04.267 --> 00:08:07.900
+Review battery and power controls · Simulated devices
+
+00:08:07.900 --> 00:08:11.533
+Manage Bluetooth devices · Simulated devices
+
+00:08:11.533 --> 00:08:15.167
+Inspect active screen sharing · Simulated devices
+
+00:08:15.167 --> 00:08:18.833
+Add and switch keyboard layouts · Input & Access
+
+00:08:18.833 --> 00:08:22.300
+Look up keyboard shortcuts · Shortcut reference
+
+00:08:22.300 --> 00:08:25.967
+Set text size, contrast and motion · Accessibility
+
+00:08:25.967 --> 00:08:29.133
+Check high contrast and reduced motion · Accessibility
+
+00:08:29.133 --> 00:08:33.067
+Choose a language and clock format · Language & Time
+
+00:08:33.067 --> 00:08:36.167
+Use the compact interface in Spanish · Español
+
+00:08:36.167 --> 00:08:39.933
+Review account-wide defaults · Default Apps
+
+00:08:39.933 --> 00:08:43.567
+Choose file thumbnails and view options · Lumen
+
+00:08:43.567 --> 00:08:47.200
+Control history and bin shortcuts · Clipboard & Trash
+
+00:08:47.200 --> 00:08:50.833
+Review optional X11 support · XWayland
+
+00:08:50.833 --> 00:08:54.667
+Decide which approvals to keep · Agent Activity
+
+00:08:54.667 --> 00:08:58.400
+Inspect memory use by application · System Monitor
+
+00:08:58.400 --> 00:09:02.167
+Choose when the screen locks · Lock & Sleep
+
+00:09:02.167 --> 00:09:05.033
+Lock the Aster session · Super + L
+
+00:09:05.033 --> 00:09:09.000
+Choose preferences to export · Backup & Restore
+
+00:09:09.000 --> 00:09:12.567
+Review a restore for the next start · Backup & Restore
+
+00:09:12.567 --> 00:09:16.867
+Review a local package and recovery · Updates & Recovery
+
+00:09:16.867 --> 00:09:20.233
+Start with a temporary recovery profile · Aster (Safe Mode)
+
+00:09:20.233 --> 00:09:25.500
+Sign out to switch back to Plasma · Ctrl + Alt + Delete
+
+00:09:25.500 --> 00:09:28.667
+Aster Desktop 1.0 Alpha 2 · Fedora 45   /   Wayland
+
