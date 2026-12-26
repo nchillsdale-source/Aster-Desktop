@@ -13,10 +13,13 @@ mod navigation;
 mod operations;
 mod places;
 mod preview;
+pub(crate) mod thumbnail_settings;
+mod thumbnails;
 mod transfer;
 mod view;
+mod views;
 
-use crate::{config, ui};
+use crate::{config, locale::tr, ui};
 use gtk::prelude::*;
 use model::{basename, display, Listing, Order, Place, Preferences, Scan, Tab};
 use operations::Operations;
@@ -34,15 +37,32 @@ use std::{
 use view::View;
 
 pub(crate) const APP_ID: &str = "io.asterdesktop.Lumen";
+pub(crate) const APP_PATH: &str = "/io/asterdesktop/Lumen";
+pub(crate) const HANDLER_LAUNCHED: &str = "HandlerLaunched";
 
-/// The nested desktop may be running from a source tree without an
-/// installed .desktop file. Keep its running Lumen windows recognizable
-/// without treating a self-reported app ID as a command or a file path.
-pub(crate) fn task_icon(id: &str) -> Option<gio::Icon> {
-    (id == APP_ID).then(|| {
-        let bytes = glib::Bytes::from_static(include_bytes!("../assets/lumen.svg"));
-        gio::BytesIcon::new(&bytes).upcast()
-    })
+/// Lumen runs separately. Its viewer launches still belong on the preview
+/// taskbar. Address the running shell directly without starting it or
+/// broadcasting file names, URIs or arguments. The full desktop already
+/// receives real window information from its own compositor.
+pub(crate) fn handler_context(display: &gdk::Display) -> Option<gdk::AppLaunchContext> {
+    let context = display.app_launch_context()?;
+    if std::env::var_os("ASTER_NESTED").is_none() {
+        context.connect_launched(|_, info, data| {
+            let Some(id) = info.id() else { return };
+            let Some(bus) = gio::Application::default().and_then(|app| app.dbus_connection())
+            else {
+                return;
+            };
+            let _ = bus.emit_signal(
+                Some(crate::SHELL_ID),
+                APP_PATH,
+                APP_ID,
+                HANDLER_LAUNCHED,
+                Some(&(id.as_str(), crate::launcher::launch_pid(data)).to_variant()),
+            );
+        });
+    }
+    Some(context)
 }
 
 fn styles() {
@@ -72,7 +92,11 @@ pub(crate) fn run() -> glib::ExitCode {
     let uri = gio::File::for_path(path).uri();
     glib::set_application_name("Lumen");
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::HANDLES_OPEN);
-    app.connect_startup(|_| styles());
+    app.connect_startup(|_| {
+        // Lumen has its own GTK process and does not run shell startup.
+        crate::locale::initialize();
+        styles();
+    });
     app.connect_activate(|app| {
         Browser::open(Some(app), glib::home_dir());
     });
@@ -95,8 +119,11 @@ struct Browser {
     window: glib::WeakRef<gtk::Window>,
     view: View,
     preview: Rc<Preview>,
+    thumbnails: thumbnails::Thumbnails,
     operations: Rc<Operations>,
     prefs: RefCell<Preferences>,
+    views: Cell<views::Options>,
+    views_watch: RefCell<Option<gio::FileMonitor>>,
     tabs: RefCell<Vec<Tab>>,
     active: Cell<usize>,
     listing: RefCell<Listing>,
@@ -118,7 +145,7 @@ struct Browser {
     link_generation: Cell<u64>,
     connections: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
     compact: Cell<bool>,
-    layout_state: Cell<Option<(u8, bool, bool, bool)>>,
+    layout_state: Cell<Option<(u8, bool, bool, views::Mode)>>,
     divider_save: Cell<Option<glib::SourceId>>,
     closed: Cell<bool>,
 }
@@ -140,7 +167,10 @@ impl Browser {
             view,
             operations,
             preview,
+            thumbnails: thumbnails::Thumbnails::default(),
             prefs: RefCell::new(prefs),
+            views: Cell::default(),
+            views_watch: RefCell::default(),
             active: Cell::new(0),
             tabs: RefCell::new(vec![Tab::new(folder)]),
             listing: RefCell::default(),
@@ -165,6 +195,8 @@ impl Browser {
             closed: Cell::new(false),
         });
         this.connect(&window);
+        this.connect_views();
+        this.connect_thumbnails();
         this.connect_places();
         window.connect_delete_event(glib::clone!(@weak this => @default-return glib::Propagation::Proceed, move |window, _| {
             if !this.operations.can_close() {
@@ -183,6 +215,10 @@ impl Browser {
                 }
                 browser.cancel_scan();
                 browser.stop_monitor();
+                if let Some(watch) = browser.views_watch.take() {
+                    watch.cancel();
+                }
+                browser.thumbnails.close();
                 browser.preview.stop();
                 for (source, handler) in browser.connections.take() {
                     source.disconnect(handler);
@@ -202,6 +238,29 @@ impl Browser {
 
     fn trash(&self) -> bool {
         self.within(&operations::trash_root())
+    }
+
+    /// A folder *inside* the bin is read-only too, but only its root can
+    /// offer a command that acts on the entire bin. A scan may have resolved
+    /// a bookmark to the root even when its displayed address is different.
+    fn bin_root(&self) -> bool {
+        let tabs = self.tabs.borrow();
+        let place = &tabs[self.active.get()].place;
+        place.resolved.as_ref().unwrap_or(&place.folder) == &operations::trash_root()
+    }
+
+    fn update_bin_action(&self) {
+        let root = self.bin_root();
+        let action = &self.view.empty_bin;
+        let enabled = root && self.listing.borrow().bin_has_items && !self.operations.busy();
+        if !enabled && action.is_focus() {
+            self.focus_files();
+        }
+        action.set_sensitive(enabled);
+        action.set_visible(root);
+        self.view
+            .space
+            .set_visible(!root && self.view.root.allocated_width() >= 730);
     }
 
     fn within(&self, root: &Path) -> bool {
@@ -273,7 +332,8 @@ impl Browser {
         // Visibility and styling change only across a width threshold or
         // when the user changes one of the three view switches.
         let band = [590, 635, 695, 730, 790].partition_point(|&edge| width >= edge) as u8;
-        let state = Some((band, prefs.preview, prefs.sidebar, prefs.grid));
+        let mode = self.views.get().mode;
+        let state = Some((band, prefs.preview, prefs.sidebar, mode));
         if self.layout_state.replace(state) == state {
             return;
         }
@@ -287,12 +347,22 @@ impl Browser {
         self.preview.root.set_visible(preview);
         view::state(&v.toggle, places);
         view::state(&v.preview, preview);
-        view::state(&v.list, !prefs.grid);
-        view::state(&v.grid, prefs.grid);
+        // The options button always exposes every layout. At narrow widths
+        // trade only the redundant shortcuts for a usable location field.
+        for button in [&v.list, &v.grid] {
+            button.set_visible(width >= 635);
+        }
+        view::state(&v.list, mode == views::Mode::Details);
+        view::state(&v.grid, mode == views::Mode::Icons);
+        view::state(
+            &v.options,
+            !matches!(mode, views::Mode::Details | views::Mode::Icons),
+        );
         v.reload.set_visible(width >= 695);
         v.add.set_visible(width >= 635);
         v.bookmark.set_visible(width >= 590);
-        v.space.set_visible(width >= 730);
+        v.space
+            .set_visible(width >= 730 && !v.empty_bin.is_visible());
         let style = v.bar.style_context();
         if compact {
             style.add_class("compact");
