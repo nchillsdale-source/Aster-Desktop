@@ -10,11 +10,14 @@ use super::{Appearance, Geometry, Inner};
 mod preview;
 use crate::{
     config,
+    locale::tr,
     ui::{self, preferences as pref},
 };
 use gtk::prelude::*;
 use pango::prelude::FontFamilyExt;
 use std::{ops::RangeInclusive, rc::Rc};
+
+pub(super) type Form = dyn Fn(&Appearance, Geometry);
 
 fn row(body: &gtk::Box, name: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -77,7 +80,7 @@ fn slider(
 fn font_picker(body: &gtk::Box, selected: &str, embedded: bool) -> gtk::ComboBoxText {
     let picker = gtk::ComboBoxText::new();
     picker.set_widget_name("terminal-font-family");
-    picker.set_tooltip_text(Some("Monospace font"));
+    picker.set_tooltip_text(Some(tr("Monospace Font")));
     for cell in picker.cells() {
         if let Ok(text) = cell.downcast::<gtk::CellRendererText>() {
             text.set_ellipsize(pango::EllipsizeMode::End);
@@ -101,19 +104,19 @@ fn font_picker(body: &gtk::Box, selected: &str, embedded: bool) -> gtk::ComboBox
     if !picker.set_active_id(Some(selected)) {
         // A font can disappear between sessions. Preserve the user's saved
         // choice and identify Pango's fallback until they select another.
-        picker.append(Some(selected), &format!("{selected} (fallback)"));
+        picker.append(Some(selected), &format!("{selected} ({})", tr("fallback")));
         picker.set_active_id(Some(selected));
     }
     if embedded {
         let line = ui::hbox(8);
-        let title = ui::label("Font", "pref-caption");
+        let title = ui::label(tr("Font"), "pref-caption");
         title.set_width_request(100);
         title.set_mnemonic_widget(Some(&picker));
         line.add(&title);
         line.pack_start(&picker, true, true, 0);
         body.add(&line);
     } else {
-        row(body, "Font", &picker);
+        row(body, tr("Font"), &picker);
     }
     picker
 }
@@ -138,7 +141,11 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
     body.set_widget_name("terminal-preferences");
     let embedded = popup.is_none();
     let reset = ui::button(
-        if embedded { "Reset defaults" } else { "Reset" },
+        if embedded {
+            tr("Reset Defaults")
+        } else {
+            tr("Reset")
+        },
         if embedded {
             "secondary"
         } else {
@@ -146,22 +153,40 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
         },
     );
     reset.set_widget_name("terminal-reset");
-    reset.set_tooltip_text(Some("Restore default font, opacity and layout"));
+    reset.set_tooltip_text(Some(tr("Restore default font, opacity and layout")));
     let appearance = if embedded {
         body.style_context().add_class("terminal-form");
         body.set_spacing(14);
         body.set_hexpand(true);
         body.set_valign(gtk::Align::Start);
-        pref::group("Appearance")
+        pref::group(tr("Appearance"))
     } else {
         // The drawer is already live behind the compact gear popover.
         // Keep its controls aligned to the original click while resizing.
         body.set_margin(14);
         let header = ui::hbox(10);
-        header.pack_start(&heading("Terminal settings"), false, false, 0);
+        header.pack_start(&heading(tr("Terminal Settings")), false, false, 0);
         header.pack_end(&reset, false, false, 0);
         body.add(&header);
-        body.clone()
+        // The attached strip lies near the middle of the display. Reserve
+        // room for the popover arrow, heading, margins and Done on either
+        // side of it. Only the form scrolls at larger text sizes or when
+        // there is little room, so its exit is always in reach.
+        let form = ui::vbox(6);
+        form.set_widget_name("terminal-settings-form");
+        let scroll = ui::scroll(&form);
+        let room = popup
+            .and_then(|popup| {
+                let anchor = popup.pointing_to()?;
+                let below = popup.relative_to()?.allocated_height() - anchor.y() - anchor.height();
+                Some(anchor.y().max(below))
+            })
+            .unwrap_or(480);
+        scroll.set_propagate_natural_width(true);
+        scroll.set_propagate_natural_height(true);
+        scroll.set_max_content_height((room - 148).clamp(64, 356));
+        body.add(&scroll);
+        form
     };
     let current = inner.appearance.borrow().clone();
     let picker = font_picker(&appearance, &current.font_family, embedded);
@@ -174,7 +199,7 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
     let weak = Rc::downgrade(inner);
     let size = slider(
         &appearance,
-        "Font size",
+        tr("Font Size"),
         FONT_SIZES,
         current.font_size,
         " pt",
@@ -189,7 +214,7 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
     let weak = Rc::downgrade(inner);
     let opacity = slider(
         &appearance,
-        "Opacity",
+        tr("Opacity"),
         0..=100,
         current.opacity,
         "%",
@@ -201,7 +226,7 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
         },
     );
     opacity.set_widget_name("terminal-opacity");
-    opacity.set_tooltip_text(Some("Background opacity · 0% transparent · 100% solid"));
+    opacity.set_tooltip_text(Some(tr("Background opacity · 0% transparent · 100% solid")));
     let dimensions = if embedded {
         let sample = preview::sample(inner, &picker, &size, &opacity);
         appearance.add(&sample);
@@ -209,9 +234,19 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
         body.add(&appearance);
         ui::vbox(6)
     } else {
-        body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        body.clone()
+        appearance.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        appearance
     };
+    let attached = gtk::CheckButton::with_label(tr("Attach to Top"));
+    attached.set_widget_name("terminal-attached");
+    attached.set_active(inner.geometry.get().attached());
+    attached.set_tooltip_text(Some(tr("Attach or Detach Terminal  ·  Ctrl+Shift+D")));
+    let attachment = ui::hbox(8);
+    attachment.pack_start(&attached, true, true, 0);
+    attachment.pack_end(&ui::label("Ctrl+Shift+D", "slider-value"), false, false, 0);
+    if !embedded {
+        dimensions.add(&attachment);
+    }
     let position = |name, minimum, field: fn(&mut Geometry) -> &mut u8| {
         let weak = Rc::downgrade(inner);
         let value = *field(&mut inner.geometry.get());
@@ -226,24 +261,34 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
                 if let Some(inner) = weak.upgrade() {
                     let mut layout = inner.geometry.get();
                     *field(&mut layout) = percent;
-                    inner.geometry.set(layout);
-                    inner.notebook.queue_resize();
+                    inner.set_geometry(layout);
                 }
             },
         )
     };
-    let width = position("Width", 25, |g| &mut g.width);
-    let height = position("Height", 20, |g| &mut g.height);
-    let horizontal = position("Horizontal", 0, |g| &mut g.horizontal);
-    let vertical = position("Vertical", 0, |g| &mut g.vertical);
+    let width = position(tr("Width"), 25, |g| &mut g.width);
+    let height = position(tr("Height"), 20, |g| &mut g.height);
+    let horizontal = position(tr("Horizontal"), 0, |g| &mut g.horizontal);
+    let vertical = position(tr("Vertical"), 0, |g| &mut g.vertical);
     width.set_widget_name("terminal-width");
     height.set_widget_name("terminal-height");
     horizontal.set_widget_name("terminal-horizontal");
     vertical.set_widget_name("terminal-vertical");
-    horizontal.set_tooltip_text(Some("0% left · 50% center · 100% right"));
-    vertical.set_tooltip_text(Some("0% top · 50% middle · 100% bottom"));
+    horizontal.set_tooltip_text(Some(tr("0% left · 50% center · 100% right")));
+    vertical.set_tooltip_text(Some(tr("0% top · 50% middle · 100% bottom")));
+    // A keyboard toggle, a slider edit and dragging the preview all change
+    // the same value. The equality guard avoids a second reverse update.
+    vertical.connect_value_changed(glib::clone!(@weak attached => move |slider| {
+        attached.set_active(slider.value() == 0.);
+    }));
+    attached.connect_toggled(glib::clone!(@weak inner, @weak vertical => move |button| {
+        if button.is_active() != (vertical.value() == 0.) {
+            vertical.set_value(if button.is_active() { 0. } else { inner.last_floating.get().into() });
+        }
+    }));
     if embedded {
-        let group = pref::group("Size and position");
+        let group = pref::group(tr("Size and Position"));
+        group.add(&attachment);
         let line = ui::hbox(14);
         let diagram = preview::position(inner, &width, &height, &horizontal, &vertical);
         // Give the miniature and the sliders the same share of spare
@@ -251,11 +296,14 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
         line.pack_start(&diagram, true, true, 0);
         line.pack_start(&dimensions, true, true, 0);
         group.add(&line);
-        group.add(&ui::paragraph("Drag the drawer in the preview or use the sliders. Position is measured from the left and top.","pref-help"));
+        group.add(&ui::paragraph(
+            tr("Drag the title bar away to detach. Move it back to the top to reattach."),
+            "pref-help",
+        ));
         body.add(&group);
         let footer = ui::hbox(12);
         footer.pack_start(
-            &ui::short("Press F12 to show the terminal", "pref-help", 36),
+            &ui::short(tr("Press F12 to show the terminal"), "pref-help", 36),
             true,
             true,
             0,
@@ -265,7 +313,7 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
     }
     // Set the controls instead of the model directly. The same handlers
     // update the numeric labels, drawer geometry and any existing tabs.
-    let refresh = Rc::new(move |appearance: &Appearance, geometry: Geometry| {
+    let refresh: Rc<Form> = Rc::new(move |appearance: &Appearance, geometry: Geometry| {
         picker.set_active_id(Some(&appearance.font_family));
         size.set_value(appearance.font_size.into());
         opacity.set_value(appearance.opacity.into());
@@ -278,28 +326,48 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
     reset.connect_clicked(move |_| defaults(&Appearance::default(), Geometry::default()));
 
     if let Some(popup) = popup {
-        let done = gtk::Button::with_label("Done");
+        let done = gtk::Button::with_label(tr("Done"));
         done.set_widget_name("terminal-settings-done");
         done.style_context().add_class("layout-done");
         body.add(&done);
         done.connect_clicked(glib::clone!(@weak popup => move |_| popup.popdown()));
         // Closed fires for Done, Escape, and clicking outside alike.
-        popup.connect_closed(glib::clone!(@weak inner => move |_| save(&inner)));
+        popup.connect_closed(glib::clone!(@weak inner => move |_| commit(&inner)));
     } else {
         // A settings window can reuse a hidden section. Refresh it from
         // the current drawer state if the gear was used in the meantime.
         body.connect_map(glib::clone!(@weak inner => move |_| {
+            inner.form.replace(Some(Rc::downgrade(&refresh)));
             // Updating a control can synchronously invoke preview().
             // Release the RefCell borrow before emitting those signals.
             let appearance = inner.appearance.borrow().clone();
             refresh(&appearance, inner.geometry.get());
         }));
-        body.connect_unmap(glib::clone!(@weak inner => move |_| save(&inner)));
+        body.connect_unmap(glib::clone!(@weak inner => move |_| {
+            inner.form.take();
+            save(&inner);
+        }));
         // Also handle a section discarded before its first map. A second
         // save after unmap does no I/O when the checkpoint is current.
         body.connect_destroy(glib::clone!(@weak inner => move |_| save(&inner)));
     }
     body
+}
+
+/// A persistent Settings frame can stay mapped beside the drawer. Mirror
+/// a completed drag, shortcut or gear edit once, never on every motion.
+/// The weak callback cannot keep a discarded page or its controls alive.
+pub(super) fn commit(inner: &Inner) {
+    save(inner);
+    let form = inner
+        .form
+        .borrow()
+        .as_ref()
+        .and_then(std::rc::Weak::upgrade);
+    if let Some(refresh) = form {
+        let appearance = inner.appearance.borrow().clone();
+        refresh(&appearance, inner.geometry.get());
+    }
 }
 
 fn save(inner: &Inner) {
