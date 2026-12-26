@@ -13,7 +13,7 @@ impl Desk {
         provider.set_sensitive(self.draft.borrow().proposal.is_none());
         provider.set_tooltip_text(Some("Choose a destination for this workspace"));
         if let Some(info) = provider.accessible() {
-            info.set_name("Task destination");
+            info.set_name("Task Destination");
         }
         provider.append(Some("ollama"), "Ollama");
         for client in Client::ALL {
@@ -40,7 +40,7 @@ impl Desk {
             let kind = if choice.is_none() {
                 "Local AI"
             } else {
-                "External AI clients"
+                "External AI Clients"
             };
             let settings = self.action("Permissions", "secondary", |d| d.permissions());
             settings.set_widget_name("agent-client-permissions");
@@ -92,7 +92,7 @@ impl Desk {
             if probing {
                 "Checking…"
             } else {
-                "Check client"
+                "Check Client"
             },
             "secondary",
             |d| d.probe(),
@@ -139,7 +139,7 @@ impl Desk {
             }
         }));
         line.pack_start(&selector, true, true, 0);
-        let reload = ui::icon_button("view-refresh-symbolic", "Refresh agent models");
+        let reload = ui::icon_button("view-refresh-symbolic", "Refresh Agent Models");
         reload.set_sensitive(!loading);
         self.bind(&reload, |d| d.discover());
         line.add(&reload);
