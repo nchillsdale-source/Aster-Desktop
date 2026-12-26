@@ -286,7 +286,7 @@ fn wallpaper_secondary_fit() {
         window: gtk::Window::new(gtk::WindowType::Toplevel),
     });
     let player = board.canvas.child().unwrap();
-    click("Pause animation");
+    click("Pause Animation");
     click("12 fps");
     assert!(
         !outputs.redraw.get(),
