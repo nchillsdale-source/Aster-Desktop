@@ -201,7 +201,7 @@ def main():
     # Remove the live system monitor only from the test profile so the
     # upper-right wallpaper is a stable reference for the banner comparison.
     profile = Path(os.environ["XDG_CONFIG_HOME"]) / "aster-desktop/nested/aster-desktop"
-    profile.mkdir(parents=True)
+    profile.mkdir(parents=True, exist_ok=True)
     (profile / "desktop.json").write_text('{"widgets":[]}')
     outer = connect(os.environ["DBUS_SESSION_BUS_ADDRESS"])
     kwin = until(lambda: owner(outer, "org.kde.KWin"), "the private KWin bus name")
