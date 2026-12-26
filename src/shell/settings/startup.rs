@@ -61,11 +61,11 @@ pub(super) fn compatibility(layered: bool) -> gtk::Widget {
         });
     let (state, help) = if session::safe_mode() {
         (
-            "Safe mode",
+            "Safe Mode",
             "Normal startup restores your saved preferences.",
         )
     } else if !layered {
-        ("Windowed preview", "Your current desktop manages X11. Use an Aster login or a nested session to manage XWayland.")
+        ("Windowed Preview", "Your current desktop manages X11. Use an Aster login or a nested session to manage XWayland.")
     } else if live {
         (
             "XWayland is running",
@@ -78,12 +78,12 @@ pub(super) fn compatibility(layered: bool) -> gtk::Widget {
         )
     } else {
         (
-            "Wayland only",
+            "Wayland Only",
             "X11 support is currently off. This choice takes effect when Aster starts.",
         )
     };
     info(&page, "aster-compatibility", tr(state), help);
-    let card = group(tr("Older applications"));
+    let card = group(tr("Older Applications"));
     preference(
         "xwayland",
         "Enable XWayland",
@@ -102,16 +102,16 @@ pub(super) fn updates() -> gtk::Widget {
     info(
         &page,
         "aster-updates",
-        // The visible edition is short. Keep the exact Cargo identifier
-        // alongside it for package matching and bug reports.
-        &format!("Aster Desktop 1.0 Alpha  ·  {}", env!("CARGO_PKG_VERSION")),
+        // Use the same release identifier as the executable and its bug
+        // reports. A second edition label can get out of sync during updates.
+        concat!("Aster Desktop  ·  ", env!("CARGO_PKG_VERSION")),
         "Updates are manual. You decide when to verify or install a local package.",
     );
-    let recovery = group(tr("Safe startup"));
+    let recovery = group(tr("Safe Startup"));
     if session::safe_mode() {
         recovery.add(&ui::paragraph(tr("Safe mode is active. Close this session to return to your regular profile. Changes to this temporary profile will be discarded."), "pref-help"));
     } else {
-        preference("safe-start", "Use safe mode once", "Start with a temporary profile, a still wallpaper and XWayland off. Your normal settings return the following session.", &recovery);
+        preference("safe-start", "Use Safe Mode Once", "Start with a temporary profile, a still wallpaper and XWayland off. Your normal settings return the following session.", &recovery);
         recovery.add(&ui::paragraph(tr("If Aster won’t open, choose Aster (Safe Mode) at login or run ./run --safe from the source folder."), "pref-help"));
     }
     page.add(&recovery);
