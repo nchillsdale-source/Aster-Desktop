@@ -1,4 +1,4 @@
-//! Give Start and Quick Launch a shared index of installed applications.
+//! Give Start and Quick Launcher a shared index of installed applications.
 //! A desktop database change invalidates the cache. Existing menus keep
 //! their snapshot until they ask for a new one.
 //!
@@ -26,8 +26,9 @@ impl Catalog {
             .connect_changed(glib::clone!(@weak catalog, @weak changes => move |_| {
                 // An open menu retains its snapshot so an install cannot change
                 // which app is under the pointer. Re-read on the next opening.
-                catalog.cache.take();
-                changes.notify();
+                if let Some(previous) = catalog.cache.take() {
+                    changes.notify(super::Change::Catalog(&previous));
+                }
             }));
         catalog
     }
@@ -61,6 +62,20 @@ pub(crate) struct App {
 }
 
 impl App {
+    /// Launching always looks up the current GIO entry by ID. The task
+    /// strip needs replacement buttons only for a change to identity,
+    /// matching, or presentation, not for a refreshed launch command.
+    pub(crate) fn same_task(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.startup_class == other.startup_class
+            && match (self.info.icon(), other.info.icon()) {
+                (Some(a), Some(b)) => a.equal(Some(&b)),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     /// Only the installed Aster browser has a matching built-in action.
     /// Names are localized and unrelated applications can also be called Lumen.
     pub(crate) fn is_lumen(&self) -> bool {
@@ -100,10 +115,17 @@ impl App {
             info,
         })
     }
+}
 
+impl super::Launcher {
     /// Pass a launch context to forward the active display and event timestamp.
     /// In particular, never feed search text or desktop-file Exec lines to sh.
-    pub fn launch(&self, display: &gdk::Display) -> Result<(), glib::Error> {
+    pub(crate) fn launch(
+        &self,
+        app: &App,
+        display: &gdk::Display,
+        files: &[gio::File],
+    ) -> Result<(), glib::Error> {
         // The integrated shell walkthrough must never start user programs.
         // Independent launch tests use an isolated app database instead.
         if std::env::var_os("ASTER_TEST_MODE").is_some() {
@@ -112,9 +134,21 @@ impl App {
         let context = display.app_launch_context();
         if let Some(ctx) = &context {
             ctx.set_timestamp(gtk::current_event_time());
-            ctx.set_icon(self.info.icon().as_ref());
+            ctx.set_icon(app.info.icon().as_ref());
+            if let Some(listener) = self.launched.borrow().as_ref() {
+                // GIO emits this once per successful launch, possibly after
+                // returning for D-Bus activation. A weak reference prevents
+                // late replies from resurrecting a disabled preview session.
+                let listener = Rc::downgrade(listener);
+                let id = app.id.clone();
+                ctx.connect_launched(move |_, _, data| {
+                    if let Some(notify) = listener.upgrade() {
+                        notify(&id, super::launch_pid(data));
+                    }
+                });
+            }
         }
-        self.info.launch(&[], context.as_ref())
+        app.info.launch(files, context.as_ref())
     }
 }
 
@@ -152,6 +186,8 @@ pub(super) enum Hit {
     App(usize),
     Settings,
     Files,
+    Guide,
+    Setup,
 }
 
 pub(super) fn search(
