@@ -134,8 +134,8 @@ impl Session {
     /// should never put someone's recent copies on a shared screen.
     pub(super) fn preferences(self: &Rc<Self>) -> gtk::Widget {
         use crate::ui;
-        let root = ui::preferences::group("Clipboard privacy");
-        let capture = gtk::CheckButton::with_label("Keep clipboard history");
+        let root = ui::preferences::group("Clipboard Privacy");
+        let capture = gtk::CheckButton::with_label("Keep Clipboard History");
         capture.set_widget_name("settings-clipboard-history");
         capture.style_context().add_class("workspace-option");
         capture.set_active(!self.paused.get());
@@ -178,7 +178,7 @@ impl Session {
         let pause = gtk::Button::new();
         pause.style_context().add_class("icon-button");
         pause.set_always_show_image(true);
-        let clear = icon_button("edit-clear-all-symbolic", "Clear Aster history only");
+        let clear = icon_button("edit-clear-all-symbolic", "Clear Aster History Only");
         head.add(&count);
         head.add(&pause);
         head.add(&clear);
@@ -191,8 +191,8 @@ impl Session {
         let status = label("", "tray-detail");
         footer.pack_start(&status, true, true, 0);
         if self.board.is_some() && is_plasma() {
-            let plasma = gtk::Button::with_label("Plasma history");
-            plasma.set_tooltip_text(Some("Show KDE’s clipboard history in Klipper"));
+            let plasma = gtk::Button::with_label("Plasma History");
+            plasma.set_tooltip_text(Some("Show KDE’s Clipboard History in Klipper"));
             footer.add(&plasma);
             plasma.connect_clicked(glib::clone!(@strong close, @weak status => move |_| {
                 glib::spawn_future_local(glib::clone!(@strong close, @weak status => async move {
@@ -374,13 +374,13 @@ impl View {
         let (glyph, tip, status) = if paused {
             (
                 "media-playback-start-symbolic",
-                "Resume clipboard history",
+                "Resume Clipboard History",
                 "History paused",
             )
         } else {
             (
                 "media-playback-pause-symbolic",
-                "Pause clipboard history",
+                "Pause Clipboard History",
                 "In memory this session",
             )
         };
@@ -398,7 +398,7 @@ impl View {
             let line = Row::new(Axis::Horizontal, 3);
             let recall = gtk::Button::new();
             recall.style_context().add_class("tray-row");
-            recall.set_tooltip_text(Some("Copy to clipboard"));
+            recall.set_tooltip_text(Some("Copy to Clipboard"));
             let (symbol, title, subtitle) = item.description();
             recall.add(&row(symbol, &title, &subtitle));
             // A click can arrive after a clear, filter change or newer copy.
@@ -411,7 +411,7 @@ impl View {
                 }),
             );
             line.pack_start(&recall, true, true, 0);
-            let remove = icon_button("window-close-symbolic", "Remove from Aster history");
+            let remove = icon_button("window-close-symbolic", "Remove from Aster History");
             remove.set_valign(gtk::Align::Center);
             remove.connect_clicked(glib::clone!(@weak self as view, @weak item => move |button| {
                 if !button.is_mapped() { return; }
@@ -424,7 +424,7 @@ impl View {
         if self.rows.children().is_empty() {
             let (title, detail) = if !query.is_empty() {
                 (
-                    "No matching items",
+                    "No Matching Items",
                     "Try another word or clear your search.",
                 )
             } else if paused {
