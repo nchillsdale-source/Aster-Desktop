@@ -28,37 +28,58 @@ fn assistant_resize() {
     pump(310);
     let surface = shell.popup.borrow().as_ref().unwrap().surface.clone();
     let initial = (surface.allocated_width(), surface.allocated_height());
-    let corner = all_widgets(&shell)
-        .into_iter()
-        .find(|w| w.widget_name() == "assistant-corner")
-        .unwrap();
-    let (x, y) = corner
-        .translate_coordinates(shell.controls(), 0, 0)
-        .unwrap();
-    eprintln!("Assistant at {initial:?}, grip at {x} {y}");
     screenshot(&shell, "assistant");
-    assert!((x..x + corner.allocated_width()).contains(&1079));
-    assert!((y..y + corner.allocated_height()).contains(&920));
-    for action in "AbBCu".bytes() {
-        std::fs::write(&pulse, [action]).unwrap();
-        pump(110);
+    if nested {
+        // GTK supplies the compositor resize handles outside the CSD
+        // frame. Use the real private seat in screen coordinates.
+        let (x, y, w, h) = super::frames::position(&shell, &surface);
+        let (a, b) = (x + w + 2, y + h + 2);
+        eprintln!("Native Assistant {x} {y} {w} {h}");
+        super::frames::point(a, b);
+        super::frames::event(b'b');
+        super::frames::point(a + 80, b - 32);
+        super::frames::point(a + 160, b - 64);
+        super::frames::event(b'u');
+        pump(220);
+    } else {
+        let corner = all_widgets(&shell)
+            .into_iter()
+            .find(|w| w.widget_name() == "assistant-corner")
+            .unwrap();
+        let (x, y) = corner
+            .translate_coordinates(shell.controls(), 0, 0)
+            .unwrap();
+        eprintln!("Assistant at {initial:?}, grip at {x} {y}");
+        assert!((x..x + corner.allocated_width()).contains(&1079));
+        assert!((y..y + corner.allocated_height()).contains(&920));
+        for action in "AbBCu".bytes() {
+            std::fs::write(&pulse, [action]).unwrap();
+            pump(110);
+        }
     }
     let resized = (surface.allocated_width(), surface.allocated_height());
     eprintln!("resized assistant: {resized:?}");
-    assert_eq!(resized, (initial.0 + 289, initial.1 - 138));
+    let delta = if nested { (160, 64) } else { (289, 138) };
+    assert_eq!(resized, (initial.0 + delta.0, initial.1 - delta.1));
     screenshot(&shell, "assistant-wide");
-    let saved: serde_json::Value = crate::config::load("assistant-window");
-    assert_eq!(saved["width"], resized.0);
-    assert_eq!(saved["height"], resized.1);
     click(&shell, "frame-maximize");
-    assert_eq!(surface.allocated_width(), 1576);
-    assert_eq!(surface.allocated_height(), initial.1);
+    pump(230);
+    assert_eq!(surface.allocated_width(), if nested { 1600 } else { 1576 });
+    assert_eq!(
+        surface.allocated_height(),
+        if nested {
+            1000 - shell.taskbar().height()
+        } else {
+            initial.1
+        }
+    );
     click(&shell, "frame-maximize");
+    pump(230);
     assert_eq!(
         (surface.allocated_width(), surface.allocated_height()),
         resized
     );
-    click(&shell, "Copy reply as Markdown");
+    click(&shell, "Copy Reply as Markdown");
     assert_eq!(
         window
             .clipboard(&gdk::SELECTION_CLIPBOARD)
@@ -67,6 +88,9 @@ fn assistant_resize() {
         reply
     );
     shell.close();
+    let saved: serde_json::Value = crate::config::load("assistant-window");
+    assert_eq!(saved["width"], resized.0);
+    assert_eq!(saved["height"], resized.1);
     shell.show(Page::Assistant);
     pump(125);
     let reopened = shell.popup.borrow().as_ref().unwrap().surface.clone();
@@ -89,7 +113,7 @@ fn assistant_resize() {
             .unwrap()
     };
     assert_eq!(
-        shell.controls().focused_widget(),
+        shell.focus_host().focused_widget(),
         Some(lookup("assistant-prompt"))
     );
     let scroll = lookup("assistant-history")
