@@ -196,7 +196,7 @@ fn pulse_node(kind: Kind, default: &str, info: &Value) -> Option<Node> {
         name: name.into(),
         selected: name == default,
         label: if label.is_empty() {
-            format!("Audio device {index}")
+            format!("Audio Device {index}")
         } else {
             label
         },
@@ -264,8 +264,8 @@ fn wire_identity(text: &str, kind: Kind) -> Option<(u32, u64, String)> {
 
 fn wire(job: &Job, kind: Kind) -> Result<Node> {
     let (alias, label) = match kind {
-        Kind::Output => ("@DEFAULT_AUDIO_SINK@", "Default output"),
-        Kind::Mic => ("@DEFAULT_AUDIO_SOURCE@", "Default input"),
+        Kind::Output => ("@DEFAULT_AUDIO_SINK@", "Default Output"),
+        Kind::Mic => ("@DEFAULT_AUDIO_SOURCE@", "Default Input"),
     };
     let info = run(job, Tool::Wire, &["inspect", alias])?;
     let (id, serial, name) = wire_identity(&info, kind).ok_or(UNVERIFIED)?;
