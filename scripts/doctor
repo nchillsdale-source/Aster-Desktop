@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# Read-only preflight. Keep checks in step with run, dev and the fixed tool
+# paths in Aster. Never run an app, a client, a compiler or a project binary.
+usage() {
+    printf '%s\n' \
+        'Usage: scripts/doctor [--nested | --session | --dev]' \
+        '  default    Check ./run in an existing Wayland session.' \
+        '  --nested   Also check the private nested compositor and bus.' \
+        '  --session  Inspect installed Fedora login files and local seat prerequisites.' \
+        '  --dev      Check source build prerequisites without a display.' \
+        'Read-only. No service, model, device or display connection.' \
+        'Exit 0 for prerequisites found, 1 for missing requirements, 2 for bad options.'
+}
+
+ok()   { printf '  OK    %s\n' "$*"; }
+note() { printf '  NOTE  %s\n' "$*"; }
+need() { printf '  NEED  %s\n' "$*"; failed=1; }
+
+# Only run fixed, non-privileged system metadata readers, without inheriting
+# user configuration, provider credentials or a project-controlled PATH.
+metadata() {
+    local bin=/usr/bin/$1
+    shift
+    [[ -x $bin && ! -u $bin && ! -g $bin ]] || return 1
+    /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C HOME=/ "$bin" "$@" 2>/dev/null
+}
+
+library() {
+    local dir
+    for dir in "${libdirs[@]}"; do
+        [[ -f $dir/$1 && -r $dir/$1 ]] && return 0
+    done
+    return 1
+}
+
+executable() {
+    case $1 in
+        /*) [[ -f $host$1 && -x $host$1 ]] ;;
+        *) type -P "$1" >/dev/null ;;
+    esac
+}
+
+# Report all missing items together so the first issue never hides another.
+group() {
+    local severity=$1 check=$2 title=$3 item
+    local -a missing=()
+    shift 3
+    for item in "$@"; do
+        "$check" "$item" || missing+=("$item")
+    done
+    if (( ${#missing[@]} )); then
+        case $check in
+            trusted_*|session_library)
+                "$severity" "$title missing or unsafe"
+                printf '        %s\n' "${missing[@]}" ;;
+            *) "$severity" "$title missing ${missing[*]}" ;;
+        esac
+    else
+        ok "$title"
+    fi
+}
+
+# Fedora's optional local compositor package can have different SONAMEs
+# across releases. Read its direct dependencies without executing the file or
+# loading its libraries. The normal host search paths are a preflight only.
+compositor_libs() {
+    local table line
+    local -a deps=()
+    if ! table=$(metadata readelf -Wd "$1"); then
+        note 'Compositor dependency metadata unavailable (readelf needs an ELF executable)'
+        return
+    fi
+    while IFS= read -r line; do
+        if [[ $line =~ \(NEEDED\).*\[(lib[A-Za-z0-9_+.-]{1,80})\] ]]; then
+            deps+=("${BASH_REMATCH[1]}")
+        fi
+    done <<< "$table"
+    if (( ${#deps[@]} )); then
+        group need "${2:-library}" 'Aster compositor direct libraries' "${deps[@]}"
+    fi
+}
+
+# The greeter and systemd use fixed paths. A writable parent directory
+# could replace an otherwise sound executable. Check the whole path using
+# only numeric stat output, never printing arbitrary owners or file text.
+# Ordinary login files have no symlinks. The library loader uses versioned
+# symlinks, so resolve those separately within Fedora's system library tree.
+trusted_file() {
+    local path=$1 report owner mode
+    local -a chain=()
+    [[ $path == /* && -f $host$path && -r $host$path && -s $host$path ]] || return 1
+    while [[ -n $path ]]; do
+        [[ ! -L $host$path ]] || return 1
+        chain+=("$host$path")
+        path=${path%/*}
+    done
+    report=$(metadata stat -c '%u %a' -- "${chain[@]}") || return 1
+    while read -r owner mode; do
+        [[ $owner == 0 && $mode =~ ^[0-7]{3,4}$ ]] || return 1
+        (( (8#$mode & 06022) == 0 )) || return 1
+    done <<<"$report"
+}
+
+trusted_program() { [[ -x $host$1 ]] && trusted_file "$1"; }
+
+session_library() {
+    local file
+    file=$(metadata readlink -e -- "$host/usr/lib64/$1") || return 1
+    [[ $file == "$host/usr/lib64/"* ]] && trusted_file "${file#"$host"}"
+}
+
+login_checks() {
+    local app=/usr/libexec/aster-desktop units=/usr/lib/systemd/user card present=0
+    printf 'Login files must be root-owned and protected against group or public writes.\n'
+    group need trusted_program 'Installed Aster login executables' "$app/dist/aster-desktop" \
+        "$app"/scripts/{start-aster,compositor-settings,session-environment,session-idle,session-lock,update-session}
+    group need trusted_file 'Greeter, lock and session registration' \
+        /usr/share/wayland-sessions/aster.desktop /usr/share/wayland-sessions/aster-safe.desktop "$app/assets/shortcuts.ron" \
+        "$units"/{aster-session.target,aster-lock.service,aster-idle.service}
+    group need trusted_program 'Supervisor and compositor' \
+        /usr/bin/{aster-comp,swayidle,swaylock,loginctl,systemctl,systemd-notify,busctl,dbus-update-activation-environment,gapplication}
+    group need trusted_program 'Login and lock tools' /usr/bin/{bash,env,stat,grep,sed,dirname,mkdir,cat,sleep,timeout}
+    group need trusted_file 'Systemd, user bus and PAM integration' \
+        /usr/lib/systemd/system/systemd-logind.service "$units"/{graphical-session.target,dbus.socket} \
+        /usr/lib64/security/pam_systemd.so /etc/pam.d/swaylock
+    group need session_library 'GTK Layer Shell and KMS libraries' libgtk-layer-shell.so.0 libEGL.so.1 libgbm.so.1
+    if trusted_program /usr/bin/aster-comp; then
+        compositor_libs "$host/usr/bin/aster-comp" session_library
+    fi
+    for card in "$host"/dev/dri/card*; do
+        if [[ ${card##*/} =~ ^card[0-9]+$ && -c $card ]]; then present=1; break; fi
+    done
+    if (( present )); then
+        ok 'DRM card present for a local seat'
+    else
+        need 'No DRM card found for a local KMS session'
+    fi
+    note 'Use a fresh local Wayland login. Seat access, PAM and running services remain untested.'
+    note 'If login fails, choose your previous desktop at the greeter. A source tree also offers ./run and ./run --nested.'
+    [[ -e $host/etc/systemd/system/display-manager.service ]] ||
+        note 'No display-manager unit selected under /etc. Aster needs a Wayland-capable greeter.'
+    group note trusted_program 'Authentication prompts and desktop portals' \
+        /usr/libexec/{xfce-polkit,xdg-desktop-portal,xdg-desktop-portal-gtk,xdg-desktop-portal-cosmic}
+    # A desktop agent supplies credential dialogs in the installed session.
+    # A file check cannot tell whether the user has disabled its autostart
+    # or chosen a different agent. These checks are always advisory.
+    group note trusted_program 'Optional Wi-Fi password helper (network-manager-applet)' /usr/bin/nm-applet
+    group note trusted_program 'Optional Bluetooth pairing helper (blueman)' /usr/bin/blueman-applet
+    group note trusted_file 'Aster application and portal registrations' \
+        "$units/aster-authentication.service" /usr/share/xdg-desktop-portal/aster-portals.conf \
+        /usr/share/applications/{io.asterdesktop.Shell.desktop,io.asterdesktop.Lumen.desktop,aster-mimeapps.list}
+    group note trusted_file 'Shell and Lumen icons' \
+        /usr/share/icons/hicolor/scalable/apps/io.asterdesktop.{Shell,Lumen}.svg
+    trusted_file "$app/assets/lock-screen.png" || note 'Lock illustration unavailable. Aster supports a solid background.'
+}
+
+build_checks() {
+    [[ -x $base/dev && -x $base/scripts/build && -f $base/Cargo.lock && -f $base/Cargo.toml ]] ||
+        need 'Source checkout with executable dev and scripts/build'
+    group need executable 'Rust build tools' cargo rustc cc pkg-config
+    if metadata pkg-config --exists 'gtk+-3.0 >= 3.24'; then
+        ok 'GTK 3.24+ development metadata'
+    elif [[ -f $host/etc/fedora-release ]] && executable rpm; then
+        # dev generates project-local pkg-config aliases only on Fedora.
+        group need library 'Fedora GTK runtime fallback (version checked at build)' \
+            libcairo-gobject.so.2 libgdk_pixbuf-2.0.so.0
+    else
+        need 'GTK 3.24+ development metadata for pkg-config'
+    fi
+}
+
+socket_ready() { [[ -S $1 && -w $1 ]]; }
+
+session_checks() {
+    local runtime=${XDG_RUNTIME_DIR:-} socket=${WAYLAND_DISPLAY:-}
+    if [[ -n $socket && -d $runtime && -x $runtime ]]; then
+        [[ $socket == /* ]] || socket=$runtime/$socket
+        if socket_ready "$socket"; then
+            ok 'Wayland socket present and writable'
+            return
+        fi
+    fi
+    need 'Start from a Wayland session with WAYLAND_DISPLAY and XDG_RUNTIME_DIR'
+}
+
+cosmic_checks() {
+    local prefix=$base/build/cosmic/usr comp
+    [[ -w ${XDG_RUNTIME_DIR:-} ]] || need 'Writable runtime directory for the private session'
+    [[ -x $base/scripts/nested-session && -x $base/scripts/compositor-settings && -r $base/scripts/session-environment && -r $base/assets/shortcuts.ron ]] ||
+        need 'Executable scripts/nested-session, scripts/compositor-settings and assets/shortcuts.ron'
+    comp=$base/dist/aster-comp
+    if [[ -x $comp ]] || comp=$(type -P aster-comp); then
+        ok 'Aster compositor'
+        compositor_libs "$comp"
+    else
+        need 'aster-comp in PATH or dist. Run scripts/build-compositor'
+    fi
+    # These are the two locations accepted by the launcher itself.
+    if [[ -r $prefix/lib64/libgtk-layer-shell.so.0 || -r $host/usr/lib64/libgtk-layer-shell.so.0 ]]; then
+        ok 'GTK Layer Shell'
+    else
+        need 'libgtk-layer-shell.so.0 in /usr/lib64 or build/cosmic/usr/lib64'
+    fi
+    group need executable 'Private D-Bus session' dbus-run-session dbus-daemon dbus-update-activation-environment
+    group need executable 'Aster shortcuts' gapplication
+}
+
+device_ready() { [[ -c $1 && -r $1 && -w $1 ]]; }
+
+graphics_checks() {
+    local path node driver vendor sys count=0 nvidia=0 card=0
+    group note library 'SVG and GL libraries' librsvg-2.so.2 libepoxy.so.0 libEGL.so.1
+    library libGL.so.1 || library libOpenGL.so.0 || library libGLESv2.so.2 ||
+        note 'No desktop GL or OpenGL ES library found'
+    if library libEGL_mesa.so.0; then ok 'Mesa EGL library present'; fi
+    for path in "$host"/dev/dri/renderD*; do
+        node=${path##*/}
+        [[ $node =~ ^renderD[0-9]+$ ]] || continue
+        sys=$host/sys/class/drm/$node/device
+        case $(<"$sys/vendor") in
+            0x10de) vendor=NVIDIA ;;
+            0x1002) vendor=AMD ;;
+            0x8086) vendor=Intel ;;
+            *) vendor='Other GPU' ;;
+        esac 2>/dev/null
+        driver=$(metadata readlink "$sys/driver") || driver=''
+        driver=${driver##*/}
+        case $driver in
+            nvidia) nvidia=1 ;;
+            nouveau|amdgpu|radeon|i915|xe|virtio_gpu|vmwgfx|panfrost|msm) ;;
+            *) driver='driver unknown' ;;
+        esac
+        if device_ready "$path"; then
+            ok "$node · $vendor · $driver · read/write access"
+        else
+            note "$node · $vendor · $driver · no read/write access"
+        fi
+        count=$((count + 1))
+    done
+    (( count )) || note 'No DRM render nodes found'
+    if (( nvidia )) || [[ -d $host/sys/module/nvidia_drm ]]; then
+        group note library 'NVIDIA EGL' libEGL_nvidia.so.0
+        library libnvidia-egl-wayland.so.1 || library libnvidia-egl-wayland2.so.1 ||
+            note 'NVIDIA EGL Wayland bridge missing'
+        for path in "$host"/dev/nvidia[0-9]*; do
+            if device_ready "$path"; then card=1; break; fi
+        done
+        if (( ! card )) || ! device_ready "$host/dev/nvidiactl"; then
+            note 'NVIDIA needs read/write access to nvidiactl and a GPU device'
+        fi
+        if [[ -r $host/sys/module/nvidia_drm/parameters/modeset ]]; then
+            case $(<"$host/sys/module/nvidia_drm/parameters/modeset") in
+                Y|1) ok 'NVIDIA DRM modesetting enabled' ;;
+                *) note 'NVIDIA DRM modesetting disabled or unknown' ;;
+            esac
+        fi
+    fi
+    [[ ${ASTER_WALLPAPER_RENDERER:-} != cairo ]] || note 'Wallpaper rendering forced to Cairo'
+    [[ ${LIBGL_ALWAYS_SOFTWARE:-} != 1 && ${GDK_GL:-} != disable ]] ||
+        note 'Session settings can disable hardware GL'
+    note 'Confirm OpenGL 3.2+ or ES 3+ and the active renderer in Settings → Graphics → Check graphics support.'
+}
+
+# Read option names and policy hints only. A sandbox could still be denied
+# by AppArmor, an outer container or another runtime policy.
+sandbox_checks() {
+    local flags flag limit
+    if ! flags=$(metadata bwrap --help); then
+        note 'Bubblewrap unavailable for Lumen decoders, project checks and direct clients'
+        return
+    fi
+    for limit in "$host/proc/sys/user/max_user_namespaces" "$host/proc/sys/kernel/unprivileged_userns_clone"; do
+        if [[ -r $limit && $(<"$limit") == 0 ]]; then
+            note 'User namespaces disabled for Lumen decoders, project checks and direct clients'
+            return
+        fi
+    done
+    local -a missing=()
+    for flag in unshare-all unshare-user disable-userns size cap-drop ro-bind-data remount-ro seccomp ro-bind-fd share-net; do
+        [[ $flags == *" --$flag "* ]] || missing+=("--$flag")
+    done
+    if (( ${#missing[@]} )); then
+        note "Some sandboxes unavailable. Bubblewrap lacks ${missing[*]}"
+    else
+        ok 'Bubblewrap options for Lumen, project checks and direct clients (runtime policy untested)'
+    fi
+}
+
+doctor() {
+    local failed=0 mode=${1:-} shell=$base/dist/aster-desktop runtime=library
+    if (( $# > 1 )); then usage >&2; return 2; fi
+    case $mode in
+        --help|-h) usage; return 0 ;;
+        --dev) printf 'Aster · source build\n' ;;
+        --nested|--cosmic) mode=--cosmic; printf 'Aster · nested desktop\n' ;;
+        --session) printf 'Aster · installed Wayland login\n'; runtime=session_library ;;
+        '') printf 'Aster · Wayland window\n' ;;
+        *) usage >&2; return 2 ;;
+    esac
+    group need "$runtime" 'GTK 3, VTE and Wayland runtime' libgtk-3.so.0 libgdk-3.so.0 \
+        libvte-2.91.so.0 libwayland-client.so.0 libgobject-2.0.so.0 libglib-2.0.so.0 \
+        libgio-2.0.so.0 libatk-1.0.so.0 libpango-1.0.so.0 libcairo.so.2 libgdk_pixbuf-2.0.so.0
+    if [[ $mode == --dev ]]; then
+        build_checks
+    elif [[ $mode == --session ]]; then
+        login_checks
+    else
+        [[ -x $base/run ]] || need 'Executable ./run launcher'
+        if [[ -f $shell && -x $shell ]]; then
+            ok 'Built desktop executable'
+        else
+            note './run will build the desktop first'
+            build_checks
+        fi
+        session_checks
+        [[ $mode != --cosmic ]] || cosmic_checks
+    fi
+    if [[ $mode != --dev ]]; then
+        printf 'Optional features\n'
+        graphics_checks
+        sandbox_checks
+        group note executable 'Lumen PDF, video and audio helpers' /usr/bin/{pdftoppm,ffprobe,ffmpeg,paplay}
+        group note executable 'Project checks (wc, jq, rustfmt and Python)' /usr/bin/{wc,jq,rustfmt,python3}
+        library libseccomp.so.2 || note 'Python tests require libseccomp.so.2'
+        group note executable 'Local Ollama HTTP helper' /usr/bin/curl
+        group note executable 'Optional Recycle bin restore helper' ktrash6
+    fi
+    return "$failed"
+}
+
+# Tests source the functions with a synthetic filesystem. Ordinary invocations
+# always inspect the real system and never accept a probe path from the caller.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    set -u
+    export -n CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+    script=${BASH_SOURCE[0]}
+    [[ $script == */* ]] || script=./$script
+    base=$(CDPATH='' cd -- "${script%/*}/.." && pwd -P) || exit 1
+    host=''
+    libdirs=(/usr/lib64 /lib64 "/usr/lib/$HOSTTYPE-linux-gnu" "/lib/$HOSTTYPE-linux-gnu")
+    [[ -f /etc/fedora-release ]] || libdirs+=(/usr/lib /lib)
+    doctor "$@"
+fi
