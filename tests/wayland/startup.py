@@ -106,7 +106,7 @@ def approved_lumen(app, bus, child):
             step(key)
 
     step("Z", 0.4)  # Local MCP
-    click(1162, 255)  # Enable local MCP
+    click(1162, 216)  # Enable local MCP
     wait_for(app, BRIDGE.is_socket, "the local MCP adapter")
     with subprocess.Popen([ROOT / "aster-mcp", "--nested"], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as client:
@@ -135,14 +135,14 @@ def approved_lumen(app, bus, child):
         # GTK may finish animating the switch after the MCP client has
         # connected. Wait for the policy change, without toggling twice.
         assert not requests_enabled()
-        click(1162, 408)  # Allow requests, still subject to per-action consent
+        click(1162, 369)  # Allow requests, still subject to per-action consent
         wait_for(app, requests_enabled, "permission to request desktop actions")
         request = next(ids)
         send({"id": request, "method": "tools/call",
               "params": {"name": "aster_open", "arguments": {"view": "lumen"}}})
         assert not select.select([client.stdout], [], [], 0.5)[0], "Unexpected automatic approval"
         assert not owner(bus, "Lumen")
-        click(540, 749)  # Approve once on the native review panel
+        click(540, 709)  # Approve once on the native review panel
         assert result(request)["content"][0]["text"] == "Lumen started."
         wait_for(app, lambda: owner(bus, "Lumen"), "Lumen on the inner bus")
         # Bus ownership can precede the first interactive frame by hundreds
@@ -268,8 +268,23 @@ while connection.recv(4096):
             wait_for(app, lambda: owner(bus, "Shell"), "Aster's application bus name")
             time.sleep(0.8)
             assert not BRIDGE.exists()
+            welcome = SETTINGS / "welcome.json"
             if label == "native":
+                # Exercise the real first-launch input path. If the desktop
+                # opens behind another layer, Escape will miss Quick Setup.
+                assert not welcome.exists(), "setup was dismissed before input"
+                step("e")
+                wait_for(app, welcome.is_file, "Quick Setup to remember Skip")
+                assert json.loads(welcome.read_text()) is True
+                print("Passed first launch and Quick Setup skip", flush=True)
                 approved_lumen(app, bus, child)
+            elif label == "xwayland-unavailable":
+                # With the same profile another Escape must leave the first
+                # marker untouched. Reopening setup would write a new file.
+                previous = welcome.stat().st_mtime_ns
+                step("e", 0.4)
+                assert welcome.stat().st_mtime_ns == previous, "Quick Setup reopened"
+                print("Passed restart with existing setup", flush=True)
             if x11:
                 REPORT.unlink(missing_ok=True)
                 step("a", 0.4)
