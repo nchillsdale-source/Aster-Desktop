@@ -1,7 +1,12 @@
 //! A bounded result viewport for both launchers. Only the current page gets
 //! GTK widgets and icons; a long application list costs a vector of indices.
 
-use super::{actions, catalog, Close, Launcher, Panel, Preferences, SwitchPanel};
+use super::{
+    actions,
+    catalog::{self, Hit, SETTINGS},
+    Callback, Launcher, Preferences,
+};
+use crate::locale::tr;
 use crate::ui::{icon, icon_button};
 use gdk::{keys::constants as key, ModifierType, ScrollDirection};
 use glib::{clone, Propagation};
@@ -17,6 +22,13 @@ struct Layout {
     rows: usize,
     height: i32,
     icon: i32,
+}
+
+/// The Start editor previews the real menu's page density without
+/// allocating a duplicate app list or reading any user favorites.
+pub(super) fn menu_shape(prefs: &Preferences) -> (usize, usize) {
+    let layout = Layout::new(false, prefs);
+    (layout.cols, layout.rows)
 }
 
 impl Layout {
@@ -60,11 +72,11 @@ struct Browser {
     launcher: Launcher,
     workspace: Weak<u64>,
     apps: Rc<Vec<catalog::App>>,
-    matches: RefCell<Vec<usize>>,
+    matches: RefCell<Vec<Hit>>,
     cursor: Cell<usize>,
     favorites: Cell<bool>,
     layout: Layout,
-    close: Close,
+    close: Callback,
     entry: gtk::Entry,
     grid: gtk::Grid,
     status: gtk::Label,
@@ -74,32 +86,75 @@ struct Browser {
     _pin_watch: Option<Rc<dyn Fn()>>,
 }
 
-/// A missing settings callback denotes Quick Launch, which always starts
+/// A missing Start customization callback denotes Quick Launch, which starts
 /// in a compact, searchable list of *all* apps regardless of Start settings.
 pub(super) fn build(
     launcher: &Launcher,
-    settings: Option<SwitchPanel>,
-    close: Close,
+    customize_start: Option<Callback>,
+    close: Callback,
 ) -> gtk::Widget {
-    let quick = settings.is_none();
+    let quick = customize_start.is_none();
     let prefs = launcher.prefs.borrow();
     let root = gtk::Box::new(Vertical, 10);
+    root.set_widget_name("application-browser");
     root.set_size_request(if quick { 456 } else { 448 }, -1);
     root.style_context().add_class(prefs.accent.class());
     let search = gtk::Box::new(Horizontal, 8);
     let entry = gtk::Entry::new();
+    // Let the search field absorb the difference between translated
+    // button labels instead of widening Start past its grid.
+    entry.set_width_chars(12);
     entry.set_icon_from_icon_name(EntryIconPosition::Primary, Some("edit-find-symbolic"));
-    entry.set_placeholder_text(Some("Search applications"));
+    entry.set_placeholder_text(Some(tr("Search applications")));
     entry.set_max_length(256);
     if let Some(accessible) = entry.accessible() {
-        accessible.set_name("Search applications");
-        accessible.set_description("Use the arrow keys to select an app and Enter to open it.");
+        accessible.set_name(tr("Search applications"));
     }
     entry.style_context().add_class("launch-search");
     search.pack_start(&entry, true, true, 0);
-    if let Some(show) = settings {
-        let customize = icon_button("preferences-system-symbolic", "Customize Start menu");
-        customize.connect_clicked(move |_| show(Panel::Settings));
+    if !quick {
+        if let Some(open) = launcher.open_overview.borrow().clone() {
+            let overview = icon_button("aster-overview", tr("Window overview · Super+Tab"));
+            overview.set_widget_name("open-window-overview");
+            overview.connect_clicked(clone!(@weak prefs.workspace as _current => move |b| {
+                if b.is_mapped() { open(); }
+            }));
+            search.add(&overview);
+        }
+    }
+    if let Some(open) = launcher.open_palette.borrow().clone() {
+        let palette = icon_button("system-run-symbolic", tr("Command palette · Ctrl+Shift+P"));
+        palette.set_widget_name("open-command-palette");
+        palette.connect_clicked(clone!(@weak prefs.workspace as _current => move |b|{
+            if b.is_mapped() {open();}
+        }));
+        search.add(&palette);
+    }
+    if let Some(show) = customize_start {
+        if let Some(open) = launcher.open_settings.borrow().clone() {
+            let button = gtk::Button::with_label(tr(SETTINGS));
+            button.set_widget_name("start-aster-settings");
+            button.set_tooltip_text(Some(tr("Open Aster Settings · Ctrl+Alt+S")));
+            button.style_context().add_class("launch-tab");
+            if let Some(accessible) = button.accessible() {
+                accessible.set_name(tr(SETTINGS));
+                accessible.set_description(tr("Open desktop preferences"));
+            }
+            button.connect_clicked(clone!(@weak prefs.workspace as _current => move |button| {
+                if button.is_mapped() {
+                    open();
+                }
+            }));
+            search.add(&button);
+            // Make the two adjacent controls distinct. The tool icon
+            // customizes Start, while the text button opens all settings.
+            let divider = gtk::Separator::new(Vertical);
+            divider.set_margin_top(8);
+            divider.set_margin_bottom(8);
+            search.add(&divider);
+        }
+        let customize = icon_button("preferences-system-symbolic", tr("Customize Start menu"));
+        customize.connect_clicked(move |_| show());
         search.add(&customize);
     }
 
@@ -124,12 +179,12 @@ pub(super) fn build(
         entry: entry.clone(),
         grid: gtk::Grid::new(),
         status: gtk::Label::new(None),
-        previous: icon_button("go-previous-symbolic", "Previous page (Page Up)"),
-        next: icon_button("go-next-symbolic", "Next page (Page Down)"),
+        previous: icon_button("go-previous-symbolic", tr("Previous page (Page Up)")),
+        next: icon_button("go-next-symbolic", tr("Next page (Page Down)")),
         tabs: (!quick).then(|| {
             [
-                gtk::Button::with_label("All apps"),
-                gtk::Button::with_label("Favorites"),
+                gtk::Button::with_label(tr("All apps")),
+                gtk::Button::with_label(tr("Favorites")),
             ]
         }),
     });
@@ -170,8 +225,8 @@ pub(super) fn build(
         entry.grab_focus();
     });
     entry.connect_activate(clone!(@weak browser => move |_| {
-        if let Some(index) = browser.selected() {
-            browser.open(index);
+        if let Some(hit) = browser.selected() {
+            browser.open(hit);
         }
     }));
     entry.connect_key_press_event(
@@ -179,6 +234,18 @@ pub(super) fn build(
             move |_, event| browser.key(event)
         ),
     );
+    // Focus can move to a tile, a page button or a pin via Tab. Keep the
+    // search shortcut local so it never takes over an unrelated text field.
+    root.connect_key_press_event(clone!(@weak entry => @default-return Propagation::Proceed, move |_, event| {
+        if event.keyval().to_lower() == key::f
+            && event.state() & gtk::accelerator_get_default_mod_mask() == ModifierType::CONTROL_MASK
+        {
+            entry.grab_focus();
+            entry.select_region(0, -1);
+            return Propagation::Stop;
+        }
+        Propagation::Proceed
+    }));
     glib::idle_add_local_once(clone!(@weak browser => move || {
         if browser.workspace.upgrade().is_some() {
             browser.entry.grab_focus();
@@ -215,9 +282,9 @@ impl Browser {
                 button.set_focus_on_click(false);
                 button.style_context().add_class("launch-tab");
                 button.set_tooltip_text(Some(if i == 0 {
-                    "All apps (Ctrl+1)"
+                    tr("All apps (Ctrl+1)")
                 } else {
-                    "Favorites (Ctrl+2)"
+                    tr("Favorites (Ctrl+2)")
                 }));
                 button.connect_clicked(clone!(@weak self as ui => move |_| ui.tab(i == 1)));
                 row.add(button);
@@ -243,28 +310,47 @@ impl Browser {
     }
 
     fn key(self: &Rc<Self>, event: &gdk::EventKey) -> Propagation {
-        let ctrl = event.state().contains(ModifierType::CONTROL_MASK);
+        let modifiers =
+            event.state() & (gtk::accelerator_get_default_mod_mask() | ModifierType::MOD4_MASK);
+        if self.tabs.is_some()
+            && ((event.keyval() == key::Menu && modifiers.is_empty())
+                || (event.keyval() == key::F10 && modifiers == ModifierType::SHIFT_MASK))
+        {
+            // Keep the caret in the entry while navigating results, but
+            // anchor the keyboard menu at the highlighted app. Preserve
+            // GTK's own editing menu if there is no app to act on.
+            let (col, row) = self.layout.position(self.cursor.get());
+            if let (Some(Hit::App(index)), Some(cell)) =
+                (self.selected(), self.grid.child_at(col, row))
+            {
+                self.context(&cell, index);
+                return Propagation::Stop;
+            }
+        }
+        let ctrl = modifiers == ModifierType::CONTROL_MASK;
+        let plain = modifiers.is_empty();
         let cols = self.layout.cols as isize;
-        // Preserve caret editing. Alt+Left/Right always moves between tiles;
-        // plain Left/Right does so only when the text field is empty.
+        // Keep Ctrl+Left/Right for word navigation and Ctrl+Alt+Left/Right
+        // for workspace switching. Only the exact advertised chords move
+        // the selection or change a pin or favorite.
         let tiles = cols > 1
-            && (self.entry.text().is_empty() || event.state().contains(ModifierType::MOD1_MASK));
+            && ((plain && self.entry.text().is_empty()) || modifiers == ModifierType::MOD1_MASK);
         match event.keyval() {
-            key::Down | key::KP_Down => self.step(cols),
-            key::Up | key::KP_Up => self.step(-cols),
+            key::Down | key::KP_Down if plain => self.step(cols),
+            key::Up | key::KP_Up if plain => self.step(-cols),
             key::Right if tiles => self.step(1),
             key::Left if tiles => self.step(-1),
-            key::Page_Down => self.page(true),
-            key::Page_Up => self.page(false),
+            key::Page_Down if plain => self.page(true),
+            key::Page_Up if plain => self.page(false),
             key::_1 if ctrl && self.tabs.is_some() => self.tab(false),
             key::_2 if ctrl && self.tabs.is_some() => self.tab(true),
             key::p | key::P if ctrl && self.tabs.is_some() => {
-                if let Some(index) = self.selected() {
+                if let Some(Hit::App(index)) = self.selected() {
                     self.pin(index);
                 }
             }
             key::d | key::D if ctrl && self.tabs.is_some() => {
-                if let Some(index) = self.selected() {
+                if let Some(Hit::App(index)) = self.selected() {
                     self.toggle(index);
                 }
             }
@@ -273,9 +359,39 @@ impl Browser {
         Propagation::Stop
     }
 
-    /// Copy the catalog index before an action can replace the filtered list.
-    fn selected(&self) -> Option<usize> {
+    /// Copy the selection before an action can replace the filtered list.
+    fn selected(&self) -> Option<Hit> {
         self.matches.borrow().get(self.cursor.get()).copied()
+    }
+
+    /// Arrow navigation keeps the caret in the entry. Publish the current
+    /// result to assistive technology as well as moving the visible mark.
+    fn describe_selection(&self) {
+        let Some(search) = self.entry.accessible() else {
+            return;
+        };
+        let title = match self.selected() {
+            Some(Hit::App(index)) => self.apps[index].name.as_str(),
+            Some(Hit::Settings) => tr(SETTINGS),
+            Some(Hit::Files) => "Lumen",
+            None => {
+                search.set_description(tr("No matching applications"));
+                return;
+            }
+        };
+        let mut text = format!(
+            "{title}, {} {} {}",
+            self.cursor.get() + 1,
+            tr("of"),
+            self.matches.borrow().len(),
+        );
+        if self.cursor.get() == 0 && self.entry.text().is_empty() {
+            text.push_str(". ");
+            text.push_str(tr(
+                "Use the arrow keys to select an app and Enter to open it.",
+            ));
+        }
+        search.set_description(&text);
     }
 
     fn tab(self: &Rc<Self>, favorites: bool) {
@@ -295,6 +411,7 @@ impl Browser {
         } else {
             self.highlight(current, false);
             self.highlight(self.cursor.get(), true);
+            self.describe_selection();
         }
     }
 
@@ -321,9 +438,32 @@ impl Browser {
 
     fn filter(self: &Rc<Self>, cursor: usize) {
         let prefs = self.launcher.prefs.borrow();
-        let matches = catalog::search(&self.apps, &self.entry.text(), |id| {
+        let settings = self.tabs.is_none() && self.launcher.open_settings.borrow().is_some();
+        let mut matches = catalog::search(&self.apps, &self.entry.text(), settings, |id| {
             !self.favorites.get() || prefs.favorites.contains(id)
         });
+        let query = self.entry.text().trim().to_lowercase();
+        if !self.favorites.get()
+            && self.launcher.open_files.borrow().is_some()
+            && query.len() >= 2
+            && [
+                "lumen",
+                "aster lumen",
+                "files",
+                "file browser",
+                "file manager",
+                &tr("File browser").to_lowercase(),
+                &tr("Files").to_lowercase(),
+            ]
+            .iter()
+            .any(|label| label.starts_with(&query))
+        {
+            // Keep the workspace-aware action when search finds the installed
+            // file manager too. Its desktop entry is still available in All
+            // apps and Favorites, where the user can pin or unpin it.
+            matches.retain(|hit| !matches!(hit, Hit::App(i) if self.apps[*i].is_lumen()));
+            matches.insert(0, Hit::Files);
+        }
         self.cursor.set(cursor.min(matches.len().saturating_sub(1)));
         self.matches.replace(matches);
         if let Some([all, favorites]) = &self.tabs {
@@ -349,9 +489,9 @@ impl Browser {
         if total == 0 {
             self.status.set_text("0 apps");
             let message = if self.favorites.get() && self.entry.text().is_empty() {
-                "Star an app in All apps to add it here."
+                tr("Star an app in All apps to add it here.")
             } else {
-                "No matching applications"
+                tr("No matching applications")
             };
             let empty = gtk::Label::new(Some(message));
             empty.style_context().add_class("launch-note");
@@ -359,9 +499,15 @@ impl Browser {
             self.grid.attach(&empty, 0, 0, 1, 1);
         } else {
             let count = match total {
+                1 if matches!(matches[0], Hit::Settings | Hit::Files) => tr("1 result").to_string(),
+                n if matches!(matches[0], Hit::Settings | Hit::Files)
+                    && n <= self.layout.capacity() =>
+                {
+                    format!("{n} {}", tr("results"))
+                }
                 1 => "1 app".to_string(),
                 n if n <= self.layout.capacity() => format!("{n} apps"),
-                _ => format!("{}–{end} of {total}", start + 1),
+                _ => format!("{}–{end} {} {total}", start + 1, tr("of")),
             };
             self.status.set_text(&count);
             for index in start..end {
@@ -378,27 +524,46 @@ impl Browser {
             }
         }
         self.grid.show_all();
+        self.describe_selection();
     }
 
-    fn item(self: &Rc<Self>, index: usize) -> gtk::Overlay {
-        let app = &self.apps[index];
+    fn item(self: &Rc<Self>, hit: Hit) -> gtk::Overlay {
+        let app = match hit {
+            Hit::App(index) => Some((index, &self.apps[index])),
+            Hit::Settings | Hit::Files => None,
+        };
+        let builtin = if hit == Hit::Files {
+            ("Lumen", tr("File browser"))
+        } else {
+            (tr(SETTINGS), tr("Desktop"))
+        };
+        let (title, subtitle) =
+            app.map_or(builtin, |(_, app)| (app.name.as_str(), app.detail.as_str()));
         let tile = self.layout.cols > 1;
         let cell = gtk::Overlay::new();
         cell.set_size_request(-1, self.layout.height);
         let open = gtk::Button::new();
         open.style_context().add_class("launch-app");
         open.set_focus_on_click(false);
-        open.set_tooltip_text(Some(&app.name));
+        open.set_tooltip_text(Some(title));
         if let Some(accessible) = open.accessible() {
-            accessible.set_name(&app.name);
+            accessible.set_name(title);
         }
-        open.connect_clicked(clone!(@weak self as ui => move |_| ui.open(index)));
+        // GTK may finish a delayed keyboard activation after the search
+        // replaced these rows. The entry can still be mapped in that case.
+        open.connect_clicked(clone!(@weak self as ui => move |button| {
+            if button.is_mapped() && button.is_sensitive() { ui.open(hit); }
+        }));
         let content = gtk::Box::new(
             if tile { Vertical } else { Horizontal },
             if tile { 6 } else { 12 },
         );
         content.set_valign(gtk::Align::Center);
-        let image = if let Some(gicon) = app.info.icon() {
+        let image = if hit == Hit::Files {
+            icon("folder-open-symbolic", self.layout.icon)
+        } else if hit == Hit::Settings {
+            icon("preferences-system-symbolic", self.layout.icon)
+        } else if let Some(gicon) = app.and_then(|(_, app)| app.info.icon()) {
             let image = gtk::Image::from_gicon(&gicon, gtk::IconSize::Dialog);
             image.set_pixel_size(self.layout.icon);
             image
@@ -406,7 +571,7 @@ impl Browser {
             icon("application-x-executable-symbolic", self.layout.icon)
         };
         content.add(&image);
-        let name = gtk::Label::new(Some(&app.name));
+        let name = gtk::Label::new(Some(title));
         name.set_ellipsize(pango::EllipsizeMode::End);
         name.set_single_line_mode(true);
         // Width comes from the fixed panel, never an arbitrarily long name.
@@ -417,8 +582,8 @@ impl Browser {
         } else {
             name.set_xalign(0.0);
             content.pack_start(&name, true, true, 0);
-            if !app.detail.is_empty() && app.detail != app.name {
-                let detail = gtk::Label::new(Some(&app.detail));
+            if !subtitle.is_empty() && subtitle != title {
+                let detail = gtk::Label::new(Some(subtitle));
                 detail.set_ellipsize(pango::EllipsizeMode::End);
                 detail.set_max_width_chars(16);
                 detail.set_single_line_mode(true);
@@ -428,12 +593,12 @@ impl Browser {
         }
         open.add(&content);
         cell.add(&open);
-        if self.tabs.is_some() {
+        if let Some((index, app)) = app.filter(|_| self.tabs.is_some()) {
             let favorite = self.launcher.prefs.borrow().favorites.contains(&app.id);
             let (symbol, tip) = if favorite {
-                ("starred-symbolic", "Remove from favorites")
+                ("starred-symbolic", tr("Remove from favorites"))
             } else {
-                ("non-starred-symbolic", "Add to favorites")
+                ("non-starred-symbolic", tr("Add to favorites"))
             };
             let star = icon_button(symbol, tip);
             if let Some(accessible) = star.accessible() {
@@ -450,14 +615,16 @@ impl Browser {
             if favorite {
                 star.style_context().add_class("launch-pinned");
             }
-            star.connect_clicked(clone!(@weak self as ui => move |_| ui.toggle(index)));
+            star.connect_clicked(clone!(@weak self as ui => move |button| {
+                if button.is_mapped() && button.is_sensitive() { ui.toggle(index); }
+            }));
             cell.add_overlay(&star);
 
             let pinned = self.launcher.pinned(&app.id);
             let title = if pinned {
-                "Unpin from taskbar"
+                tr("Unpin from taskbar")
             } else {
-                "Pin to taskbar"
+                tr("Pin to taskbar")
             };
             let pin = icon_button("view-pin-symbolic", title);
             pin.style_context().add_class("launch-pin");
@@ -478,7 +645,9 @@ impl Browser {
                 content.set_margin_end(56);
                 pin.set_margin_end(31);
             }
-            pin.connect_clicked(clone!(@weak self as ui => move |_| ui.pin(index)));
+            pin.connect_clicked(clone!(@weak self as ui => move |button| {
+                if button.is_mapped() && button.is_sensitive() { ui.pin(index); }
+            }));
             cell.add_overlay(&pin);
             open.connect_button_press_event(clone!(@weak self as ui => @default-return Propagation::Proceed, move |button, event| {
                 if event.button() == 3 {
@@ -497,19 +666,22 @@ impl Browser {
         cell
     }
 
-    fn context(self: &Rc<Self>, button: &gtk::Button, index: usize) {
+    fn context(self: &Rc<Self>, button: &impl IsA<gtk::Widget>, index: usize) {
+        if !button.is_mapped() || !button.is_sensitive() || !self.current() {
+            return;
+        }
         let app = &self.apps[index];
         let menu = actions::popup(&self.grid, button);
         let body = crate::ui::vbox(2);
         let pin = if self.launcher.pinned(&app.id) {
-            "Unpin from taskbar"
+            tr("Unpin from taskbar")
         } else {
-            "Pin to taskbar"
+            tr("Pin to taskbar")
         };
         let star = if self.launcher.prefs.borrow().favorites.contains(&app.id) {
-            "Remove from favorites"
+            tr("Remove from favorites")
         } else {
-            "Add to favorites"
+            tr("Add to favorites")
         };
         body.add(&actions::action(
             &menu,
@@ -526,35 +698,50 @@ impl Browser {
         actions::present(&menu, &body);
     }
 
+    fn current(&self) -> bool {
+        self.workspace.upgrade().is_some() && self.entry.is_mapped() && self.entry.is_sensitive()
+    }
+
     fn pin(&self, index: usize) {
-        if self.workspace.upgrade().is_none() {
+        if !self.current() {
             return;
         }
         let id = &self.apps[index].id;
         if !self.launcher.set_pin(id, !self.launcher.pinned(id)) {
-            self.error("Couldn’t save pin");
+            self.error(tr("Couldn’t save pin"));
         }
         self.entry.grab_focus();
     }
 
     fn toggle(self: &Rc<Self>, index: usize) {
-        if self.workspace.upgrade().is_none() {
+        if !self.current() {
             return;
         }
         self.launcher.edit(|p| p.toggle(&self.apps[index].id));
         self.filter(self.cursor.get());
         self.entry.grab_focus();
         if self.launcher.prefs.borrow().unsaved {
-            self.error("Couldn’t save favorites");
+            self.error(tr("Couldn’t save favorites"));
         }
     }
 
-    fn open(&self, index: usize) {
-        if self.workspace.upgrade().is_none() {
+    fn open(&self, hit: Hit) {
+        if !self.current() {
             return;
         }
+        let Hit::App(index) = hit else {
+            let action = if hit == Hit::Files {
+                self.launcher.open_files.borrow().clone()
+            } else {
+                self.launcher.open_settings.borrow().clone()
+            };
+            if let Some(open) = action {
+                open();
+            }
+            return;
+        };
         if let Err(error) = self.apps[index].launch(&self.entry.display()) {
-            self.error(&format!("Couldn’t launch · {error}"));
+            self.error(&format!("{} · {error}", tr("Couldn’t launch")));
             return;
         }
         if self.tabs.is_none() || !self.launcher.prefs.borrow().keep_open {
