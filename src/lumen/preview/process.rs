@@ -59,6 +59,11 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
         .env_clear()
         .env("LANG", "C.UTF-8")
         .env("HOME", "/empty")
+        // On glibc each additional malloc arena can reserve a large
+        // address range. A multithreaded codec may otherwise exhaust
+        // RLIMIT_AS before it even starts decoding a small image.
+        // Limit only the isolated helper, leaving Aster and apps alone.
+        .env("MALLOC_ARENA_MAX", "2")
         .stdin(reader(file)?)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
