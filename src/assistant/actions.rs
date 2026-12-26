@@ -39,10 +39,10 @@ impl Chat {
         let result = match intent::parse(prompt) {
             Ok(Some(command)) => shell.plan_action(command),
             Ok(None) if !self.offline() => return false,
-            Ok(None) => Err(
-                "No matching desktop action. Choose Actions for examples or make an agent task."
-                    .into(),
-            ),
+            Ok(None) => Err(tr(
+                "No matching desktop action. Choose Actions for examples or make an agent task.",
+            )
+            .into()),
             Err(message) => Err(message),
         };
         match result {
@@ -60,7 +60,7 @@ impl Chat {
     /// This is a draft transfer, not another model transport. Only the text
     /// currently visible in the editor is copied. If the target draft is
     /// occupied the user's text remains intact in both places.
-    pub(super) fn task(self: &Rc<Self>) {
+    pub(super) fn task(self: &Rc<Self>, editor: &gtk::TextBuffer) {
         if self.request.borrow().is_some() {
             return;
         }
@@ -74,12 +74,15 @@ impl Chat {
         if let Err(message) = shell.stage_agent_task(&text) {
             self.warn(message);
         } else {
-            self.draft.take();
+            // Assistant stays open underneath Agent Center. Use its
+            // normal changed handler to clear both the model and the
+            // visible editor, including the Send button's sensitivity.
+            editor.set_text("");
         }
     }
 
     fn back(self: &Rc<Self>, title: &str) -> gtk::Button {
-        let cancel = ui::button(title, "secondary");
+        let cancel = ui::button(tr(title), "secondary");
         cancel.set_widget_name("assistant-action-back");
         cancel.connect_clicked(glib::clone!(@weak self as chat => move |button| {
             if button.is_mapped() { chat.render(); }
@@ -92,8 +95,8 @@ impl Chat {
         for child in root.children() {
             root.remove(&child);
         }
-        let head = ui::window::header(title, "system-users-symbolic", "Close assistant");
-        head.add(&ui::label("On this desktop", "action-scope"));
+        let head = ui::window::header(tr(title), "system-users-symbolic", tr("Close Assistant"));
+        head.add(&ui::label(tr("On This Desktop"), "action-scope"));
         Some(ui::window::body(&root, &head, 12))
     }
 
@@ -104,13 +107,15 @@ impl Chat {
         if self.request.borrow().is_some() {
             return;
         }
-        let Some(root) = self.sheet("Desktop actions") else {
+        let Some(root) = self.sheet("Desktop Actions") else {
             return;
         };
+        // The command parser accepts these literal examples. Translate the
+        // surrounding labels, but show exactly what the editor will receive.
         let phrases = [
             ("Panel", "Change my taskbar to a centered Dock"),
             ("Wallpaper", "Switch my wallpaper to Emberfall"),
-            ("Projects", "Open project workspaces"),
+            ("Projects", "Open Project Workspaces"),
             ("Terminal", "Open three terminal tabs in this project"),
             ("Widgets", "Add a Git overview widget"),
             ("Agents", "Show me which agents are currently working"),
@@ -126,16 +131,19 @@ impl Chat {
         } else {
             "Your current draft is safe. Clear it to insert an example, or go back to edit it."
         };
-        content.add(&wrapped(subtitle, "muted"));
+        content.add(&wrapped(tr(subtitle), "muted"));
         for (section, phrase) in phrases {
             let button = gtk::Button::new();
             button.set_sensitive(empty);
             button.style_context().add_class("action-example");
             let text = ui::vbox(3);
-            text.add(&ui::label(section, "caption"));
+            text.add(&ui::label(tr(section), "caption"));
             text.add(&wrapped(phrase, "workspace-title"));
             if section == "Wallpaper" {
-                text.add(&wrapped(crate::widgets::wallpaper::PRESET_HELP, "caption"));
+                text.add(&wrapped(
+                    tr(crate::widgets::wallpaper::PRESET_HELP),
+                    "caption",
+                ));
             }
             button.add(&text);
             button.set_tooltip_text(Some(phrase));
@@ -147,14 +155,14 @@ impl Chat {
             }));
             content.add(&button);
         }
-        content.add(&wrapped("To open a saved project, type “Open workspace” followed by its name. Start any request with /aster to keep it on this desktop.", "caption"));
+        content.add(&wrapped(tr("To open a saved project, type “Open workspace” followed by its name. Start any request with /aster to keep it on this desktop."), "caption"));
         root.pack_start(&ui::scroll(&content), true, true, 0);
         let foot = ui::hbox(8);
         let back = self.back("Back");
         foot.add(&back);
-        let help = ui::button("Aster guide", "secondary");
+        let help = ui::button(tr("Aster User Guide"), "secondary");
         help.connect_clicked(glib::clone!(@weak self as chat=>move |_| {
-            if let Some(shell) = chat.shell.upgrade() { shell.show(Page::Guide(false)); }
+            if let Some(shell) = chat.shell.upgrade() { shell.show(Page::Guide(crate::shell::GuideOrigin::Assistant)); }
         }));
         foot.pack_end(&help, false, false, 0);
         root.add(&foot);
@@ -163,7 +171,7 @@ impl Chat {
     }
 
     fn review_action(self: &Rc<Self>, plan: Plan) {
-        let Some(root) = self.sheet("Review action") else {
+        let Some(root) = self.sheet("Review Action") else {
             return;
         };
         let content = ui::vbox(13);
@@ -183,7 +191,7 @@ impl Chat {
         }
         content.add(&card);
         content.add(&wrapped(
-            "This request stays in Aster. It is excluded from AI chat history.",
+            tr("This request stays in Aster. It is excluded from AI chat history."),
             "caption",
         ));
         root.pack_start(&ui::scroll(&content), true, true, 0);
@@ -191,7 +199,7 @@ impl Chat {
         let back = self.back("Cancel");
         // A second click at the original Review location can only cancel.
         foot.pack_end(&back, false, false, 0);
-        let approve = ui::button(plan.accept, "primary");
+        let approve = ui::button(tr(plan.accept), "primary");
         approve.set_widget_name("assistant-action-approve");
         approve.connect_clicked(glib::clone!(@weak self as chat => move |button| {
             if !button.is_mapped() || !button.is_sensitive() { return; }
