@@ -20,6 +20,7 @@ impl Panel {
                 | gdk::EventMask::LEAVE_NOTIFY_MASK
                 | gdk::EventMask::BUTTON_PRESS_MASK,
         );
+        self.tasks.bind_panel_context(&self.root);
         self.root.connect_button_press_event(glib::clone!(@weak shell => @default-return glib::Propagation::Proceed, move |_, event| {
             if event.button() == 3 {
                 shell.toggle(Page::Taskbar);
@@ -77,12 +78,33 @@ impl Panel {
 
     /// Keyboard navigation should hold a revealed panel open. Checking
     /// focus alone would leave the panel stuck after a pointer click.
-    /// GTK tracks keyboard-visible focus and clears it on pointer input.
+    /// A click on blank wallpaper or a non-focusing control can leave GTK
+    /// in keyboard mode even though the pointer has taken over.
     fn track_keyboard(self: &Rc<Self>, window: &gtk::Window) {
+        // Observe the press before a child consumes it. Never claim the
+        // sequence or move focus, so drag, context menus and the next Tab
+        // continue to work. Leave keyboard focus in other forms alone.
+        let presses = gtk::GestureMultiPress::new(window);
+        presses.set_button(0);
+        presses.set_propagation_phase(gtk::PropagationPhase::Capture);
+        presses.connect_pressed(
+            glib::clone!(@weak self as panel, @weak window => move |_, _, _, _| {
+                if panel.navigating.get() {
+                    window.set_focus_visible(false);
+                }
+            }),
+        );
+        let observer = std::cell::Cell::new(Some(presses));
+        window.connect_destroy(move |_| drop(observer.take()));
+
         let update = glib::clone!(@weak self as panel => move |window: &gtk::Window, focus: Option<&gtk::Widget>| {
             let active = window.is_active() && window.gets_focus_visible()
                 && focus.is_some_and(|widget| widget.is_ancestor(&panel.root));
             if panel.navigating.replace(active) != active {
+                // GTK 3's :focus also matches the button restored after a
+                // mouse-opened popup closes. Only show a persistent ring
+                // while the keyboard is actually navigating this panel.
+                flag(&panel.row, "keyboard-focus", active);
                 panel.refresh();
             }
         });
@@ -181,7 +203,8 @@ impl Panel {
             return;
         };
         let prefs = self.settings.get();
-        let menu = shell.has_popup()
+        let menu = shell.menu_open()
+            || shell.editing_taskbar()
             || self.tasks.menu_open()
             || self.navigating.get()
             || crate::indicators::menu_open(&self.indicators);
