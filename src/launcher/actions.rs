@@ -8,7 +8,10 @@
 use crate::ui;
 use gtk::prelude::*;
 
-pub(crate) fn popup(anchor: &impl IsA<gtk::Widget>, target: &gtk::Button) -> gtk::Popover {
+pub(crate) fn popup(
+    anchor: &impl IsA<gtk::Widget>,
+    target: &impl IsA<gtk::Widget>,
+) -> gtk::Popover {
     let menu = gtk::Popover::new(Some(anchor));
     menu.set_position(gtk::PositionType::Top);
     if let Some((x, y)) = target.translate_coordinates(anchor, 0, 0) {
@@ -24,7 +27,19 @@ pub(crate) fn popup(anchor: &impl IsA<gtk::Widget>, target: &gtk::Button) -> gtk
             menu.set_relative_to(gtk::Widget::NONE);
         }));
     });
+    // Popdown animates. A queued activation during the transition must
+    // never run a second action or change pins in a newly opened project.
+    menu.connect_closed(|menu| menu.set_sensitive(false));
     menu
+}
+
+pub(crate) fn dismiss(menu: &gtk::Popover, button: &gtk::Button) -> bool {
+    if !button.is_mapped() || !button.is_sensitive() {
+        return false;
+    }
+    menu.set_sensitive(false);
+    menu.popdown();
+    true
 }
 
 pub(crate) fn action(
@@ -46,9 +61,8 @@ pub(crate) fn action(
     if let Some(accessible) = button.accessible() {
         accessible.set_name(text);
     }
-    button.connect_clicked(glib::clone!(@weak menu => move |_| {
-        menu.popdown();
-        run();
+    button.connect_clicked(glib::clone!(@weak menu => move |button| {
+        if dismiss(&menu, button) { run(); }
     }));
     button
 }
