@@ -16,18 +16,22 @@ pub(super) enum Group {
     Terminal,
     Wallpaper,
     Windows,
+    Effects,
     Accessibility,
     Language,
+    Lumen,
 }
 
-pub(super) const GROUPS: [Group; 7] = [
+pub(super) const GROUPS: [Group; 9] = [
     Group::Taskbar,
     Group::Menu,
     Group::Terminal,
     Group::Wallpaper,
     Group::Windows,
+    Group::Effects,
     Group::Accessibility,
     Group::Language,
+    Group::Lumen,
 ];
 
 impl Group {
@@ -38,12 +42,12 @@ impl Group {
                 "Layout, visibility, both styles and built-in buttons",
             ),
             Self::Menu => (
-                "Home start menu",
+                "Home Start Menu",
                 "Accent, layout, search position and opening behavior",
             ),
             Self::Terminal => ("Terminal", "Drawer size, position, font size and opacity"),
             Self::Wallpaper => (
-                "Home wallpaper playback",
+                "Home Wallpaper Playback",
                 "Fit, motion, sampling limit and pause state",
             ),
             Self::Accessibility => (
@@ -51,11 +55,16 @@ impl Group {
                 "Text size, high contrast and reduced motion",
             ),
             Self::Language => (
-                "Language and dates",
+                "Language and Dates",
                 "Interface language, date order and start of week",
             ),
+            Self::Effects => (
+                "Desktop Effects",
+                "Window motion, drag opacity and animation styles",
+            ),
+            Self::Lumen => ("Lumen File Views", "Layout, icon sizes and spacing"),
             Self::Windows => (
-                "Tool windows",
+                "Tool Windows",
                 "Size, position, snapping and maximized state",
             ),
         }
@@ -71,6 +80,8 @@ impl Group {
             Self::Wallpaper => &["wallpaper"],
             Self::Accessibility => &["accessibility"],
             Self::Language => &["language"],
+            Self::Effects => &["desktop-effects"],
+            Self::Lumen => &["lumen-views"],
             Self::Windows => &[
                 "agents-window",
                 "settings-window",
@@ -93,6 +104,7 @@ enum Kind {
     Word(&'static [&'static str]),
     Sampling,
     Position,
+    FileViews,
 }
 use Kind::*;
 
@@ -106,11 +118,27 @@ impl Kind {
             Position => v
                 .as_array()
                 .is_some_and(|xy| xy.len() == 2 && xy.iter().all(|n| Range(0, 65535).allows(n))),
+            // Keep each nested profile just as strict as the top-level
+            // projection. Never allow paths or thumbnail preferences here.
+            FileViews => v.as_array().is_some_and(|profiles| {
+                profiles.len() == VIEW_MODES.len()
+                    && profiles.iter().all(|p| {
+                        p.as_object().is_some_and(|o| {
+                            o.len() == 2
+                                && Range(0, 3).allows(&p["size"])
+                                && Word(&["tight", "normal", "roomy"]).allows(&p["spacing"])
+                        })
+                    })
+            }),
         }
     }
 }
 
 type Rules = &'static [(&'static str, Kind)];
+// Stored in the order used by lumen::views::Options. This is its own
+// optional group to keep older Tool Windows backups valid.
+pub(super) const VIEW_MODES: &[&str] = &["details", "icons", "compact", "tiles", "gallery"];
+const LUMEN: Rules = &[("mode", Word(VIEW_MODES)), ("profiles", FileViews)];
 const ALIGN: &[&str] = &["left", "center", "right"];
 const BAR: Rules = &[
     ("dock", Switch),
@@ -197,6 +225,19 @@ const FRAME: Rules = &[
     ("snapped", Word(&["Left", "Right"])),
 ];
 
+// A separate group keeps old Tool Windows backups importable. A partial
+// effects block cannot silently change another user's motion preferences.
+const EFFECTS: Rules = &[
+    ("enabled", Switch),
+    ("wobble", Switch),
+    ("strength", Range(1, 100)),
+    ("damping", Range(1, 100)),
+    ("opacity", Range(35, 100)),
+    ("minimize", Word(&["off", "zoom", "fade", "slide"])),
+    ("maximize", Word(&["off", "zoom", "fade", "spring"])),
+    ("duration_ms", Range(80, 500)),
+];
+
 fn rules(file: &str) -> Rules {
     match file {
         "taskbar" => BAR,
@@ -205,6 +246,8 @@ fn rules(file: &str) -> Rules {
         "terminal-appearance" => TEXT,
         "wallpaper" => PLAYBACK,
         "accessibility" => ACCESSIBILITY,
+        "desktop-effects" => EFFECTS,
+        "lumen-views" => LUMEN,
         "language" => LANGUAGE,
         f if Group::Windows.files().contains(&f) => FRAME,
         _ => &[],
