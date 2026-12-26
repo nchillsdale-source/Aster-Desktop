@@ -150,9 +150,9 @@ impl Browser {
         window.connect_size_allocate(glib::clone!(@weak self as browser => move |_, rect| {
             let width = crate::accessibility::reading_width(rect.width());
             let rail_width = crate::accessibility::sidebar_width();
-            if browser.sidebar.width_request() != rail_width {
+            if browser.sidebar.max_content_width() != rail_width {
                 glib::idle_add_local_once(glib::clone!(@weak browser=>move || {
-                    browser.sidebar.set_width_request(crate::accessibility::sidebar_width());
+                    browser.sidebar.set_max_content_width(crate::accessibility::sidebar_width());
                 }));
             }
             let compact = width < 820;
@@ -250,11 +250,14 @@ impl Browser {
             item.icon,
             if matches!(mode, Link::Side) { 16 } else { 19 },
         ));
-        let text = ui::vbox(if matches!(mode, Link::Index) { 2 } else { 3 });
+        // On Home, pair the caption and its summary using the fonts' own
+        // line spacing. Keep the extra space between separate hit targets.
+        let text = ui::vbox(if matches!(mode, Link::Index) { 0 } else { 3 });
         // Compact sidebar aliases keep long page names legible. Search,
         // headings and accessible names retain the complete destination.
         let title = match (&mode, item.section) {
             (Link::Side, Windows) => "Windows",
+            (Link::Side, Effects) => "Effects",
             (Link::Side, Compatibility) => "Compatibility",
             (Link::Side, Updates) => "Updates",
             _ => item.label,
@@ -266,7 +269,7 @@ impl Browser {
         if let Some(info) = row.accessible() {
             info.set_name(tr(item.label));
             info.set_description(if selected {
-                tr("Current settings page")
+                tr("Current Settings Page")
             } else {
                 tr(item.summary)
             });
@@ -358,7 +361,8 @@ impl Browser {
         // The viewport's height is independent of the scrollable grid.
         view.connect_size_allocate(|view, rect| {
             let style = view.style_context();
-            let compact = rect.height() < 625;
+            // The tallest cards now contain six and five links respectively.
+            let compact = rect.height() < 690;
             if compact != style.has_class("short-index") {
                 if compact {
                     style.add_class("short-index");
@@ -409,9 +413,9 @@ impl Browser {
         if let Some(a) = row.accessible() {
             a.set_name(tr(group.label));
             a.set_description(if expanded {
-                tr("Collapse section")
+                tr("Collapse Section")
             } else {
-                tr("Expand section")
+                tr("Expand Section")
             });
         }
         let line = ui::hbox(9);
@@ -449,7 +453,7 @@ impl Browser {
         };
         let head = ui::hbox(8);
         head.pack_start(&ui::label(&count, "settings-title"), true, true, 0);
-        let reset = ui::button(tr("Clear search"), "secondary");
+        let reset = ui::button(tr("Clear Search"), "secondary");
         reset.set_widget_name("settings-clear");
         reset.connect_clicked(glib::clone!(@weak self as browser => move |_| {
             browser.clear_query();
