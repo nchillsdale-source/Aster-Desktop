@@ -2,7 +2,7 @@
 
 Aster can show app-owned icons beside its built-in tray controls. Launch `./run --nested` or use a dedicated Aster login session, then open a tray-capable app **inside** that desktop. Enable its tray option if needed. The regular Plasma window leaves application indicators with Plasma. Apps already running on a different session bus keep using that bus.
 
-Aster shows up to three active icons directly. **More application indicators** lists the rest. A highlighted icon means an app needs attention. Idle items marked *Passive* stay hidden. When the last visible item disappears the strip takes no space.
+Aster shows up to three active icons directly. **More Application Indicators** lists the rest. A highlighted icon means an app needs attention. Idle items marked *Passive* stay hidden. When the last visible item disappears the strip takes no space.
 
 | Interaction | Result |
 | --- | --- |
