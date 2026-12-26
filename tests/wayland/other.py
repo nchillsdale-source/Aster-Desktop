@@ -13,18 +13,23 @@ from gi.repository import Gdk, Gtk
 
 window = Gtk.Window(title="Editor")
 window.set_default_size(480, 320)
+limit = {"--width-limit": (550, 0), "--height-limit": (0, 410)}.get(sys.argv[-1])
 
 
 def mark_active(widget, _property):
     if widget.is_active():
+        if limit:
+            # Commit the size hints before the compositor starts the drag.
+            widget.queue_draw()
         Path("/tmp/other-active").touch()
 
 
-if sys.argv[1:] == ["--resize"]:
+if sys.argv[1:] == ["--resize"] or limit:
     # Give the test a known solid surface to find even if the compositor
     # chooses a new position for its windows. No input is sent to the host.
     window.set_decorated(False)
-    window.set_default_size(1080, 550)
+    size = (430, 320) if limit else (1080, 550)
+    window.set_default_size(*size)
     area = Gtk.DrawingArea()
     area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
 
@@ -43,9 +48,40 @@ if sys.argv[1:] == ["--resize"]:
     area.connect("draw", paint)
     area.connect("button-press-event", resize)
     window.add(area)
+elif sys.argv[1:] == ["--verify-typing"]:
+    # GTK reports an active toplevel even when a layer owns the keyboard.
+    # Require real text and the app-local shortcut after the launcher exits.
+    entry = Gtk.Entry()
+
+    def check_shortcut(_entry, event):
+        if (event.keyval == Gdk.KEY_space and event.state & Gdk.ModifierType.CONTROL_MASK
+                and entry.get_text() == "zxqw"):
+            Path("/tmp/other-input").touch()
+            return True
+        return False
+
+    entry.connect("key-press-event", check_shortcut)
+    window.add(entry)
+    window.set_focus(entry)
 
 
 window.connect("notify::is-active", mark_active)
 window.connect("destroy", Gtk.main_quit)
 window.show_all()
+if limit:
+    def set_hints(_clock, unbounded):
+        if not window.is_active():
+            return
+        geometry = Gdk.Geometry()
+        geometry.min_width, geometry.min_height = 200, 120
+        geometry.max_width, geometry.max_height = (axis or unbounded for axis in limit)
+        window.get_window().set_geometry_hints(
+            geometry, Gdk.WindowHints.MIN_SIZE | Gdk.WindowHints.MAX_SIZE)
+
+    # In xdg-shell a zero maximum means unbounded, but GTK 3 interprets it
+    # literally when allocating the next frame. Send zero on every surface
+    # commit, then let GTK accept sizes larger than our virtual screen.
+    clock = window.get_frame_clock()
+    clock.connect("before-paint", set_hints, 0)
+    clock.connect_after("after-paint", set_hints, 2000)
 Gtk.main()
