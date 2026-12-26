@@ -3,30 +3,77 @@
 # fixture on a private Wayland display, with a fresh home, D-Bus and network.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+usage='Usage: scripts/test-wayland [--gpu [--gles] | --probe-gl] [--nested] [release | startup | lumen-release | performance | performance-motion | repaint | repaint-motion | windows | notifications | tour | project-tour | test-filter]'
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    echo 'Usage: scripts/test-wayland [--cosmic] [release | repaint | repaint-motion | tour | project-tour | test-filter]'
+    echo "$usage"
+    echo 'Use --probe-gl to exercise automatic software GL detection on the private Mesa display.'
+    echo 'Use --nested startup to verify XWayland opt-in, safe mode and profile recovery.'
+    echo 'For performance-motion set ASTER_TEST_SIZE=3440x1440 or 3840x2160 and ASTER_TEST_WALLPAPER=emberfall, tidelight, starveil or northlight.'
+    echo 'Use --gpu wallpaper-throughput to time 240 offscreen composites per scene without measuring display refresh.'
     echo 'See docs/development.md and docs/tray.md for dependencies and isolation details.'
     exit
 fi
 
 mode=kwin
+work="$(mktemp -d -t aster-wayland.XXXXXXXX)"
+trap 'rm -rf -- "$work"' EXIT
 mounts=()
-if [[ ${1:-} == --cosmic ]]; then
+render_env=(LIBGL_ALWAYS_SOFTWARE=1)
+release=false
+if [[ ${1:-} == --probe-gl ]]; then
+    # Leave GL selection to Aster. The normal private Mesa fixture still
+    # selects swrast and exposes no physical GPU or host display.
     shift
-    mode=cosmic
-    cosmic="$PWD/build/cosmic/usr/bin/cosmic-comp"
-    if [[ ! -x "$cosmic" ]]; then
-        cosmic="$(command -v cosmic-comp || true)"
-    fi
-    if [[ ! -x "$cosmic" ]]; then
-        echo 'The COSMIC test requires build/cosmic/usr/bin/cosmic-comp or cosmic-comp in PATH.' >&2
+    render_env=(ASTER_TEST_GL_PROBE=1 ASTER_DEBUG_WALLPAPER=1)
+elif [[ ${1:-} == --gpu ]]; then
+    shift
+    # Opt in to one render device while keeping the virtual compositor,
+    # session bus and test files isolated. Never bind card*, /dev/input,
+    # nvidia-modeset, or the user's Wayland socket.
+    node=${ASTER_TEST_RENDER_NODE:-/dev/dri/renderD128}
+    if [[ ! $node =~ ^/dev/dri/renderD[0-9]+$ || ! -c $node || ! -r $node || ! -w $node ]]; then
+        echo 'Select a readable, writable GPU render node with ASTER_TEST_RENDER_NODE.' >&2
         exit 1
     fi
-    mounts+=(--ro-bind "$cosmic" /case/bin/cosmic-comp)
+    render_env=(ASTER_TEST_GPU=1 KWIN_RENDER_NODES="$node")
+    mounts+=(--ro-bind /sys /sys --dev-bind "$node" "$node")
+    device="/sys/class/drm/${node##*/}/device"
+    if [[ -r $device/vendor && $(<"$device/vendor") == 0x10de ]]; then
+        bus=$(basename "$(readlink -f "$device")")
+        gpu="/proc/driver/nvidia/gpus/$bus/information"
+        if [[ -r $gpu ]]; then
+            index=$(awk '/^Device Minor:/ {print $NF}' "$gpu")
+            [[ $index =~ ^[0-9]+$ ]] || { echo 'Failed to identify NVIDIA render device.' >&2; exit 1; }
+            for file in "/dev/nvidia$index" /dev/nvidiactl /dev/nvidia-uvm; do
+                if [[ -c $file ]]; then mounts+=(--dev-bind "$file" "$file"); fi
+            done
+        fi
+    fi
+    if [[ ${1:-} == --gles ]]; then
+        shift
+        render_env+=(GDK_GL=gles)
+    fi
+fi
+if [[ ${1:-} == --nested || ${1:-} == --cosmic ]]; then
+    shift
+    mode=cosmic
+    cosmic="$PWD/dist/aster-comp"
+    if [[ ! -x "$cosmic" ]]; then
+        cosmic="$(command -v aster-comp || true)"
+    fi
+    if [[ ! -x "$cosmic" ]]; then
+        echo 'Run scripts/build-compositor first or install aster-comp.' >&2
+        exit 1
+    fi
+    # A parallel build can atomically replace dist/aster-comp while this
+    # seat is alive. Keep /proc/<pid>/exe stable for display peer checks.
+    cp --reflink=auto -- "$cosmic" "$work/aster-comp"
+    cosmic="$work/aster-comp"
+    mounts+=(--ro-bind "$cosmic" /case/bin/aster-comp)
     layer="$PWD/build/cosmic/usr/lib64/libgtk-layer-shell.so.0"
     [[ -e "$layer" ]] || layer=/usr/lib64/libgtk-layer-shell.so.0
     if [[ ! -e "$layer" ]]; then
-        echo 'The nested surface test requires GTK Layer Shell in the COSMIC build or /usr/lib64.' >&2
+        echo 'The nested test needs GTK Layer Shell. Run scripts/fetch-layer-shell or install the system library.' >&2
         exit 1
     fi
     mounts+=(--ro-bind "$(realpath "$layer")" /case/lib/libgtk-layer-shell.so.0)
@@ -44,30 +91,109 @@ if [[ ${1:-} == tour || ${1:-} == project-tour ]]; then
         set -- integrated_shell
     fi
 fi
-if [[ ${1:-} == repaint || ${1:-} == repaint-motion ]]; then
-    command -v spectacle >/dev/null && python3 -c 'import PIL.Image' || {
-        echo 'The repaint checks require Spectacle and Python Pillow.' >&2
+if [[ ${1:-} == startup ]]; then
+    [[ $mode == cosmic ]] || { echo 'Use scripts/test-wayland --nested startup.' >&2; exit 2; }
+    [[ -x /usr/bin/Xwayland ]] || { echo 'The startup test needs Xwayland.' >&2; exit 1; }
+    command -v wl-paste >/dev/null || { echo 'The startup test needs wl-paste.' >&2; exit 1; }
+    python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("GdkX11", "3.0")' || {
+        echo 'The startup test needs Python GObject bindings and GTK 3 X11 support.' >&2
         exit 1
     }
+    if [[ ${render_env[0]} != ASTER_TEST_GPU=1 ]]; then
+        # Smithay starts Xwayland with a clean environment, so the Mesa
+        # variables used by the other software clients do not reach it.
+        # Expose only the software EGL vendor in this private namespace.
+        vendor=/usr/share/glvnd/egl_vendor.d
+        mounts+=(--tmpfs "$vendor" --ro-bind "$vendor/50_mesa.json" "$vendor/50_mesa.json")
+    fi
+    # Consent, quick-note and logout targets use the same virtual seat
+    # coordinates even if the operator opts into a GPU render node.
+    render_env+=(ASTER_TEST_SIZE=1600x1000)
+    mounts+=(--ro-bind "$PWD/tests/wayland/startup.py" /case/bin/startup.py)
 fi
-if [[ ${1:-} == release || ${1:-} == repaint || ${1:-} == repaint-motion ]]; then
+if [[ ${1:-} == windows ]]; then
+    [[ $mode == cosmic ]] || { echo 'Use scripts/test-wayland --nested windows.' >&2; exit 2; }
+    [[ -x /usr/bin/konsole ]] || { echo 'The windows test needs Konsole.' >&2; exit 1; }
+    mounts+=(--ro-bind "$PWD/tests/wayland/windows.py" /case/bin/windows.py)
+fi
+if [[ ${1:-} == notifications ]]; then
+    [[ $mode == cosmic ]] || { echo 'Use scripts/test-wayland --nested notifications.' >&2; exit 2; }
+    python3 -c 'from gi.repository import Gio, GLib' || {
+        echo 'The notification check needs Python GObject bindings.' >&2
+        exit 1
+    }
+    mounts+=(--ro-bind "$PWD/tests/wayland/notifications.py" /case/bin/notifications.py)
+fi
+if [[ ${1:-} == lumen-release ]]; then
+    for tool in python3 wl-paste gdbus gio; do
+        command -v "$tool" >/dev/null || { echo "Missing Lumen test dependency: $tool" >&2; exit 1; }
+    done
+    mounts+=(--ro-bind "$PWD/lumen" "/case/test app/lumen"
+        --ro-bind "$PWD/tests/wayland/lumen.py" /case/bin/lumen.py)
+fi
+if [[ ${1:-} == performance || ${1:-} == performance-motion ]]; then
+    for tool in python3 wl-paste; do
+        command -v "$tool" >/dev/null || { echo "Missing performance test dependency: $tool" >&2; exit 1; }
+    done
+    mounts+=(--ro-bind "$PWD/tests/wayland/performance.py" /case/bin/performance.py)
+fi
+if [[ ${1:-} == performance-motion || ${1:-} == wallpaper_pacing || ${1:-} == wallpaper-throughput ]]; then
+    # These optional sizes are confined to motion checks. Other fixtures
+    # rely on a fixed virtual seat and must keep their original output.
+    case ${ASTER_TEST_SIZE:-} in
+        '') ;;
+        3440x1440|3840x2160) render_env+=(ASTER_TEST_SIZE="$ASTER_TEST_SIZE") ;;
+        *) echo 'Choose 3440x1440 or 3840x2160 for ASTER_TEST_SIZE.' >&2; exit 2 ;;
+    esac
+    render_env+=(ASTER_DEBUG_WALLPAPER=1)
+fi
+if [[ ${1:-} == wallpaper-throughput ]]; then
+    [[ ${render_env[0]} == ASTER_TEST_GPU=1 && $mode == kwin && $# == 1 ]] || {
+        echo 'Use scripts/test-wayland --gpu wallpaper-throughput for hardware timing.' >&2
+        exit 2
+    }
+    render_env+=(ASTER_TEST_THROUGHPUT=1)
+    set -- gpu_composite_and_fallback
+fi
+if [[ ${1:-} == performance-motion ]]; then
+    case ${ASTER_TEST_WALLPAPER:-} in
+        '') ;;
+        northlight|emberfall|tidelight|starveil) render_env+=(ASTER_TEST_WALLPAPER="$ASTER_TEST_WALLPAPER") ;;
+        *) echo 'Choose a built-in animated wallpaper.' >&2; exit 2 ;;
+    esac
+    if [[ $mode == cosmic && ${ASTER_TEST_SIZE:-} == 3840x2160 ]]; then
+        echo 'Use KWin for 4K timing or 3440x1440 for the nested power control.' >&2
+        exit 2
+    fi
+fi
+if [[ ${1:-} == repaint || ${1:-} == repaint-motion || ${1:-} == windows || ${1:-} == notifications ]]; then
+    if ! command -v spectacle >/dev/null || ! python3 -c 'import PIL.Image'; then
+        echo 'Screen checks require Spectacle and Python Pillow.' >&2
+        exit 1
+    fi
+fi
+if [[ ${1:-} == release || ${1:-} == startup || ${1:-} == lumen-release || ${1:-} == repaint || ${1:-} == repaint-motion ||
+      ${1:-} == windows || ${1:-} == notifications || ${1:-} == performance || ${1:-} == performance-motion ]]; then
     scripts/build
+    release=true
     mounts+=(--ro-bind "$PWD/run" "/case/test app/run"
         --ro-bind "$PWD/aster-mcp" "/case/test app/aster-mcp"
         --ro-bind "$PWD/assets/shortcuts.ron" "/case/test app/assets/shortcuts.ron"
+        --ro-bind "$PWD/assets/icons" "/case/test app/assets/icons"
+        --ro-bind "$PWD/scripts/session-environment" "/case/test app/scripts/session-environment"
         --ro-bind "$PWD/scripts/nested-session" "/case/test app/scripts/nested-session"
+        --ro-bind "$PWD/scripts/compositor-settings" "/case/test app/scripts/compositor-settings"
         --ro-bind "$PWD/tests/wayland/other.py" "/case/bin/other.py"
         --ro-bind "$PWD/tests/wayland/repaint.py" "/case/bin/repaint.py"
-        --ro-bind "$PWD/dist/aster-desktop" "/case/test app/dist/aster-desktop"
         --ro-bind "$PWD/tests/wayland/release.sh" /case/bin/release.sh)
     if [[ $mode == cosmic ]]; then
-        if [[ -x "$PWD/build/cosmic/usr/bin/cosmic-comp" ]]; then
-            mounts+=(--ro-bind "$PWD/build/cosmic/usr" "/case/test app/build/cosmic/usr")
-        fi
+        mounts+=(--ro-bind "$cosmic" "/case/test app/dist/aster-comp"
+            --ro-bind "$(realpath "$layer")" "/case/test app/build/cosmic/usr/lib64/libgtk-layer-shell.so.0"
+            --ro-bind "$PWD/assets/cosmic" "/case/test app/assets/cosmic")
     fi
 fi
 if (( $# > 1 )) || [[ ${1:-} == -* ]]; then
-    echo 'Usage: scripts/test-wayland [--cosmic] [release | repaint | repaint-motion | tour | project-tour | test-filter]' >&2
+    echo "$usage" >&2
     exit 2
 fi
 for tool in bwrap kwin_wayland dbus-run-session cc pkg-config wayland-scanner jq wl-copy ktrash6; do
@@ -79,8 +205,12 @@ if [[ -r /dev/udmabuf && -w /dev/udmabuf ]]; then
     mounts+=(--dev-bind /dev/udmabuf /dev/udmabuf)
 fi
 
-work="$(mktemp -d -t aster-wayland.XXXXXXXX)"
-trap 'rm -rf -- "$work"' EXIT
+# Another compositor test can republish dist/aster-desktop while running
+# clients inspect their executable. Preserve an independent inode per seat.
+if $release; then
+    cp --reflink=auto -- "$PWD/dist/aster-desktop" "$work/release"
+    mounts+=(--ro-bind "$work/release" "/case/test app/dist/aster-desktop")
+fi
 mkdir -p results/wayland
 if ! ./dev cargo test --locked --bin aster-desktop --no-run --message-format=json > "$work/build.json"; then
     jq -r 'select(.reason == "compiler-message") | .message.rendered' "$work/build.json" >&2
@@ -90,6 +220,11 @@ fi
 # for hashed test executables, and a glob can silently pick an old binary.
 tests="$(jq -er 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "aster-desktop") | .executable' "$work/build.json")"
 [[ -x "$tests" ]] || { echo 'Missing Cargo test binary' >&2; exit 1; }
+# Keep a stable executable inode for the duration of a full run. Otherwise
+# an overlapping cargo test can unlink the original just before a fixture
+# starts a subprocess. Reflinks are cheap when available.
+cp --reflink=auto -- "$tests" "$work/tests"
+tests=$work/tests
 
 # Exercise the real stdio server against the live GTK test shell. A Cargo
 # test executable has a different main function and cannot serve as the
@@ -113,9 +248,10 @@ cc -std=c11 -Wall -Wextra -I"$work" tests/wayland/pulse.c "$work/fake-input.c" "
 # Never inherit a user's socket, activation token, shell profile or HOME.
 # Only the dedicated results subdirectory is writable outside the sandbox.
 # The tests run as the invoking user and need no global installation.
+install -m 0755 tests/wayland/client.sh "$work/claude"
 env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 SHELL=/bin/sh \
     XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE NO_AT_BRIDGE=1 \
-    GDK_BACKEND=wayland GTK_THEME=Adwaita:dark LIBGL_ALWAYS_SOFTWARE=1 \
+    GDK_BACKEND=wayland GTK_THEME=Adwaita:dark "${render_env[@]}" \
     HOME=/case/fixture/home XDG_CONFIG_HOME=/case/fixture/config \
     XDG_CACHE_HOME=/case/fixture/cache XDG_DATA_HOME=/case/fixture/data \
     XDG_RUNTIME_DIR=/case/fixture/runtime ASTER_TEST_OUTPUT=/case/results \
@@ -131,5 +267,6 @@ env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 SHELL=/bin/sh \
     --ro-bind "$tests" /case/bin/tests --ro-bind "$work/pulse" /case/bin/pulse \
     --ro-bind "$PWD/tests/wayland/session.sh" /case/bin/session.sh \
     --ro-bind "$PWD/tests/wayland/model.py" /case/bin/model.py \
+    --ro-bind "$work/claude" /case/bin/claude \
     --bind "$PWD/results/wayland" /case/results "${mounts[@]}" \
     --chdir /case/fixture -- dbus-run-session -- bash /case/bin/session.sh "$@"
