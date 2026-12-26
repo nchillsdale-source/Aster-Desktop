@@ -17,7 +17,9 @@ Requires:       swayidle, swaylock, polkit, libseat
 Requires:       rpm >= 6.1
 Suggests:       xorg-x11-server-Xwayland, xrdb
 Requires:       gtk3 >= 3.24
-Requires:       gtk-layer-shell, libwayland-client, vte291
+Requires:       gtk-layer-shell, libwayland-client
+# VTE’s GTK 3 SONAME predates the terminal diagnostics text-range API.
+Requires:       vte291 >= 0.72
 Requires:       libepoxy, librsvg2, libglvnd-egl, hicolor-icon-theme
 Recommends:     adwaita-icon-theme, google-noto-sans-mono-fonts, xfce-polkit
 Recommends:     xdg-desktop-portal, xdg-desktop-portal-gtk, xdg-desktop-portal-cosmic
