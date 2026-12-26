@@ -15,16 +15,41 @@ use super::{
     raster, Fit,
 };
 use roxmltree::{Document, Node};
-use std::{cell::RefCell, collections::HashSet};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
-const MAX_PIXELS: f64 = 1_920_000.;
 const MAX_LAYERS: usize = 10;
-const MAX_BYTES: usize = 40 * 1024 * 1024;
+const MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// Cover may show only the center of the artwork. A 3440×1440 viewBox
+/// needs a 5160×2160 texture on a 4K screen to keep the visible portion
+/// sharp. Cap extreme aspect mismatches independently of the output cap.
+fn native_size(view: [f64; 4], size: (i32, i32), fit: Fit) -> (i32, i32) {
+    let [_, _, w, h] = view;
+    // GTK may report its initial 1×1 allocation during profile restore.
+    // A moving shape can vanish at that size. Use a provisional raster
+    // until the first real allocation schedules the normal rebuild.
+    let size = if size.0 <= 1 || size.1 <= 1 {
+        (1280, 720)
+    } else {
+        size
+    };
+    let (sx, sy) = (f64::from(size.0.max(1)) / w, f64::from(size.1.max(1)) / h);
+    let ratio = if fit == Fit::Contain {
+        sx.min(sy)
+    } else {
+        sx.max(sy)
+    };
+    let scale = ratio
+        .min((12_000_000. / w / h).sqrt())
+        .min(8192. / w.max(h));
+    ((w * scale).round() as i32, (h * scale).round() as i32)
+}
 
 #[derive(Default)]
 struct Motion {
     matrix: Option<(Track, cairo::Matrix)>,
-    alpha: Option<(Track, f64)>,
+    alpha: Option<Track>,
+    base_alpha: Option<f64>,
 }
 
 struct Part {
@@ -39,15 +64,41 @@ struct Group {
     motion: Option<Motion>,
 }
 
+struct Pending {
+    picture: raster::Picture,
+    part: Part,
+    weight: usize,
+}
+
+/// Divide the remaining pixels among overlays. Satisfy small requests
+/// first so moving details stay crisp while broad gradients can share
+/// a reduced density. Give fixed foreground details twice the normal share.
+/// Sorting indices leaves the SVG's paint order unchanged.
+fn budgets(layers: &[Pending], mut available: usize) -> Vec<usize> {
+    let mut pixels = vec![0; layers.len()];
+    let mut order: Vec<_> = (0..layers.len()).collect();
+    order.sort_unstable_by_key(|&i| layers[i].picture.pixels() / layers[i].weight);
+    let mut weight: usize = order.iter().map(|&i| layers[i].weight).sum();
+    for i in order {
+        let share = available * layers[i].weight / weight;
+        pixels[i] = layers[i].picture.pixels().min(share);
+        available -= pixels[i];
+        weight -= layers[i].weight;
+    }
+    pixels
+}
+
 pub(super) struct Batch {
     textures: Vec<cairo::ImageSurfaceDataOwned>,
+    opaque_base: bool,
     parts: Vec<Part>,
     view: [f64; 4],
     native: (i32, i32),
 }
 
 pub(super) struct Cache {
-    pub images: Vec<cairo::ImageSurface>,
+    pub images: Rc<Vec<cairo::ImageSurface>>,
+    opaque_base: bool,
     parts: Vec<Part>,
     view: [f64; 4],
     // Native size of the original viewBox, excluding the overscan added to
@@ -71,6 +122,17 @@ fn opacity(text: &str) -> Option<f64> {
         None => value.parse().ok()?,
     };
     number.is_finite().then_some(number)
+}
+
+/// librsvg can isolate a translucent subtree in a viewport-sized surface.
+/// This clips its offscreen pixels *before* we can measure any ink. The
+/// compositor can apply a top-level opacity after moving the whole group,
+/// but cannot reproduce a separate blend or viewport inside that group.
+fn isolated(node: Node<'_, '_>) -> bool {
+    node.has_attribute("opacity")
+        || node.has_attribute("clip-path")
+        || node.has_attribute("mix-blend-mode")
+        || matches!(node.tag_name().name(), "svg" | "symbol")
 }
 
 /// Layer extraction changes which siblings are present in each document.
@@ -109,6 +171,7 @@ fn independent(root: Node<'_, '_>) -> bool {
             if lower.contains("opacity")
                 || lower.contains("transform")
                 || lower.contains("blend-mode")
+                || lower.contains("clip-path")
             {
                 return false;
             }
@@ -155,7 +218,7 @@ fn group(node: Node<'_, '_>, xml: &str) -> Option<Group> {
                 motion.matrix = Some((track, affine::parse(base.unwrap_or(""))?));
             }
             "opacity" if motion.alpha.is_none() => {
-                motion.alpha = Some((track, opacity(base.unwrap_or("1"))?));
+                motion.alpha = Some(track);
             }
             _ => return None,
         }
@@ -164,6 +227,23 @@ fn group(node: Node<'_, '_>, xml: &str) -> Option<Group> {
         }
         erase.push(timing.range());
         moving = true;
+    }
+    if moving {
+        if let Some(attribute) = node.attribute_node("opacity") {
+            motion.base_alpha = Some(opacity(attribute.value())?);
+            // A dynamic opacity was already removed alongside its track.
+            if motion.alpha.is_none() {
+                erase.push(attribute.range());
+            }
+        }
+        if motion.matrix.is_some()
+            && (node.has_attribute("clip-path")
+                || node.has_attribute("mix-blend-mode")
+                || matches!(node.tag_name().name(), "svg" | "symbol")
+                || node.descendants().skip(1).any(isolated))
+        {
+            return None;
+        }
     }
     let mut markup = xml[node.range()].to_owned();
     let start = node.range().start;
@@ -178,10 +258,25 @@ fn group(node: Node<'_, '_>, xml: &str) -> Option<Group> {
 }
 
 impl Batch {
-    /// Called off-thread once per document. Limit both the temporary canvas
+    /// Translate the crop and any budget reduction back to SVG coordinates
+    /// once. Both compositors then sample identical unrounded motion.
+    fn push(&mut self, mut part: Part, layer: raster::Layer) {
+        part.origin.0 += layer.x * part.step.0;
+        part.origin.1 += layer.y * part.step.1;
+        part.step.0 *= layer.step.0;
+        part.step.1 *= layer.step.1;
+        self.parts.push(part);
+        self.textures.push(layer.pixels);
+    }
+
+    fn bytes(&self) -> usize {
+        self.textures.iter().map(|image| image.as_ref().len()).sum()
+    }
+
+    /// Called off-thread at load or after a settled resize. Limit the canvas
     /// and the retained, alpha-cropped texture memory. No cached markup is
     /// accepted until the original file has passed the normal validator.
-    pub fn build(xml: &str, size: (i32, i32)) -> Option<Self> {
+    pub fn build(xml: &str, size: (i32, i32), fit: Fit) -> Option<Self> {
         let doc = Document::parse(xml).ok()?;
         let root = doc.root_element();
         if !xml[root.range()].starts_with("<svg") || !independent(root) {
@@ -211,7 +306,8 @@ impl Batch {
             match node.tag_name().name() {
                 "title" | "desc" | "metadata" => continue,
                 "defs" | "style" => {
-                    if node.descendants().any(is_track) {
+                    // Definitions may be referenced by moving groups.
+                    if node.descendants().any(|n| is_track(n) || isolated(n)) {
                         return None;
                     }
                     common.push_str(&xml[node.range()]);
@@ -237,82 +333,93 @@ impl Batch {
         if groups.iter().all(|g| g.motion.is_none()) {
             return None;
         }
-        let mut textures = Vec::new();
-        let mut parts = Vec::new();
-        let mut bytes = 0;
-        let mut density = (f64::from(size.0.max(1280)) / vw).max(f64::from(size.1.max(720)) / vh);
-        density = density.min((MAX_PIXELS / (vw * vh)).sqrt());
-        if !density.is_finite() || density <= 0. {
+        let mut pending = Vec::with_capacity(groups.len());
+        let native = native_size(view, size, fit);
+        if native.0 <= 0 || native.1 <= 0 {
             return None;
         }
-        let native = ((vw * density).round() as i32, (vh * density).round() as i32);
         let root_end = root.first_child()?.range().start;
-        let range = view_box.range_value();
-        for group in groups {
+        let mut batch = Self {
+            textures: Vec::with_capacity(groups.len()),
+            opaque_base: false,
+            parts: Vec::with_capacity(groups.len()),
+            view,
+            native,
+        };
+        for (index, group) in groups.into_iter().enumerate() {
+            let fixed = group.motion.is_none();
             let motion = group.motion.unwrap_or_default();
-            // Preserve off-canvas parts as the group moves. A gutter on all
-            // four sides prevents a clipped strip at the start of a pan.
-            // Percentages in moving geometry are relative to the original
-            // viewBox. Do not change that reference by adding an apron.
-            if motion.matrix.is_some() && group.markup.contains('%') {
-                return None;
+            // Keep the document's viewBox intact. Changing it also moves
+            // percentage-based geometry, including shapes referenced from
+            // shared definitions. The recorder handles offscreen ink.
+            let (width, height) = native;
+            let svg = format!("{}{}{}</svg>", &xml[..root_end], common, group.markup);
+            let part = Part {
+                origin: (vx, vy),
+                step: (vw / f64::from(width), vh / f64::from(height)),
+                motion,
+            };
+            if index == 0 && fixed {
+                if let Some(layer) = raster::background(&svg, width, height).ok()? {
+                    batch.opaque_base = layer.opaque_canvas(width, height);
+                    batch.push(part, layer);
+                }
+            } else {
+                pending.push(Pending {
+                    picture: raster::Picture::record(
+                        &svg,
+                        width,
+                        height,
+                        part.motion.matrix.is_some(),
+                    )
+                    .ok()?,
+                    part,
+                    weight: if fixed { 2 } else { 1 },
+                });
             }
-            let apron = if motion.matrix.is_some() { 0.15 } else { 0. };
-            let (x, y) = (vx - vw * apron, vy - vh * apron);
-            let (w, h) = (vw * (1. + 2. * apron), vh * (1. + 2. * apron));
-            let width = (w * density).round().max(1.) as i32;
-            let height = (h * density).round().max(1.) as i32;
-            let svg = format!(
-                "{}{x} {y} {w} {h}{}{}{}</svg>",
-                &xml[..range.start],
-                &xml[range.end..root_end],
-                common,
-                group.markup
-            );
-            let Some(layer) = raster::layer(&svg, width, height).ok()? else {
-                if motion.matrix.is_some() {
+        }
+        let limits = budgets(&pending, MAX_BYTES.checked_sub(batch.bytes())? / 4);
+        for (plane, limit) in pending.into_iter().zip(limits) {
+            let moving = plane.part.motion.matrix.is_some();
+            let Some(layer) = plane.picture.rasterize(limit).ok()? else {
+                if moving {
                     // A shape entirely outside the viewport may enter later.
                     return None;
                 }
                 continue;
             };
-            if layer.clipped && motion.matrix.is_some() {
+            if layer.clipped && moving {
                 return None;
             }
-            let raster::Layer {
-                pixels: image,
-                x: left,
-                y: top,
-                ..
-            } = layer;
-            bytes += image.as_ref().len();
-            if bytes > MAX_BYTES {
-                return None;
-            }
-            let step = (w / width as f64, h / height as f64);
-            let origin = (x + f64::from(left) * step.0, y + f64::from(top) * step.1);
-            textures.push(image);
-            parts.push(Part {
-                origin,
-                step,
-                motion,
-            });
+            batch.push(plane.part, layer);
         }
-        (!parts.is_empty()).then_some(Self {
-            textures,
-            parts,
-            view,
-            native,
-        })
+        let bytes = batch.bytes();
+        if bytes > MAX_BYTES || batch.parts.is_empty() {
+            return None;
+        }
+        if std::env::var_os("ASTER_DEBUG_WALLPAPER").is_some() {
+            eprintln!(
+                "Wallpaper layers: {}×{} output, {}×{} art, {} textures, {} KiB",
+                size.0,
+                size.1,
+                native.0,
+                native.1,
+                batch.textures.len(),
+                bytes / 1024
+            );
+        }
+        Some(batch)
     }
 
     pub fn into_cache(self) -> Cache {
         Cache {
-            images: self
-                .textures
-                .into_iter()
-                .map(|image| image.into_inner())
-                .collect(),
+            opaque_base: self.opaque_base,
+            images: Rc::new(
+                self.textures
+                    .into_iter()
+                    .map(|image| image.into_inner())
+                    .collect(),
+            ),
             parts: self.parts,
             view: self.view,
             native: self.native,
@@ -322,6 +429,10 @@ impl Batch {
 }
 
 impl Cache {
+    pub fn matches(&self, size: (i32, i32), fit: Fit) -> bool {
+        self.native == native_size(self.view, size, fit)
+    }
+
     pub fn poses(&self, time: f64, width: i32, height: i32, fit: Fit) -> Vec<Pose> {
         let [x, y, w, h] = self.view;
         let (cw, ch) = (width as f64, height as f64);
@@ -353,9 +464,14 @@ impl Cache {
                             .unwrap_or(*base)
                     },
                 );
-                let alpha = part.motion.alpha.as_ref().map_or(1., |(track, base)| {
-                    track.at(time).and_then(|s| opacity(&s)).unwrap_or(*base)
-                });
+                let alpha = part
+                    .motion
+                    .alpha
+                    .as_ref()
+                    .and_then(|track| track.at(time))
+                    .and_then(|s| opacity(&s))
+                    .or(part.motion.base_alpha)
+                    .unwrap_or(1.);
                 let (tx, ty) = matrix.transform_point(part.origin.0, part.origin.1);
                 let pose = Pose {
                     matrix: [
@@ -396,6 +512,87 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gallery_art_keeps_its_cached_layers_at_native_size() {
+        use crate::svg::{Scene, AURORA, EMBERFALL, STARVEIL, TIDELIGHT};
+        for (name, xml) in [
+            ("Northlight", AURORA),
+            ("Emberfall", EMBERFALL),
+            ("Tidelight", TIDELIGHT),
+            ("Starveil", STARVEIL),
+        ] {
+            let start = std::time::Instant::now();
+            let scene = Scene::load(xml).unwrap_or_else(|reason| panic!("{name}: {reason}"));
+            eprintln!("{name} scene prepared in {:?}", start.elapsed());
+            for size in [(3440, 1440), (3840, 2160)] {
+                let start = std::time::Instant::now();
+                let batch = Batch::build(&scene.source, size, Fit::Cover)
+                    .unwrap_or_else(|| panic!("{name} at {size:?} missed the layer cache"));
+                let bytes: usize = batch
+                    .textures
+                    .iter()
+                    .map(|image| image.as_ref().len())
+                    .sum();
+                assert!(bytes <= MAX_BYTES);
+                assert!(batch.native.0 >= size.0 && batch.native.1 >= size.1);
+                assert!(batch.parts.iter().any(|part| part.motion.matrix.is_some()));
+                let cache = batch.into_cache();
+                let base = &cache.images[0];
+                eprintln!(
+                    "{name} {size:?} · {}×{} base · {} KiB in {:?}",
+                    base.width(),
+                    base.height(),
+                    bytes / 1024,
+                    start.elapsed()
+                );
+                assert_eq!(cache.poses(0., size.0, size.1, Fit::Cover)[0].matrix[0], 1.);
+            }
+        }
+    }
+
+    #[test]
+    fn native_density_follows_physical_output_and_fit() {
+        let view = [0., 0., 3440., 1440.];
+        assert_eq!(native_size(view, (3440, 1440), Fit::Cover), (3440, 1440));
+        assert_eq!(native_size(view, (3840, 2160), Fit::Cover), (5160, 2160));
+        assert_eq!(native_size(view, (3840, 2160), Fit::Contain), (3840, 1607));
+        for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+            let (w, h) = native_size(view, (16000, 32000), fit);
+            assert!(w.max(h) <= 8192 && w * h < 12_010_000);
+        }
+    }
+
+    #[test]
+    fn ten_layers_share_memory_without_softening_the_base_or_small_motion() {
+        // A 4K cover viewport needs all 5160 columns of this ultrawide
+        // artwork. Eight full-screen fades would exceed 380 MiB at 1:1.
+        let haze = r#"<rect width="3440" height="1440" fill="navy">
+            <animate attributeName="opacity" values=".01;.06" dur="2s"/></rect>"#;
+        let scene = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3440 1440">
+            <rect width="3440" height="1440" fill="black"/>{}
+            <g><animateTransform type="translate" values="0 0;4 0" dur="2s"/>
+            <animate attributeName="opacity" values=".25;.75" dur="2s"/>
+            <rect x="500" y="400" width="4" height="6" fill="white"/></g></svg>"#,
+            haze.repeat(8)
+        );
+        let batch = Batch::build(&scene, (3840, 2160), Fit::Cover).unwrap();
+        let bytes: usize = batch.textures.iter().map(|data| data.as_ref().len()).sum();
+        assert!(bytes <= MAX_BYTES);
+        let cache = batch.into_cache();
+        assert_eq!(cache.images.len(), 10);
+        let size = |i: usize| (cache.images[i].width(), cache.images[i].height());
+        assert_eq!(size(0), (5160, 2160));
+        assert!(size(1).0 < 2000);
+        assert_eq!(size(9), (8, 11)); // 6×9 plus a one-texel gutter
+        let poses = cache.poses(1., 3840, 2160, Fit::Cover);
+        assert_eq!(poses[0].matrix, [1., 0., 0., 1., -660., 0.]);
+        assert_eq!(poses[9].matrix, [1., 0., 0., 1., 92., 599.]);
+        assert_eq!(poses[9].opacity, 0.5);
+        assert!(!cache.matches((3840, 2160), Fit::Contain));
+        assert!(cache.matches((3840, 2160), Fit::Cover));
+    }
+
+    #[test]
     fn preserve_offscreen_motion_and_keep_bundled_art_on_fast_path() {
         // A late-arriving object must not vanish when its initial crop is
         // empty or when it starts only partially inside the texture.
@@ -407,10 +604,89 @@ mod tests {
                   <animateTransform type="translate" values="0;1100" dur="10s"/>
                 </circle></svg>"#
             );
-            assert!(Batch::build(&svg, (320, 320)).is_none());
+            assert!(Batch::build(&svg, (320, 320), Fit::Cover).is_none());
         }
         for size in [(1280, 800), (1600, 1000), (2225, 931)] {
-            assert!(Batch::build(super::super::AURORA, size).is_some());
+            assert!(Batch::build(super::super::AURORA, size, Fit::Cover).is_some());
+        }
+    }
+
+    #[test]
+    fn disjoint_group_cannot_silently_lose_a_shape_outside_the_cache() {
+        // Both shapes share a transform. The gap between them means a
+        // clipped recording would appear to fit perfectly inside the crop.
+        let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+            <g><rect x="20" y="10" width="15" height="40" fill="blue"/>
+            <rect x="130" y="10" width="30" height="40" fill="red"/>
+            <animateTransform type="translate" values="0 0;-90 0" dur="3s" fill="freeze"/>
+            </g></svg>"#;
+        let scene = super::super::Scene::load(xml).unwrap();
+        assert!(Batch::build(&scene.source, (100, 100), Fit::Cover).is_none());
+        let finish = scene.render(3., (100, 100), Fit::Cover).unwrap();
+        let pixel = (25 * 100 + 55) * 4;
+        assert_eq!(&finish[pixel..pixel + 4], &0xffff0000u32.to_ne_bytes());
+    }
+
+    #[test]
+    fn moving_group_keeps_nearby_offscreen_ink_and_percentage_geometry() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+            <defs><rect id="shape" x="20%" y="10" width="15" height="40" fill="blue"/></defs>
+            <g><use href="#shape"/>
+            <rect x="-10" y="10" width="8" height="40" fill="red"/>
+            <animateTransform type="translate" values="0 0;40 0" dur="3s" fill="freeze"/>
+            </g></svg>"##;
+        let scene = super::super::Scene::load(xml).unwrap();
+        let cache = Batch::build(&scene.source, (100, 100), Fit::Cover)
+            .unwrap()
+            .into_cache();
+        for time in [0., 3.] {
+            let reference = scene.render(time, (100, 100), Fit::Cover).unwrap();
+            let frame = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 100).unwrap();
+            cache
+                .paint(
+                    &cairo::Context::new(&frame).unwrap(),
+                    time,
+                    100,
+                    100,
+                    Fit::Cover,
+                )
+                .unwrap();
+            assert!(frame.take_data().unwrap().as_ref() == reference.as_ref());
+        }
+    }
+
+    #[test]
+    fn translucent_motion_preserves_ink_and_falls_back_for_nested_blends() {
+        let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+          <g opacity=".5">
+            <rect x="-10" y="10" width="8" height="40" fill="red"/>
+            <rect x="30" y="10" width="8" height="40" fill="blue"/>
+            <animateTransform type="translate" values="0 0;40 0" dur="3s" fill="freeze"/>
+          </g></svg>"#;
+        let scene = super::super::Scene::load(xml).unwrap();
+        let cache = Batch::build(&scene.source, (100, 100), Fit::Cover)
+            .unwrap()
+            .into_cache();
+        let frame = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 100).unwrap();
+        cache
+            .paint(
+                &cairo::Context::new(&frame).unwrap(),
+                3.,
+                100,
+                100,
+                Fit::Cover,
+            )
+            .unwrap();
+        let reference = scene.render(3., (100, 100), Fit::Cover).unwrap();
+        assert_eq!(cache.poses(3., 100, 100, Fit::Cover)[0].opacity, 0.5);
+        assert!(frame.take_data().unwrap().as_ref() == reference.as_ref());
+        for nested in [
+            xml.replace("fill=\"red\"", "opacity=\".3\" fill=\"red\""),
+            xml.replace("<g opacity=\".5\">", "<g><g opacity=\".5\">")
+                .replace("<animateTransform", "</g><animateTransform"),
+            xml.replace("<g opacity=\".5\">", "<defs><g opacity=\".5\"/></defs><g>"),
+        ] {
+            assert!(Batch::build(&nested, (100, 100), Fit::Cover).is_none());
         }
     }
 
@@ -459,7 +735,9 @@ mod tests {
                 <animateTransform type="scale" values="1;2" begin="1s" dur="1s"/>
             </rect>
         </svg>"#;
-        let cache = Batch::build(xml, (1280, 720)).unwrap().into_cache();
+        let cache = Batch::build(xml, (1280, 720), Fit::Cover)
+            .unwrap()
+            .into_cache();
         let poses = cache.poses(0., 1280, 720, Fit::Cover);
         assert_eq!(poses.len(), 2);
         assert!(poses[0].opacity > 0.);
