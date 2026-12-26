@@ -1,6 +1,6 @@
 # Window overview
 
-Press **Super+Tab**, click **Window overview** next to the search field in Start or start Aster with `./run --overview`. Search by window title, app, workspace name or **minimized**. Press **Enter** to bring the selected window forward. **Esc** dismisses the overview.
+Press **Super+Tab**, click **Window Overview** next to the search field in Start or start Aster with `./run --overview`. Search by window title, app, workspace name or **minimized**. Press **Enter** to bring the selected window forward. **Esc** dismisses the overview.
 
 | Key | Effect |
 | --- | --- |
@@ -9,13 +9,15 @@ Press **Super+Tab**, click **Window overview** next to the search field in Start
 | Page Up or Page Down | Go back or forward a page. |
 | Tab or Shift+Tab | Reach individual buttons, including Minimize and Close. |
 
-Each card shows the app icon, window title and Aster workspace. A shared window is available in every project. Selecting a window assigned to another project opens that project first. **Minimize** leaves the window available in the grid. **Close** sends a normal request so the application can ask you to save.
+In a nested desktop or an Aster login, each app and Aster tool has its own window card, even when the [taskbar groups several windows](taskbar.md#window-controls-in-aster). Read the title to distinguish Settings from Assistant. **Minimize** keeps the window available in the grid. **Close** sends a normal request so the application can ask you to save.
 
-Opening the overview from an Aster tool minimizes the tool and preserves its form. Select the tool to restore it. Choosing an application window hides the drop-down terminal. **F12** brings its tabs back. Save any edits before switching projects, which clears minimized tools.
+Opening the overview leaves the current tool open with its form intact. Select its card to bring it forward, even if you previously minimized it. Choosing an application hides the drop-down terminal. **F12** brings its tabs back.
 
-In a nested or standalone Aster session, **Alt+Tab** switches immediately to a recent application window in the current project or a shared one. **Alt+Shift+Tab** steps in reverse. Rapid presses keep the same order while the small title indicator is visible. It disappears after 750 milliseconds and the next press starts from the updated focus history. The indicator accepts no input.
+Look for the [project workspace](workspaces.md) on the card. A shared window is available in every project. Choosing a window assigned to another project switches projects first. Save your work before switching projects, which can close Aster tools.
 
-Inside a regular Plasma window, the overview shows minimized Aster tools. Plasma controls its own application windows and may reserve system shortcuts. Nested Aster can receive shortcuts only when they reach its window. No client screenshots are requested or stored.
+In a nested or standalone Aster session, **Alt+Tab** switches to a recent application or tool window in the current project or a shared one. **Alt+Shift+Tab** steps in reverse. Rapid presses keep the same order while the small title indicator is visible. It disappears after 750 milliseconds and the next press starts from the updated focus history. The indicator accepts no input.
+
+In the single-window `./run` preview, the grid lists open and minimized Aster tools. Select a card to return to the tool and use its [title bar](windows.md#working-with-windows) to minimize or close it. Plasma controls Lumen and other host applications and may reserve system shortcuts. Nested Aster can receive shortcuts only when they reach its window. The overview uses icons and text without taking screenshots.
 
 ## How it works
 
