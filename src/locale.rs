@@ -54,6 +54,9 @@ thread_local! {
     // would get out of sync on restoring a taskbar backup or editing the Dock.
     static BOARD: RefCell<Weak<Board>> = const { RefCell::new(Weak::new()) };
     static CLOCK: RefCell<Weak<Panel>> = const { RefCell::new(Weak::new()) };
+    // Native windows may stay mapped while covered or minimized. A map
+    // signal alone no longer keeps simultaneous clock editors in sync.
+    static CLOCK_EDITORS: RefCell<Vec<(glib::WeakRef<gtk::ToggleButton>, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Call after acquiring the profile lock, before constructing any shell UI.
@@ -63,6 +66,28 @@ pub(crate) fn initialize() {
 
 pub(crate) fn bind_clock(panel: &Rc<Panel>) {
     CLOCK.with_borrow_mut(|weak| *weak = Rc::downgrade(panel));
+}
+
+pub(crate) fn bind_clock_editor(button: &impl IsA<gtk::ToggleButton>, represents_24h: bool) {
+    CLOCK_EDITORS.with_borrow_mut(|editors| {
+        editors.retain(|(button, _)| button.upgrade().is_some());
+        editors.push((button.as_ref().downgrade(), represents_24h));
+    });
+}
+
+pub(crate) fn clock_changed(hours24: bool) {
+    // GTK may emit toggled synchronously. Release the list before
+    // changing controls, and skip buttons already reflecting this edit.
+    let editors = CLOCK_EDITORS.with_borrow(|editors| editors.clone());
+    for (editor, value) in editors {
+        if let Some(button) = editor.upgrade() {
+            let selected = value == hours24;
+            // A radio group deselects the other option itself.
+            if (selected || !button.is::<gtk::RadioButton>()) && selected != button.is_active() {
+                button.set_active(selected);
+            }
+        }
+    }
 }
 
 pub(crate) fn bind_board(board: &Rc<Board>) {
@@ -149,7 +174,7 @@ fn example(label: &gtk::Label) {
         "{}  ·  {}\n{}  ·  {}",
         date(&now, "%A, %B %e, %Y"),
         timestamp(&now),
-        tr("First day of the week"),
+        tr("First Day of the Week"),
         tr(first),
     ));
 }
@@ -162,7 +187,7 @@ fn change(root: &gtk::Box, preview: &gtk::Label, update: impl FnOnce(&mut Prefer
     if !failed {
         PREFS.set(next);
         if let Some(panel) = clock() {
-            panel.refresh_language();
+            panel.refresh_language(next.language != saved.language);
         }
         if let Some(board) = BOARD.with_borrow(Weak::upgrade) {
             board.refresh_clock();
@@ -210,7 +235,7 @@ fn form(root: &gtk::Box) {
     let preview = ui::paragraph("", "pref-value");
     preview.set_widget_name("regional-example");
     preview.connect_map(example);
-    let language = group(tr("Display language"));
+    let language = group(tr("Display Language"));
     language.add(&choices(
         "",
         &["English", "Español"],
@@ -222,18 +247,18 @@ fn form(root: &gtk::Box) {
     language.add(&ui::paragraph(tr("Reopen Settings, Start and Calendar to see the new language. Restart Aster to update all tooltips. Some tools remain in English."), "pref-help"));
     root.add(&language);
 
-    let dates = group(tr("Calendar and clock"));
+    let dates = group(tr("Calendar and Clock"));
     dates.add(&preview);
     dates.add(&choices(
-        tr("Date order"),
-        &[tr("Auto"), tr("Month first"), tr("Day first"), "ISO"],
+        tr("Date Order"),
+        &[tr("Auto"), tr("Month First"), tr("Day First"), "ISO"],
         prefs.date as usize,
         glib::clone!(@weak root, @weak preview => move |i| {
             change(&root, &preview, |p| p.date = [Order::Automatic, Order::MonthFirst, Order::DayFirst, Order::Iso][i]);
         }),
     ));
     dates.add(&choices(
-        tr("Week starts"),
+        tr("Week Starts"),
         &[tr("Auto"), tr("Sunday"), tr("Monday")],
         prefs.week as usize,
         glib::clone!(@weak root, @weak preview => move |i| {
@@ -241,15 +266,20 @@ fn form(root: &gtk::Box) {
         }),
     ));
     if let Some(panel) = clock() {
-        dates.add(&choices(
+        let (row, selected) = crate::ui::preferences::choice_row(
             tr("Clock"),
-            &[tr("12-hour"), tr("24-hour")],
+            &[tr("12-Hour"), tr("24-Hour")],
             usize::from(panel.hours24()),
             glib::clone!(@weak panel, @weak preview => move |i| {
-                panel.set_hours24(i == 1);
+                if panel.hours24() != (i == 1) { panel.set_hours24(i == 1); }
                 example(&preview);
             }),
-        ));
+        );
+        for button in selected.group() {
+            // Bind by value, not by GTK's reverse group insertion order.
+            bind_clock_editor(&button, (button == selected) == panel.hours24());
+        }
+        dates.add(&row);
     }
     dates.add(&ui::paragraph(tr("Auto follows the language. Clock format applies to the taskbar, calendar and notifications. Enter dates as YYYY-MM-DD."), "pref-help"));
     root.add(&dates);
