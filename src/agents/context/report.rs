@@ -136,7 +136,7 @@ impl Scan {
         self.files.push((kind.role, path, preview));
     }
 
-    pub fn finish(mut self) -> Overview {
+    pub fn finish(mut self, root: super::search::Identity) -> Overview {
         // Put entry points before miscellaneous files when a large project
         // fills the picker. Sort within a role for reproducible output.
         self.files.sort_unstable();
@@ -219,14 +219,18 @@ impl Scan {
                 writeln!(report, "{row}").unwrap();
             }
         }
-        let mut files: Vec<_> = self
+        let mut eligible = self
             .files
             .into_iter()
             .filter(|(_, _, preview)| *preview)
-            .map(|(_, path, _)| path)
-            .take(MAX_CHOICES)
-            .collect();
+            .map(|(_, path, _)| path);
+        let mut files: Vec<_> = eligible.by_ref().take(MAX_CHOICES).collect();
         files.sort_unstable();
-        Overview { report, files }
+        Overview {
+            report,
+            files,
+            root,
+            partial: self.limited || eligible.next().is_some(),
+        }
     }
 }
