@@ -1,0 +1,354 @@
+//! The portable format is a projection of the profile. The same rules
+//! validate export, import, staging and rollback. A new preference does
+//! not become transferable until it has an explicit rule here.
+use super::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Group {
+    Taskbar,
+    Menu,
+    Terminal,
+    Wallpaper,
+    Windows,
+    Accessibility,
+    Language,
+}
+
+pub(super) const GROUPS: [Group; 7] = [
+    Group::Taskbar,
+    Group::Menu,
+    Group::Terminal,
+    Group::Wallpaper,
+    Group::Windows,
+    Group::Accessibility,
+    Group::Language,
+];
+
+impl Group {
+    pub fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Taskbar => (
+                "Taskbar & Dock",
+                "Layout, visibility, both styles and built-in buttons",
+            ),
+            Self::Menu => (
+                "Home start menu",
+                "Accent, layout, search position and opening behavior",
+            ),
+            Self::Terminal => ("Terminal", "Drawer size, position, font size and opacity"),
+            Self::Wallpaper => (
+                "Home wallpaper playback",
+                "Fit, motion, sampling limit and pause state",
+            ),
+            Self::Accessibility => (
+                "Accessibility",
+                "Text size, high contrast and reduced motion",
+            ),
+            Self::Language => (
+                "Language and dates",
+                "Interface language, date order and start of week",
+            ),
+            Self::Windows => (
+                "Tool windows",
+                "Size, position, snapping and maximized state",
+            ),
+        }
+    }
+
+    /// These constants are the only paths ever used for profile access.
+    /// A backup cannot add a document name, project ID or relative path.
+    pub fn files(self) -> &'static [&'static str] {
+        match self {
+            Self::Taskbar => &["taskbar"],
+            Self::Menu => &["launcher"],
+            Self::Terminal => &["terminal", "terminal-appearance"],
+            Self::Wallpaper => &["wallpaper"],
+            Self::Accessibility => &["accessibility"],
+            Self::Language => &["language"],
+            Self::Windows => &[
+                "agents-window",
+                "settings-window",
+                "projects-window",
+                "access-window",
+                "guide-window",
+                "mcp-window",
+                "assistant-window",
+                "taskbar-window",
+                "widgets-window",
+                "start-window",
+            ],
+        }
+    }
+}
+
+enum Kind {
+    Switch,
+    Range(i64, i64),
+    Word(&'static [&'static str]),
+    Sampling,
+    Position,
+}
+use Kind::*;
+
+impl Kind {
+    fn allows(&self, v: &Value) -> bool {
+        match self {
+            Switch => v.is_boolean(),
+            Range(low, high) => v.as_i64().is_some_and(|n| (*low..=*high).contains(&n)),
+            Word(choices) => v.as_str().is_some_and(|s| choices.contains(&s)),
+            Sampling => matches!(v.as_u64(), Some(0 | 12 | 20 | 30 | 60)),
+            Position => v
+                .as_array()
+                .is_some_and(|xy| xy.len() == 2 && xy.iter().all(|n| Range(0, 65535).allows(n))),
+        }
+    }
+}
+
+type Rules = &'static [(&'static str, Kind)];
+const ALIGN: &[&str] = &["left", "center", "right"];
+const BAR: Rules = &[
+    ("dock", Switch),
+    ("top", Switch),
+    (
+        "visibility",
+        Word(&["always", "auto", "dodge", "dodge_active", "maximized"]),
+    ),
+    ("hide_ms", Range(0, 2000)),
+    ("reveal_ms", Range(0, 600)),
+    ("hit_area", Range(2, 14)),
+    ("bar_style.align", Word(ALIGN)),
+    ("bar_style.size", Range(16, 40)),
+    ("bar_style.spacing", Range(0, 12)),
+    ("bar_style.opacity", Range(35, 100)),
+    ("bar_style.labels", Switch),
+    ("bar_style.zoom", Switch),
+    ("bar_style.gap", Range(0, 30)),
+    ("dock_style.align", Word(ALIGN)),
+    ("dock_style.size", Range(16, 40)),
+    ("dock_style.spacing", Range(0, 12)),
+    ("dock_style.opacity", Range(35, 100)),
+    ("dock_style.labels", Switch),
+    ("dock_style.zoom", Switch),
+    ("dock_style.gap", Range(0, 30)),
+    ("animate", Switch),
+    ("group", Switch),
+    ("search", Switch),
+    ("projects", Switch),
+    ("agents", Switch),
+    ("terminal", Switch),
+    ("assistant", Switch),
+    ("widgets", Switch),
+    ("files", Switch),
+    ("keyboard", Switch),
+    ("clipboard", Switch),
+    ("trash", Switch),
+    ("status", Switch),
+    ("clock", Switch),
+    ("date", Switch),
+    ("hours24", Switch),
+];
+const MENU: Rules = &[
+    ("grid", Switch),
+    ("compact", Switch),
+    ("accent", Word(&["apricot", "sky", "mint", "lilac"])),
+    ("search_bottom", Switch),
+    ("open_favorites", Switch),
+    ("keep_open", Switch),
+];
+const TERMINAL: Rules = &[
+    ("width", Range(25, 100)),
+    ("height", Range(20, 100)),
+    ("horizontal", Range(0, 100)),
+    ("vertical", Range(0, 100)),
+];
+const TEXT: Rules = &[("font_size", Range(6, 36)), ("opacity", Range(0, 100))];
+const PLAYBACK: Rules = &[
+    ("playback.fit", Word(&["cover", "contain", "stretch"])),
+    ("playback.paused", Switch),
+    ("playback.smooth", Switch),
+    ("playback.fps", Sampling),
+];
+// Keep language and accessibility separate so a shared profile can
+// carry a layout without changing how another user reads the interface.
+const ACCESSIBILITY: Rules = &[
+    ("size", Word(&["standard", "large", "larger"])),
+    ("contrast", Switch),
+    ("reduce_motion", Switch),
+];
+const LANGUAGE: Rules = &[
+    ("language", Word(&["english", "spanish"])),
+    (
+        "date",
+        Word(&["automatic", "month_first", "day_first", "iso"]),
+    ),
+    ("week", Word(&["automatic", "sunday", "monday"])),
+];
+const FRAME: Rules = &[
+    ("width", Range(0, 65535)),
+    ("height", Range(0, 65535)),
+    ("expanded", Switch),
+    ("position", Position),
+    ("snapped", Word(&["Left", "Right"])),
+];
+
+fn rules(file: &str) -> Rules {
+    match file {
+        "taskbar" => BAR,
+        "launcher" => MENU,
+        "terminal" => TERMINAL,
+        "terminal-appearance" => TEXT,
+        "wallpaper" => PLAYBACK,
+        "accessibility" => ACCESSIBILITY,
+        "language" => LANGUAGE,
+        f if Group::Windows.files().contains(&f) => FRAME,
+        _ => &[],
+    }
+}
+
+pub(super) type Fields = BTreeMap<String, Value>;
+
+/// A null field in the portable document means "use the application's
+/// default". It represents an absent profile key, never an arbitrary value
+/// to feed a non-optional field in the feature's serde implementation.
+pub(super) fn project(file: &str, doc: &Value) -> Result<Fields> {
+    let invalid =
+        || format!("Check the saved {file} preferences. They contain an invalid setting.");
+    let root = doc.as_object().ok_or_else(invalid)?;
+    let mut fields = Fields::new();
+    for &(key, ref rule) in rules(file) {
+        let value = if let Some((section, name)) = key.split_once('.') {
+            match root.get(section) {
+                Some(v) => v.as_object().ok_or_else(invalid)?.get(name),
+                None => None,
+            }
+        } else {
+            root.get(key)
+        };
+        if let Some(v) = value {
+            let optional = matches!(key, "position" | "snapped");
+            if !rule.allows(v) && !(optional && v.is_null()) {
+                return Err(invalid());
+            }
+        }
+        fields.insert(key.to_owned(), value.cloned().unwrap_or(Value::Null));
+    }
+    Ok(fields)
+}
+
+/// Merge into the latest profile object. Even within a selected section
+/// the backup cannot read or replace pins, project paths or imported art.
+/// The caller has already validated the source and projected this object.
+pub(super) fn merge(file: &str, doc: &mut Value, fields: &Fields) {
+    for &(path, _) in rules(file) {
+        let value = &fields[path];
+        let (parent, name) = match path.split_once('.') {
+            Some((section, key)) => {
+                if value.is_null() && doc.get(section).is_none() {
+                    continue;
+                }
+                (&mut doc[section], key)
+            }
+            None => (&mut *doc, path),
+        };
+        if value.is_null() {
+            if let Some(object) = parent.as_object_mut() {
+                object.remove(name);
+                // An absent dock_style uses the Dock preset. An empty
+                // object would instead inherit the regular taskbar style.
+                // Keep sections containing any unreviewed extension keys.
+                if object.is_empty() {
+                    if let Some((section, _)) = path.split_once('.') {
+                        doc.as_object_mut().unwrap().remove(section);
+                    }
+                }
+            }
+        } else {
+            parent[name] = value.clone();
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Snapshot {
+    format: String,
+    version: u8,
+    pub exported_at: i64,
+    pub settings: BTreeMap<String, Fields>,
+}
+
+impl Snapshot {
+    pub fn empty() -> Self {
+        Self {
+            format: "aster-settings".into(),
+            version: 1,
+            exported_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64,
+            settings: BTreeMap::new(),
+        }
+    }
+
+    pub fn groups(&self) -> Vec<Group> {
+        GROUPS
+            .into_iter()
+            .filter(|g| {
+                g.files()
+                    .iter()
+                    .any(|file| self.settings.contains_key(*file))
+            })
+            .collect()
+    }
+
+    pub fn selected(&self, groups: &[Group]) -> Result<Self> {
+        let mut result = self.clone();
+        result
+            .settings
+            .retain(|name, _| groups.iter().any(|g| g.files().contains(&name.as_str())));
+        result.validate()?;
+        Ok(result)
+    }
+
+    /// Reject unknown keys, partial groups and extra files. All filenames
+    /// and allowed strings are fixed by version 1. A truncated document
+    /// therefore cannot silently reset a missing field in a selected group.
+    pub fn validate(&self) -> Result<()> {
+        if self.format != "aster-settings"
+            || self.version != 1
+            || !(0..=253_402_300_799).contains(&self.exported_at)
+        {
+            return Err("Choose an Aster settings backup in version 1 format.".into());
+        }
+        if self.settings.is_empty() {
+            return Err("Select at least one group of settings.".into());
+        }
+        let invalid = "The backup has unknown, incomplete or invalid settings.";
+        let mut count = 0;
+        for group in self.groups() {
+            for &file in group.files() {
+                count += 1;
+                let fields = self.settings.get(file).ok_or(invalid)?;
+                if rules(file).len() != fields.len() {
+                    return Err(invalid.into());
+                }
+                for (key, rule) in rules(file) {
+                    let value = fields.get(*key).ok_or(invalid)?;
+                    if !value.is_null() && !rule.allows(value) {
+                        return Err(invalid.into());
+                    }
+                }
+            }
+        }
+        if count != self.settings.len() {
+            return Err(invalid.into());
+        }
+        Ok(())
+    }
+}
