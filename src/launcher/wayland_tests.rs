@@ -137,7 +137,7 @@ fn exercise(home: &Path) {
     assert_eq!(selected(&menu), "Fixture 00");
     press(&menu, key::p, true);
     assert!(launcher.pinned("fixture-0.desktop"));
-    click(&menu, "Unpin from taskbar");
+    click(&menu, "Unpin from Taskbar");
     assert!(launcher.pins().is_empty());
     press(&menu, key::p, true);
     press(&menu, key::Down, false);
@@ -149,7 +149,7 @@ fn exercise(home: &Path) {
     press(&menu, key::_2, true);
     assert_eq!(count(&menu), 1);
     assert_eq!(selected(&menu), "Fixture 01");
-    click(&menu, "Remove from favorites");
+    click(&menu, "Remove from Favorites");
     assert_eq!(count(&menu), 0);
     press(&menu, key::_1, true);
     press(&menu, key::Page_Down, false);
@@ -160,12 +160,12 @@ fn exercise(home: &Path) {
     assert_eq!(selected(&menu), "Fixture 00");
 
     let old_entry = entry(&menu).downgrade();
-    click(&menu, "Customize Start menu");
+    click(&menu, "Customize Start Menu");
     assert!(
         old_entry.upgrade().is_none(),
         "the old view should be released"
     );
-    for option in ["Grid", "Compact", "Mint", "Bottom", "Stay open", "Done"] {
+    for option in ["Grid", "Compact", "Mint", "Bottom", "Stay Open", "Done"] {
         click(&menu, option);
     }
     assert_eq!(count(&menu), 20);
@@ -194,10 +194,10 @@ fn exercise(home: &Path) {
         1,
         "Open to Favorites should apply immediately"
     );
-    click(&settings, "All apps");
+    click(&settings, "All Apps");
     assert_eq!(count(&settings), 20);
-    click(&settings, "Customize Start menu");
-    click(&settings, "Reset defaults");
+    click(&settings, "Customize Start Menu");
+    click(&settings, "Reset Defaults");
     click(&settings, "Done");
     assert_eq!(count(&settings), 6);
     click(&settings, "Favorites");
@@ -276,8 +276,8 @@ fn retired_rows(launcher: &Launcher, window: &gtk::OffscreenWindow) {
     search.set_text("Fixture 07");
     assert_eq!(selected(&menu), "Fixture 07");
     click(&row, "Fixture 00");
-    click(&row, "Pin to taskbar");
-    click(&row, "Add to favorites");
+    click(&row, "Pin to Taskbar");
+    click(&row, "Add to Favorites");
     assert!(!closed.get());
     window.remove(&menu);
     search.emit_activate();
@@ -330,7 +330,7 @@ fn settings_navigation(launcher: &Launcher, window: &gtk::OffscreenWindow) {
         .any(|b| b.label().as_deref() == Some("Done")));
     click(&preferences, "Grid");
     assert!(Launcher::new().prefs.borrow().grid, "save immediately");
-    click(&preferences, "Reset defaults");
+    click(&preferences, "Reset Defaults");
     assert!(!Launcher::new().prefs.borrow().grid);
     assert_eq!(count(&preferences), 0, "Reset stays within Aster Settings");
     window.remove(&preferences);
@@ -344,15 +344,15 @@ fn settings_navigation(launcher: &Launcher, window: &gtk::OffscreenWindow) {
     })));
     let menu = routed.menu(Rc::new(|| {}));
     show(window, &menu);
-    click(&menu, "Customize Start menu");
+    click(&menu, "Customize Start Menu");
     assert_eq!(*routes.borrow(), [true]);
     assert_eq!(titlebars(&menu), 0, "Start remains an anchored popup");
     window.remove(&menu);
-    click(&menu, "Customize Start menu");
+    click(&menu, "Customize Start Menu");
     let settings = routed.settings(Rc::new(|| {}));
     show(window, &settings);
     assert_eq!(titlebars(&settings), 1);
-    click(&settings, "Reset defaults");
+    click(&settings, "Reset Defaults");
     assert_eq!(titlebars(&settings), 1);
     assert_eq!(*routes.borrow(), [true]);
     click(&settings, "Done");
@@ -375,7 +375,7 @@ fn workspace_round_trip(launcher: &Launcher) {
     let apps = launcher.apps();
     let updates = Rc::new(RefCell::new(Vec::new()));
     let taskbar = launcher.clone();
-    let _watch = launcher.watch(glib::clone!(@strong taskbar, @strong updates => move || {
+    let _watch = launcher.watch(glib::clone!(@strong taskbar, @strong updates => move |_| {
         // A taskbar refresh reads the new preferences synchronously.
         updates.borrow_mut().push(taskbar.pins());
     }));
@@ -414,7 +414,7 @@ fn workspace_round_trip(launcher: &Launcher) {
     show(&window, &menu);
     press(&menu, key::Down, false);
     press(&menu, key::d, true);
-    click(&menu, "Customize Start menu");
+    click(&menu, "Customize Start Menu");
     click(&menu, "Grid");
     click(&menu, "Done");
     assert_eq!(count(&menu), 12);
