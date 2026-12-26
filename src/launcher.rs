@@ -1,4 +1,4 @@
-//! Start and Quick Launch share the same application catalog and search.
+//! Start and Quick Launcher share the same application catalog and search.
 //! Nothing on the desktop is populated with icons. A small, short-lived
 //! view is mounted only when the user explicitly opens one of these panels.
 
@@ -9,6 +9,7 @@ mod order;
 pub(crate) use order::Shortcut;
 mod pins;
 pub(crate) use catalog::{fold, score, App};
+pub(crate) use pins::{Change, Observer};
 mod settings;
 #[cfg(test)]
 mod wayland_tests;
@@ -20,6 +21,17 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 type Callback = Rc<dyn Fn()>;
 type MenuRoute = Rc<dyn Fn(bool)>;
+type LaunchListener = Rc<dyn Fn(&str, i32)>;
+
+/// GIO reports zero when a D-Bus service handles the launch without
+/// spawning a new process. The rest of this dictionary stays with GIO.
+pub(crate) fn launch_pid(data: &glib::Variant) -> i32 {
+    glib::VariantDict::new(Some(data))
+        .lookup::<i32>("pid")
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
 
 #[derive(Copy, Clone)]
 enum Panel {
@@ -115,11 +127,13 @@ pub struct Launcher {
     catalog: Rc<catalog::Catalog>,
     prefs: Rc<RefCell<Preferences>>,
     changes: Rc<pins::Changes>,
+    launched: Rc<RefCell<Option<LaunchListener>>>,
     open_settings: Rc<RefCell<Option<Callback>>>,
     open_files: Rc<RefCell<Option<Callback>>>,
     open_overview: Rc<RefCell<Option<Callback>>>,
     open_palette: Rc<RefCell<Option<Callback>>>,
     open_menu_page: Rc<RefCell<Option<MenuRoute>>>,
+    open_help: Rc<RefCell<Option<MenuRoute>>>,
 }
 
 impl Launcher {
@@ -129,12 +143,20 @@ impl Launcher {
             catalog: catalog::Catalog::new(&changes),
             prefs: Rc::new(RefCell::new(Preferences::load(0))),
             changes,
+            launched: Rc::default(),
             open_settings: Rc::default(),
             open_files: Rc::default(),
             open_overview: Rc::default(),
             open_palette: Rc::default(),
             open_menu_page: Rc::default(),
+            open_help: Rc::default(),
         }
+    }
+
+    /// Only the standalone preview needs launch feedback. A nested or login
+    /// desktop already receives the authoritative list of actual windows.
+    pub(crate) fn on_launch(&self, listener: Option<LaunchListener>) {
+        self.launched.replace(listener);
     }
 
     /// Normally edits are already on disk. Retry a failed save before the
@@ -155,7 +177,7 @@ impl Launcher {
         self.prefs.replace(Preferences::load(id));
         // Notify only after dropping the borrow. Observers read pins while
         // synchronously rebuilding their GTK buttons.
-        self.changes.notify();
+        self.changes.notify(Change::Shortcuts);
     }
 
     /// Shell registers its navigation callback after construction. The
@@ -170,6 +192,10 @@ impl Launcher {
 
     pub fn set_open_overview(&self, callback: Callback) {
         self.open_overview.replace(Some(callback));
+    }
+
+    pub fn set_open_help(&self, callback: MenuRoute) {
+        self.open_help.replace(Some(callback));
     }
 
     pub fn set_open_palette(&self, callback: Callback) {
