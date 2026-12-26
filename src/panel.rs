@@ -56,6 +56,7 @@ pub struct Panel {
     windows: Rc<Windows>,
     tasks: Rc<Tasks>,
     settings: Cell<Settings>,
+    preference_observers: ui::preferences::Observers,
     width: Cell<i32>,
     hovering: Cell<bool>,
     navigating: Cell<bool>,
@@ -71,6 +72,33 @@ fn divider() -> gtk::Separator {
     sep.set_margin_start(4);
     sep.set_margin_end(4);
     sep
+}
+
+/// The panel handles right-clicks on unclaimed space. Consume the press on
+/// controls with their own menu, including GTK's extra double-click event,
+/// so one gesture cannot also open Taskbar settings. GTK emits popup-menu
+/// for both Menu and Shift+F10 when the button has keyboard focus.
+fn context_page(button: &gtk::Button, shell: &Rc<Shell>, page: Page) {
+    button.connect_button_press_event(
+        glib::clone!(@weak shell => @default-return glib::Propagation::Proceed, move |button, event| {
+            if event.button() != 3 {
+                return glib::Propagation::Proceed;
+            }
+            // The new popup can receive the release instead of this
+            // button. End GTK's press feedback when handing it the click.
+            button.unset_state_flags(gtk::StateFlags::ACTIVE);
+            if event.event_type() == gdk::EventType::ButtonPress {
+                shell.toggle(page);
+            }
+            glib::Propagation::Stop
+        }),
+    );
+    button.connect_popup_menu(
+        glib::clone!(@weak shell => @default-return false, move |_| {
+            shell.toggle(page);
+            true
+        }),
+    );
 }
 
 impl Panel {
@@ -103,8 +131,9 @@ impl Panel {
         row.add(&tasks.widget());
         // A single button gives minimized tools a home even when their
         // normal shortcuts were hidden. It takes no space while empty.
-        let restore = ui::icon_button("window-restore-symbolic", tr("Restore Aster windows"));
+        let restore = ui::icon_button("window-restore-symbolic", tr("Restore Aster Windows"));
         restore.set_widget_name("panel-restore-windows");
+        restore.set_focus_on_click(false);
         restore.set_no_show_all(true);
         restore.connect_clicked(
             glib::clone!(@weak shell => move |button|shell.minimized_menu(button)),
@@ -124,25 +153,11 @@ impl Panel {
             open(Page::Menu),
         );
         menu.button.style_context().add_class("start");
-        menu.button.connect_button_press_event(
-            glib::clone!(@weak shell => @default-return glib::Propagation::Proceed, move |_,event| {
-                if event.button() == 3 {
-                    shell.toggle(Page::MenuSettings);
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
-            }),
-        );
-        menu.button.connect_popup_menu(
-            glib::clone!(@weak shell => @default-return false, move |_| {
-                shell.toggle(Page::MenuSettings);
-                true
-            }),
-        );
+        context_page(&menu.button, shell, Page::MenuSettings);
         let search = Tool::new(
             Glyph::Search,
-            "Search apps",
-            "Quick launcher · Super+A or Ctrl+Space",
+            "Search Apps",
+            "Quick Launcher · Super+A or Ctrl+Space",
             open(Page::Quick),
         );
         search.button.style_context().add_class("app-search");
@@ -157,13 +172,13 @@ impl Panel {
             Tool::new(
                 Glyph::Terminal,
                 "Terminal",
-                "Drop-down terminal · F12 or Ctrl+`",
+                "Drop-Down Terminal · F12 or Ctrl+`",
                 glib::clone!(@weak shell => move || shell.terminal()),
             ),
             Tool::new(
                 Glyph::Assistant,
                 "Assistant",
-                "Local assistant · Ctrl+Shift+I",
+                "Local Assistant · Ctrl+Shift+I",
                 open(Page::Assistant),
             ),
             Tool::new(
@@ -175,13 +190,13 @@ impl Panel {
             Tool::new(
                 Glyph::Widgets,
                 "Widgets",
-                "Add or edit widgets · Ctrl+Shift+W",
+                "Add or Edit Widgets · Ctrl+Shift+W",
                 open(Page::Widgets(None)),
             ),
             Tool::new(
                 Glyph::Files,
                 "Files",
-                "Lumen file browser · Super+E or Ctrl+Alt+E",
+                "Lumen File Browser · Super+E or Ctrl+Alt+E",
                 glib::clone!(@weak shell => move || shell.files()),
             ),
         ] {
@@ -206,24 +221,25 @@ impl Panel {
             Tool::new(
                 Glyph::Keyboard,
                 "",
-                "Keyboard shortcuts · Capture with Ctrl+Alt+K",
+                "Keyboard Shortcuts · Capture with Ctrl+Alt+K",
                 open(Page::Keys),
             ),
             Tool::new(
                 Glyph::Clipboard,
                 "",
-                "Clipboard history · Ctrl+Shift+V",
+                "Clipboard History · Ctrl+Shift+V",
                 open(Page::Clipboard),
             ),
-            Tool::new(Glyph::Bin, "", "Recycle bin", open(Page::Trash)),
+            Tool::new(Glyph::Bin, "", "Recycle Bin", open(Page::Trash)),
             Tool::new(
                 Glyph::Status,
                 "",
-                "System and notifications · Ctrl+Alt+N",
+                "System and Notifications · Ctrl+Alt+N",
                 glib::clone!(@weak shell => move || shell.toggle_status()),
             ),
         ] {
             if tool.mark == Glyph::Bin {
+                context_page(&tool.button, shell, Page::Trash);
                 shell.tray.connect_trash_changed(
                     glib::clone!(@weak tool.image as image => move |full| {
                         flag(&image, "full", full);
@@ -239,6 +255,7 @@ impl Panel {
         }
         tray.add(&divider());
         let clock = gtk::Button::new();
+        clock.set_focus_on_click(false);
         clock.set_widget_name("panel-clock");
         clock.set_tooltip_text(Some(tr("Calendar")));
         if let Some(accessible) = clock.accessible() {
@@ -265,21 +282,21 @@ impl Panel {
             Tool::new(
                 Glyph::Power,
                 "",
-                "Session & power · Ctrl+Alt+Delete",
+                "Session & Power · Ctrl+Alt+Delete",
                 glib::clone!(@weak shell => move || shell.toggle(Page::Quit)),
             )
         } else if shell.nested {
             Tool::new(
                 Glyph::Power,
                 "",
-                "Close nested Aster desktop",
+                "Close Nested Aster Desktop",
                 glib::clone!(@weak shell => move || shell.window.close()),
             )
         } else {
             Tool::new(
                 Glyph::Expand,
                 "",
-                "Toggle fullscreen · F11",
+                "Toggle Fullscreen · F11",
                 glib::clone!(@weak shell => move || shell.fullscreen()),
             )
         };
@@ -304,6 +321,7 @@ impl Panel {
             windows,
             tasks,
             settings: Cell::new(settings),
+            preference_observers: Default::default(),
             width: Cell::new(1280),
             hovering: Cell::new(false),
             navigating: Cell::new(false),
@@ -351,8 +369,11 @@ impl Panel {
 
     /// The English widget names are stable IDs for Aster's built-in tools.
     /// Never translate a project's chosen name, even if it matches a tool.
-    pub(crate) fn refresh_language(&self) {
+    pub(crate) fn refresh_language(&self, changed: bool) {
         self.update_clock();
+        if !changed {
+            return;
+        }
         self.clock.set_tooltip_text(Some(tr("Calendar")));
         if let Some(accessible) = self.clock.accessible() {
             accessible.set_name(tr("Calendar"));
@@ -364,6 +385,8 @@ impl Panel {
                 tool.label.set_text(tr(&tool.button.widget_name()));
             }
         }
+        self.tasks.refresh_language();
+        self.style();
     }
 
     fn update_clock(&self) {
@@ -380,10 +403,14 @@ impl Panel {
     /// Recompute label fit and motion without changing either saved layout.
     pub(crate) fn refresh_accessibility(&self) {
         self.style();
+        self.preference_observers.notify();
     }
 
     fn style(&self) {
         let settings = self.settings.get();
+        if self.shell.upgrade().is_some_and(|shell| !shell.nested) {
+            self.tasks.preview_apps(settings.preview_apps);
+        }
         let look = settings.style();
         let width = self.width.get();
         // Collapse labels and padding first. Reserve room for at least one
@@ -492,6 +519,35 @@ impl Panel {
             0
         };
         let room = width - minimized - self.tray.preferred_width().1 - 2 * gap - 4 * spacing - 36;
+        if labels {
+            // Leave room for two labeled tasks on a laptop. Measure the
+            // user's visible shortcuts at their real font size. Prefer to
+            // shorten the built-in row before scrolling the first app off
+            // screen. Start, Search, project and app names take priority.
+            let strip = self.tasks.widget();
+            let tools = self
+                .tools
+                .iter()
+                .filter(|tool| tool.button.get_visible() && tool.button.is_ancestor(&strip));
+            let used: i32 = tools
+                .map(|tool| tool.button.preferred_width().1 + spacing)
+                .sum();
+            let two_apps = 2 * (size + spacing + 100);
+            if room < used + two_apps {
+                for tool in &self.tools {
+                    if matches!(
+                        tool.mark,
+                        Glyph::Terminal
+                            | Glyph::Assistant
+                            | Glyph::Agents
+                            | Glyph::Widgets
+                            | Glyph::Files
+                    ) {
+                        tool.label.hide();
+                    }
+                }
+            }
+        }
         self.tasks.spacing(spacing);
         self.tasks
             .style(size, labels, settings.group, zoom, room.max(54));
@@ -504,10 +560,15 @@ impl Panel {
         let mut value = self.settings.get();
         update(&mut value);
         let value = value.normalized();
-        if self.settings.replace(value) == value {
+        let previous = self.settings.replace(value);
+        if previous == value {
             return;
         }
+        if previous.hours24 != value.hours24 {
+            crate::locale::clock_changed(value.hours24);
+        }
         self.style();
+        self.preference_observers.notify();
         self.dirty.set(true);
         if let Some(id) = self.write.take() {
             id.remove();
@@ -571,7 +632,7 @@ impl Panel {
     pub(crate) fn restore_count(&self, count: usize) {
         self.restore.set_tooltip_text(Some(&format!(
             "{} · {count}",
-            tr("Restore minimized windows")
+            tr("Restore Minimized Windows")
         )));
         if self.restore.get_visible() != (count > 0) {
             self.restore.set_visible(count > 0);
@@ -580,6 +641,16 @@ impl Panel {
             }
             self.style();
         }
+    }
+
+    /// The animation follows the actual restore button on either panel.
+    pub(crate) fn restore_anchor(&self) -> Option<i32> {
+        if !self.restore.is_mapped() || self.restore.allocated_width() < 2 {
+            return None;
+        }
+        self.restore
+            .translate_coordinates(&self.root.parent()?, self.restore.allocated_width() / 2, 0)
+            .map(|(x, _)| x)
     }
 
     pub(crate) fn tasks(&self) -> &Rc<Tasks> {
@@ -596,6 +667,7 @@ impl Panel {
         if let Some(tool) = self.tools.iter().find(|t| t.mark == Glyph::Projects) {
             let title = if id == 0 { tr("Projects") } else { name };
             tool.label.set_ellipsize(pango::EllipsizeMode::End);
+            tool.label.set_width_chars(7);
             tool.label.set_max_width_chars(12);
             tool.label.set_text(title);
             tool.button.set_tooltip_text(Some(&format!(
@@ -612,7 +684,7 @@ impl Panel {
     pub fn agent_progress(&self, count: usize, waiting: bool) {
         if let Some(tool) = self.tools.iter().find(|t| t.mark == Glyph::Agents) {
             let hint = if waiting {
-                tr("Local MCP request · Ctrl+Alt+M").into()
+                tr("Local MCP Request · Ctrl+Alt+M").into()
             } else if count > 0 {
                 format!(
                     "{} · {count} {} · Ctrl+Alt+A",
@@ -631,7 +703,7 @@ impl Panel {
     pub fn unread(&self, count: usize) {
         if let Some(tool) = self.tools.iter().find(|tool| tool.mark == Glyph::Status) {
             let label = if count == 0 {
-                tr("System and notifications · Ctrl+Alt+N").into()
+                tr("System and Notifications · Ctrl+Alt+N").into()
             } else {
                 format!(
                     "{} · {count} {} · Ctrl+Alt+N",
@@ -690,8 +762,7 @@ impl Panel {
             .map(|(x, _)| x)
     }
 
-    #[cfg(test)]
-    pub fn is_dock(&self) -> bool {
+    pub(crate) fn is_dock(&self) -> bool {
         self.settings.get().dock
     }
 
