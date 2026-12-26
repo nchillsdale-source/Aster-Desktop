@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fs::File, io::Read};
 
 pub(super) const MAX: usize = 4;
 pub(super) const SWITCHES: [(&str, &str); 4] = [
-    ("grp:shifts_toggle", "Both Shift keys"),
+    ("grp:shifts_toggle", "Both Shift Keys"),
     ("grp:alt_shift_toggle", "Alt + Shift"),
     ("grp:ctrl_shift_toggle", "Ctrl + Shift"),
     ("grp:win_space_toggle", "Super + Space"),
