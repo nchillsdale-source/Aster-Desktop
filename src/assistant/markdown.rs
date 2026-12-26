@@ -293,13 +293,13 @@ fn code_block(language: &str, source: &str) -> gtk::Widget {
         "caption",
     );
     title.set_ellipsize(pango::EllipsizeMode::End);
-    let copy = ui::button("Copy code", "md-copy");
+    let copy = ui::button("Copy Code", "md-copy");
     let code = wrapped(source);
     code.style_context().add_class("md-source");
     copy.connect_clicked(glib::clone!(@weak code => move |button| {
         button.clipboard(&gdk::SELECTION_CLIPBOARD).set_text(&code.text());
         button.set_label("Copied");
-        glib::timeout_add_local_once(std::time::Duration::from_millis(1400), glib::clone!(@weak button => move || button.set_label("Copy code")));
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1400), glib::clone!(@weak button => move || button.set_label("Copy Code")));
     }));
     header.pack_start(&title, true, true, 0);
     header.add(&copy);
