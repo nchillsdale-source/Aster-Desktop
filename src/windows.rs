@@ -183,6 +183,19 @@ impl Windows {
             .unwrap_or_default()
     }
 
+    /// GTK 3's Wayland backend need not emit an iconified state on a
+    /// mapped toplevel. The compositor reports taskbar minimizes here.
+    /// This hint is only used to *discard* a pending review. A client-
+    /// supplied title or app ID must never confer any permission.
+    pub(crate) fn minimized_tool(&self, title: &str) -> bool {
+        self.client.borrow().as_ref().is_some_and(|client| {
+            client
+                .tasks
+                .iter()
+                .any(|task| task.minimized && task.app_id == crate::SHELL_ID && task.title == title)
+        })
+    }
+
     /// Do not clone titles or the per-output geometry for every pointer
     /// event. This predicate only reads the immutable snapshot.
     pub(crate) fn covers(
@@ -220,7 +233,8 @@ impl Windows {
     }
 
     /// All visible compositor workspaces, independent of Aster project
-    /// assignments. Dialog detection only needs IDs, never client metadata.
+    /// assignments. Tests compare IDs without depending on application names.
+    #[cfg(test)]
     pub(crate) fn unminimized_ids(&self) -> Vec<u32> {
         let slot = self.client.borrow();
         let Some(client) = slot.as_ref() else {
