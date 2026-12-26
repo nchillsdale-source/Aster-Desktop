@@ -9,10 +9,124 @@ use crate::ui::{
 use gtk::prelude::*;
 use std::{cell::Cell, rc::Rc};
 
-type Flag = (&'static str, fn(&mut Settings) -> &mut bool);
+type Switch = fn(&mut Settings) -> &mut bool;
+type Flag = (&'static str, Switch);
 type Number = fn(&mut Settings) -> &mut i32;
 
+/// Keep both editors' controls intact. Reconstructing a page on every
+/// slider move loses its tab, scroll position and keyboard focus.
+#[derive(Default)]
+struct Form {
+    scales: Vec<(gtk::Scale, Number)>,
+    switches: Vec<(gtk::CheckButton, Switch)>,
+    changes: Vec<Box<dyn Fn(Settings)>>,
+}
+
+impl Form {
+    fn reflect(&self, mut settings: Settings) {
+        // Only touch a changed value. If GTK emits a synchronous signal,
+        // Panel::edit sees the same normalized value and returns immediately.
+        for (scale, value) in &self.scales {
+            let number = f64::from(*value(&mut settings));
+            if scale.value() != number {
+                scale.set_value(number);
+            }
+        }
+        for (button, value) in &self.switches {
+            let active = *value(&mut settings);
+            if button.is_active() != active {
+                button.set_active(active);
+            }
+        }
+        for update in &self.changes {
+            update(settings);
+        }
+    }
+
+    fn choices(
+        &mut self,
+        caption: &str,
+        options: &'static [&'static str],
+        current: Settings,
+        index: fn(Settings) -> usize,
+        select: impl Fn(usize) + 'static,
+    ) -> gtk::Box {
+        let (row, ordered) = pref::choice_buttons(caption, options, index(current), select);
+        self.changes.push(Box::new(move |settings| {
+            let choice = &ordered[index(settings)];
+            if !choice.is_active() {
+                choice.set_active(true);
+            }
+        }));
+        row
+    }
+}
+
 impl Panel {
+    pub(crate) fn observe_preferences(
+        &self,
+        owner: &impl IsA<gtk::Widget>,
+        update: impl Fn() + 'static,
+    ) {
+        self.preference_observers.observe(owner, update);
+    }
+
+    /// Quick Setup uses the same geometry and saved appearance as this
+    /// editor. Render onto its sample wallpaper without changing the panel.
+    pub(crate) fn draw_setup_panel(
+        &self,
+        cr: &cairo::Context,
+        w: f64,
+        h: f64,
+        dock: bool,
+        top: bool,
+    ) {
+        draw_panel(
+            cr,
+            w,
+            h,
+            Settings {
+                dock,
+                top,
+                ..self.settings.get()
+            },
+        );
+    }
+
+    /// A single confirmed edit has no slider delay. Merge only fields that
+    /// were changed while setup was open, and keep both custom styles intact.
+    pub(crate) fn stage_setup_panel<'a>(
+        &'a self,
+        setup: &mut crate::config::setup::Setup<'a>,
+        dock: Option<bool>,
+        top: Option<bool>,
+        hours24: Option<bool>,
+    ) -> std::io::Result<()> {
+        let old = self.settings.get();
+        let next = Settings {
+            dock: dock.unwrap_or(old.dock),
+            top: top.unwrap_or(old.top),
+            hours24: hours24.unwrap_or(old.hours24),
+            ..old
+        };
+        if old != next {
+            setup.stage(0, "taskbar", &next)?;
+            setup.after_commit(move || {
+                self.settings.set(next);
+                if old.hours24 != next.hours24 {
+                    crate::locale::clock_changed(next.hours24);
+                }
+                self.dirty.set(false);
+                if let Some(timer) = self.write.take() {
+                    timer.remove();
+                }
+                self.style();
+                self.preference_observers.notify();
+            });
+        }
+        Ok(())
+    }
+
     pub fn preferences_window(self: &Rc<Self>, close: Rc<dyn Fn()>) -> gtk::Widget {
         self.preferences(Some(close))
     }
@@ -21,19 +135,18 @@ impl Panel {
         let root = ui::vbox(14);
         root.style_context().add_class("panel-preferences");
         let slot = ui::vbox(12);
-        self.mount(&slot);
-        // A minimized editor can outlive a visit to the other settings
-        // surface. Rebind only when that other surface changed something.
-        let seen = Rc::new(Cell::new(self.settings.get()));
-        root.connect_unmap(glib::clone!(@weak self as panel, @strong seen => move |_| {
-            seen.set(panel.settings.get());
-            panel.flush();
-        }));
-        root.connect_map(glib::clone!(@weak self as panel, @weak slot => move |_| {
-            if seen.get() != panel.settings.get() {
-                panel.mount(&slot);
-            }
-        }));
+        let form = self.mount(&slot);
+        let seen = Cell::new(self.settings.get());
+        self.observe_preferences(
+            &root,
+            glib::clone!(@weak self as panel => move || {
+                let settings = panel.settings.get();
+                if seen.replace(settings) != settings {
+                    form.reflect(settings);
+                }
+            }),
+        );
+        root.connect_unmap(glib::clone!(@weak self as panel => move |_| panel.flush()));
         let foot = ui::hbox(10);
         if close.is_some() {
             foot.pack_start(
@@ -45,18 +158,15 @@ impl Panel {
         } else {
             foot.set_halign(gtk::Align::End);
         }
-        let reset = ui::button("Reset defaults", "secondary");
+        let reset = ui::button("Reset Defaults", "secondary");
         reset.set_tooltip_text(Some(
             "Reset both layouts and shared settings. Keep pins and ordering.",
         ));
-        reset.connect_clicked(
-            glib::clone!(@weak self as panel, @weak slot => move |button| {
-                if button.is_mapped() {
-                    panel.edit(|settings| *settings = Settings::default());
-                    panel.mount(&slot);
-                }
-            }),
-        );
+        reset.connect_clicked(glib::clone!(@weak self as panel => move |button| {
+            if button.is_mapped() {
+                panel.edit(|settings| *settings = Settings::default());
+            }
+        }));
         foot.add(&reset);
         if let Some(close) = close {
             // A minimum-height standalone editor scrolls only the content.
@@ -73,7 +183,7 @@ impl Panel {
             let head = ui::window::header(
                 "Taskbar & Dock",
                 "preferences-desktop-display-symbolic",
-                "Close Taskbar & Dock settings",
+                "Close Taskbar & Dock Settings",
             );
             ui::window::wrap(&head, &root).upcast()
         } else {
@@ -83,19 +193,15 @@ impl Panel {
         }
     }
 
-    fn mount(self: &Rc<Self>, slot: &gtk::Box) {
-        let restore = slot.focus_child().is_some();
-        for child in slot.children() {
-            slot.remove(&child);
-        }
+    fn mount(self: &Rc<Self>, slot: &gtk::Box) -> Form {
+        let mut form = Form::default();
         let pages = gtk::Stack::new();
         pages.set_homogeneous(false);
         pages.set_transition_type(gtk::StackTransitionType::None);
         let names = ["Appearance", "Behavior", "Items"];
-        let (appearance, layout) = self.appearance(slot);
-        pages.add_named(&appearance, names[0]);
-        pages.add_named(&self.behavior(), names[1]);
-        pages.add_named(&self.items(), names[2]);
+        pages.add_named(&self.appearance(&mut form), names[0]);
+        pages.add_named(&self.behavior(&mut form), names[1]);
+        pages.add_named(&self.items(&mut form), names[2]);
         let tabs = choices(
             "",
             &names,
@@ -106,96 +212,86 @@ impl Panel {
         slot.add(&tabs);
         slot.add(&pages);
         slot.show_all();
-        // Changing between layouts replaces controls with their independent
-        // values. A keyboard user should stay on the layout selector.
-        if restore {
-            layout.grab_focus();
-        }
+        form
     }
 
-    fn appearance(self: &Rc<Self>, slot: &gtk::Box) -> (gtk::Box, gtk::RadioButton) {
+    fn appearance(self: &Rc<Self>, form: &mut Form) -> gtk::Box {
         let body = ui::vbox(14);
         let prefs = self.settings.get();
-        let look = prefs.style();
         let placement = group("");
         let line = ui::hbox(14);
         let preview = pref::preview(
             "panel-preview",
-            "Panel position and size",
+            "Panel Position and Size",
             glib::clone!(@weak self as panel => move |cr, w, h| draw_layout(cr, w, h, panel.settings.get())),
         );
         let fields = ui::vbox(8);
-        let (layout, selected) = pref::choice_row(
+        fields.add(&form.choices(
             "Layout",
             &["Taskbar", "Dock"],
-            usize::from(prefs.dock),
-            glib::clone!(@weak self as panel, @weak slot => move |index| {
-                panel.edit(|p| p.dock = index == 1);
-                // Rebuild after GTK finishes toggling the radio group. The
-                // new controls must read the other layout's independent look.
-                glib::idle_add_local_once(glib::clone!(@weak panel, @weak slot => move || panel.mount(&slot)));
-            }),
-        );
-        fields.add(&layout);
-        fields.add(&choices(
-            "Screen edge",
-            &["Bottom", "Top"],
-            usize::from(prefs.top),
-            glib::clone!(@weak self as panel, @weak preview => move |i| {
-                panel.edit(|p| p.top = i == 1);
-                preview.queue_draw();
-            }),
+            prefs,
+            |p| usize::from(p.dock),
+            glib::clone!(@weak self as panel => move |index| panel.edit(|p| p.dock = index == 1)),
         ));
-        let positions = [Align::Left, Align::Center, Align::Right];
-        let align = positions.iter().position(|&p| p == look.align).unwrap_or(0);
-        fields.add(&choices(
+        fields.add(&form.choices(
+            "Screen Edge",
+            &["Bottom", "Top"],
+            prefs,
+            |p| usize::from(p.top),
+            glib::clone!(@weak self as panel => move |i| panel.edit(|p| p.top = i == 1)),
+        ));
+        const POSITIONS: [Align; 3] = [Align::Left, Align::Center, Align::Right];
+        fields.add(&form.choices(
             "Alignment",
             &["Left", "Center", "Right"],
-            align,
-            glib::clone!(@weak self as panel, @weak preview => move |i| {
-                panel.edit(|p| p.look().align = positions[i]);
-                preview.queue_draw();
-            }),
+            prefs,
+            |p| POSITIONS.iter().position(|&a| a == p.style().align).unwrap_or(0),
+            glib::clone!(@weak self as panel => move |i| panel.edit(|p| p.look().align = POSITIONS[i])),
         ));
         line.pack_start(&preview, true, true, 0);
         line.pack_start(&fields, true, true, 0);
         placement.add(&line);
         body.add(&placement);
-        let size = group("Size and appearance");
+        let size = group("Size and Appearance");
         size.set_spacing(4);
-        let add = |name, bounds, unit, field: Number| {
+        let mut add = |name, bounds, unit, field: Number| {
             let n = *field(&mut self.settings.get());
-            pref::slider(
+            let scale = pref::slider(
                 &size,
                 name,
                 bounds,
                 1,
                 n,
                 unit,
-                glib::clone!(@weak self as panel, @weak preview => move |v| {
-                    panel.edit(|p| *field(p) = v);
-                    preview.queue_draw();
-                }),
+                glib::clone!(@weak self as panel => move |v| panel.edit(|p| *field(p) = v)),
             );
+            form.scales.push((scale.clone(), field));
+            scale
         };
-        add("Icon size", 16..=40, " px", |p| &mut p.look().size);
-        add("Icon spacing", 0..=12, " px", |p| &mut p.look().spacing);
+        add("Icon Size", 16..=40, " px", |p| &mut p.look().size);
+        add("Icon Spacing", 0..=12, " px", |p| &mut p.look().spacing);
         add("Opacity", 35..=100, "%", |p| &mut p.look().opacity);
-        if prefs.dock {
-            add("Screen gap", 0..=30, " px", |p| &mut p.look().gap);
-        }
+        let gap = add("Screen Gap", 0..=30, " px", |p| &mut p.look().gap);
+        let gap_row = gap.parent().expect("slider row");
+        gap_row.show_all();
+        gap_row.set_no_show_all(true);
+        gap_row.set_visible(prefs.dock);
+        form.changes.push(Box::new(move |settings| {
+            gap_row.set_visible(settings.dock);
+            preview.queue_draw();
+        }));
         size.add(&self.checks(
+            form,
             &[
-                ("Show labels", |p| &mut p.look().labels),
-                ("Magnify on hover", |p| &mut p.look().zoom),
+                ("Show Labels", |p| &mut p.look().labels),
+                ("Magnify on Hover", |p| &mut p.look().zoom),
             ],
-            Some(&preview),
         ));
         body.add(&size);
-        (body, selected)
+        body
     }
 
-    fn behavior(self: &Rc<Self>) -> gtk::Box {
+    fn behavior(self: &Rc<Self>, form: &mut Form) -> gtk::Box {
         let body = ui::vbox(14);
         let hide = group("");
         let row = ui::hbox(8);
@@ -204,32 +300,32 @@ impl Panel {
         policy.set_width_request(252);
         policy.set_widget_name("Taskbar visibility");
         if let Some(accessible) = policy.accessible() {
-            accessible.set_name("Taskbar visibility");
+            accessible.set_name("Taskbar Visibility");
         }
         let options = [
             (
                 Visibility::Always,
-                "Always visible",
+                "Always Visible",
                 "Reserve room along the edge for the panel.",
             ),
             (
                 Visibility::Auto,
-                "Auto-hide",
+                "Auto-Hide",
                 "Hide when the pointer leaves. Touch the screen edge to reveal.",
             ),
             (
                 Visibility::Dodge,
-                "Hide when covered",
+                "Hide When Covered",
                 "Hide when any window overlaps the panel.",
             ),
             (
                 Visibility::DodgeActive,
-                "Hide for the active window",
+                "Hide for the Active Window",
                 "Hide only when the focused window overlaps the panel.",
             ),
             (
                 Visibility::Maximized,
-                "Hide when maximized",
+                "Hide When Maximized",
                 "Hide for a maximized or fullscreen app on this workspace.",
             ),
         ];
@@ -253,14 +349,21 @@ impl Panel {
             }),
         );
         row.add(&policy);
+        form.changes.push(Box::new(move |settings| {
+            let selected = options.iter().position(|row| row.0 == settings.visibility);
+            let selected = selected.map(|i| i as u32);
+            if policy.active() != selected {
+                policy.set_active(selected);
+            }
+        }));
         hide.add(&row);
         hide.add(&help);
         body.add(&hide);
-        let timing = group("Hide and reveal");
+        let timing = group("Hide and Reveal");
         timing.set_spacing(5);
-        let add = |name, bounds, step, unit, field: Number| {
+        let mut add = |name, bounds, step, unit, field: Number| {
             let n = *field(&mut self.settings.get());
-            pref::slider(
+            let scale = pref::slider(
                 &timing,
                 name,
                 bounds,
@@ -269,68 +372,91 @@ impl Panel {
                 unit,
                 glib::clone!(@weak self as panel => move |v| panel.edit(|p| *field(p) = v)),
             );
+            form.scales.push((scale, field));
         };
-        add("Hide delay", 0..=2000, 50, " ms", |p| &mut p.hide_ms);
-        add("Reveal delay", 0..=600, 10, " ms", |p| &mut p.reveal_ms);
-        add("Reveal edge", 2..=14, 1, " px", |p| &mut p.hit_area);
+        add("Hide Delay", 0..=2000, 50, " ms", |p| &mut p.hide_ms);
+        add("Reveal Delay", 0..=600, 10, " ms", |p| &mut p.reveal_ms);
+        add("Reveal Edge", 2..=14, 1, " px", |p| &mut p.hit_area);
         timing.add(&self.checks(
+            form,
             &[
-                ("Slide animation", |p| &mut p.animate),
-                ("Group app windows", |p| &mut p.group),
+                ("Slide Animation", |p| &mut p.animate),
+                ("Group App Windows", |p| &mut p.group),
             ],
-            None,
         ));
         body.add(&timing);
         let detection = if self.windows.supported() {
             "Aster checks windows on this display. Menus keep the panel visible."
         } else {
-            "This preview detects the terminal drawer. A nested Aster desktop or Aster login also detects app windows."
+            "Hide When Covered checks the terminal drawer in this preview. A nested Aster desktop or Aster login also checks app windows."
         };
         body.add(&ui::paragraph(detection, "pref-help"));
         body
     }
 
-    fn items(self: &Rc<Self>) -> gtk::Box {
+    fn items(self: &Rc<Self>, form: &mut Form) -> gtk::Box {
         let body = ui::vbox(14);
-        let add = |title: &str, flags: &[Flag]| {
+        let add = |form: &mut Form, title: &str, flags: &[Flag]| {
             let group = group(title);
-            group.add(&self.checks(flags, None));
+            group.add(&self.checks(form, flags));
             body.add(&group);
         };
         add(
-            "Apps and tools",
+            form,
+            "Apps & Tools",
             &[
-                ("Search apps", |p| &mut p.search),
+                ("Search Apps", |p| &mut p.search),
                 ("Projects", |p| &mut p.projects),
                 ("Agents", |p| &mut p.agents),
                 ("Terminal", |p| &mut p.terminal),
                 ("Assistant", |p| &mut p.assistant),
                 ("Widgets", |p| &mut p.widgets),
-                ("Lumen files", |p| &mut p.files),
+                ("Lumen Files", |p| &mut p.files),
             ],
         );
+        if self.shell.upgrade().is_some_and(|shell| !shell.nested) {
+            // A single full-width row leaves room for translated and
+            // enlarged text even on the compact Settings page.
+            let section = group(crate::locale::tr("Windowed Preview"));
+            let show = gtk::CheckButton::with_label(crate::locale::tr("Show Launched Apps"));
+            show.set_widget_name("panel-preview-apps");
+            show.style_context().add_class("pref-check");
+            show.set_halign(gtk::Align::Start);
+            show.set_active(self.settings.get().preview_apps);
+            show.connect_toggled(glib::clone!(@weak self as panel => move |button| {
+                if button.is_mapped() {
+                    panel.edit(|p| p.preview_apps = button.is_active());
+                }
+            }));
+            section.add(&show);
+            form.switches.push((show, |p| &mut p.preview_apps));
+            section.add(&ui::paragraph(crate::locale::tr("Show apps opened from Aster and mark running processes with a dot. Your desktop manages their windows. Turning this off clears temporary shortcuts and keeps your pins."), "pref-help"));
+            body.add(&section);
+        }
         add(
-            "System tray",
+            form,
+            "System Tray",
             &[
                 ("Clipboard", |p| &mut p.clipboard),
-                ("Recycle bin", |p| &mut p.trash),
-                ("System & notifications", |p| &mut p.status),
-                ("Keyboard shortcuts", |p| &mut p.keyboard),
+                ("Recycle Bin", |p| &mut p.trash),
+                ("System & Notifications", |p| &mut p.status),
+                ("Keyboard Shortcuts", |p| &mut p.keyboard),
             ],
         );
         add(
+            form,
             "Clock",
             &[
                 ("Clock", |p| &mut p.clock),
-                ("Show date", |p| &mut p.date),
-                ("24-hour clock", |p| &mut p.hours24),
+                ("Show Date", |p| &mut p.date),
+                ("24-Hour Clock", |p| &mut p.hours24),
             ],
         );
         body.add(&ui::paragraph("Drag apps and tools on the panel to reorder them for this workspace. Tray order is shared.","pref-help"));
         body
     }
 
-    fn checks(self: &Rc<Self>, flags: &[Flag], preview: Option<&gtk::DrawingArea>) -> gtk::Grid {
+    fn checks(self: &Rc<Self>, form: &mut Form, flags: &[Flag]) -> gtk::Grid {
         let grid = gtk::Grid::new();
         grid.set_column_homogeneous(true);
         grid.set_column_spacing(12);
@@ -343,15 +469,12 @@ impl Panel {
             check.set_halign(gtk::Align::Start);
             check.set_hexpand(true);
             check.set_active(*field(&mut self.settings.get()));
-            let preview = preview.map(|p| p.downgrade());
             check.connect_toggled(glib::clone!(@weak self as panel => move |button| {
                 if !button.is_mapped() { return; }
                 panel.edit(|p| *field(p) = button.is_active());
-                if let Some(image) = preview.as_ref().and_then(|p| p.upgrade()) {
-                    image.queue_draw();
-                }
             }));
             grid.attach(&check, (i % 2) as i32, (i / 2) as i32, 1, 1);
+            form.switches.push((check, field));
         }
         grid
     }
@@ -361,6 +484,10 @@ impl Panel {
 /// must temporarily collapse its labels or spacing to fit a small screen.
 fn draw_layout(cr: &cairo::Context, w: f64, h: f64, p: Settings) {
     pref::backdrop(cr, w, h);
+    draw_panel(cr, w, h, p);
+}
+
+fn draw_panel(cr: &cairo::Context, w: f64, h: f64, p: Settings) {
     let look = p.style();
     let align = match look.align {
         Align::Left => 0.,
