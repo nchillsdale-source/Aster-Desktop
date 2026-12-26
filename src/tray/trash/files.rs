@@ -2,13 +2,13 @@
 //! A deleted item's trash ID may differ from its original filename and can
 //! be reused. Recheck its identity and destination before handing it to KIO.
 //!
-//! KIO performs the restore and provides the full view across volumes.
+//! KIO performs restores. Lumen and the tray both display the home bin.
 //! Previewing a directory never requires walking its deleted contents.
 
 use std::{
     cmp::Reverse,
     collections::BinaryHeap,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -35,13 +35,43 @@ pub struct Entry {
     id: String,
     // The same trash ID may be reused while a confirmation is open. Reject
     // the stale click if the file was replaced, even at an identical path.
-    identity: (u64, u64, i64, i64),
+    identity: Identity,
+}
+
+/// A reused name or inode must not inherit an earlier confirmation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Identity {
+    dev: u64,
+    ino: u64,
+    changed: (i64, i64),
+}
+
+impl Identity {
+    /// Use only when our own unlink can have changed the timestamp. Normal
+    /// restore and delete checks include ctime to catch reused inode numbers.
+    pub(super) fn same_node(self, m: &fs::Metadata) -> bool {
+        (self.dev, self.ino) == (m.dev(), m.ino())
+    }
+}
+
+impl From<&fs::Metadata> for Identity {
+    fn from(m: &fs::Metadata) -> Self {
+        Self {
+            dev: m.dev(),
+            ino: m.ino(),
+            changed: (m.ctime(), m.ctime_nsec()),
+        }
+    }
+}
+
+pub(super) fn info_name(id: &OsStr) -> OsString {
+    let mut name = id.to_os_string();
+    name.push(".trashinfo");
+    name
 }
 
 fn info_path(root: &Path, id: &OsStr) -> PathBuf {
-    let mut name = id.to_os_string();
-    name.push(".trashinfo");
-    root.join("info").join(name)
+    root.join("info").join(info_name(id))
 }
 
 /// Query just one directory entry for the always-visible icon.
@@ -139,12 +169,7 @@ impl Entry {
             directory: metadata.is_dir(),
             original,
             id: id.to_owned(),
-            identity: (
-                metadata.dev(),
-                metadata.ino(),
-                metadata.ctime(),
-                metadata.ctime_nsec(),
-            ),
+            identity: Identity::from(&metadata),
         })
     }
 
