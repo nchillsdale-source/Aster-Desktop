@@ -1,13 +1,17 @@
 //! Agent Center has no daemon. The GTK owner creates a Desk only when the
 //! user opens the center in that workspace. A single dispatch queue keeps
 //! different projects from competing for GPU memory in the local service.
-mod context;
+mod actions;
+mod activity;
+pub(crate) mod context;
+mod delivery;
 mod model;
 mod sources;
 mod view;
 
 use crate::{assistant::ollama, config, shell::Shell, workspaces::Project};
 use context::Overview;
+use delivery::{Destination, Review, Running};
 use model::*;
 use std::{
     cell::{Cell, RefCell},
@@ -29,15 +33,15 @@ struct Key {
 
 struct Request {
     key: Key,
-    model: String,
-    text: String,
+    review: Review,
 }
 
 pub struct Center {
     shell: Weak<Shell>,
     desks: RefCell<BTreeMap<u64, Rc<Desk>>>,
+    journals: RefCell<BTreeMap<u64, Rc<RefCell<activity::Journal>>>>,
     waiting: RefCell<VecDeque<Request>>,
-    active: RefCell<Option<(Key, gio::Subprocess)>>,
+    active: RefCell<Option<(Key, Running)>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -45,9 +49,12 @@ enum Screen {
     #[default]
     New,
     Overview,
+    Actions,
+    Activity,
     Files,
     Preview,
     Review,
+    Copy,
     Task(u64),
 }
 
@@ -58,9 +65,15 @@ struct Desk {
     project: RefCell<Project>,
     view: glib::WeakRef<gtk::Box>,
     sidebar: glib::WeakRef<gtk::Box>,
+    activity_rows: glib::WeakRef<gtk::Box>,
+    activity_settings: glib::WeakRef<gtk::Button>,
     screen: Cell<Screen>,
     draft: RefCell<Draft>,
-    reviewed: RefCell<Option<String>>,
+    reviewed: RefCell<Option<Review>>,
+    actions: RefCell<actions::State>,
+    journal: Rc<RefCell<activity::Journal>>,
+    client_probe: RefCell<Option<crate::clients::Cancellation>>,
+    installation: RefCell<Option<Result<crate::clients::Installation, String>>>,
     jobs: RefCell<VecDeque<Job>>,
     next: Cell<u64>,
     notice: RefCell<Option<String>>,
@@ -78,19 +91,84 @@ impl Center {
         Rc::new(Self {
             shell,
             desks: RefCell::new(BTreeMap::new()),
+            journals: RefCell::default(),
             waiting: RefCell::default(),
             active: RefCell::default(),
         })
     }
 
-    pub fn panel(self: &Rc<Self>, project: &Project) -> gtk::Widget {
-        let desk = self
-            .desks
+    fn desk(self: &Rc<Self>, project: &Project) -> Rc<Desk> {
+        self.desks
             .borrow_mut()
             .entry(project.id)
             .or_insert_with(|| Desk::new(self, project))
-            .clone();
-        desk.panel()
+            .clone()
+    }
+
+    pub fn panel(self: &Rc<Self>, project: &Project) -> gtk::Widget {
+        self.desk(project).panel()
+    }
+
+    /// Navigation only. Neither the palette nor a keyboard shortcut has
+    /// authority to read a file, approve a proposal or start a command.
+    pub fn project_actions(self: &Rc<Self>, project: &Project) {
+        self.desk(project).go(Screen::Actions);
+    }
+
+    /// Copy only the current editor text. The sidebar's chat log, selected
+    /// model and any previous task attachments are outside this handoff.
+    pub fn stage_draft(self: &Rc<Self>, project: &Project, text: &str) -> Result<(), String> {
+        if !text.is_empty() && !project.access.local_ai && !project.access.external_ai {
+            // The task editor is hidden when both routes are disabled. Leave
+            // the draft in the caller's editor, where it is still accessible.
+            return Err("AI requests are off. Enable a destination in Workspace & AI before moving this draft.".into());
+        }
+        if text.len() > 8192 {
+            return Err("Shorten the draft to 8 KiB before creating a task.".into());
+        }
+        let desk = self.desk(project);
+        if !text.is_empty() {
+            let mut draft = desk.draft.borrow_mut();
+            if !draft.prompt.is_empty() || !draft.context.is_empty() {
+                return Err(
+                    "An agent draft is already open. Finish it in Agent Center first.".into(),
+                );
+            }
+            draft.prompt = text.to_owned();
+            draft.proposal = None;
+        }
+        desk.go(Screen::New);
+        Ok(())
+    }
+
+    /// Only the local action card sees this summary. It is never appended
+    /// to a conversation, exposed over MCP or sent to another client.
+    pub(crate) fn activity(&self) -> String {
+        let mut rows = Vec::new();
+        for desk in self.desks.borrow().values() {
+            if let Some(run) = &desk.actions.borrow().running {
+                rows.push(format!(
+                    "{} · {} · Running",
+                    desk.project.borrow().name,
+                    run.kind.title()
+                ));
+            }
+            for job in desk.jobs.borrow().iter().filter(|job| job.status.pending()) {
+                let provider = job.client.map_or("Ollama", |c| c.label());
+                rows.push(format!(
+                    "{} · {} · {} · {}",
+                    desk.project.borrow().name,
+                    job.role.name(),
+                    provider,
+                    job.status.label()
+                ));
+            }
+        }
+        if rows.is_empty() {
+            "No running or queued tasks in any workspace.".into()
+        } else {
+            rows.join("\n")
+        }
     }
 
     /// MCP may only *stage* plain text after a click in the desktop.
@@ -109,29 +187,51 @@ impl Center {
             .into_iter()
             .find(|r| r.name() == role)
             .ok_or("Unknown agent role.")?;
-        let desk = self
-            .desks
-            .borrow_mut()
-            .entry(project.id)
-            .or_insert_with(|| Desk::new(self, project))
-            .clone();
+        let desk = self.desk(project);
         {
             let mut draft = desk.draft.borrow_mut();
             if !draft.prompt.is_empty() || !draft.context.is_empty() {
                 return Err("Finish or clear the existing draft first.".into());
             }
+            // An MCP draft always starts local, even when another client
+            // was the last interactive choice in this project.
+            draft.client = None;
+            draft.proposal = None;
             draft.role = role;
             draft.prompt = text.into();
         }
-        desk.go(Screen::New);
-        desk.notice.replace(Some(
-            "Draft from a local MCP client. Check it before submitting.".into(),
-        ));
+        desk.reset_probe();
+        // A minimized panel can be restored without another render. Install
+        // the source warning together with the draft, before building its UI.
+        desk.go_with_notice(
+            Screen::New,
+            Some("Draft from a local MCP client. Check it before submitting."),
+        );
         Ok(())
     }
 
     fn get(&self, id: u64) -> Option<Rc<Desk>> {
         self.desks.borrow().get(&id).cloned()
+    }
+
+    /// The taskbar and workspace cards use the same accounting as the
+    /// permission and archive guards, including work in hidden projects.
+    pub fn queue(&self, project: u64) -> (usize, usize) {
+        let running = self
+            .active
+            .borrow()
+            .as_ref()
+            .is_some_and(|(key, _)| key.project == project);
+        let waiting = self
+            .waiting
+            .borrow()
+            .iter()
+            .filter(|request| request.key.project == project)
+            .count();
+        let action = self
+            .get(project)
+            .is_some_and(|d| d.actions.borrow().running.is_some());
+        (usize::from(running) + usize::from(action), waiting)
     }
 
     pub fn count(&self, project: Option<u64>) -> usize {
@@ -141,17 +241,28 @@ impl Center {
             .borrow()
             .as_ref()
             .is_some_and(|(key, _)| matches(*key));
+        let actions = self
+            .desks
+            .borrow()
+            .iter()
+            .filter(|(id, desk)| {
+                project.is_none_or(|selected| selected == **id)
+                    && desk.actions.borrow().running.is_some()
+            })
+            .count();
         self.waiting
             .borrow()
             .iter()
             .filter(|p| matches(p.key))
             .count()
             + usize::from(running)
+            + actions
     }
 
     pub fn forget(&self, id: u64) {
         if self.count(Some(id)) == 0 {
             self.desks.borrow_mut().remove(&id);
+            self.journals.borrow_mut().remove(&id);
         }
     }
 
@@ -160,15 +271,22 @@ impl Center {
             return;
         };
         let old = desk.project.replace(project.clone());
-        if old.access != project.access {
+        // A context adjustment changes only the model's token budget. Keep
+        // the user's draft and reviewed attachments intact for a retry.
+        if !old.access.same_permissions(project.access) || old.root != project.root {
             // Discard pending approvals on *any* policy change. In particular
             // never send a cached file snapshot after its grant was revoked.
             desk.reviewed.take();
+            desk.actions.replace(actions::State::default());
+            desk.draft.borrow_mut().proposal = None;
+            desk.reset_probe();
             desk.stop_read();
             desk.preview.take();
             desk.overview.take();
             desk.draft.borrow_mut().context.clear();
-            desk.screen.set(Screen::New);
+            if desk.screen.get() != Screen::Actions {
+                desk.screen.set(Screen::New);
+            }
             if !project.access.local_ai {
                 if let Some(discovery) = desk.discovery.take() {
                     discovery.force_exit();
@@ -202,40 +320,19 @@ impl Center {
             let Some(desk) = self.get(key.project) else {
                 continue;
             };
-            if !desk.project.borrow().access.local_ai {
+            if !request
+                .review
+                .destination
+                .permitted(desk.project.borrow().access)
+            {
                 desk.finish(
                     key.job,
                     Status::Stopped,
-                    "Local AI permission was turned off.".into(),
+                    "This destination is no longer allowed.".into(),
                 );
                 continue;
             }
-            let nested = self.shell.upgrade().is_some_and(|s| s.nested);
-            let guide = crate::guidance::Guide::new(&desk.project.borrow(), nested);
-            let body = ollama::question(guide.system(), &request.model, &[], &request.text);
-            let weak = Rc::downgrade(self);
-            let handle = ollama::request(Some(body), move |value| {
-                let Some(center) = weak.upgrade() else { return };
-                // Cancellation may have already advanced to the next request.
-                if center.active.borrow().as_ref().map(|(k, _)| *k) != Some(key) {
-                    return;
-                }
-                center.active.take();
-                if let Some(d) = center.get(key.project) {
-                    let reply = value.and_then(|v| ollama::answer(&v));
-                    let (status, result) = match reply {
-                        Ok(text) if text.len() <= MAX_ANSWER => (Status::Completed, text),
-                        Ok(_) => (
-                            Status::Failed,
-                            "Reply exceeds 64 KiB. Ask for a shorter answer.".into(),
-                        ),
-                        Err(error) => (Status::Failed, error),
-                    };
-                    d.finish(key.job, status, result);
-                }
-                center.dispatch();
-            });
-            match handle {
+            match self.start(&desk, request) {
                 Ok(process) => {
                     self.active.replace(Some((key, process)));
                     if let Some(row) = desk.jobs.borrow_mut().iter_mut().find(|j| j.id == key.job) {
@@ -258,7 +355,7 @@ impl Center {
             .is_some_and(|(k, _)| *k == key)
         {
             if let Some((_, process)) = self.active.take() {
-                process.force_exit();
+                process.stop();
             }
         } else {
             let mut pending = self.waiting.borrow_mut();
@@ -281,7 +378,7 @@ impl Center {
 impl Drop for Center {
     fn drop(&mut self) {
         if let Some((_, child)) = self.active.take() {
-            child.force_exit();
+            child.stop();
         }
     }
 }
@@ -297,6 +394,7 @@ impl Desk {
         let next = jobs.iter().map(|j| j.id).max().unwrap_or(0) + 1;
         let model = config::load_for::<String>(id, "agent-model");
         let draft = Draft {
+            client: config::load_for(id, "agent-client"),
             model,
             ..Draft::default()
         };
@@ -308,8 +406,14 @@ impl Desk {
             draft: RefCell::new(draft),
             view: Default::default(),
             sidebar: Default::default(),
+            activity_rows: Default::default(),
+            activity_settings: Default::default(),
             screen: Default::default(),
             reviewed: Default::default(),
+            actions: Default::default(),
+            journal: owner.journal(id),
+            client_probe: Default::default(),
+            installation: Default::default(),
             notice: Default::default(),
             models: Default::default(),
             discovery: Default::default(),
@@ -330,27 +434,32 @@ impl Desk {
     }
 
     fn save(&self) {
-        if !self.project.borrow().access.keep_results {
-            return;
-        }
-        let jobs = self.jobs.borrow();
-        let finished: Vec<_> = jobs.iter().filter(|j| !j.status.pending()).collect();
-        if config::save_for(self.id(), "agent-history", &finished).is_err() {
+        if self.write_history(None).is_err() {
             self.notice.replace(Some(
                 "Could not save results. This session still has a copy.".into(),
             ));
         }
     }
 
+    /// Commit a removal before discarding the in-memory row. If storage
+    /// is unavailable, a visible result still gives the user a retry path.
+    fn write_history(&self, exclude: Option<u64>) -> std::io::Result<()> {
+        if !self.project.borrow().access.keep_results {
+            return Ok(());
+        }
+        let jobs = self.jobs.borrow();
+        // A proposal may contain the complete replacement file. Keep it
+        // in this session only, regardless of the ordinary chat preference.
+        let finished: Vec<_> = jobs
+            .iter()
+            .filter(|j| Some(j.id) != exclude && !j.status.pending() && j.proposal.is_none())
+            .collect();
+        config::save_for(self.id(), "agent-history", &finished)
+    }
+
     fn finish(self: &Rc<Self>, job: u64, status: Status, answer: String) {
-        {
-            let mut jobs = self.jobs.borrow_mut();
-            let Some(row) = jobs.iter_mut().find(|j| j.id == job && j.status.pending()) else {
-                return;
-            };
-            row.status = status;
-            row.answer = answer;
-            trim_history(&mut jobs);
+        if !finish_job(&mut self.jobs.borrow_mut(), job, status, answer) {
+            return;
         }
         self.save();
         self.changed(job);
@@ -369,10 +478,16 @@ impl Desk {
     /// A background completion should not destroy an editor's focus or
     /// scroll position. Only repaint the whole center when viewing that job.
     fn changed(self: &Rc<Self>, job: u64) {
+        if let Some(row) = self.jobs.borrow().iter().find(|j| j.id == job) {
+            self.journal
+                .borrow_mut()
+                .update(activity::Origin::Task(job), row.status);
+        }
         if self.screen.get() == Screen::Task(job) {
             self.render();
         } else {
             self.fill_jobs();
+            self.refresh_activity();
         }
     }
 
@@ -412,7 +527,7 @@ impl Desk {
                     desk.model_error.replace(Some(error));
                 }
             }
-            if desk.screen.get() == Screen::New {
+            if desk.screen.get() == Screen::New && desk.draft.borrow().client.is_none() {
                 desk.render();
             }
         });
@@ -428,10 +543,20 @@ impl Desk {
     }
 
     fn review(self: &Rc<Self>) {
-        let request = self.draft.borrow().review();
+        let request = self.destination().and_then(|destination| {
+            let text = self.draft.borrow().review()?;
+            if let Destination::External(app) = &destination {
+                crate::clients::preflight(app.client, &text)?;
+            }
+            Ok(Review {
+                destination,
+                text,
+                proposal: self.draft.borrow().proposal,
+            })
+        });
         match request {
-            Ok(text) => {
-                self.reviewed.replace(Some(text));
+            Ok(review) => {
+                self.reviewed.replace(Some(review));
                 self.go(Screen::Review);
             }
             Err(err) => self.warn(err),
@@ -446,12 +571,11 @@ impl Desk {
             self.warn("Six tasks are already active. Wait for a result or stop a task.".into());
             return;
         }
-        let Some(text) = self.reviewed.take() else {
+        let Some(review) = self.reviewed.take() else {
             return;
         };
-        if !self.project.borrow().access.local_ai
-            || !self.models.borrow().contains(&self.draft.borrow().model)
-            || self.draft.borrow().review().as_deref() != Ok(text.as_str())
+        if !review.matches(&self.draft.borrow(), self.project.borrow().access)
+            || self.destination().is_err()
         {
             self.go(Screen::New);
             self.warn("The task changed. Check the model and review it again.".into());
@@ -459,22 +583,28 @@ impl Desk {
         }
         let id = self.next.get();
         self.next.set(id.wrapping_add(1));
-        let row = Job::new(id, &self.draft.borrow());
+        let mut row = Job::new(id, &self.draft.borrow());
+        if let Destination::External(app) = &review.destination {
+            row.model = format!("{} · {}", app.client.label(), app.model);
+        }
         let key = Key {
             project: self.id(),
             job: id,
         };
-        let request = Request {
-            key,
-            model: row.model.clone(),
-            text,
-        };
+        let request = Request { key, review };
         owner.waiting.borrow_mut().push_back(request);
+        self.journal.borrow_mut().record(
+            activity::Origin::Task(id),
+            row.client.map_or("Ollama", |client| client.label()),
+            row.role.name(),
+            Status::Queued,
+        );
         self.jobs.borrow_mut().push_front(row);
         {
             let mut draft = self.draft.borrow_mut();
             draft.prompt.clear();
             draft.context.clear();
+            draft.proposal = None;
         }
         self.go(Screen::Task(id));
         owner.dispatch();
@@ -483,6 +613,10 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
+        self.reset_probe();
+        if let Some(action) = self.actions.get_mut().running.take() {
+            action.cancel.store(true, Ordering::Release);
+        }
         if let Some(child) = self.discovery.take() {
             child.force_exit();
         }
