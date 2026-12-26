@@ -1,5 +1,7 @@
 //! Each feature owns a small, independently versionable JSON file. The terminal,
 //! menu and widget editor never rewrite each other's settings or clipboard data.
+pub(crate) mod setup;
+
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
