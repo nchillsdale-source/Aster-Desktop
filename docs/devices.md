@@ -1,6 +1,6 @@
 # Device controls
 
-Press **Ctrl+Alt+S** to open Aster Settings. Choose **Connections → Network & Wi-Fi** or **Bluetooth**, or open **Devices → Sound** or **Power & battery**. Each page checks its own devices on opening. **Refresh** updates the reading and the time it was checked. There is no background poll or automatic radio scan. Expand **more options** on a long list to see the remaining choices.
+Press **Ctrl+Alt+S** to open Aster Settings. Choose **Connections → Network & Wi-Fi** or **Bluetooth**, or open **Devices → Sound** or **Power & Battery**. Each page checks its own devices on opening. **Refresh** updates the reading and the time it was checked. There is no background poll or automatic radio scan. Expand **more options** on a long list to see the remaining choices.
 
 For quick access press **Ctrl+Alt+N** and choose **System**. Use **Left** or **Right** on the tabs to switch between System and Notifications. Press **Tab** to reach the five shortcuts. Use arrow keys, **Home** or **End** to move between them, then press **Enter** to open a page. **Sharing** opens [Screen sharing](portals.md). Opening a shortcut never changes a setting.
 
@@ -8,13 +8,13 @@ Check marks identify connected devices, default audio endpoints and the active p
 
 **These are real computer controls, even in Aster’s Plasma preview and nested Aster session.** Changes can affect other applications, active network transfers and your keyboard or pointer. Read the confirmation before continuing. Closing a page cancels outstanding local work. The system service may already have accepted a change.
 
-After a Wi-Fi or Bluetooth scan, choose **Hide nearby**. Aster clears the list immediately while it refreshes connected networks or paired devices. Saved networks and pairings stay intact. A denied scan also hides cached nearby names. Choose **Scan** again to redisplay nearby results.
+After a Wi-Fi or Bluetooth scan, choose **Hide Nearby**. Aster clears the list immediately while it refreshes connected networks or paired devices. Saved networks and pairings stay intact. A denied scan also hides cached nearby names. Choose **Scan** again to redisplay nearby results.
 
 ## Network & Wi-Fi
 
-- Check the adapter name and current connection. **Turn on** and **Turn off** affect all Wi-Fi adapters. A hardware or airplane-mode block can prevent activation.
+- Check the adapter name and current connection. **Turn On** and **Turn Off** affect all Wi-Fi adapters. A hardware or airplane-mode block can prevent activation.
 - Select **Scan** beside Wi-Fi to request nearby networks. Compare the name, signal and advertised security. A familiar name alone cannot establish trust. Aster reports completion only when NetworkManager supplies a newer scan timestamp. If it shows the current list instead, wait a moment and select **Refresh**. [NetworkManager wireless API](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Device.Wireless.html)
-- **Connect** asks NetworkManager to choose a compatible profile for the selected access point or wired interface. **Join once** requests a temporary profile limited to the signed-in account, with automatic reconnection off. NetworkManager removes it on disconnect. [Connection permissions](https://networkmanager.dev/docs/api/latest/settings-connection.html) Your desktop handles any password prompt and its own storage policy. Hidden networks, new enterprise credentials and unusual IP settings may need setup in the distribution’s connection editor. [NetworkManager activation options](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html)
+- **Connect** asks NetworkManager to choose a compatible profile for the selected access point or wired interface. **Join Once** requests a temporary profile limited to the signed-in account, with automatic reconnection off. NetworkManager removes it on disconnect. [Connection permissions](https://networkmanager.dev/docs/api/latest/settings-connection.html) Your desktop handles any password prompt and its own storage policy. Hidden networks, new enterprise credentials and unusual IP settings may need setup in the distribution’s connection editor. [NetworkManager activation options](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.html)
 - **Disconnect** drops the link and suppresses automatic reconnection on that interface until manual activation. Keep a fallback connection if working remotely. [NetworkManager device API](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Device.html)
 
 An accepted request can still be waiting for credentials or network setup. Aster checks the activation state for a short time. If it still says connecting, complete any system prompt and refresh to verify the link. Aster makes no internet connectivity probe. Each snapshot considers the first 32 interfaces, shows up to six Ethernet or Wi-Fi adapters and offers up to 12 networks per adapter from its first 48 access points.
@@ -39,9 +39,9 @@ Opening this page can start installed power services through [D-Bus activation](
 
 **Battery** shows the charge gauge for the system battery or UPS and any available time estimate. Missing readings leave the gauge hidden. When UPower is unavailable, check **System** for basic power information. [UPower display device](https://upower.freedesktop.org/docs/UPower.html)
 
-**Display brightness** reads the kernel’s backlight range. Move the slider and select **Set**. Aster asks logind to set 5–100%, rounded to a nonzero hardware step. This requires an active local session. External displays without a kernel backlight use their own controls. [Linux backlight interface](https://www.kernel.org/doc/html/latest/gpu/backlight.html) and [logind session controls](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
+**Display Brightness** reads the kernel’s backlight range. Move the slider and select **Set**. Aster asks logind to set 5–100%, rounded to a nonzero hardware step. This requires an active local session. External displays without a kernel backlight use their own controls. [Linux backlight interface](https://www.kernel.org/doc/html/latest/gpu/backlight.html) and [logind session controls](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html)
 
-**Power profile** offers the choices reported by power-profiles-daemon or a compatible provider. Select **Use** and confirm. A manual switch can cancel temporary performance or energy-saving requests from other apps. Hardware or thermal limits can still reduce performance. [Power Profiles API](https://upower.pages.freedesktop.org/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html)
+**Power Profile** offers the choices reported by power-profiles-daemon or a compatible provider. Select **Use** and confirm. A manual switch can cancel temporary performance or energy-saving requests from other apps. Hardware or thermal limits can still reduce performance. [Power Profiles API](https://upower.pages.freedesktop.org/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html)
 
 ## Authorization and privacy
 
