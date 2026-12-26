@@ -1,7 +1,7 @@
 //! All tabs share these GTK controls. Only the displayed view is connected
 //! to the model, avoiding a second, hidden icon layout on every refresh.
 use super::model::{Order, Preferences};
-use crate::ui;
+use crate::{locale::tr, ui};
 use gtk::prelude::*;
 
 pub(super) struct View {
@@ -30,6 +30,7 @@ pub(super) struct View {
     pub message: gtk::Label,
     pub status: gtk::Label,
     pub space: gtk::Label,
+    pub empty_bin: gtk::Button,
     pub paging: gtk::Box,
     pub range: gtk::Label,
     pub previous: gtk::Button,
@@ -41,6 +42,7 @@ pub(super) struct View {
     pub bookmark: gtk::Button,
     pub list: gtk::Button,
     pub grid: gtk::Button,
+    pub options: gtk::Button,
     pub preview: gtk::Button,
     pub toggle: gtk::Button,
     pub find: gtk::Button,
@@ -181,6 +183,33 @@ fn scroller(widget: &impl IsA<gtk::Widget>, horizontal: bool) -> gtk::ScrolledWi
     scroller
 }
 
+/// GTK starts a TreeView's vertical scrollbar below its headers, leaving
+/// the corner above it transparent. Continue the header across just that
+/// space without adding a column or covering any part of the drag target.
+fn continue_header(scroll: &gtk::ScrolledWindow, tree: &gtk::TreeView) {
+    let Some(header) = tree.column(0).and_then(|column| column.button()) else {
+        return;
+    };
+    let Some(bar) = scroll.vscrollbar() else {
+        return;
+    };
+    scroll.connect_draw(glib::clone!(@weak header, @weak bar => @default-return glib::Propagation::Proceed, move |scroll, cr| {
+        if bar.is_mapped() && header.is_mapped() {
+            // Use actual geometry for large text, different themes and RTL.
+            if let Some((x, height)) = bar.translate_coordinates(scroll, 0, 0) {
+                let width = f64::from(bar.allocated_width());
+                let style = header.style_context();
+                style.save();
+                style.set_state(gtk::StateFlags::NORMAL);
+                gtk::render_background(&style, cr, x.into(), 0., width, height.into());
+                gtk::render_frame(&style, cr, x.into(), 0., width, height.into());
+                style.restore();
+            }
+        }
+        glib::Propagation::Proceed
+    }));
+}
+
 fn table() -> gtk::TreeView {
     use gtk::prelude::TreeViewColumnExt as Column;
     let tree = gtk::TreeView::new();
@@ -192,7 +221,7 @@ fn table() -> gtk::TreeView {
     tree.set_tooltip_column(5);
     for (number, (order, title)) in Order::ALL.iter().enumerate() {
         let column = gtk::TreeViewColumn::new();
-        column.set_title(title);
+        column.set_title(tr(title));
         column.set_clickable(true);
         column.set_resizable(true);
         column.set_expand(*order == Order::Name);
@@ -234,7 +263,13 @@ impl View {
         window.style_context().add_class("lumen");
         let header = ui::window::native("Lumen", "folder-open-symbolic", false);
         let tabs = flat_box("lumen-tabs", 4);
-        let strip = scroller(&tabs, true);
+        // Scroll full tab labels when space runs out. The default viewport
+        // squeezes each ellipsized label to a single … before it scrolls.
+        let viewport = gtk::Viewport::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+        viewport.set_shadow_type(gtk::ShadowType::None);
+        viewport.set_hscroll_policy(gtk::ScrollablePolicy::Natural);
+        viewport.add(&tabs);
+        let strip = scroller(&viewport, true);
         // A scrollbar below the tabs would make this header taller than
         // the other native windows. Permit wheel and touchpad navigation,
         // with the active tab kept in view by Browser::tab_strip.
@@ -259,15 +294,14 @@ impl View {
             adjustment.set_value(adjustment.value() + shift * adjustment.page_size().min(110.));
             glib::Propagation::Stop
         });
-        strip.set_hexpand(true);
-        strip.set_min_content_width(92);
+        // Keep the tabs and + together beside the Lumen name. Only the
+        // tabs scroll, so the button stays reachable on a narrow window
+        // and the spare title-bar space after it stays available to drag.
         strip.set_propagate_natural_width(true);
-        let new_tab = button("new-tab", "list-add-symbolic", "New tab · Ctrl+T");
-        let title = ui::hbox(5);
-        title.pack_start(&strip, true, true, 0);
-        title.add(&new_tab);
-        header.set_custom_title(Some(&title));
-        let more = button("menu", "open-menu-symbolic", "Lumen menu · F10");
+        let new_tab = button("new-tab", "list-add-symbolic", tr("New Tab · Ctrl+T"));
+        header.pack_start(&strip);
+        header.pack_start(&new_tab);
+        let more = button("menu", "open-menu-symbolic", tr("Lumen Menu · F10"));
         header.pack_end(&more);
         header.show_all();
         window.set_titlebar(Some(&header));
@@ -277,12 +311,12 @@ impl View {
         let toggle = button(
             "sidebar",
             "sidebar-show-symbolic",
-            "Show or hide places · F9",
+            tr("Show or Hide Places · F9"),
         );
-        let back = button("back", "go-previous-symbolic", "Back · Alt+Left");
-        let forward = button("forward", "go-next-symbolic", "Forward · Alt+Right");
-        let up = button("up", "go-up-symbolic", "Parent folder · Alt+Up");
-        let reload = button("reload", "view-refresh-symbolic", "Refresh · F5");
+        let back = button("back", "go-previous-symbolic", tr("Back · Alt+Left"));
+        let forward = button("forward", "go-next-symbolic", tr("Forward · Alt+Right"));
+        let up = button("up", "go-up-symbolic", tr("Parent Folder · Alt+Up"));
+        let reload = button("reload", "view-refresh-symbolic", tr("Refresh · F5"));
         for b in [&toggle, &back, &forward, &up, &reload] {
             bar.add(b);
         }
@@ -297,34 +331,48 @@ impl View {
             .connect_changed(|a| a.set_value(a.upper() - a.page_size()));
         path.add_named(&crumb_scroll, "crumbs");
         let location = gtk::Entry::new();
-        ui::accessible_name(&location, "Folder path");
+        ui::accessible_name(&location, tr("Folder Path"));
         location.set_widget_name("lumen-location");
         location.set_width_chars(6);
-        location.set_placeholder_text(Some("Enter a folder path"));
+        location.set_placeholder_text(Some(tr("Enter a folder path")));
         path.add_named(&location, "location");
         bar.pack_start(&path, true, true, 3);
         let bookmark = button(
             "bookmark",
             "non-starred-symbolic",
-            "Bookmark this folder · Ctrl+D",
+            tr("Bookmark This Folder · Ctrl+D"),
         );
-        let add = button("new", "folder-new-symbolic", "New folder · Ctrl+Shift+N");
-        let find = button("find", "edit-find-symbolic", "Find files · Ctrl+F");
-        let list = button("view-list", "view-list-symbolic", "Details view · Ctrl+1");
-        let grid = button("view-grid", "view-grid-symbolic", "Icon view · Ctrl+2");
+        let add = button(
+            "new",
+            "folder-new-symbolic",
+            tr("New Folder · Ctrl+Shift+N"),
+        );
+        let find = button("find", "edit-find-symbolic", tr("Find Files · Ctrl+F"));
+        let list = button(
+            "view-list",
+            "view-list-symbolic",
+            tr("Details View · Ctrl+1"),
+        );
+        let grid = button("view-grid", "view-grid-symbolic", tr("Icon View · Ctrl+2"));
+        let options = button("view-options", "aster-settings", tr("View Options…"));
         let preview = button(
             "preview-toggle",
             "view-dual-symbolic",
-            "Show or hide preview · F4",
+            tr("Show or Hide Preview · F4"),
         );
-        for b in [&bookmark, &add, &find, &list, &grid, &preview] {
+        for b in [&bookmark, &add, &find, &list, &grid, &options, &preview] {
             bar.add(b);
         }
         root.add(&bar);
         let notice = flat_box("lumen-notice", 5);
-        let message = ui::paragraph("", "warning");
+        let message = ui::paragraph("", "lumen-notice-text");
         message.set_widget_name("lumen-message");
-        let close = button("dismiss", "window-close-symbolic", "Dismiss");
+        // Announce a changing status without taking focus from the files.
+        // Keep Dismiss outside the status label as a distinct control.
+        if let Some(info) = message.accessible() {
+            info.set_role(gtk::atk::Role::Statusbar);
+        }
+        let close = button("dismiss", "window-close-symbolic", tr("Dismiss"));
         close.connect_clicked(glib::clone!(@weak notice => move |_| notice.hide()));
         notice.pack_start(&message, true, true, 0);
         notice.add(&close);
@@ -338,22 +386,22 @@ impl View {
         sidebar.pack_start(&scroller(&places, false), true, true, 0);
         panes.add(&sidebar);
         let split = gtk::Paned::new(gtk::Orientation::Horizontal);
-        ui::accessible_name(&split, "Preview pane width");
+        ui::accessible_name(&split, tr("Preview Pane Width"));
         split.set_wide_handle(true);
         split.set_widget_name("lumen-divider");
         let center = ui::vbox(0);
         center.set_width_request(238);
         let search_row = flat_box("lumen-search", 7);
         let search = gtk::SearchEntry::new();
-        ui::accessible_name(&search, "Filter by name");
-        search.set_placeholder_text(Some("Filter by name"));
+        ui::accessible_name(&search, tr("Filter by name"));
+        search.set_placeholder_text(Some(tr("Filter by name")));
         search.set_widget_name("lumen-search");
         search.set_width_chars(8);
-        let below = gtk::CheckButton::with_label("Subfolders");
-        below.set_tooltip_text(Some(
+        let below = gtk::CheckButton::with_label(tr("Subfolders"));
+        below.set_tooltip_text(Some(tr(
             "Search descendants on this device. Skip symbolic links.",
-        ));
-        let clear = button("clear", "window-close-symbolic", "Close search · Esc");
+        )));
+        let clear = button("clear", "window-close-symbolic", tr("Close Search · Esc"));
         clear.connect_clicked(glib::clone!(@weak search => move |_| search.emit_stop_search()));
         search_row.pack_start(&search, true, true, 0);
         search_row.add(&below);
@@ -368,33 +416,36 @@ impl View {
             String::static_type(),
             String::static_type(),
             String::static_type(),
+            String::static_type(), // Optional, plain-text metadata for Tiles.
         ]);
         let table = table();
-        ui::accessible_name(&table, "Files and folders");
+        ui::accessible_name(&table, tr("Files and Folders"));
         let details = scroller(&table, false);
         details.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+        continue_header(&details, &table);
         body.add_named(&details, "table");
         let icons = gtk::IconView::new();
-        ui::accessible_name(&icons, "Files and folders");
+        ui::accessible_name(&icons, tr("Files and Folders"));
         icons.set_widget_name("lumen-icons");
         icons.set_selection_mode(gtk::SelectionMode::Multiple);
         icons.set_pixbuf_column(0);
-        icons.set_text_column(1);
         icons.set_tooltip_column(5);
-        icons.set_item_width(105);
-        icons.set_item_padding(8);
-        icons.set_column_spacing(3);
-        icons.set_row_spacing(7);
-        // GTK uses the same text cell for every tile. Clamp long names so
-        // a single deep result doesn't enlarge every row to paragraph height.
-        for cell in icons.cells() {
-            if let Some(text) = cell.downcast_ref::<gtk::CellRendererText>() {
-                text.set_ellipsize(pango::EllipsizeMode::End);
-                text.set_wrap_width(101);
-                text.set_wrap_mode(pango::WrapMode::WordChar);
-                text.set_fixed_size(-1, 40);
-            }
-        }
+        // GTK's automatic text column guesses a wrap width from the first
+        // icon and padding. That can make tighter spacing *wider*. Supply
+        // our own reusable cells and keep the filename first for ATK.
+        let name = gtk::CellRendererText::new();
+        name.set_ellipsize(pango::EllipsizeMode::End);
+        name.set_wrap_mode(pango::WrapMode::WordChar);
+        icons.pack_start(&name, false);
+        icons.add_attribute(&name, "text", 1);
+        let metadata = gtk::CellRendererText::new();
+        metadata.set_ellipsize(pango::EllipsizeMode::End);
+        metadata.set_single_paragraph_mode(true);
+        metadata.set_foreground(Some("#b7bfce"));
+        CellRendererExt::set_alignment(&metadata, 0.5, 0.5);
+        metadata.set_visible(false);
+        icons.pack_start(&metadata, false);
+        icons.add_attribute(&metadata, "text", 6);
         let tiles = scroller(&icons, false);
         body.add_named(&tiles, "icons");
         let empty = ui::paragraph("", "muted");
@@ -423,15 +474,29 @@ impl View {
         status.set_widget_name("lumen-status");
         footer.pack_start(&status, true, true, 0);
         let paging = ui::hbox(5);
-        let previous = button("previous-page", "go-previous-symbolic", "Previous page");
+        let previous = button("previous-page", "go-previous-symbolic", tr("Previous Page"));
         let range = ui::label("", "caption");
-        let next = button("next-page", "go-next-symbolic", "Next page");
+        let next = button("next-page", "go-next-symbolic", tr("Next Page"));
         paging.add(&previous);
         paging.add(&range);
         paging.add(&next);
         footer.add(&paging);
         let space = ui::label("", "caption");
         footer.add(&space);
+        // The bin action takes the place of the free-space label. Unlike
+        // another toolbar button it never squeezes the path or preview.
+        let empty_bin = ui::button(tr("Empty Recycle Bin…"), "secondary");
+        empty_bin.set_widget_name("lumen-empty-bin");
+        let bin_icon = ui::icon("user-trash-symbolic", 16);
+        bin_icon.set_margin_end(5);
+        empty_bin.set_image(Some(&bin_icon));
+        empty_bin.set_always_show_image(true);
+        ui::accessible_name(&empty_bin, tr("Empty Recycle Bin…"));
+        empty_bin.show_all();
+        empty_bin.hide();
+        empty_bin.set_no_show_all(true);
+        empty_bin.set_sensitive(false);
+        footer.add(&empty_bin);
         root.pack_end(&footer, false, true, 0);
         window.add(&root);
         root.show_all();
@@ -465,6 +530,7 @@ impl View {
             message,
             status,
             space,
+            empty_bin,
             paging,
             range,
             previous,
@@ -476,6 +542,7 @@ impl View {
             bookmark,
             list,
             grid,
+            options,
             preview,
             toggle,
             find,
