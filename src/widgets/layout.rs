@@ -322,7 +322,7 @@ mod tests {
 
     fn add(desktop: &mut Desktop, space: Point, recipe: Recipe) {
         let spot = desktop.place(&recipe, space);
-        desktop.widgets.push(Card { spot, recipe });
+        desktop.widgets.push(Card::new(recipe, spot));
     }
 
     fn assert_clear(desktop: &Desktop, space: Point) {
