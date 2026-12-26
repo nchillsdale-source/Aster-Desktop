@@ -81,9 +81,9 @@ fn choices(
     top.pack_start(
         &ui::label(
             if comparisons.is_some() {
-                "Groups to restore"
+                "Groups to Restore"
             } else {
-                "Groups to export"
+                "Groups to Export"
             },
             "pref-title",
         ),
@@ -168,7 +168,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
     }
     if let Ok(plan) = &plan {
         if let Some(previous) = plan.undo.clone().filter(|_| plan.pending.is_none()) {
-            let undo = action("Review undo", "undo", false);
+            let undo = action("Review Undo", "undo", false);
             undo.connect_clicked(
                 clone!(@weak root=>move |b|if b.is_mapped(){review(&root,previous.clone(),true)}),
             );
@@ -209,7 +209,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
             );
             text.set_widget_name("backup-pending");
             note.pack_start(&text, true, true, 0);
-            let cancel = action("Cancel restore", "cancel", false);
+            let cancel = action("Cancel Restore", "cancel", false);
             cancel.set_valign(gtk::Align::Center);
             cancel.connect_clicked(clone!(@weak root,@weak text=>move |b|{
                 if !b.is_mapped(){return}
@@ -233,9 +233,9 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
         return;
     }
     let button = if exporting {
-        action("Save backup", "save", true)
+        action("Save Backup", "save", true)
     } else {
-        action("Review backup", "review", true)
+        action("Review Backup", "review", true)
     };
     let selected = exporting.then(|| choices(&content, &GROUPS, &button, None));
     let path = picker::location(&content, exporting);
@@ -308,6 +308,25 @@ fn compare(root: &std::path::Path, next: &Snapshot, group: Group) -> Result<Vec<
         for (name, value) in &next.settings[file] {
             let saved = &current.settings[file][name];
             if saved != value {
+                // Profiles are stored as an array, but a reviewer needs
+                // to see exactly which view will change. Only present the
+                // entries that differ. An absent array restores defaults.
+                if group == Group::Lumen && name == "profiles" {
+                    let profile = |p: &serde_json::Value| match p["size"].as_u64() {
+                        Some(n) => format!("{}/4, {}", n + 1, describe(&p["spacing"])),
+                        None => describe(p),
+                    };
+                    for (i, mode) in schema::VIEW_MODES.iter().enumerate() {
+                        if saved[i] != value[i] {
+                            differences.push(format!(
+                                "{mode} · size, spacing    {} → {}",
+                                profile(&saved[i]),
+                                profile(&value[i])
+                            ));
+                        }
+                    }
+                    continue;
+                }
                 let setting = name.replace('_', " ").replace('.', " · ");
                 let prefix = if group.files().len() > 1 {
                     format!("{} · ", file.replace('-', " "))
@@ -377,9 +396,9 @@ fn review_ready(
     heading.pack_start(
         &ui::label(
             if undo {
-                "Undo last restore"
+                "Undo Last Restore"
             } else {
-                "Review backup"
+                "Review Backup"
             },
             "pref-title",
         ),
@@ -395,9 +414,9 @@ fn review_ready(
     ));
     let confirm = action(
         if undo {
-            "Undo on next start"
+            "Undo on Next Start"
         } else {
-            "Restore on next start"
+            "Restore on Next Start"
         },
         "confirm",
         true,
@@ -416,7 +435,7 @@ fn review_ready(
     if !changes.is_empty() {
         inspect(
             content,
-            "Compare with saved settings",
+            "Compare with Saved Settings",
             "Saved value → backup value for all groups. Only checked groups will be restored.",
             &changes,
         );
@@ -424,7 +443,7 @@ fn review_ready(
     let raw = serde_json::to_string_pretty(&snapshot.settings).unwrap_or_default();
     inspect(
         content,
-        "Inspect all values in this backup",
+        "Inspect All Values in This Backup",
         "A null value restores the default for that setting.",
         &raw,
     );
