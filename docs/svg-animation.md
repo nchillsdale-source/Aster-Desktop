@@ -1,6 +1,6 @@
 # Animated SVG wallpapers
 
-Open **Aster Settings → Wallpaper → Choose SVG…** or **Widgets → Change wallpaper → Choose SVG…**. Check the path and choose **Use wallpaper**. Each [workspace](workspaces.md) keeps its own copy. See [Wallpaper and motion](wallpapers.md) for playback controls and renderer diagnostics.
+Open **Aster Settings → Wallpaper → Choose SVG…** or **Widgets → Change Wallpaper → Choose SVG…**. Check the path and choose **Use Wallpaper**. Each [workspace](workspaces.md) keeps its own copy. See [Wallpaper and motion](wallpapers.md) for playback controls and renderer diagnostics.
 
 Aster samples declarative SVG animations by elapsed time. The same sampler handles [CSS keyframes](svg-css.md). It uses librsvg to rasterize reusable layers or whole frames, without a browser or JavaScript.
 
