@@ -44,12 +44,24 @@ impl Panel {
             .connect_size_allocate(glib::clone!(@weak self as panel => move |_,_| {
                 panel.sync_geometry();
             }));
+        // The panel's toplevel exists only after insertion. In a nested
+        // session this is the panel layer. A monitor handoff can remap it
+        // without resizing it. Refresh without duplicating listeners.
+        let watching = std::cell::Cell::new(false);
+        self.root.connect_map(glib::clone!(@weak self as panel => move |root| {
+            if !watching.replace(true) {
+                if let Some(window) = root.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok()) {
+                    panel.track_keyboard(&window);
+                }
+            }
+            panel.refresh();
+        }));
         self.revealer.connect_child_revealed_notify(
             glib::clone!(@weak self as panel => move |revealer| {
                 flag(&panel.root, "hidden-edge", !revealer.reveals_child());
             }),
         );
-        shell.window.connect_size_allocate(
+        shell.desktop_area().connect_size_allocate(
             glib::clone!(@weak self as panel => move |_, allocation| {
                 if panel.width.replace(allocation.width()) != allocation.width() {
                     glib::idle_add_local_once(glib::clone!(@weak panel => move || panel.style()));
@@ -63,6 +75,24 @@ impl Panel {
             .connect_menu_changed(glib::clone!(@weak self as panel => move || panel.refresh()));
     }
 
+    /// Keyboard navigation should hold a revealed panel open. Checking
+    /// focus alone would leave the panel stuck after a pointer click.
+    /// GTK tracks keyboard-visible focus and clears it on pointer input.
+    fn track_keyboard(self: &Rc<Self>, window: &gtk::Window) {
+        let update = glib::clone!(@weak self as panel => move |window: &gtk::Window, focus: Option<&gtk::Widget>| {
+            let active = window.is_active() && window.gets_focus_visible()
+                && focus.is_some_and(|widget| widget.is_ancestor(&panel.root));
+            if panel.navigating.replace(active) != active {
+                panel.refresh();
+            }
+        });
+        window.connect_set_focus(update.clone());
+        let refresh = move |window: &gtk::Window| update(window, window.focused_widget().as_ref());
+        window.connect_is_active_notify(refresh.clone());
+        window.connect_focus_visible_notify(refresh.clone());
+        refresh(window);
+    }
+
     pub(super) fn sync_geometry(&self) {
         if let Some(shell) = self.shell.upgrade() {
             shell.panel_geometry(self);
@@ -74,8 +104,8 @@ impl Panel {
 
     fn bounds(&self, shell: &Shell) -> Rect {
         let settings = self.settings.get();
-        let width = shell.window.allocated_width();
-        let height = shell.window.allocated_height();
+        let width = shell.desktop_area().allocated_width();
+        let height = shell.desktop_area().allocated_height();
         let gap = if settings.dock {
             settings.style().gap
         } else {
@@ -114,19 +144,25 @@ impl Panel {
             let drawer = Cover {
                 rect: Some(rect),
                 active: shell.terminal_focused(),
-                maximized: rect.2 >= shell.window.allocated_width()
-                    && rect.3 >= shell.window.allocated_height(),
+                maximized: rect.2 >= shell.desktop_area().allocated_width()
+                    && rect.3 >= shell.desktop_area().allocated_height(),
                 minimized: false,
             };
             if mode.hides_for(bar, drawer) {
                 return true;
             }
         }
-        self.windows.list().into_iter().any(|task| {
+        let connector = crate::nested::current_connector();
+        if connector.is_none() && crate::session::standalone() {
+            // Hotplug can leave us briefly without a known primary. Do
+            // not hide a usable panel because of a window on another head.
+            return false;
+        }
+        self.windows.covers(connector.as_deref(), |task, rect| {
             mode.hides_for(
                 bar,
                 Cover {
-                    rect: task.rect,
+                    rect,
                     active: task.active,
                     maximized: task.maximized || task.fullscreen,
                     minimized: task.minimized,
@@ -145,7 +181,10 @@ impl Panel {
             return;
         };
         let prefs = self.settings.get();
-        let menu = shell.has_popup() || self.tasks.menu_open();
+        let menu = shell.has_popup()
+            || self.tasks.menu_open()
+            || self.navigating.get()
+            || crate::indicators::menu_open(&self.indicators);
         let mode = prefs.visibility;
         let show = mode.show(self.covered(&shell, mode), self.hovering.get(), menu);
         let immediate = menu || mode == Visibility::Always;
