@@ -115,12 +115,32 @@ impl Shell {
         next.save(&self.workspaces.borrow())?;
         self.workspace_revision
             .set(self.workspace_revision.get().wrapping_add(1));
-        self.close();
-        self.clear_minimized();
+        if changed {
+            self.workspace_session
+                .set(self.workspace_session.get().wrapping_add(1));
+            self.dismiss_all_tools();
+        } else {
+            // Archiving an inactive workspace changes the registry but
+            // keeps the current desktop, drafts and file access intact.
+            self.invalidate_registry_views(false);
+            self.close_page(Page::Workspaces);
+        }
         self.workspaces.replace(next);
         if changed {
             self.bridge.invalidate("The active workspace changed.");
             self.mount_project();
+            // Wait until the workspace picker has finished its own navigation.
+            // A fast second switch must not resurrect the previous handoff.
+            let revision = self.workspace_revision.get();
+            let weak = self.owner.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(shell) = weak
+                    .upgrade()
+                    .filter(|s| s.workspace_revision.get() == revision)
+                {
+                    shell.show_handoff_if_enabled();
+                }
+            });
             self.message(&format!("Workspace · {}", self.project().name));
         } else {
             self.taskbar()
@@ -133,12 +153,19 @@ impl Shell {
     pub fn switch_workspace(&self, id: u64) -> Result<(), String> {
         let mut next = self.workspace_registry();
         next.select(id)?;
+        if id == self.project().id {
+            return Ok(());
+        }
         self.commit_workspace(next)
     }
 
     pub fn open_project(&self, path: &Path, name: &str) -> Result<(), String> {
         let mut next = self.workspace_registry();
         next.open(path, name)?;
+        if next.active().id == self.project().id {
+            self.close_page(Page::Workspaces);
+            return Ok(());
+        }
         self.commit_workspace(next)
     }
 
@@ -187,7 +214,7 @@ impl Shell {
         }
         self.workspace_revision
             .set(self.workspace_revision.get().wrapping_add(1));
-        self.clear_minimized();
+        self.invalidate_registry_views(self.project().id == id);
         self.workspaces.replace(next);
         self.agents.configure(&project);
         self.assistant.configure(&project);
@@ -199,6 +226,10 @@ impl Shell {
                 .invalidate("The active workspace settings changed.");
             self.assistant.select(&project);
             self.identify(&project);
+            if let Some(heading) = self.handoff_heading.upgrade() {
+                heading.set_text(&project.name);
+                heading.set_tooltip_text(Some(&project.name));
+            }
         } else {
             self.taskbar()
                 .tasks()
