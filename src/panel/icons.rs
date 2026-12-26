@@ -56,8 +56,9 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
             Glyph::Bin => "aster-bin",
             Glyph::Clipboard => "aster-clipboard",
             Glyph::Files => "aster-files",
+            Glyph::Logo => "aster-logo",
             Glyph::Keyboard => "aster-keyboard",
-            Glyph::Widgets => "aster-widgets",
+            Glyph::Widgets => crate::widgets::ICON,
             Glyph::Terminal => "aster-terminal",
             Glyph::Settings => "aster-settings",
             Glyph::Power => "aster-power",
@@ -98,13 +99,19 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
         };
         match mark {
             Glyph::Logo => {
+                // A simplified, recognizable flower when librsvg is absent.
                 c.translate(12., 12.);
-                c.set_source_rgb(1., 0.70, 0.54);
-                c.set_line_width(3.8);
-                for _ in 0..8 {
-                    line(&[(0., -3.), (0., -9.2)]);
-                    c.rotate(TAU / 8.);
+                for i in 0..11 {
+                    c.rotate(TAU / 11.);
+                    c.move_to(0., -1.);
+                    c.curve_to(-4., -5., -1., -8., 0., -11.);
+                    c.curve_to(3., -8., 2.8, -4., 0., -1.);
+                    c.set_source_rgb(0.66 + 0.1 * (i % 2) as f64, 0.47, 0.95);
+                    let _ = c.fill();
                 }
+                c.set_source_rgb(1., 0.70, 0.17);
+                c.arc(0., 0., 2.4, 0., TAU);
+                let _ = c.fill();
             }
             Glyph::Search => {
                 c.arc(10.4, 10.4, 7., 0., TAU);
@@ -296,6 +303,10 @@ pub(super) fn flag(widget: &impl IsA<gtk::Widget>, name: &str, value: bool) {
 impl Tool {
     pub fn new(mark: Glyph, title: &str, hint: &str, action: impl Fn() + 'static) -> Self {
         let button = gtk::Button::new();
+        // A popup returns focus to its previous owner. Keep a pointer
+        // click from making the shortcut that owner, just like app pins.
+        // The button remains reachable with Tab and the keyboard menu key.
+        button.set_focus_on_click(false);
         button.set_no_show_all(true);
         let content = ui::hbox(8);
         let image = glyph(mark, &button);
