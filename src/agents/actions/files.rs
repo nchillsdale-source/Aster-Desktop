@@ -105,7 +105,7 @@ pub(in crate::agents) struct Snapshot {
 
 /// Reject directional controls and invisible separators that can make a
 /// plain-text review say something different from the bytes being written.
-pub(super) fn check_text(text: &str) -> Result<(), String> {
+pub(in crate::agents) fn check_text(text: &str) -> Result<(), String> {
     if text.len() as u64 > context::MAX_FILE {
         return Err("Use at most 16 KiB of UTF-8 text per file.".into());
     }
