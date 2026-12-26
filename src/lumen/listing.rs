@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 /// The paths and sort keys live on the Rust side. Limit GTK and the icon
 /// layout to one page, even in directories containing thousands of files.
-const PAGE: usize = 400;
+pub(super) const PAGE: usize = 400;
 
 impl Browser {
     pub(super) fn cancel_scan(&self) {
@@ -94,8 +94,12 @@ impl Browser {
         glib::MainContext::default().spawn_local(async move {
             let work = token.clone();
             let result = gio::spawn_blocking(move || plan.run(&work)).await;
-            if token.load(Ordering::Relaxed) { return; }
-            let Some(browser) = owner.upgrade() else { return };
+            if token.load(Ordering::Relaxed) {
+                return;
+            }
+            let Some(browser) = owner.upgrade() else {
+                return;
+            };
             browser.current.take();
             let departed = browser.scan_departures.take();
             browser.view.spinner.stop();
@@ -115,8 +119,10 @@ impl Browser {
                         browser.detach_device(root);
                         return;
                     }
-                    let position = place.selected.first().and_then(|first|
-                        listing.entries.iter().position(|e| &e.path == first));
+                    let position = place
+                        .selected
+                        .first()
+                        .and_then(|first| listing.entries.iter().position(|e| &e.path == first));
                     browser.page.set(position.map_or(place.page, |i| i / PAGE));
                     drop(tabs);
                     browser.listing.replace(listing);
@@ -128,11 +134,15 @@ impl Browser {
                 other => {
                     let why = match other {
                         Ok(Err(error)) => error.to_string(),
-                        _ => "The directory reader stopped.".into(),
+                        _ => tr("The directory reader stopped.").into(),
                     };
                     browser.clear();
-                    browser.view.empty_message(&format!("Could not open this folder.\n{why}\n\nTry Back or choose a different location."));
-                    browser.view.status.set_text("Folder unavailable");
+                    browser.view.empty_message(&format!(
+                        "{}\n{why}\n\n{}",
+                        tr("Could not open this folder."),
+                        tr("Try Back or choose a different location.")
+                    ));
+                    browser.view.status.set_text(tr("Folder unavailable"));
                 }
             }
             if browser.changed_during_scan.replace(false) {
@@ -159,6 +169,7 @@ impl Browser {
 
     pub(super) fn clear(&self) {
         self.rendering.set(true);
+        self.thumbnails.reset();
         self.preview.stop();
         let view = &self.view;
         view.table.set_model(gtk::TreeModel::NONE);
@@ -166,15 +177,16 @@ impl Browser {
         view.model.clear();
         self.listing.take();
         self.page.set(0);
-        view.empty_message("Loading…");
+        view.empty_message(tr("Loading…"));
         self.show_listing("empty");
-        view.status.set_text("Reading folder…");
+        self.update_bin_action();
+        view.status.set_text(tr("Reading folder…"));
         view.space.set_text("");
         view.paging.hide();
         self.rendering.set(false);
     }
 
-    pub(super) fn page_by(&self, forward: bool) {
+    pub(super) fn page_by(self: &Rc<Self>, forward: bool) {
         let last = self.listing.borrow().entries.len().saturating_sub(1) / PAGE;
         let page = self.page.get();
         let target = if forward {
@@ -196,8 +208,9 @@ impl Browser {
         self.render();
     }
 
-    pub(super) fn render(&self) {
+    pub(super) fn render(self: &Rc<Self>) {
         self.rendering.set(true);
+        self.thumbnails.reset();
         let view = &self.view;
         let listing = self.listing.borrow();
         let total = listing.entries.len();
@@ -209,6 +222,8 @@ impl Browser {
         let selected = place.selected.iter().collect::<HashSet<_>>();
         let prefs = self.prefs.borrow();
         let grid = prefs.grid;
+        let options = self.views.get();
+        let icon_size = options.size();
         view.table.set_model(gtk::TreeModel::NONE);
         view.icons.set_model(gtk::TreeModel::NONE);
         view.model.clear();
@@ -221,12 +236,8 @@ impl Browser {
             });
         }
         let mut restore = Vec::new();
+        let mut cursor_index = 0;
         for (index, entry) in listing.entries[offset..end].iter().enumerate() {
-            let icon_size = if grid {
-                icons::Size::Grid
-            } else {
-                icons::Size::Details
-            };
             let pixbuf = self.icons.borrow_mut().get(entry.icon, icon_size);
             let size = if entry.folder || entry.link {
                 "—".into()
@@ -235,12 +246,12 @@ impl Browser {
             };
             let hint = entry.original.as_deref().map_or_else(
                 || display(&entry.path),
-                |original| format!("Restore to {}", display(original)),
+                |original| format!("{} {}", tr("Restore to"), display(original)),
             );
             // GTK treats tooltip columns as Pango markup. Escape independently
             // from the visible filename, which is always a plain text cell.
             let tooltip = glib::markup_escape_text(&hint);
-            view.model.insert_with_values(
+            let iter = view.model.insert_with_values(
                 None,
                 &[
                     (0, &pixbuf),
@@ -251,10 +262,27 @@ impl Browser {
                     (5, &tooltip),
                 ],
             );
+            if options.mode == views::Mode::Tiles {
+                // Don't build a description for other layouts. Use a
+                // separate text cell so long names can't hide metadata.
+                let details = if entry.folder || entry.link {
+                    entry.kind.clone()
+                } else {
+                    format!("{size} · {}", entry.kind)
+                };
+                view.model.set_value(&iter, 6, &details.to_value());
+            }
             if selected.contains(&entry.path) {
+                if place.selected.first() == Some(&entry.path) {
+                    cursor_index = restore.len();
+                }
                 restore.push(gtk::TreePath::from_indicesv(&[index as i32]));
             }
         }
+        // Replacing either model clears its keyboard cursor, independently
+        // of the selection. Enter activates the cursor. Resolve its path in
+        // the new ordering, falling back to the first surviving selection.
+        let cursor = restore.get(cursor_index);
         let adjustment = if grid {
             view.tiles.vadjustment()
         } else {
@@ -262,29 +290,27 @@ impl Browser {
         };
         if total == 0 {
             view.empty_message(if !place.query.is_empty() {
-                "No matching files"
+                tr("No matching files")
             } else if self.trash() {
-                "The Recycle bin is empty"
+                tr("The Recycle Bin is empty.")
             } else {
-                "This folder is empty"
+                tr("This folder is empty")
             });
             self.show_listing("empty");
         } else if grid {
             view.icons.set_model(Some(&view.model));
-            let entering = view.empty_area.is_focus() || view.table.is_focus();
+            let entering =
+                view.empty_area.is_focus() || view.table.is_focus() || view.icons.is_focus();
             self.show_listing("icons");
             // A newly attached GtkIconView has no cursor. AT-SPI reports
             // focus on an icon only after a cursor exists. Set it when
             // entering the first screen of a listing, without scrolling
             // an existing view back to the top or selecting a file for
             // an operation the user hasn't requested.
-            if entering && place.scroll <= 0. {
+            if cursor.is_some() || (entering && place.scroll <= 0.) {
                 let first = gtk::TreePath::from_indicesv(&[0]);
-                view.icons.set_cursor(
-                    restore.first().unwrap_or(&first),
-                    gtk::CellRenderer::NONE,
-                    false,
-                );
+                view.icons
+                    .set_cursor(cursor.unwrap_or(&first), gtk::CellRenderer::NONE, false);
                 view.icons.unselect_all();
             }
             for path in &restore {
@@ -293,19 +319,24 @@ impl Browser {
         } else {
             view.table.set_model(Some(&view.model));
             self.show_listing("table");
+            // set_cursor clears the previous selection. Install it before
+            // selecting all the other paths, including those above it.
+            if let Some(path) = cursor {
+                TreeViewExt::set_cursor(&view.table, path, gtk::TreeViewColumn::NONE, false);
+            }
             for path in &restore {
                 view.table.selection().select_path(path);
             }
         }
         view.paging.set_visible(total > PAGE);
         view.range
-            .set_text(&format!("{}–{end} of {total}", offset + 1));
+            .set_text(&format!("{}–{end} {} {total}", offset + 1, tr("of")));
         view.previous.set_sensitive(offset != 0);
         view.next.set_sensitive(end < total);
         view.space.set_text(
             &listing
                 .available
-                .map(|n| format!("{} free", glib::format_size(n)))
+                .map(|n| format!("{} {}", glib::format_size(n), tr("free")))
                 .unwrap_or_default(),
         );
         // Layout can resize the adjustment on the next frame. Reapply the
@@ -317,7 +348,7 @@ impl Browser {
             );
         } else {
             adjustment.set_value(0.);
-            if let Some(first) = restore.first() {
+            if let Some(first) = cursor {
                 if grid {
                     view.icons.scroll_to_path(first, false, 0., 0.);
                 } else {
@@ -335,7 +366,35 @@ impl Browser {
         drop(prefs);
         drop(listing);
         self.rendering.set(false);
+        self.update_bin_action();
         self.selection_changed();
+        self.schedule_thumbnails();
+    }
+
+    /// Place uses its first selected path to locate the right page after
+    /// sorting. Keep the focused file there without changing the order
+    /// returned to Copy, Cut or drag-and-drop. Never select a cursor-only
+    /// item, such as a row reached with Ctrl+Arrow.
+    pub(super) fn prefer_cursor(&self, selected: &mut [PathBuf]) {
+        if selected.len() < 2 {
+            return;
+        }
+        let row = if self.prefs.borrow().grid {
+            // Keyboard tooltip context asks GTK for the cursor path and
+            // ignores the coordinates. The normal gtk-rs cursor() binding
+            // requires a non-null cell even when only the item has focus.
+            self.view
+                .icons
+                .tooltip_context(&mut 0, &mut 0, true)
+                .map(|(_, row, _)| row)
+        } else {
+            self.view.table.cursor().0
+        };
+        if let Some(entry) = row.as_ref().and_then(|row| self.entry_at(row)) {
+            if let Some(index) = selected.iter().position(|path| path == &entry.path) {
+                selected.swap(0, index);
+            }
+        }
     }
 
     pub(super) fn selected(&self) -> Vec<PathBuf> {
@@ -400,30 +459,33 @@ impl Browser {
         if self.rendering.get() || self.closed.get() {
             return;
         }
-        let selection = self.selected();
+        let mut selection = self.selected();
         // A refresh keeps the old model usable while its replacement is
         // enumerated. A choice made in that interval supersedes the one
         // remembered when the scan started. Rendering changes are excluded
         // above, so row teardown cannot accidentally erase a selection.
         if self.current.borrow().is_some() {
+            self.prefer_cursor(&mut selection);
             self.tabs.borrow_mut()[self.active.get()].place.selected = selection.clone();
         }
         let listing = self.listing.borrow();
         let total = listing.entries.len();
         let mut status = match selection.len() {
-            0 if total == 1 => "1 item".to_string(),
-            0 => format!("{total} items"),
+            0 if total == 1 => tr("1 item").to_owned(),
+            0 => tr("{count} items").replace("{count}", &total.to_string()),
             1 => basename(&selection[0]),
-            n => format!("{n} selected"),
+            n => tr("{count} selected").replace("{count}", &n.to_string()),
         };
         if self.prefs.borrow().hidden && !self.trash() {
-            status.push_str("  ·  Hidden shown");
+            status.push_str("  ·  ");
+            status.push_str(tr("Hidden shown"));
         }
         if listing.skipped > 0 {
-            status.push_str(&format!("  ·  {} unavailable", listing.skipped));
+            status.push_str(&format!("  ·  {} {}", listing.skipped, tr("unavailable")));
         }
         if listing.limited {
-            status.push_str("  ·  Limit reached, refine search");
+            status.push_str("  ·  ");
+            status.push_str(tr("Limit reached, refine search"));
         }
         self.view.status.set_text(&status);
         self.view.status.set_tooltip_text(Some(&status));
