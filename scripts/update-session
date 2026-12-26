@@ -1,0 +1,128 @@
+#!/usr/bin/bash
+# Verify one signed Fedora Aster RPM. Always pin a full primary fingerprint
+# from a separate trusted source, never a short ID or the package itself.
+# The default is inspection. Only an explicitly confirmed --apply can install.
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+unset CDPATH
+umask 077
+
+usage() {
+    printf '%s\n' \
+        'Usage: scripts/update-session verify FINGERPRINT PUBLIC_KEY SIGNED_RPM' \
+        '       scripts/update-session {install|upgrade|rollback} FINGERPRINT PUBLIC_KEY SIGNED_RPM [--apply]' \
+        'Verify against a separately trusted primary fingerprint. No key is imported into system trust.' \
+        'Install, upgrade and rollback run a dependency check. --apply also requires administrator access and confirmation.' \
+        'Keep the previous signed RPM and public key for rollback. See docs/updates.md.'
+}
+fail() { printf 'update-session: %s\n' "$*" >&2; exit 1; }
+case ${1:-} in
+    -h|--help) usage; exit 0 ;;
+    verify|install|upgrade|rollback) action=$1 ;;
+    *) usage >&2; exit 2 ;;
+esac
+apply=false
+if (( $# == 5 )) && [[ $action != verify && $5 == --apply ]]; then
+    apply=true
+elif (( $# != 4 )); then
+    usage >&2; exit 2
+fi
+fingerprint=${2,,}
+[[ $fingerprint =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || fail 'Provide the full primary key fingerprint without spaces.'
+if $apply; then
+    (( EUID == 0 )) || fail 'An administrator must apply this local transaction.'
+    [[ -t 0 ]] || fail 'Interactive confirmation is required.'
+fi
+
+# Take a snapshot before verifying. Even if the original download changes
+# while the operator reviews it, RPM will only see the private, checked bytes.
+work=$(mktemp -d /tmp/aster-update.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$work"/{db,home,keys}
+package=$work/aster-desktop.rpm
+certificate=$work/aster.asc
+snapshot() {
+    [[ -f $1 && ! -L $1 ]] || fail 'Use a regular file, not a directory or link.'
+    local size
+    size=$(stat -c %s -- "$1")
+    (( size > 0 && size <= $3 )) || fail 'Expected a key up to 1 MiB and an RPM up to 1 GiB.'
+    # Recheck at open time. Replacing a local file with a pipe, symlink
+    # or growing file must not stall Settings or fill its temporary space.
+    dd if="$1" of="$2" iflag=nofollow,nonblock,count_bytes bs=1M count="$((size + 1))" status=none
+    [[ $(stat -c %s -- "$2") == "$size" ]] || fail 'An input changed during the copy.'
+}
+snapshot "$3" "$certificate" $((1024 * 1024))
+snapshot "$4" "$package" $((1024 * 1024 * 1024))
+# RPM accepts text manifests in some modes. Restrict the input to a single
+# binary package even before the first header parser touches it.
+[[ $(od -An -N4 -tx1 "$package" | tr -d ' ') == edabeedb ]] || fail 'Expected a binary RPM.'
+
+# Separate RPM's trust source from its installed-package database. The
+# per-transaction file keyring is reused even for the system dependency check.
+# A broad distro keyring must never authorize a replacement Aster package.
+clean=(/usr/bin/env -i PATH=/usr/bin:/bin HOME="$work/home" TMPDIR="$work" LC_ALL=C)
+trust=(--define '_keyring fs' --define "_keyringpath $work/keys"
+       --define "_keyring_lockpath $work/db/.keyring.lock" --define '_pkgverify_level all')
+keys() { "${clean[@]}" rpmkeys --dbpath "$work/db" "${trust[@]}" "$@"; }
+query() { "${clean[@]}" rpm --dbpath "$work/db" "${trust[@]}" --nomanifest -qp "$@" "$package"; }
+keys --import "$certificate"
+# Reject bundles. Checking that the right key is merely *present* would
+# allow a second key in the supplied file to sign an unrelated package.
+listing=$(keys --list)
+[[ $listing != *$'\n'* && ${listing%% *} == "$fingerprint" ]] ||
+    fail 'The public certificate must contain just the pinned primary key.'
+keys --checksig "$package" >/dev/null || fail 'Package signature or digest verification failed.'
+
+# A signed source RPM, a different package signed by the same key or a
+# package obsoleting another application is outside this tool's scope.
+format='%{NAME}.%{ARCH} %{OS} %{EPOCHNUM}:%{VERSION}-%{RELEASE}'
+identity=$(query --qf "$format%|SOURCEPACKAGE?{ source}:{}|%|OBSOLETENAME?{ obsoletes}:{}|")
+expected='^aster-desktop\.x86_64 linux ([0-9]+:[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\.fc45)$'
+[[ $identity =~ $expected ]] || fail 'Expected the Fedora 45 x86_64 Aster Desktop binary package.'
+target=${BASH_REMATCH[1]}
+scripts=$(query --scripts --triggers --filetriggers)
+[[ -z $scripts ]] || fail 'Unexpected package scriptlets or triggers.'
+printf 'Verified aster-desktop.x86_64  %s\nPinned key  %s\n' "$target" "$fingerprint"
+if [[ $action == verify ]]; then exit 0; fi
+
+# Read the installed database, never a profile-provided path. Querying all
+# matching names returns successful empty output only for a first install.
+installed() {
+    "${clean[@]}" rpm --query --all --queryformat "$format\n" aster-desktop
+}
+current=$(installed)
+transaction=(--upgrade)
+if [[ $action == install ]]; then
+    [[ -z $current ]] || fail 'Aster is installed. Use upgrade or rollback.'
+    previous='not installed'
+else
+    [[ $current =~ $expected ]] || fail 'Expected one installed Aster Desktop package for Fedora 45 x86_64.'
+    previous=${BASH_REMATCH[1]}
+    # Use RPM ordering, including epochs, prerelease tildes and release
+    # numbers. Package data is never interpolated into executable Lua.
+    direction=$("${clean[@]}" PREVIOUS="$previous" TARGET="$target" rpm --eval \
+        '%{lua:local a,b=rpm.ver(os.getenv("PREVIOUS")),rpm.ver(os.getenv("TARGET")); print(a<b and "upgrade" or b<a and "rollback" or "same")}')
+    [[ $direction != same ]] || fail 'This version is already installed.'
+    [[ $direction == "$action" ]] || fail "The selected version requires $direction."
+    if [[ $action == rollback ]]; then transaction+=(--oldpackage); fi
+fi
+printf 'Proposed %s  %s  ->  %s\n' "$action" "$previous" "$target"
+# No --force, --nodeps, network repository or changed signature policy.
+# Fetch missing dependencies separately through the system package manager.
+transact() {
+    ( umask 022; "${clean[@]}" rpm "${trust[@]}" --nomanifest "$@" "${transaction[@]}" "$package" )
+}
+transact --test
+if ! $apply; then
+    echo 'Preflight passed. No package was installed.'
+    exit 0
+fi
+printf 'Save your work and sign out of Aster first. Type %s to continue: ' "$action" >&2
+IFS= read -r answer && [[ $answer == "$action" ]] || fail 'Cancelled.'
+# A lengthy review may overlap another administrator's update. Let RPM
+# perform its own transaction checks again under its normal database lock.
+recheck=$(installed)
+[[ $recheck == "$current" ]] || fail 'The installed version changed. Review it again.'
+transact
+printf 'Aster Desktop %s complete. Keep your previous signed package for recovery.\n' "$action"
