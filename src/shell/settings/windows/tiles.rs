@@ -4,15 +4,15 @@ use super::{protocol::Zone, tr, ui};
 use gtk::prelude::*;
 
 pub(super) const TILES: [(Zone, &str); 9] = [
-    (Zone::TopLeft, "Top left"),
-    (Zone::Top, "Top half"),
-    (Zone::TopRight, "Top right"),
-    (Zone::Left, "Left half"),
+    (Zone::TopLeft, "Top Left"),
+    (Zone::Top, "Top Half"),
+    (Zone::TopRight, "Top Right"),
+    (Zone::Left, "Left Half"),
     (Zone::Center, "Center"),
-    (Zone::Right, "Right half"),
-    (Zone::BottomLeft, "Bottom left"),
-    (Zone::Bottom, "Bottom half"),
-    (Zone::BottomRight, "Bottom right"),
+    (Zone::Right, "Right Half"),
+    (Zone::BottomLeft, "Bottom Left"),
+    (Zone::Bottom, "Bottom Half"),
+    (Zone::BottomRight, "Bottom Right"),
 ];
 
 pub(super) fn title(zone: Zone) -> &'static str {
