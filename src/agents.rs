@@ -44,6 +44,15 @@ pub struct Center {
     active: RefCell<Option<(Key, Running)>>,
 }
 
+/// A handoff can describe work without borrowing or serializing private
+/// prompts, answers, attached files, terminal text or pending approvals.
+#[derive(Default)]
+pub(crate) struct Handoff {
+    pub draft: bool,
+    pub action: Option<&'static str>,
+    pub jobs: Vec<(u64, &'static str, &'static str)>,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Screen {
     #[default]
@@ -107,6 +116,19 @@ impl Center {
 
     pub fn panel(self: &Rc<Self>, project: &Project) -> gtk::Widget {
         self.desk(project).panel()
+    }
+
+    /// Iconifying a native Wayland window can leave GTK's widget tree
+    /// mapped. As with a preview unmap, drop a pending Apply/Run review
+    /// and stop any read preparing it. Keep the user's source draft and
+    /// leave actions that were already approved and started alone.
+    pub(crate) fn minimized(&self, project: u64) {
+        if let Some(desk) = self.get(project) {
+            if desk.reader.borrow().is_some() || desk.actions.borrow().review.is_some() {
+                desk.release_review();
+                desk.render();
+            }
+        }
     }
 
     /// Navigation only. Neither the palette nor a keyboard shortcut has
@@ -180,20 +202,59 @@ impl Center {
         role: &str,
         text: &str,
     ) -> Result<(), String> {
-        if !project.access.local_ai {
-            return Err("Local AI is off in the current workspace.".into());
-        }
         let role = Role::ALL
             .into_iter()
             .find(|r| r.name() == role)
             .ok_or("Unknown agent role.")?;
+        self.local_draft(
+            project,
+            role,
+            text,
+            "Draft from a local MCP client. Check it before submitting.",
+        )
+    }
+
+    /// The terminal and a manual paste from any app both end at an editable
+    /// local draft. No prior attachments, client choice or permission to
+    /// execute commands can cross this boundary.
+    pub(crate) fn troubleshoot(
+        self: &Rc<Self>,
+        project: &Project,
+        excerpt: &str,
+    ) -> Result<(), String> {
+        let task = format!("{DIAGNOSTIC_TEMPLATE}{excerpt}");
+        self.local_draft(
+            project,
+            Role::Debugger,
+            &task,
+            crate::locale::tr(
+                "Remove passwords, keys and private paths before sending to local Ollama.",
+            ),
+        )
+    }
+
+    fn local_draft(
+        self: &Rc<Self>,
+        project: &Project,
+        role: Role,
+        text: &str,
+        source: &'static str,
+    ) -> Result<(), String> {
+        use crate::locale::tr;
+
+        if !project.access.local_ai {
+            return Err(tr("Local AI is off in the current workspace.").into());
+        }
+        if text.len() > 8192 {
+            return Err(tr("Shorten the draft to 8 KiB before creating a task.").into());
+        }
         let desk = self.desk(project);
         {
             let mut draft = desk.draft.borrow_mut();
             if !draft.prompt.is_empty() || !draft.context.is_empty() {
-                return Err("Finish or clear the existing draft first.".into());
+                return Err(tr("Finish or clear the existing draft first.").into());
             }
-            // An MCP draft always starts local, even when another client
+            // An imported draft always starts local, even when another client
             // was the last interactive choice in this project.
             draft.client = None;
             draft.proposal = None;
@@ -203,15 +264,39 @@ impl Center {
         desk.reset_probe();
         // A minimized panel can be restored without another render. Install
         // the source warning together with the draft, before building its UI.
-        desk.go_with_notice(
-            Screen::New,
-            Some("Draft from a local MCP client. Check it before submitting."),
-        );
+        desk.go_with_notice(Screen::New, Some(source));
         Ok(())
     }
 
     fn get(&self, id: u64) -> Option<Rc<Desk>> {
         self.desks.borrow().get(&id).cloned()
+    }
+
+    /// Only summarize a desk already in memory. Constructing one here
+    /// would read history during startup or an ordinary project switch.
+    pub(crate) fn handoff(&self, id: u64) -> Handoff {
+        let Some(desk) = self.get(id) else {
+            return Handoff::default();
+        };
+        let draft = desk.draft.borrow();
+        let action = desk
+            .actions
+            .borrow()
+            .running
+            .as_ref()
+            .map(|a| a.kind.title());
+        let jobs = desk
+            .jobs
+            .borrow()
+            .iter()
+            .filter(|j| j.status != Status::Completed)
+            .map(|j| (j.id, j.role.name(), j.status.label()))
+            .collect();
+        Handoff {
+            draft: !draft.prompt.trim().is_empty() || !draft.context.is_empty(),
+            action,
+            jobs,
+        }
     }
 
     /// The taskbar and workspace cards use the same accounting as the
