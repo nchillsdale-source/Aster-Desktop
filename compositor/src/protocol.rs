@@ -3,6 +3,7 @@
 //! connectors, never window titles, process command lines or file names.
 //! Payloads are a single bounded JSON datagram. There are no path, launch,
 //! arbitrary input, session unlock or generic execution operations here.
+use super::effects::Effects;
 use serde::{Deserialize, Serialize};
 
 pub const PACKET_BYTES: usize = 32768;
@@ -117,6 +118,8 @@ pub struct LiveSlot {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Configure(Options),
+    Effects(Effects),
+    WindowRenderer,
     Inventory,
     Place(u64, Key, Zone),
     Restore(Vec<Slot>),
@@ -126,7 +129,19 @@ pub enum Request {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Configured,
+    WindowRenderer(WindowRenderer),
     Windows(Vec<LiveSlot>),
     Moved(usize),
     Unavailable,
+}
+
+/// This is a read-only snapshot of the compositor, distinct from the
+/// wallpaper's GTK context. A DRM primary node is a device selection,
+/// not a promise about every frame or every output on hybrid systems.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum WindowRenderer {
+    OpenGlEs(String),
+    PrimaryDrmNode(String),
+    Software,
 }
