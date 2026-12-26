@@ -83,10 +83,10 @@ struct Browser {
     previous: gtk::Button,
     next: gtk::Button,
     tabs: Option<[gtk::Button; 2]>,
-    _pin_watch: Option<Rc<dyn Fn()>>,
+    _pin_watch: Option<Rc<super::Observer>>,
 }
 
-/// A missing Start customization callback denotes Quick Launch, which starts
+/// A missing Start customization callback denotes Quick Launcher, which starts
 /// in a compact, searchable list of *all* apps regardless of Start settings.
 pub(super) fn build(
     launcher: &Launcher,
@@ -113,8 +113,16 @@ pub(super) fn build(
     entry.style_context().add_class("launch-search");
     search.pack_start(&entry, true, true, 0);
     if !quick {
+        if let Some(open) = launcher.open_help.borrow().clone() {
+            let guide = icon_button("aster-user-guide", tr("Aster User Guide · F1"));
+            guide.set_widget_name("start-user-guide");
+            guide.connect_clicked(clone!(@weak prefs.workspace as _current => move |b| {
+                if b.is_mapped() { open(false); }
+            }));
+            search.add(&guide);
+        }
         if let Some(open) = launcher.open_overview.borrow().clone() {
-            let overview = icon_button("aster-overview", tr("Window overview · Super+Tab"));
+            let overview = icon_button("aster-overview", tr("Window Overview · Super+Tab"));
             overview.set_widget_name("open-window-overview");
             overview.connect_clicked(clone!(@weak prefs.workspace as _current => move |b| {
                 if b.is_mapped() { open(); }
@@ -123,7 +131,7 @@ pub(super) fn build(
         }
     }
     if let Some(open) = launcher.open_palette.borrow().clone() {
-        let palette = icon_button("system-run-symbolic", tr("Command palette · Ctrl+Shift+P"));
+        let palette = icon_button("system-run-symbolic", tr("Command Palette · Ctrl+Shift+P"));
         palette.set_widget_name("open-command-palette");
         palette.connect_clicked(clone!(@weak prefs.workspace as _current => move |b|{
             if b.is_mapped() {open();}
@@ -138,7 +146,7 @@ pub(super) fn build(
             button.style_context().add_class("launch-tab");
             if let Some(accessible) = button.accessible() {
                 accessible.set_name(tr(SETTINGS));
-                accessible.set_description(tr("Open desktop preferences"));
+                accessible.set_description(tr("Open Desktop Preferences"));
             }
             button.connect_clicked(clone!(@weak prefs.workspace as _current => move |button| {
                 if button.is_mapped() {
@@ -153,7 +161,7 @@ pub(super) fn build(
             divider.set_margin_bottom(8);
             search.add(&divider);
         }
-        let customize = icon_button("preferences-system-symbolic", tr("Customize Start menu"));
+        let customize = icon_button("preferences-system-symbolic", tr("Customize Start Menu"));
         customize.connect_clicked(move |_| show());
         search.add(&customize);
     }
@@ -161,7 +169,10 @@ pub(super) fn build(
     let browser = Rc::new_cyclic(|weak: &std::rc::Weak<Browser>| Browser {
         _pin_watch: (!quick).then(|| {
             launcher.watch(
-                clone!(@weak prefs.workspace as _current, @strong weak => move || {
+                clone!(@weak prefs.workspace as _current, @strong weak => move |change| {
+                    if !matches!(change, super::Change::Shortcuts) {
+                        return; // Keep the open menu's original catalog.
+                    }
                     if let Some(browser) = weak.upgrade() {
                         browser.render();
                     }
@@ -179,11 +190,11 @@ pub(super) fn build(
         entry: entry.clone(),
         grid: gtk::Grid::new(),
         status: gtk::Label::new(None),
-        previous: icon_button("go-previous-symbolic", tr("Previous page (Page Up)")),
-        next: icon_button("go-next-symbolic", tr("Next page (Page Down)")),
+        previous: icon_button("go-previous-symbolic", tr("Previous Page (Page Up)")),
+        next: icon_button("go-next-symbolic", tr("Next Page (Page Down)")),
         tabs: (!quick).then(|| {
             [
-                gtk::Button::with_label(tr("All apps")),
+                gtk::Button::with_label(tr("All Apps")),
                 gtk::Button::with_label(tr("Favorites")),
             ]
         }),
@@ -282,7 +293,7 @@ impl Browser {
                 button.set_focus_on_click(false);
                 button.style_context().add_class("launch-tab");
                 button.set_tooltip_text(Some(if i == 0 {
-                    tr("All apps (Ctrl+1)")
+                    tr("All Apps (Ctrl+1)")
                 } else {
                     tr("Favorites (Ctrl+2)")
                 }));
@@ -374,6 +385,8 @@ impl Browser {
             Some(Hit::App(index)) => self.apps[index].name.as_str(),
             Some(Hit::Settings) => tr(SETTINGS),
             Some(Hit::Files) => "Lumen",
+            Some(Hit::Guide) => tr("Aster User Guide"),
+            Some(Hit::Setup) => tr("Quick Setup"),
             None => {
                 search.set_description(tr("No matching applications"));
                 return;
@@ -452,7 +465,7 @@ impl Browser {
                 "files",
                 "file browser",
                 "file manager",
-                &tr("File browser").to_lowercase(),
+                &tr("File Browser").to_lowercase(),
                 &tr("Files").to_lowercase(),
             ]
             .iter()
@@ -463,6 +476,34 @@ impl Browser {
             // apps and Favorites, where the user can pin or unpin it.
             matches.retain(|hit| !matches!(hit, Hit::App(i) if self.apps[*i].is_lumen()));
             matches.insert(0, Hit::Files);
+        }
+        if !self.favorites.get() && self.launcher.open_help.borrow().is_some() && query.len() >= 2 {
+            for (hit, name, terms) in [
+                (
+                    Hit::Setup,
+                    "Quick Setup",
+                    &["setup", "welcome", "first launch", "inicio"][..],
+                ),
+                (
+                    Hit::Guide,
+                    "Aster User Guide",
+                    &[
+                        "guide",
+                        "help",
+                        "user guide",
+                        "manual",
+                        "aster guide",
+                        "guía",
+                        "ayuda",
+                    ][..],
+                ),
+            ] {
+                if tr(name).to_lowercase().starts_with(&query)
+                    || terms.iter().any(|key| key.starts_with(&query))
+                {
+                    matches.insert(0, hit);
+                }
+            }
         }
         self.cursor.set(cursor.min(matches.len().saturating_sub(1)));
         self.matches.replace(matches);
@@ -489,7 +530,7 @@ impl Browser {
         if total == 0 {
             self.status.set_text("0 apps");
             let message = if self.favorites.get() && self.entry.text().is_empty() {
-                tr("Star an app in All apps to add it here.")
+                tr("Star an app in All Apps to add it here.")
             } else {
                 tr("No matching applications")
             };
@@ -499,9 +540,17 @@ impl Browser {
             self.grid.attach(&empty, 0, 0, 1, 1);
         } else {
             let count = match total {
-                1 if matches!(matches[0], Hit::Settings | Hit::Files) => tr("1 result").to_string(),
-                n if matches!(matches[0], Hit::Settings | Hit::Files)
-                    && n <= self.layout.capacity() =>
+                1 if matches!(
+                    matches[0],
+                    Hit::Settings | Hit::Files | Hit::Guide | Hit::Setup
+                ) =>
+                {
+                    tr("1 result").to_string()
+                }
+                n if matches!(
+                    matches[0],
+                    Hit::Settings | Hit::Files | Hit::Guide | Hit::Setup
+                ) && n <= self.layout.capacity() =>
                 {
                     format!("{n} {}", tr("results"))
                 }
@@ -530,10 +579,14 @@ impl Browser {
     fn item(self: &Rc<Self>, hit: Hit) -> gtk::Overlay {
         let app = match hit {
             Hit::App(index) => Some((index, &self.apps[index])),
-            Hit::Settings | Hit::Files => None,
+            Hit::Settings | Hit::Files | Hit::Guide | Hit::Setup => None,
         };
-        let builtin = if hit == Hit::Files {
-            ("Lumen", tr("File browser"))
+        let builtin = if hit == Hit::Guide {
+            (tr("Aster User Guide"), "F1")
+        } else if hit == Hit::Setup {
+            (tr("Quick Setup"), tr("Desktop"))
+        } else if hit == Hit::Files {
+            ("Lumen", tr("File Browser"))
         } else {
             (tr(SETTINGS), tr("Desktop"))
         };
@@ -559,9 +612,11 @@ impl Browser {
             if tile { 6 } else { 12 },
         );
         content.set_valign(gtk::Align::Center);
-        let image = if hit == Hit::Files {
+        let image = if hit == Hit::Guide {
+            icon("aster-user-guide", self.layout.icon)
+        } else if hit == Hit::Files {
             icon("folder-open-symbolic", self.layout.icon)
-        } else if hit == Hit::Settings {
+        } else if matches!(hit, Hit::Settings | Hit::Setup) {
             icon("preferences-system-symbolic", self.layout.icon)
         } else if let Some(gicon) = app.and_then(|(_, app)| app.info.icon()) {
             let image = gtk::Image::from_gicon(&gicon, gtk::IconSize::Dialog);
@@ -596,9 +651,9 @@ impl Browser {
         if let Some((index, app)) = app.filter(|_| self.tabs.is_some()) {
             let favorite = self.launcher.prefs.borrow().favorites.contains(&app.id);
             let (symbol, tip) = if favorite {
-                ("starred-symbolic", tr("Remove from favorites"))
+                ("starred-symbolic", tr("Remove from Favorites"))
             } else {
-                ("non-starred-symbolic", tr("Add to favorites"))
+                ("non-starred-symbolic", tr("Add to Favorites"))
             };
             let star = icon_button(symbol, tip);
             if let Some(accessible) = star.accessible() {
@@ -622,9 +677,9 @@ impl Browser {
 
             let pinned = self.launcher.pinned(&app.id);
             let title = if pinned {
-                tr("Unpin from taskbar")
+                tr("Unpin from Taskbar")
             } else {
-                tr("Pin to taskbar")
+                tr("Pin to Taskbar")
             };
             let pin = icon_button("view-pin-symbolic", title);
             pin.style_context().add_class("launch-pin");
@@ -674,14 +729,14 @@ impl Browser {
         let menu = actions::popup(&self.grid, button);
         let body = crate::ui::vbox(2);
         let pin = if self.launcher.pinned(&app.id) {
-            tr("Unpin from taskbar")
+            tr("Unpin from Taskbar")
         } else {
-            tr("Pin to taskbar")
+            tr("Pin to Taskbar")
         };
         let star = if self.launcher.prefs.borrow().favorites.contains(&app.id) {
-            tr("Remove from favorites")
+            tr("Remove from Favorites")
         } else {
-            tr("Add to favorites")
+            tr("Add to Favorites")
         };
         body.add(&actions::action(
             &menu,
@@ -730,6 +785,12 @@ impl Browser {
             return;
         }
         let Hit::App(index) = hit else {
+            if matches!(hit, Hit::Guide | Hit::Setup) {
+                if let Some(open) = self.launcher.open_help.borrow().clone() {
+                    open(hit == Hit::Setup);
+                }
+                return;
+            }
             let action = if hit == Hit::Files {
                 self.launcher.open_files.borrow().clone()
             } else {
@@ -740,7 +801,10 @@ impl Browser {
             }
             return;
         };
-        if let Err(error) = self.apps[index].launch(&self.entry.display()) {
+        if let Err(error) = self
+            .launcher
+            .launch(&self.apps[index], &self.entry.display(), &[])
+        {
             self.error(&format!("{} · {error}", tr("Couldn’t launch")));
             return;
         }
