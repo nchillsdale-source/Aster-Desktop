@@ -13,6 +13,7 @@ impl Assistant {
     }
 
     pub fn configure(&self, project: &Project) {
+        super::monitor::permission(project.id, project.access.local_ai);
         if let Some(chat) = self.chats.borrow().get(&project.id) {
             if !project.access.local_ai {
                 chat.models.borrow_mut().clear();
@@ -37,6 +38,7 @@ impl Assistant {
     }
 
     pub fn forget(&self, id: u64) {
+        super::monitor::permission(id, false);
         self.chats.borrow_mut().remove(&id);
     }
 
