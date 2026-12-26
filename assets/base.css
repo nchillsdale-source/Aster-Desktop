@@ -52,8 +52,35 @@ entry, .field {
 entry:focus, .field:focus { border-color: rgba(255,179,139,.8); }
 entry selection, textview selection { color: white; background: #775543; }
 separator { background: rgba(235,240,255,.12); min-width: 1px; min-height: 1px; }
-scrollbar { background: transparent; border: 0; }
-scrollbar slider { background: rgba(220,225,240,.32); border: none; min-width: 4px; }
+/* A four-pixel thumb inside a twelve-pixel hit target. GTK includes the
+ * transparent border when dragging. Keeping its total width constant also
+ * prevents text and file columns from shifting on hover. */
+scrollbar, scrollbar contents, scrollbar trough, scrollbar button {
+    background: transparent;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    min-height: 0;
+    border: 0;
+    box-shadow: none;
+}
+scrollbar slider, scrollbar.overlay-indicator slider {
+    background-color: rgba(186,196,218,.37);
+    background-image: none;
+    background-clip: padding-box;
+    border: 4px solid transparent;
+    border-radius: 12px;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+    transition: background-color 100ms ease-in-out;
+}
+scrollbar.vertical slider { min-width: 4px; min-height: 28px; }
+scrollbar.horizontal slider { min-width: 28px; min-height: 4px; }
+scrollbar:hover slider { background-color: rgba(211,220,241,.66); }
+scrollbar slider:active, scrollbar.dragging slider { background-color: #ffbd96; }
+scrollbar slider:disabled { background-color: transparent; }
+scrolledwindow junction { background: transparent; }
 tooltip, tooltip.background { background: #242832; color: #fafafe; border-radius: 7px; }
 tooltip * { color: #fafafe; padding: 2px; font-size: 13px; }
 popover, menu, .background.popup {
