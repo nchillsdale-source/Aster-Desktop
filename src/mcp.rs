@@ -8,7 +8,6 @@ mod transport;
 mod view;
 
 use crate::{guidance::MANUAL, shell::Shell};
-use gtk::prelude::WidgetExt;
 use review::Guard;
 use serde_json::json;
 use std::{
@@ -84,7 +83,9 @@ pub struct Bridge {
     reading: Cell<u8>,
     serial: Cell<u64>,
     pending: RefCell<Option<Pending>>,
-    view: glib::WeakRef<gtk::Box>,
+    // Settings and the standalone tool can both remain mapped. Each has
+    // its own weak slot, while consent and the 30-second deadline are shared.
+    views: [view::View; 2],
     notice: RefCell<Option<String>>,
 }
 
@@ -99,7 +100,7 @@ impl Bridge {
             reading: Cell::new(0),
             serial: Cell::new(0),
             pending: Default::default(),
-            view: Default::default(),
+            views: Default::default(),
             notice: Default::default(),
         })
     }
@@ -288,8 +289,8 @@ impl Bridge {
                 }));
                 // Never take focus, synthesize keystrokes, or interrupt an
                 // editor. A person opens Local MCP to read the proposal.
-                if !self.view.upgrade().is_some_and(|view| view.is_mapped()) {
-                    shell.message("Local MCP request · Ctrl+Alt+M to review");
+                if !self.review_in_front(&shell) {
+                    shell.message(crate::locale::tr("Local MCP Request · Ctrl+Alt+M"));
                 }
                 shell.agent_progress();
                 self.render();
