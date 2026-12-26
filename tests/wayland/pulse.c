@@ -210,14 +210,14 @@ static void scenario(int test)
         point(1110 - 32 * n, 600 - 12 * n);
         break;
     }
-    /* The drawer now anchors its popover at the settings button,
-     * including on a 1600 × 1000 private display. */
-    case 'o': point(1363, 23); break;
-    case 'f': point(1400, 124); break;
+    /* An attached drawer puts its title below the shell. On the private
+     * 1600 × 1000 Breeze fixture, the gear opens its form below that row. */
+    case 'o': point(1363, 445); break;
+    case 'f': point(1400, 543); break;
     case 'd': tap(KEY_DOWN); break;
-    case 'j': point(1404, 162); break;
-    case 'l': point(1400, 198); break;
-    case 'k': point(1363, 397); break;
+    case 'j': point(1404, 581); break;
+    case 'l': point(1400, 617); break;
+    case 'k': point(1363, 854); break;
     case 'c': point(1506, 970); break; /* clock */
     case 'i': point(1393, 970); break; /* Recycle bin */
     case 'h': point(125, 100); break;
