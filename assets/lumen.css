@@ -4,6 +4,9 @@ window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen ico
     background-color: #161922;
     color: #e8eaf1;
 }
+/* Inset the whole strip vertically. The two buttons can still fill the
+ * visible tab, and the shared window controls keep their usual height. */
+.lumen-tabs { padding: 5px 0; }
 /* A tab is a single surface. Its label and close target are separate GTK
  * buttons for keyboard navigation, but neither paints an inner rectangle. */
 .lumen-tab {
@@ -16,7 +19,8 @@ window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen ico
 .lumen-tab.selected { background: #323744; color: #fff; }
 .lumen-tab.key-focus { box-shadow: inset 0 0 0 1px #ffb38b; }
 .lumen-tab button, .lumen-tab button:hover, .lumen-tab button:active, .lumen-tab button:focus {
-    padding: 6px 10px;
+    margin: 0;
+    padding: 4px 10px;
     background: transparent;
     box-shadow: none;
     outline: none;
@@ -63,21 +67,82 @@ window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen ico
 }
 .lumen treeview.view header button:hover { background: #272c38; }
 .lumen treeview.view header button:first-child { padding-left: 14px; }
-.lumen treeview.view:hover, .lumen iconview.view cell:hover { background-color: #202531; }
-.lumen treeview.view:selected, .lumen iconview.view:selected, .lumen iconview.view cell:selected {
+.lumen treeview.view:hover, .lumen iconview.view.cell:hover { background-color: #292f3c; }
+.lumen treeview.view:selected, .lumen iconview.view:selected, .lumen iconview.view.cell:selected {
     color: #ffdabf;
     background-color: #493934;
     outline: 0;
 }
 .lumen iconview.view { font-size: 13px; }
-.lumen iconview.view cell { border-radius: 10px; }
+.lumen iconview.view.cell { border-radius: 8px; }
 .lumen .lumen-footer { background-color: #1c202a; padding: 9px 17px; border-top: 1px solid #313644; }
 .lumen .lumen-footer button { padding: 1px 4px; }
+/* The whole-bin command needs a larger target than the paging arrows. */
+.lumen .lumen-footer #lumen-empty-bin {
+    min-height: 20px;
+    padding: 8px 13px;
+    font-weight: 600;
+    color: #ffc19f;
+    background: rgba(255,179,139,.13);
+}
+.lumen .lumen-footer #lumen-empty-bin:hover { background: rgba(255,179,139,.21); }
+.lumen .lumen-footer #lumen-empty-bin:focus { box-shadow: inset 0 0 0 2px #ffb38b; }
+.lumen .lumen-footer #lumen-empty-bin:disabled {
+    background: rgba(255,255,255,.045);
+    color: #adb4c4;
+}
 .lumen-search { padding: 8px 12px; background-color: #191e29; }
 .lumen-search checkbutton { font-size: 12px; }
-.lumen-notice { padding: 6px 14px; background-color: #3b2a2c; }
+/* Paint each message once, on its container. GTK themes can give generic
+ * warning labels a separate fill that ends at the last line of text. */
+.lumen .lumen-notice, .lumen #lumen-operations {
+    background: #242936;
+    color: #dce1eb;
+    padding: 5px 12px;
+}
+.lumen .lumen-notice label, .lumen .lumen-notice image,
+.lumen #lumen-operations label, .lumen #lumen-operations image,
+.lumen .lumen-notice button, .lumen #lumen-operations button {
+    background: transparent;
+}
+.lumen .lumen-notice button:hover, .lumen #lumen-operations button:hover {
+    background-color: rgba(255,255,255,.09);
+}
+.lumen .lumen-notice-text { color: #ffbf9e; background: transparent; }
+.lumen #lumen-operation-status { color: #dce1eb; }
 .lumen-menu button { padding: 8px 12px; font-size: 13px; }
+.lumen-menu #lumen-show-thumbnails {
+    min-height: 33px;
+    padding: 0 12px;
+    font-size: 13px;
+    border-radius: 7px;
+}
+.lumen-menu #lumen-show-thumbnails:hover { background-color: rgba(255,255,255,.09); }
+.lumen-menu #lumen-show-thumbnails:focus { outline: 2px solid #ffbf9e; outline-offset: -2px; }
+.lumen-menu #lumen-show-thumbnails check {
+    min-width: 15px;
+    min-height: 15px;
+    margin-right: 7px;
+    border: 1px solid #858fa5;
+    border-radius: 5px;
+    background: #161c28;
+    box-shadow: none;
+}
+.lumen-menu #lumen-show-thumbnails check:checked {
+    border-color: #ffb38b;
+    background: #ffb38b;
+    color: #281b17;
+}
 .lumen-menu separator { margin: 4px 8px; }
-.lumen #lumen-operations { background-color: #242936; padding: 5px 10px; }
 .lumen #lumen-operations button { padding: 5px 8px; }
 .lumen-properties { font-size: 13px; }
+
+/* Cards stay quieter than selected items and keep the native cell's full
+ * hit area. Compact mode and the original grid retain their plain ground. */
+.lumen iconview.tiles.cell:not(:selected):not(:hover) { background-color: #202530; }
+.lumen iconview.gallery.cell:not(:selected):not(:hover) {
+    background-color: #10141d;
+    box-shadow: inset 0 0 0 1px #303745;
+}
+.lumen iconview.gallery.cell { border-radius: 6px; }
+.lumen iconview.view.cell:focus:selected { box-shadow: inset 0 0 0 1px #ffbf9e; }
