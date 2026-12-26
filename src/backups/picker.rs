@@ -15,7 +15,7 @@ pub(super) fn location(content: &gtk::Box, exporting: bool) -> gtk::Entry {
             .map_or_else(|_| "backup".into(), |v| v.to_string());
         entry.set_text(&format!("~/aster-settings-{stamp}.json"));
     }
-    let caption = if exporting { "Save as" } else { "Backup file" };
+    let caption = if exporting { "Save As" } else { "Backup File" };
     if let Some(a) = entry.accessible() {
         a.set_name(caption);
     }
@@ -46,9 +46,9 @@ fn choose(root: &gtk::Box, content: &gtk::Box, entry: &gtk::Entry, exporting: bo
     let page = ui::vbox(10);
     let bar = ui::hbox(8);
     let (caption, action) = if exporting {
-        ("Choose destination", gtk::FileChooserAction::SelectFolder)
+        ("Choose Destination", gtk::FileChooserAction::SelectFolder)
     } else {
-        ("Choose backup", gtk::FileChooserAction::Open)
+        ("Choose Backup", gtk::FileChooserAction::Open)
     };
     bar.pack_start(&ui::label(caption, "pref-title"), true, true, 0);
     let cancel = ui::button("Cancel", "secondary");
@@ -66,7 +66,7 @@ fn choose(root: &gtk::Box, content: &gtk::Box, entry: &gtk::Entry, exporting: bo
     files.set_select_multiple(false);
     if !exporting {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("JSON settings"));
+        filter.set_name(Some("JSON Settings"));
         filter.add_pattern("*.[jJ][sS][oO][nN]");
         files.add_filter(filter);
     }
@@ -103,20 +103,8 @@ fn choose(root: &gtk::Box, content: &gtk::Box, entry: &gtk::Entry, exporting: bo
             entry.grab_focus();
         }));
     }
-    page.connect_map(clone!(@weak cancel,@weak files=>move |page|{
-        let Some(window)=page.toplevel() else{return};
-        let group=gio::SimpleActionGroup::new();
-        let back=gio::SimpleAction::new("cancel",None);
-        back.connect_activate(clone!(@weak cancel=>move |_,_|cancel.clicked()));
-        group.add_action(&back);
-        window.insert_action_group("aster-picker",Some(&group));
-        files.grab_focus();
-    }));
-    page.connect_unmap(|page| {
-        if let Some(window) = page.toplevel() {
-            window.insert_action_group("aster-picker", gio::ActionGroup::NONE);
-        }
-    });
+    ui::picker::bind_cancel(&cancel);
+    page.connect_map(clone!(@weak files => move |_| { files.grab_focus(); }));
     root.remove(content);
     root.add(&page);
     page.show_all();
