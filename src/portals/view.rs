@@ -54,14 +54,14 @@ pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
     let body = ui::vbox(14);
     body.style_context().add_class("portal-page");
     if hub.address.is_none() {
-        let card = ui::preferences::group("Preview mode");
+        let card = ui::preferences::group("Preview Mode");
         card.set_widget_name("portal-preview");
         card.add(&ui::paragraph("Use your current desktop’s screenshot and sharing controls. This preview never asks to see your host screen.", "pref-help"));
         body.add(&card);
         let login = ui::preferences::group("Available after signing in to Aster");
         for (icon, title, help) in [
-            ("aster-capture", "Take a screenshot", "Press Print to choose an area or window in the system picker."),
-            ("aster-share", "Test sharing", "Check access to a screen or window for 30 seconds. Aster never reads or records frames."),
+            ("aster-capture", "Take a Screenshot", "Press Print to choose an area or window in the system picker."),
+            ("aster-share", "Test Sharing", "Check access to a screen or window for 30 seconds. Aster never reads or records frames."),
         ] {
             let row = ui::hbox(12);
             row.add(&ui::icon(icon, 24));
@@ -81,7 +81,7 @@ pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
     refresh.set_image(Some(&icon));
     refresh.set_always_show_image(true);
     refresh.set_valign(gtk::Align::Start);
-    refresh.set_tooltip_text(Some("Refresh portal status"));
+    refresh.set_tooltip_text(Some("Refresh Portal Status"));
     refresh.set_widget_name("portal-refresh");
     let access = ui::vbox(4);
     // GtkCheckButton's built-in label refuses to wrap at larger text
@@ -114,10 +114,10 @@ pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
 
     let tools = ui::vbox(14);
     let (shot, shot_info) = tools_row(&tools, "Screenshot", "aster-capture",
-        "Take screenshot", "portal-shot",
+        "Take Screenshot", "portal-shot",
         "Press Print or open the system picker here. The system may also copy the image to your clipboard.");
-    let (cast, cast_info) = tools_row(&tools, "Sharing test", "aster-share",
-        "Test sharing", "portal-cast",
+    let (cast, cast_info) = tools_row(&tools, "Sharing Test", "aster-share",
+        "Test Sharing", "portal-cast",
         "Choose one screen or window. Aster checks the PipeWire connection for 30 seconds without reading or sending frames.");
     tools.show_all();
     tools.set_no_show_all(true);
@@ -264,7 +264,7 @@ impl Page {
                 self.state.set_text(&format!(
                     "Sharing test active · {left} s left\nClose this page to stop now."
                 ));
-                self.stop.set_label("Stop test");
+                self.stop.set_label("Stop Test");
             } else {
                 self.state.set_text(match job.kind {
                     Kind::Screenshot => "Screenshot requested. Complete the system dialog.",
@@ -301,7 +301,7 @@ impl Page {
         let source = match info.sources {
             1 => "Screen",
             2 => "Window",
-            _ => "Screen or window",
+            _ => "Screen or Window",
         };
         let cast = match info.sources {
             _ if loading => "Checking…".into(),
