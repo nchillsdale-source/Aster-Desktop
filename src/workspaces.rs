@@ -19,6 +19,10 @@ use std::{
 pub struct Access {
     pub overview: bool,
     pub files: bool,
+    /// Explicitly opt in to reading multiple text files per search.
+    /// Old file-preview grants cover only the file chosen by the user.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub search: bool,
     // Separate, opt-in capabilities. Each also requires file previews and
     // a one-time approval in the active project's Agent Center.
     pub edits: bool,
@@ -39,6 +43,7 @@ impl Default for Access {
         Self {
             overview: true,
             files: false,
+            search: false,
             edits: false,
             commands: false,
             local_ai: true,
@@ -91,7 +96,7 @@ impl Project {
     pub fn location(&self) -> String {
         self.root
             .as_ref()
-            .map_or_else(|| "Original desktop".into(), |p| p.display().to_string())
+            .map_or_else(|| "Original Desktop".into(), |p| p.display().to_string())
     }
 
     /// A formerly valid folder can be moved or replaced by a symlink while
@@ -218,7 +223,7 @@ impl Registry {
                     && (!pending.remove(&p.id) || !p.access.keep_results)
                     && title(&p.name).is_ok()
                     && (!p.access.files || p.access.overview)
-                    && (!(p.access.edits || p.access.commands) || p.access.files)
+                    && (!(p.access.search || p.access.edits || p.access.commands) || p.access.files)
                     && match (&p.root, p.id) {
                         (None, 0) => {
                             !p.archived && p.name == "Home" && !p.access.files && !p.access.overview
@@ -360,6 +365,7 @@ impl Registry {
         entry.access = Access {
             overview: id != 0 && access.overview,
             files: id != 0 && access.overview && access.files,
+            search: id != 0 && access.overview && access.files && access.search,
             edits: id != 0 && access.overview && access.files && access.edits,
             commands: id != 0 && access.overview && access.files && access.commands,
             ..access
@@ -597,18 +603,21 @@ mod tests {
     fn project_actions_are_separate_opt_ins_and_old_profiles_get_neither() {
         let mut access: Access =
             serde_json::from_str(r#"{"overview":true,"files":true,"local_ai":true}"#).unwrap();
-        assert!(!access.edits && !access.commands);
+        assert!(!access.edits && !access.commands && !access.search);
         let root = tempfile::tempdir().unwrap();
         let mut book = Registry::default();
         book.open(root.path(), "Demo").unwrap();
         let id = book.active().id;
         access.commands = true;
+        access.search = true;
         book.update(id, "Demo", access).unwrap();
+        assert!(book.active().access.search);
         assert!(book.active().access.commands && !book.active().access.edits);
         access.edits = true;
         access.files = false;
         book.update(id, "Demo", access).unwrap();
         assert!(!book.active().access.commands && !book.active().access.edits);
+        assert!(!book.active().access.search);
         assert!(book.valid());
     }
 
