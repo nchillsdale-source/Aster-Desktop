@@ -134,7 +134,7 @@ impl State {
         label.set_line_wrap_mode(pango::WrapMode::WordChar);
         label.set_widget_name("git-overview-status");
         row.pack_start(&label, true, true, 0);
-        let button = ui::icon_button("view-refresh-symbolic", "Refresh Git overview");
+        let button = ui::icon_button("view-refresh-symbolic", "Refresh Git Overview");
         button.set_widget_name("git-overview-refresh");
         button.connect_clicked(glib::clone!(@weak self as state => move |button| {
             if button.is_mapped()
