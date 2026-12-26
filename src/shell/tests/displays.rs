@@ -178,7 +178,7 @@ fn display_controls_multiple() {
         .unwrap()
         .downcast::<gtk::Label>()
         .unwrap();
-    assert!(changes.text().contains("60 Hz") && changes.text().contains("90° left"));
+    assert!(changes.text().contains("60 Hz") && changes.text().contains("90° Left"));
     assert!(changes.text().contains("DP-2") && changes.text().contains("Position 1080, 0"));
     assert!(button(&shell, "display-apply").is_sensitive());
     screenshot(&shell, "display-multiple-fixture");
@@ -296,13 +296,8 @@ fn display_controls_keyboard() {
         .unwrap()
         .downcast::<gtk::ComboBoxText>()
         .unwrap();
-    let (x, y) = combo
-        .translate_coordinates(
-            shell.controls(),
-            combo.allocated_width() / 2,
-            combo.allocated_height() / 2,
-        )
-        .unwrap();
+    let (left, top, w, h) = super::frames::position(&shell, &combo);
+    let (x, y) = (left + w / 2, top + h / 2);
     assert!((0..1600).contains(&x) && (0..1000).contains(&y));
     fs::write(
         "/case/fixture/runtime/aster-window-point",
@@ -333,7 +328,7 @@ fn display_controls_keyboard() {
     pump(80);
     assert!(
         shell
-            .controls()
+            .focus_host()
             .focused_widget()
             .is_some_and(|w| w == *scale.upcast_ref::<gtk::Widget>() || w.is_ancestor(&scale)),
         "Scale dropdown lost focus after selection"
