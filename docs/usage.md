@@ -2,6 +2,8 @@
 
 [Back to the overview](../README.md) · [Build from source](development.md#run-and-rebuild) · [Screenshot gallery](preview.md)
 
+This guide covers **1.0 Alpha 2**, including Quick Setup, Desktop Effects, five Lumen views and the new AI tools.
+
 ## Choose a session
 
 | Start here | What to expect |
@@ -15,17 +17,31 @@ Run `scripts/launchers` to create shortcuts to both previews and Lumen in the pr
 
 [![Aster Desktop with the full-width taskbar](media/taskbar.png)](media/taskbar.png)
 
+## First launch and help
+
+On the first normal desktop launch with a new profile, **Quick Setup** previews the Taskbar and Dock. Choose a screen edge, clock format, wallpaper and motion preference. **Finish** applies your edits. **Skip** keeps your current settings. To revisit these choices, open **Aster Settings → System → Help & Setup** or run `./run --setup`. Existing profiles, Safe Mode and direct tool launches skip the automatic prompt.
+
+The desktop is for widgets. Right-click empty wallpaper or press **Menu** or **Shift+F10** with the desktop focused. Choose **Lumen**, **Terminal**, **Project Workspaces**, **Widgets**, **Wallpaper**, **Desktop Effects**, **Aster Settings** or **Aster User Guide**. Use **↑** and **↓** to move, **Enter** to open or **Esc** to dismiss. Clicking the desktop leaves movable tools open.
+
+Press **F1** in the Aster shell or run `./run --guide` for the [offline guide](aster-guide.md). **Ctrl+F** searches whole topics by name or shortcut. Try “Wi-Fi” or “Super+A”. In Lumen, **F1** opens its own [keyboard reference](lumen.md#keyboard-reference).
+
 ## Aster Settings
 
-Open **Aster Settings** from Start, the sliders on the taskbar, Quick Launch, **Ctrl+Alt+S** or `./run --settings`. **Ctrl+F** focuses search. Try “terminal opacity”, “auto-hide”, “wallpaper” or “permissions”. Press Enter to open the first match. Escape cancels the current picker or clears a search first, then closes Settings.
+Open **Aster Settings** from Start, the sliders on the taskbar, **Quick Launcher**, **Ctrl+Alt+S** or `./run --settings`. **Ctrl+F** focuses search. Try “terminal opacity”, “thumbnails”, “auto-hide”, “wallpaper” or “permissions”. Press Enter to open the first match. Escape cancels the current picker or clears a search first, then closes Settings.
 
 [![Aster Settings on a Plasma preview](media/aster-settings.png)](media/aster-settings.png)
 
-The [Settings guide](settings.md) maps all 28 pages to seven groups. Each page shows where the choice applies and whether you need to save, confirm or restart. Try **Desktop → Window management** for named layouts, **Apps & tools → App compatibility** for XWayland, **Projects & AI → Agent activity** for review history and undo, or **System → Updates & recovery** for safe startup.
+The [Settings guide](settings.md#where-things-live) maps 32 pages to seven groups. Try **Desktop → Desktop Effects** for window motion, **Apps & Tools → Lumen** for file views, **Projects & AI → AI Tools** for troubleshooting and handoff or **System → Updates & Recovery** for safe startup.
+
+## Browse files with Lumen
+
+Press **Super+E** or **Ctrl+Alt+E** to open the current project folder or Home. **Ctrl+1** through **Ctrl+5** select **Details**, **Icons**, **Compact**, **Tiles** and **Gallery** in order. Choose [View Options…](lumen.md#choose-a-file-view) on the toolbar or in the **F10** menu to change size and spacing for each layout. Press **F4** and drag the divider to set the preview width.
+
+**Show File Thumbnails** is on by default. Lumen uses installed local decoders for visible images, video frames, first PDF pages and embedded audio covers. Files without a supported preview keep their usual icons. Change the setting in **Aster Settings → Apps & Tools → Lumen** or **F10 → Show File Thumbnails** in Lumen. This setting is independent of Agent Center’s **File Previews** permission. [Thumbnail limits and required helpers](lumen.md#show-file-thumbnails)
 
 ## Desktop commands
 
-Open Assistant with **Ctrl+Shift+I**. Choose **Actions**, select a phrase and edit it before submitting. Aster presents a confirmation with the concrete effects. Use **Desktop only** for local commands without a model. Prefix a command with `/aster` to prevent an unrecognized request becoming ordinary Ollama chat.
+Open Assistant with **Ctrl+Shift+I**. Choose **Actions**, select a phrase and edit it before submitting. Aster presents a confirmation with the concrete effects. Use **Desktop Only** for local commands without a model. Prefix a command with `/aster` to prevent an unrecognized request becoming ordinary Ollama chat.
 
 - “Open my website development workspace” selects a saved project by its display name.
 - “Change my taskbar to a centered Dock” affects the panel across projects.
@@ -34,26 +50,27 @@ Open Assistant with **Ctrl+Shift+I**. Choose **Actions**, select a phrase and ed
 - “Switch my wallpaper to Northlight” selects a bundled preset.
 - “Show me which agents are currently working” lists active Agent Center tasks across workspaces.
 
-A request is one short line. Each approval applies once and Aster checks the workspace again before making the change. These commands stay out of chat history. **Agent task** transfers the text you are editing to Agent Center without sending it. See [client handoffs](client-integrations.md).
+A request is one short line. Each approval applies once and Aster checks the workspace again before making the change. These commands stay out of chat history. **Agent Task** transfers the text you are editing to Agent Center without sending it. See [client handoffs](client-integrations.md).
 
 ## Make it yours
 
-- **Taskbar** — Right-click an empty part of the bar, open **Aster Settings → Taskbar & Dock** or press **Ctrl+Alt+P**. Choose **Taskbar** or **Dock**. In **Behavior**, select **Auto-hide** or **Hide when covered**, then move to the configured edge to bring it back. Each layout remembers its own look. [All settings](taskbar.md)
-- **Start** — Click the Aster symbol. Pin apps to the bar, drag to reorder them, or click a star for Favorites. Right-click the Aster symbol to change the grid, density, accent, search position and launch behavior. [Start and Quick Launch](launcher.md)
-- **Widgets** — Right-click blank wallpaper to open the library. Try **Create widget**, give it a name, and insert `{cpu}`, `{ram}` or `{time}`. Check **Save a reusable template**. Drag a widget by its header or clock face. The canvas contains no desktop icons. [Widget guide](widgets.md) · [Examples](../examples/templates.json)
-- **Wallpaper** — Choose **Widgets → Change wallpaper → Northlight** or import an animated SVG with **Choose SVG…**. Try **Sync** and **Smooth motion between frames**. The live fps counter appears next to **Animated SVG**. [Playback and authoring](wallpapers.md)
-- **Terminal** — Press **F12** or click Terminal. Use the gear for position, dimensions, background opacity, font and point size. Use **Ctrl+Shift+T** for a tab. Hiding the terminal keeps shells running. [Terminal controls](terminal.md)
-- **Tray** — Calendar opens next to the clock. Hover labels stay above the calendar and other Aster popups. The clipboard offers searchable session history for text, file lists and small PNGs. Use Pause before copying secrets. The recycle bin previews the home volume, with **Open bin** for the full home-volume list in Lumen and a confirmation before restoring an item. [Tray and privacy](tray.md)
+- **Taskbar** — Right-click an empty part of the bar, open **Aster Settings → Desktop → Taskbar & Dock** or press **Ctrl+Alt+P**. Choose **Taskbar** or **Dock**. In **Behavior**, select **Auto-Hide** or **Hide When Covered**, then move to the configured edge to bring it back. Each layout remembers its own look. In `./run`, [Show Launched Apps](taskbar.md#apps-in-the-plasma-preview) is on by default. Use Plasma to switch host windows, or launch apps inside `./run --nested` for Aster window controls. [Taskbar settings](taskbar.md)
+- **Start** — Click the Aster symbol. Pin apps to the bar, drag to reorder them, or click a star for Favorites. Right-click the Aster symbol to change the grid, density, accent, search position and launch behavior. [Start Menu and Quick Launcher](launcher.md)
+- **Widgets** — Right-click blank wallpaper and choose **Widgets → Create Widget**. Give it a name and insert `{cpu}`, `{ram}` or `{time}`. Check **Save a Reusable Template**. Drag a widget by its header or clock face. [Widget guide](widgets.md) · [Examples](../examples/templates.json)
+- **Wallpaper** — Right-click blank wallpaper and choose **Wallpaper**. Pick **Northlight** or import an animated SVG with **Choose SVG…**. Try **Sync** and **Smooth Motion Between Frames**. The live fps counter appears next to **Animated SVG**. [Playback and authoring](wallpapers.md)
+- **Windows** — Open [Desktop Effects](windows.md#desktop-effects) to adjust wobble, drag opacity and minimize or maximize animations. The windowed preview animates built-in Aster tools. Try `./run --nested` to see the effects on applications too.
+- **Terminal** — Press **F12**. An attached drawer has tabs below the shell. Drag empty space in the tab strip down to detach it or back to the top edge to reattach. The sliders open font, size, opacity and position controls. Hiding the drawer keeps shells running. [Terminal controls](terminal.md)
+- **Tray** — Calendar opens next to the clock. Hover labels stay above the calendar and other Aster popups. The clipboard offers searchable session history for text, file lists and small PNGs. Use **Pause** before copying secrets. Right-click the Recycle Bin to restore items, choose **Open Bin** to browse in Lumen or choose **Empty Recycle Bin…**. Confirming permanently removes the entire home bin. [Tray and privacy](tray.md)
 
 ![The same desktop with a floating Dock](media/dock.png)
 
-## Project workspaces
+## Project Workspaces
 
-Choose **Projects → Open folder**, paste a local path or select **Browse…**, then **Open workspace**. To return, filter by name or path and press **Enter**. **Home** keeps your original desktop and has no project folder.
+Choose **Projects → Open Folder**, paste a local path or select **Browse…**, then **Open Workspace**. To return, filter by name or path and press **Enter**. **Home** keeps your original desktop and has no project folder.
 
-Each project has its own widgets, notes, wallpaper, Start settings, pins, favorites, terminal tabs, Assistant and agent tasks. **F12** opens a shell in the project folder on demand. Switching hides the drawer and keeps shells and AI work alive. Return and press **F12** to resume. Application windows stay visible across projects. A restart restores the workspace selection without restarting shells or jobs.
+Each project has its own widgets, notes, wallpaper, Start settings, pins, favorites, terminal tabs, Assistant and agent tasks. **F12** opens a shell in the project folder on demand. Switching hides the drawer and keeps shells and AI work alive. Return and press **F12** to resume. [Project Apps](workspaces.md#project-apps) lets you associate windows with projects in managed sessions. [Session Handoff](workspaces.md#session-handoff) can show a saved next step when you return. Restarting Aster restores the workspace selection without restarting shells or jobs.
 
-Use the gear beside a workspace to rename it or change access, then choose **Save changes**. Finish or stop AI work before changing permissions. To archive a project, also close its terminal tabs. Archiving discards unsaved conversations and results but leaves the project folder intact. Use **Show archived → Restore** to bring it back. [Workspace details](workspaces.md)
+Use the gear beside a workspace to rename it or change access, then choose **Save Changes**. Finish or stop AI work before changing permissions. To archive a project, also close its terminal tabs. Archiving discards unsaved conversations and results but leaves the project folder intact. Use **Show Archived → Restore** to bring it back. [Workspace details](workspaces.md)
 
 ## Shortcuts
 
@@ -62,71 +79,108 @@ Use the gear beside a workspace to rename it or change access, then choose **Sav
 | Action | Keys |
 | --- | --- |
 | Search installed apps | **Super+A**, or **Ctrl+Space** with Aster focused. Type a name, use the arrows and press **Enter**. |
-| Search commands, settings, projects, windows and apps | **Super+Shift+P** or **Ctrl+Shift+P** |
+| Open the desktop menu | **Menu** or **Shift+F10** on the desktop |
+| Search the [Command Palette](launcher.md#command-palette) | **Super+Shift+P** in a managed session or **Ctrl+Shift+P** in Aster |
 | Open Lumen | **Super+E** or **Ctrl+Alt+E** |
 | Toggle the terminal drawer | **F12** or **Ctrl + backtick** |
+| Attach or detach the drawer | **Ctrl+Shift+D** in the drawer |
+| New tab or terminal settings | **Ctrl+Shift+T** or **Ctrl+Shift+,** in the drawer |
 | Open Project Workspaces | **Ctrl+Alt+W** |
 | Cycle through open projects and Home | **Ctrl+Alt+Left** or **Ctrl+Alt+Right** |
 | Aster Settings | **Ctrl+Alt+S** |
 | Open Agent Center | **Ctrl+Alt+A** |
+| [Paste an error from any app](agents.md#troubleshoot-an-error) into a Debugger draft | **Ctrl+Alt+J**, then paste |
+| [Troubleshoot selected terminal output](terminal.md#troubleshoot-terminal) | **Ctrl+Shift+J** in the drawer |
 | Open Local MCP or review a request | **Ctrl+Alt+M** |
-| System and notifications | **Ctrl+Alt+N** |
-| Window overview and switcher | **Super+Tab**, **Alt+Tab** or **Alt+Shift+Tab** |
+| System and Notifications | **Ctrl+Alt+N** |
+| Window Overview and window switching | **Super+Tab**, **Alt+Tab** or **Alt+Shift+Tab** |
 | Move or maximize an app in Aster | **Super+Shift+Arrow** or **Super+M** |
-| Position an Aster tool window | **Super+Arrow** |
-| Open the desktop guide | **F1** |
+| Tile an Aster tool left or right, or restore its layout | **Super+Left**, **Super+Right** or **Super+Down** |
+| Minimize, maximize or close an Aster tool | **Alt+F9**, **Alt+F10** or **Alt+F4** |
+| Open the Aster User Guide or Lumen help | **F1** in the corresponding window |
 | Toggle full screen in the Plasma preview | **F11** |
-| Open taskbar settings | **Ctrl+Alt+P** |
+| Open Taskbar Settings | **Ctrl+Alt+P** |
 | Toggle Widgets | **Ctrl+Shift+W** |
-| Open clipboard history | **Ctrl+Shift+V** |
+| Open Clipboard History | **Ctrl+Shift+V** |
 | Open Assistant | **Ctrl+Shift+I** |
 | Dismiss the active popup | **Escape** |
 | Toggle focused shortcut capture in the preview | **Ctrl+Alt+K** |
 | Lock or open session controls in the dedicated login | **Super+L** or **Ctrl+Alt+Delete** |
 | Request a screenshot in the dedicated login | **Print Screen** |
 
-In the nested desktop and login, [compositor shortcuts](../assets/shortcuts.ron) can work while an app is focused. Others require Aster focus. Inside a terminal, **Ctrl+Shift+W** closes a tab and **Ctrl+Shift+V** pastes. In Plasma, the host desktop or Yakuake can intercept a shortcut. Use the alternate keys or panel buttons. Shortcut capture depends on the host compositor and applies only while focused.
+In the nested desktop and login, [compositor shortcuts](../assets/shortcuts.ron) such as **Ctrl+Alt+J** work from managed apps. For a host app outside Aster, copy the error, switch to Aster and press **Ctrl+Alt+J**, or run `./run --troubleshoot` and paste. In the drawer, **Ctrl+Shift+W** closes a tab and **Ctrl+Shift+V** pastes. In Plasma, the host desktop or Yakuake can intercept a shortcut. Use the alternate keys or panel buttons. Shortcut capture depends on the host compositor and applies only while focused.
 
 Use `./run --project "$HOME/Projects/My App"` to open a folder in the Plasma preview. A running preview receives the request. Use `./run --help` for entry points. To launch a new nested session at a particular view, put `--nested` first, as in `./run --nested --agents`.
 
 ## Local AI
 
-Chat and agent tasks use an optional Ollama service at `127.0.0.1:11434`. On Fedora install curl with `sudo dnf install curl` if `/usr/bin/curl` is missing, then follow the [Ollama Linux guide](https://docs.ollama.com/linux). Start `ollama serve` if needed. Run `ollama list` to see installed models. If empty, run `ollama pull MODEL` with a local model that fits your machine. Downloads can take several gigabytes. [Ollama CLI reference](https://docs.ollama.com/cli)
+For local chat and agent tasks, Aster connects to an optional Ollama service at `127.0.0.1:11434`. On Fedora install curl with `sudo dnf install curl` if `/usr/bin/curl` is missing, then follow the [Ollama Linux guide](https://docs.ollama.com/linux). Start `ollama serve` if needed. Run `ollama list` to see installed models. If empty, run `ollama pull MODEL` with a local model that fits your machine. Downloads can take several gigabytes. [Ollama CLI reference](https://docs.ollama.com/cli)
+
+Open **Aster Settings → Projects & AI → AI Tools** for [error troubleshooting](agents.md#troubleshoot-an-error), [Model Monitor](#model-monitor), [Session Handoff](workspaces.md#session-handoff) and the link to [project search permissions](agent-context.md#search-project-files). Handoff and project search work without Ollama.
+
+### Model Monitor
+
+With **Local AI** enabled, choose **AI Tools → Open Model Monitor**, find **Model Monitor** in the command palette or run `./run --model-monitor`. The monitor asks Ollama for up to 32 models currently loaded on this computer. Other apps can load models too. An installed model may be absent until you use it.
+
+| Reading | How to interpret it |
+| --- | --- |
+| Loaded Size and GPU Memory | Total loaded size and the share Ollama reports in video memory. These allocations do not measure GPU activity. |
+| Outside VRAM (est.) | Loaded size minus GPU memory when both readings are usable. Use System Monitor to inspect process memory. |
+| Context Length | The loaded model’s token window when Ollama reports it. |
+| tokens/s | Generation speed from the last completed Aster reply for this model in this workspace. It excludes loading and prompt processing. **No speed sample** means there is no usable timing in memory. |
+
+Choose **Refresh** for a new reading or enable **Refresh Model Monitor every 10 seconds while active** in **AI Tools**. Periodic checks pause when minimized. Refresh sends no prompt and loads no model. If the service is unavailable, check that Ollama is running and retry. For the API details see [Local AI connections](research.md#local-ai-connections).
 
 ### Local model context
 
-**Aster Settings → Projects & AI → Workspace & AI → Ollama context** sets the space available for the guide, your input and the model’s reply. The same choice applies to Assistant and Agent Center in that workspace. Turn on **Local AI** to change it, then choose **Save changes**.
+**Aster Settings → Projects & AI → Workspace & AI → Ollama Context** sets the space available for the guide, your input and the model’s reply. The same choice applies to Assistant and Agent Center in that workspace. Turn on **Local AI** to change it, then choose **Save Changes**.
 
 [![The Ollama context selector in Workspace and AI with 16K tokens selected](media/workspace-context.png)](media/workspace-context.png)
 
-Start at **8K tokens**. For longer conversations or more code, try **16K tokens** or **32K tokens** if your model and machine can handle them. A larger window can use more memory. Choose **Server default** to use Ollama’s configuration, for example when you already run a model with a larger window. This setting leaves the service configuration and other clients alone.
+Start at **8K tokens**. For longer conversations or more code, try **16K tokens** or **32K tokens** if your model and machine can handle them. A larger window can use more memory. Choose **Server Default** to use Ollama’s configuration, for example when you already run a model with a larger window. This setting leaves the service configuration and other clients alone.
 
-Aster asks Ollama to reject oversized inputs so the guide or an attachment does not silently disappear. If you see a context error, choose a larger limit or shorten the request. In Assistant, **Agent task** can start a separate task without the previous chat. If you prefer to clear the chat, copy your draft first. Clearing removes it too. In Agent Center, **Reuse task** copies the prompt. Reattach the files you need and review them again. Aster never resends a failed request automatically.
+Aster asks Ollama to reject oversized inputs so the guide or an attachment does not silently disappear. If you see a context error, choose a larger limit or shorten the request. In Assistant, **Agent Task** can start a separate task without the previous chat. If you prefer to clear the chat, copy your draft first. Clearing removes it too. In Agent Center, **Reuse Task** copies the prompt. Reattach the files you need and review them again. Aster never resends a failed request automatically.
 
 The file size limits and token limits measure different things. Even a file within the attachment limit can use too much space for a particular model. [Ollama context length](https://docs.ollama.com/context-length) explains the trade-off.
 
 ### Assistant
 
-Press **Ctrl+Shift+I**, choose an installed model and press **Enter** to send a message up to 32 KiB with this workspace's recent chat. **Shift+Enter** adds a line. Use **Stop** to cancel or **Clear this chat** to forget the conversation. Drag the left edge, bottom edge or lower-left corner to resize the sidebar. The square button expands or restores it.
+Press **Ctrl+Shift+I**, choose an installed model and press **Enter** to send a message up to 32 KiB with this workspace's recent chat. **Shift+Enter** adds a line. Use **Stop** to cancel or **Clear This Chat** to forget the conversation. Drag the title bar to move Assistant, or an edge or corner to resize it.
 
-**Copy code** copies one block. The button beside **Assistant** copies the full Markdown reply. HTML, links and images are inert. Large or complex replies fall back to selectable plain text. [Formatted reply](media/assistant.png)
+**Copy Code** copies one block. The button beside **Assistant** copies the full Markdown reply. HTML, links and images are inert. Large or complex replies fall back to selectable plain text. [Formatted reply](media/assistant.png)
+
+### Suggested desktop buttons
+
+Press **F1** to open the offline **Aster User Guide**. **Ctrl+F** searches the guide. **AI Instructions** shows what Aster tells local models about the current desktop mode, workspace type and permissions, including **Search Project Files**. It lists the fixed actions a local reply can suggest. Here are the navigation buttons for these tools.
+
+| Exact reply tag | Opens |
+| --- | --- |
+| `[[aster:guide]]` | Aster User Guide |
+| `[[aster:setup]]` | Quick Setup |
+| `[[aster:help]]` | System → Help & Setup |
+| `[[aster:effects]]` | Desktop → Desktop Effects |
+| `[[aster:ai-tools]]` | Projects & AI → AI Tools |
+| `[[aster:model-monitor]]` | Model Monitor |
+| `[[aster:handoff]]` | Session Handoff |
+
+Ask in ordinary language. A local model can offer one button with an exact tag alone on the final line outside a code example. You decide whether to click it. A tag accepts no file, search query, error text or command. The buttons above only open views. [Local MCP](mcp-clients.md#what-the-client-can-request) uses a separate request and approval process.
 
 ### Agent Center
 
-1. If you need source text, enable **File previews** in the project's settings first. It requires **Project overview**. Changing permissions clears pending reviews and attachments.
-2. Press **Ctrl+Alt+A**. **Project overview** maps likely languages, entry points and filenames locally without reading file contents or requiring Ollama. Choose **Attach overview** to include it in a task.
-3. In **New task**, choose Planner, Reviewer or Debugger and a local model. Enter a prompt up to 8 KiB. To include a file, choose **Add context**, inspect the preview for secrets, then **Attach file**. Each UTF-8 file can be up to 16 KiB. The overview counts toward the limit of three attachments and 32 KiB combined. [Project context limits](agent-context.md)
-4. Choose **Review task → Run task**. Aster sends the reviewed snapshot independently of chat and other tasks. Agent Center runs one task at a time with up to six running or queued across workspaces. Replies are limited to 64 KiB. **Stop task** cancels a request. Reusing a task requires attaching files again.
+1. If you need source text, enable **File Previews** in the project's settings first. It requires **Project Overview**. For content search, also enable **Search Project Files**. Changing permissions clears pending reviews and attachments.
+2. Press **Ctrl+Alt+A**. **Project Overview** maps likely languages, entry points and filenames locally without reading file contents or requiring Ollama. Choose **Attach Overview** to include it in a task.
+3. In **New Task**, choose Planner, Reviewer or Debugger and a local model. Enter a prompt up to 8 KiB. For a whole file, choose **Add Context**, inspect the preview for secrets, then **Attach File**. For a few lines, use [Project Overview → Search Files](agent-context.md#search-project-files), select a result and choose **Attach Excerpt**. Each UTF-8 file can be up to 16 KiB. The overview, files and excerpts share a limit of three attachments and 32 KiB combined.
+4. Choose **Review Task → Run Task**. Aster sends the reviewed snapshot independently of chat and other tasks. Agent Center runs one task at a time with up to six running or queued across workspaces. Replies are limited to 64 KiB. **Stop Task** cancels a request. Reusing a task requires attaching files again.
 
 ### Access and history
 
-New projects enable **Project overview** and **Local AI**. **File previews**, **External AI clients** and **Save AI history** start off. Every chat and task request includes the built-in guide, desktop mode and permission flags. Press **F1** to inspect these instructions. Aster never automatically attaches your clipboard, terminal output, notes or screenshots. It filters known remote model aliases. Actual inference and logging depend on the service. A suggested desktop button takes effect only when clicked. Neither AI tool runs commands or edits project files.
+New projects enable **Project Overview** and **Local AI**. **File Previews**, **Search Project Files**, **External AI Clients** and **Save AI History** start off. Ollama requests include the built-in guide, desktop mode and permission flags. Aster filters known remote model aliases. Actual inference and logging depend on the service. Model replies cannot run commands or edit files. See [workspace permissions](workspaces.md#access-and-history) for all defaults.
 
-Each workspace keeps up to eight chat exchanges and twelve finished tasks in memory. Enabling **Save AI history** stores prompts and replies in local plaintext, including the current history. Raw attachments are excluded, but replies can quote them. Turning the setting off and saving clears stored copies while keeping the live session.
+Each workspace keeps up to eight chat exchanges and twelve finished tasks in memory. **Save AI History** stores prompts and replies in local plaintext, including current history and error text in submitted prompts. Raw attachments are excluded, but replies can quote them. **Save Changes → Save and Clear** removes saved history while keeping the live session. A handoff note stays until you delete it separately.
 
 ### Approvals and recovery
 
-**Project actions** lets you review a proposed file change or a supported check before it runs. Review the relative path, changed text or command and the current project. **Activity** records decisions in memory and can stop running work. The last four eligible edits can be undone if the file still matches the approved result. Review the [limits and prerequisites](agents.md#project-actions).
+**Project Actions** lets you review a proposed file change or a supported check before it runs. Review the relative path, changed text or command and the current project. **Activity** records decisions in memory and can stop running work. The last four eligible edits can be undone if the file still matches the approved result. Review the [limits and prerequisites](agents.md#project-actions).
 
 ## Local MCP
 
