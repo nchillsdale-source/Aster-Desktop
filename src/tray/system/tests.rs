@@ -130,7 +130,7 @@ fn device_and_output() {
             .unwrap()
             .label()
             .as_deref(),
-        Some("Show less")
+        Some("Show Less")
     );
     click("system-more");
     click("system-audio-load");
