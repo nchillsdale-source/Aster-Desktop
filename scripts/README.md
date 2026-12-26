@@ -1,15 +1,37 @@
 # Build and session scripts
 
-[Project overview](../README.md) · [Development guide](../docs/development.md)
+Run commands from the checkout root. Use a normal account for building, testing and both previews. For a dedicated login follow the [Fedora installation guide](../docs/packaging.md). The display manager owns the installed login scripts.
 
-Run these from the directory containing `Cargo.toml`. For everyday use, [`../run`](../run) builds Aster if necessary and opens it in your current Wayland session.
+## Build and launch
 
-| Script | Purpose |
+| File | Purpose |
 | --- | --- |
-| [`build`](build) | Compile the pinned Rust package in release mode and replace `dist/aster-desktop` without interrupting an existing session. |
-| [`fetch-cosmic`](fetch-cosmic) | Download, check and extract the optional Fedora compositor and GTK Layer Shell packages into `build/cosmic`. |
-| [`launchers`](launchers) | Create two clickable Dolphin shortcuts with paths to this checkout. Run again after moving the folder. |
-| [`nested-session`](nested-session) | Start COSMIC and the shell on a private Wayland socket. The `--cosmic` launcher supplies its runtime directory and environment. |
-| [`test-wayland`](test-wayland) | Run graphical tests in private KWin or COSMIC sessions. Includes the packaged app and [resize checks](../docs/development.md#resize-and-shadow-checks). Use `project-tour` to record Phase 2 or `tour` for Phase 1. |
+| [doctor](doctor) | Check launch requirements or use `--dev`, `--nested` and `--session` for a particular environment. |
+| [build](build) | Compile the locked shell and Lumen executable, validate its version and replace `dist/aster-desktop` atomically. |
+| [build-compositor](build-compositor) | Verify the pinned Fedora source and libraries and build `dist/aster-comp` in isolation. See the [source and offline options](../docs/compositor.md). |
+| [fetch-layer-shell](fetch-layer-shell) | Extract the signed Fedora GTK Layer Shell runtime locally for systems missing the system library. |
+| [fetch-cosmic](fetch-cosmic) | Run the two compositor setup helpers for older installation instructions. |
+| [launchers](launchers) | Write three machine-local shortcuts to the project directory. Rerun after moving the checkout. |
+| [test-wayland](test-wayland) | Start an isolated KWin display and optionally test Aster as a nested compositor. See [graphical tests](../tests/README.md). |
 
-[See how the test fixtures work](../tests/README.md)
+## Runtime helpers
+
+| File | Purpose |
+| --- | --- |
+| [nested-session](nested-session) | Start Aster’s private compositor, then the shell, under the bus created by [run](../run). Stop both when either exits. |
+| [compositor-settings](compositor-settings) | Supply Aster title-bar controls, focus colors and shortcuts in a separate compositor profile. |
+| [session-environment](session-environment) | Validate Wayland and optional X11 readiness, prepare launch options and check graphical session ownership. |
+| [start-aster](start-aster) | Verify a local logind seat, supervise the login, retry a failed shell and release owned processes on sign-out. |
+| [session-idle](session-idle) | Start the standalone idle watcher with the selected timeout and pre-sleep lock. |
+| [session-lock](session-lock) | Run the Wayland locker in the independent session and report readiness to systemd. |
+
+## Packaging and maintenance
+
+| File | Purpose |
+| --- | --- |
+| [stage-session](stage-session) | Assemble the explicit install tree in a new directory and exclude local profiles and unrelated files. |
+| [package-session](package-session) | Build one unsigned Fedora 45 x86-64 RPM. Validate the identity and compare the extracted payload to staging. |
+| [sign-session](sign-session) | Sign a separate copy with the maintainer’s existing key, export the public certificate and verify the release pair. |
+| [update-session](update-session) | Check a fingerprint and signature, preview the selected transaction and require confirmation for installation or rollback. See [updates](../docs/updates.md). |
+
+[Desktop overview](../README.md) · [Development guide](../docs/development.md) · [Verification](../docs/verification.md)
