@@ -1,177 +1,127 @@
-# <img src="assets/aster.svg" width="36" alt=""> Aster Desktop
+# Aster Desktop · 1.0 Alpha
 
-**Phase 2 alpha · `0.2.0-alpha.1`**
+**A Rust-based Wayland desktop for AI-assisted development.** Open a project folder and give it a workspace of its own. Switch projects and your widgets, terminal tabs, pinned apps and agent permissions follow you. The desktop surface is for widgets. Files live in [Lumen](docs/lumen.md).
 
-Aster is a lightweight **Rust and Wayland desktop for AI-assisted development and agentic workflows**. Open a project folder inside KDE Plasma. Give it a widget layout, a few terminal tabs and a review task. Switch projects while a build runs, then come back to the same shell.
+[Try it on Plasma](#try-it-on-plasma) · [Release files](https://github.com/nchillsdale-source/Aster-Desktop/releases) · [See the demo](#watch-the-walkthrough) · [Browse the guides](docs/README.md) · [Read the test report](docs/verification.md)
 
-[**Run the alpha**](#try-it-on-plasma) · [Project workspaces](docs/workspaces.md) · [Agent Center](docs/agents.md) · [Local MCP](#connect-an-ai-client-with-mcp) · [Screenshots](docs/preview.md) · [Build a widget](docs/widgets.md)
+[![Aster Desktop with the animated Starveil wallpaper, a clock, system monitor, project note and centered Dock](docs/media/dock.png)](docs/media/dock.png)
 
-## Phase 2 in 39 seconds
+**Release status** · This is a development alpha for **Fedora 45 x86-64**. Start in a window on Plasma Wayland. You can also try Aster’s own compositor inside Plasma. The [Fedora session RPM](docs/packaging.md#release-files) is **unsigned**. Use a disposable VM for that installation and keep a working fallback desktop. Hardware, screen sharing, suspend and assistive technology still need wider testing. The shell and file manager run without an AI model.
 
-https://github.com/user-attachments/assets/998cfcec-e920-4401-8768-179307a56bf2
+## Watch the walkthrough
 
-Open **Iterator Lab**, review a Rust file, approve a local client's request to switch to the Dock and return to **Dataset Tools**. The recording and screenshots use real Aster controls in isolated Wayland sessions. A [test fixture](tests/wayland/model.py) supplies the sample model reply.
+https://github.com/user-attachments/assets/87564fe5-d33b-4df3-a003-f0b1291335a5
 
-[Download the silent MP4](docs/media/phase-2-tour.mp4) · [Read the walkthrough](docs/preview.md#phase-2-tour) · [See the original desktop tour](#desktop-tour)
+[Download the MP4](docs/media/aster-desktop.mp4) · [Text track](docs/media/aster-desktop.vtt) · [Follow the chapters and screenshots](docs/preview.md) · [Open the offline gallery after downloading the project](Preview.html)
 
-## What's new
+Recorded in a Fedora Wayland guest using the 1.0 Alpha package. The project files are examples. The AI reply is simulated so you can see the review flow without sharing code or contacting a provider.
 
-- **Project workspaces** keep widgets, notes, terminal tabs and conversations together. The new folder browser stays inside Aster and uses the shell's theme.
-- **Agent Center** maps a project offline. Choose a Planner, Reviewer or Debugger, attach the files you select and review the request before sending it to local Ollama.
-- **Local MCP** lets a client ask Aster to open a control, switch projects or prepare a task. You approve each action. The bridge starts off.
-- **Built-in help** opens with **F1**. The same [Aster guide](docs/aster-guide.md) accompanies local chat and agent requests.
+## From a folder to a reviewed change
 
-| Project workspaces · Ctrl+Alt+W | Agent Center · Ctrl+Alt+A |
+1. **Choose a project.** Press **Ctrl+Alt+W** and select **Open folder**. Add a development widget or pin the tools you want on that project’s panel.
+2. **Inspect the files.** **Super+E** opens Lumen at the project root. Preview source, images, PDFs and media. Drag the pane divider once to choose its width.
+3. **Work in context.** **F12** opens the terminal. **Ctrl+Shift+T** adds a tab. Use the title bar controls for position, size, font and opacity.
+4. **Review a task.** Press **Ctrl+Alt+A** and choose Planner, Reviewer or Debugger. Check the destination and exact request before sending. File access, edits and checks have separate [project permissions](docs/agent-context.md).
+5. **Inspect what happened.** Open [Agent activity](docs/agents.md#activity-and-undo) to review approved actions, stop active work or undo an eligible edit. Aster checks that the file still matches the result before restoring it.
+
+| [Lumen file preview](docs/lumen.md) | [Agent Center with a simulated reply](docs/agents.md) |
 | --- | --- |
-| [![Dataset tools is the current workspace, Embedding Lab is active and Inference server can be restored](docs/media/workspaces.png)](docs/media/workspaces.png) | [![A completed Reviewer task in Iterator Lab suggests two Rust assertions for empty and odd inputs](docs/media/agent-result.png)](docs/media/agent-result.png) |
+| [![Lumen shows a landscape image and its dimensions beside the file list](docs/media/lumen-image.png)](docs/media/lumen-image.png) | [![Reviewer response with Rust assertions alongside the project files](docs/media/agent-split.png)](docs/media/agent-split.png) |
 
-| Review the prompt and attached code | Approve one local MCP request |
-| --- | --- |
-| [![Aster shows the Reviewer instructions, prompt and attached Rust source before the task runs](docs/media/agent-review.png)](docs/media/agent-review.png) | [![A time-limited request to change the panel to a Dock with an Approve once button](docs/media/mcp-approval.png)](docs/media/mcp-approval.png) |
+## Choose a way to run Aster
+
+| Mode | Start | What it controls |
+| --- | --- | --- |
+| Plasma preview | `./run` | A regular Wayland window. Your existing desktop still manages applications. |
+| Nested Aster | `./run --nested` | A separate desktop and compositor in a host window, with its own profile and window controls. |
+| Aster login | [Download or build a session RPM](docs/packaging.md) | A separate Wayland login that manages displays, windows, lock and idle behavior. |
+| Lumen only | `./lumen "$HOME/Downloads"` | A stand-alone file browser on the current Wayland desktop. |
+
+**The preview runs as your account.** Terminal commands, files and controls such as sound or networking can affect the host. Use a disposable VM for installation and device experiments.
 
 ## Try it on Plasma
 
-**This is a development alpha.** Start it as a window in your existing Plasma Wayland session. Plasma still handles login and your main desktop. The optional nested session adds window management. You can try the desktop and project overview without installing an AI model.
+### 1. Install the shell dependencies
 
-### 1. Install dependencies
-
-These commands target **Fedora 45 KDE on x86_64**. Development used Rust 1.100.1. The default window needs GTK 3.24, Wayland and the GTK 3 version of VTE. The command also includes librsvg for animated SVGs and libepoxy for graphics acceleration.
+In Fedora 45 KDE, start a terminal under **Plasma (Wayland)**. Install the build tools and GTK 3 libraries. By default, the first build downloads the Rust crates in [Cargo.lock](Cargo.lock). For an offline build, use the [source supplements](docs/packaging.md#release-files) and their included instructions.
 
 ```bash
 sudo dnf install git-core rust cargo gcc pkgconf-pkg-config gtk3-devel \
   vte291 wayland-devel librsvg2 libepoxy
 ```
 
-### 2. Build and launch
+### 2. Build and open the desktop
 
-Open a terminal in Plasma and run these commands as your regular user. If you already have Aster, [update your checkout](#update-or-remove) first.
+Run the following as your regular user. If you downloaded a ZIP, extract it, open the folder containing [Cargo.toml](Cargo.toml) and start at `scripts/doctor --dev`. If file permissions were lost, run `chmod +x dev run lumen aster-mcp scripts/{build,build-compositor,compositor-settings,doctor,fetch-layer-shell,launchers,nested-session,session-environment}` in Bash.
 
 ```bash
 git clone https://github.com/nchillsdale-source/Aster-Desktop.git
 cd Aster-Desktop
+scripts/doctor --dev
 scripts/build
 ./run --version
 ./run --project .
 ```
 
-For a ZIP download, extract it and start at `scripts/build` in the folder containing [Cargo.toml](Cargo.toml). If the extractor dropped executable permissions, first run `chmod +x dev run aster-mcp scripts/{build,fetch-cosmic,launchers,nested-session,test-wayland}` in Bash.
+The version check prints `Aster Desktop 1.0.0-alpha.1`. The last command opens this checkout as your first project. Use `./run` to resume the previous workspace or `./run --safe` for a temporary profile. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
 
-The first build downloads the Rust crates pinned in `Cargo.lock` and writes `dist/aster-desktop`. The version check should print `Aster Desktop 0.2.0-alpha.1`. The final command opens the source folder as a project. Use `./run` on its own to resume your last workspace.
+### 3. Try the Aster compositor
 
-Press **F11** for fullscreen, **F12** for the terminal or **Super+A** to search apps. Applications open in Plasma. Press **F1** to read the [built-in Aster guide](docs/aster-guide.md) offline.
-
-### 3. Try window management with COSMIC (optional)
-
-Use the nested session to test app switching, minimize and restore, and **Hide when covered** against real app windows. From the project directory, run the following commands.
+For snapping, saved layouts, app rules and window switching, install the [compositor prerequisites](docs/compositor.md#build-for-fedora-45) and the following session helpers. The build verifies a pinned Fedora source package and applies Aster’s changes. `aster-comp` is derived from COSMIC’s compositor. A full COSMIC installation is unnecessary.
 
 ```bash
-sudo dnf install cosmic-comp gtk-layer-shell glib2 dbus-daemon dbus-tools
-./run --cosmic
+sudo dnf install glib2 dbus-daemon dbus-tools gtk-layer-shell
+scripts/build-compositor
+scripts/doctor --nested
+./run --nested
 ```
 
-COSMIC saves settings in its own profile. To open this checkout there, launch with `./run --cosmic --project .`. The [Fedora package helper](docs/development.md#local-compositor-packages) can keep the compositor and GTK Layer Shell in the project folder.
+Save work in the nested session before closing its outer window. For a login from the display manager, follow the [separate Fedora packaging and recovery guide](docs/packaging.md). The Alpha download and local builds are unsigned. The [updates guide](docs/updates.md) explains signature verification, preview and rollback.
 
-**Save your work before closing the nested window.** Its apps and terminals end with the session. The alpha supports one virtual display and native Wayland clients. XWayland is disabled. Apps run as your Linux user with access to your files. There is no standalone login session yet.
+## Make the desktop yours
 
-### Optional features
+**Ctrl+Alt+S** opens [Aster Settings](docs/settings.md). Type a setting name to find its page. Use **Super+Shift+P** to search applications, windows, projects, settings and actions together.
 
-- **Local AI** uses `/usr/bin/curl` and a running [Ollama service](https://docs.ollama.com/linux) at `127.0.0.1:11434` for chat and agent tasks. Check the installed models with `ollama list`. The desktop and project overview work without a model. [Ollama setup and privacy](docs/usage.md#local-ai)
-- **KDE recycle bin** uses `kioclient` to open the bin and `ktrash6` to restore files. If missing, install them with `sudo dnf install kde-cli-tools kf6-kio-core`.
-- **Clickable launchers** can be generated with `scripts/launchers`. Open either shortcut in Dolphin. Rerun the script if you move the project.
-
-## Explore a project
-
-1. **Switch workspaces.** Press **Ctrl+Alt+W** and choose **Open folder** to add another project. Use **Ctrl+Alt+Left** or **Ctrl+Alt+Right** to cycle back. Press **F12** to open a terminal in the project folder.
-2. **Inspect the folder.** Press **Ctrl+Alt+A** for [Agent Center](docs/agents.md) and choose **Project overview**. Aster lists likely languages, build files and entry points using names and metadata alone.
-3. **Review code with a local model.** Open the **Workspace permissions** gear, enable **File previews** and save. Choose **New task → Reviewer** and select an Ollama model. For the Aster checkout, try “What happens when `sum_even` receives an empty slice?” Use **Add context**, find [iterator.rs](src/shell/tests/iterator.rs), check the preview for secrets and choose **Attach file**.
-4. **Check what goes to the model.** Choose **Review task**, then **Run task**. Aster sends the reviewed text and [built-in guide](docs/aster-guide.md) to Ollama. Tasks run one at a time. You decide which edits to make and commands to run.
-
-Each [workspace](docs/workspaces.md) keeps its own wallpaper, widgets, notes, Start preferences, pins, favorites, terminals, chat and tasks. Applications stay visible across projects and use your normal file permissions.
-
-**File previews** and **Save AI history** start off. Saved prompts and replies are unencrypted and can include quoted source code. Aster never automatically attaches clipboard data, terminal output or notes. [Project context limits](docs/agent-context.md) · [Access and history](docs/workspaces.md#access-and-history)
-
-### Connect an AI client with MCP
-
-Press **Ctrl+Alt+M** and choose **Enable local MCP**. Use **Copy path** or **Copy JSON** to configure a local Model Context Protocol client. It launches `aster-mcp` over standard input and output. Use no arguments for Plasma or add `--nested` for COSMIC. Ask the client to call `aster_status` to check the connection.
-
-Access starts off at each launch. Enabling it shares read-only status with processes under your Linux account. Workspace names and desktop requests have separate switches. Clients can ask to open a control, change the panel, switch projects or prepare a task. Each action needs **Approve once** within 30 seconds. An approved task draft still needs **Run task**.
-
-This connection lets a client call Aster. It cannot read files, chat, clipboard or terminal output. A client may send results to its cloud provider. [Set up and verify a client](docs/mcp-clients.md) or read the [proposal for sending tasks from Aster to clients](docs/client-integrations.md).
-
-## Make it yours
-
-| Open | Try this |
+| [Aster Settings](docs/settings.md) | [Window management](docs/windows.md) |
 | --- | --- |
-| **Ctrl+Shift+I** · [Assistant](docs/usage.md#local-ai) | Pick a model, resize the sidebar and copy one code block or the whole Markdown reply. |
-| **F12** · [Terminal](docs/terminal.md) | Open another tab with **Ctrl+Shift+T**. Adjust the drawer position, opacity, font and size. |
-| **Super+A** · [Quick Launch](docs/launcher.md) | Type part of an app name. Right-click the Aster symbol to customize Start. |
-| **Ctrl+Alt+P** · [Taskbar and Dock](docs/taskbar.md) | Switch layouts and choose which controls appear in the system tray. |
-| **Right-click the canvas** · [Widgets](docs/widgets.md) | Create a widget with live values such as `{cpu}`, `{ram}` and `{time}`. Start from the [example templates](examples/templates.json). |
-| **Widgets → Change wallpaper** · [Motion](docs/wallpapers.md) | Try Northlight or import an animated SVG. Compare Sync and 12 fps with smoothing enabled. |
-| **System tray** · [Clipboard and recycle bin](docs/tray.md) | Search session history, pause collection, restore a file or open the calendar. |
+| [![Settings home with seven groups and a search field](docs/media/aster-settings.png)](docs/media/aster-settings.png) | [![Position controls for a Lumen window with saved layouts and app rules](docs/media/window-management.png)](docs/media/window-management.png) |
 
-If Plasma intercepts a shortcut, use **Ctrl+Space** for Quick Launch or **Ctrl + backtick** for the terminal while Aster has focus.
+- **Desktop and panel** · [Create a widget](docs/widgets.md), right-click [Start](docs/launcher.md) to change its layout or switch between a [Taskbar and a Dock](docs/taskbar.md). Drag shortcuts to reorder them. Choose always visible, auto-hide or hide when covered.
+- **Apps and windows** · **Super+A** filters installed apps as you type. Use **Ctrl+Space** with Aster focused if Plasma captures the shortcut. **Super+Tab** opens the [window overview](docs/overview.md). [XWayland](docs/windows.md#older-x11-applications) is optional and off by default.
+- **Tray and calendar** · Open [clipboard history, notifications and the Recycle Bin](docs/tray.md) from the panel. Select the clock for [events, tasks and alarms](docs/calendar.md), including multi-day times, colored dots and 12- or 24-hour display.
+- **Graphics and access** · Pick an [animated SVG](docs/wallpapers.md) or a still. Aster tries hardware acceleration with a compatible graphics stack and has a software rendering path. Check **Devices → Graphics**. In **Input & access**, adjust text size, contrast, motion, keyboard layouts and language.
 
-## Desktop tour
+## Use AI on your terms
 
-https://github.com/user-attachments/assets/79a04f7a-cc1f-4179-8f11-582f35506cd7
+[Assistant](docs/usage.md#local-ai) and [Agent Center](docs/agents.md) can use an optional Ollama service at `127.0.0.1:11434`. Install `curl` and choose a local model. Desktop commands work without a model. The [built-in guide](docs/aster-guide.md) accompanies model requests. The [context size](docs/usage.md#local-model-context) starts at 8K tokens. New projects leave file previews, edits, commands, external AI and saved AI history off.
 
-*This 26-second Phase 1 recording uses a fixed example conversation. The terminal compiles [the Rust example](src/shell/tests/iterator.rs) and runs three tests.*
+**Local MCP** lets a compatible local client ask Aster for an action. Open **Ctrl+Alt+M** to choose permissions and review requests. The [MCP bridge](docs/mcp-clients.md) uses stdio and a private Unix socket. A connected client can still send information to its own provider.
 
-<details>
-<summary>Watch the animated preview if the video player is unavailable</summary>
-
-![Aster switches from a taskbar to a Dock, changes the wallpaper, filters apps, opens the assistant and checks a Rust function in the terminal](docs/media/phase-1/aster-preview.gif)
-
-[Full-resolution MP4 at 60 fps](docs/media/phase-1/aster-tour.mp4) · [Text walkthrough](docs/preview.md#tour)
-
-</details>
-
-### From a question to a passing test
-
-Ask the assistant how a Rust iterator handles an empty slice. Press **F12** to open the terminal, then **Ctrl+Shift+I** to bring the answer back alongside it. Run a command-line agent in one tab and your tests in another. Hide the terminal while they work, then bring it back with the same sessions running.
-
-[![Aster with a two-tab terminal running three Rust tests alongside the assistant's explanation and table of expected results](docs/media/phase-1/workspace.png)](docs/media/phase-1/workspace.png)
-
-Aster gives the desktop surface to **widgets only**. Put a resource monitor next to an experiment checklist. Save a useful widget as a reusable template. Open apps with **Super+A** and start typing.
-
-| Full-width taskbar | Floating Dock |
-| --- | --- |
-| [![Dusk wallpaper with a clock, system monitor, note and labeled taskbar](docs/media/phase-1/taskbar.png)](docs/media/phase-1/taskbar.png) | [![Northlight wallpaper with an icon-only Dock centered at the bottom](docs/media/phase-1/canvas.png)](docs/media/phase-1/canvas.png) |
-| Keep labels visible, auto-hide the bar or hide it when a window overlaps. | Choose the alignment, spacing, icon size, opacity and hover magnification. |
+**Direct handoffs** let Aster send a reviewed text task to a supported Codex CLI, Claude Code or Gemini CLI installation. Other clients can use a reviewed copy of the prompt. See [client versions, limitations and data sharing](docs/client-integrations.md) before enabling them.
 
 ## Update or remove
 
-Save your work and close Aster before changing versions. In a Git checkout, run `git pull --ff-only` on `main`. For a ZIP, extract the new version into a fresh directory. Run `scripts/build` again and verify with `./run --version`. Your Phase 1 setup appears under **Home**.
+With a clean checkout, run `git pull --ff-only` and rebuild with `scripts/build`. Rebuild `aster-comp` when the compositor changes. Rebuild and review a new package separately for an installed login. See [backups](docs/backups.md) before replacing a profile.
 
-To remove Aster, disconnect any MCP clients and remove their Aster entries. Keep or delete this source folder as needed. Shared system packages remain installed. Your [settings, widgets, notes and saved AI history](docs/usage.md#files-and-limitations) stay in `~/.config/aster-desktop/` by default. Back up that directory before deleting it.
-
-## Working on Aster
-
-The shell uses Rust, GTK, VTE and Wayland. The [developer guide](docs/development.md) maps the source tree and explains how to run the isolated Wayland tests. The [usage guide](docs/usage.md) covers profiles, keyboard shortcuts and the local assistant.
+A windowed or nested build lives in its checkout. Closing it and removing its files leaves settings and project data in place. See [profile locations](docs/usage.md#files-and-limitations) and [installed session recovery](docs/packaging.md#recover-a-session) for the other cases.
 
 ## Repository guide
 
-Each top-level folder has a file guide. Start with [the Rust source map](src/README.md) to find the code behind a desktop feature.
-
-| Path | What it contains |
+| Path | Purpose |
 | --- | --- |
-| [`assets/`](assets/README.md) | Visual styles, desktop artwork, keyboard bindings and bundled wallpapers. |
-| [`docs/`](docs/README.md) | Setup and development guides, feature walkthroughs, screenshots and recordings. |
-| [`examples/`](examples/README.md) | Editable widget templates and a sample animated SVG. |
-| [`scripts/`](scripts/README.md) | Build tools, optional compositor setup, desktop launchers and test commands. |
-| [`src/`](src/README.md) | Rust code for the Wayland shell, workspace tools, Agent Center and local MCP bridge. |
-| [`tests/`](tests/README.md) | Private Wayland and model fixtures plus an optional live Ollama check. |
-| [`.gitignore`](.gitignore) | Exclusions for local builds, generated launchers, logs and development notes. |
-| [`Cargo.lock`](Cargo.lock) | Exact dependency versions and package checksums used by locked builds. |
-| [`Cargo.toml`](Cargo.toml) | Rust package metadata, library dependencies and release build options. |
-| [`LICENSE.txt`](LICENSE.txt) | GNU General Public License version 3 for Aster Desktop. |
-| [`Preview.html`](Preview.html) | Offline gallery with 30 screenshots and two video tours. Open it in a browser from the extracted project. |
-| [`README.md`](README.md) | Project goals, current status, installation and first steps. |
-| [`aster-mcp`](aster-mcp) | Launches the local MCP adapter for a client using standard input and output. |
-| [`dev`](dev) | Developer wrapper that resolves the GTK libraries for Cargo. |
-| [`run`](run) | Start Aster in a Plasma window or in the nested COSMIC session. |
+| [`src/`](src/README.md) | Rust implementation of the shell, Lumen, project tools and local bridge. |
+| [`compositor/`](docs/compositor.md) | Aster compositor code, downstream patch, pinned inputs and notices. |
+| [`assets/`](assets/README.md) | GTK styles, SVG icons, wallpapers and shortcut defaults. |
+| [`examples/`](examples/README.md) | Starter widget templates and an animated SVG. |
+| [`packaging/`](packaging/) | Fedora RPM specification and system session registrations. |
+| [`scripts/`](scripts/README.md) | Build, diagnostics, session management, packaging and verification. |
+| [`tests/`](tests/README.md) | Integration tests and disposable Wayland clients. |
+| [`docs/`](docs/README.md) | User guides, screenshots, video, [technical references](docs/research.md) and [development notes](docs/development.md). |
+| [`run`](run) · [`lumen`](lumen) · [`aster-mcp`](aster-mcp) | Desktop, file browser and MCP entry points. |
+| [`dev`](dev) · [`Cargo.toml`](Cargo.toml) · [`Cargo.lock`](Cargo.lock) | Development wrapper, crate metadata and exact dependency versions. |
+| [`.gitignore`](.gitignore) | Keeps generated files and local state out of source control. |
+| [`Preview.html`](Preview.html) | Local gallery and video player. |
 
 ## License
 
-Aster Desktop uses the [GNU General Public License v3.0](LICENSE.txt). The [COSMIC protocol definitions](src/windows/protocols/README.md) and [KWin test protocol](tests/wayland/vendor/README.md) retain their upstream notices.
+Aster Desktop uses the [GNU General Public License v3.0](LICENSE.txt). The [compositor](compositor/licenses/), [COSMIC protocol definitions](src/windows/protocols/README.md) and [KWin test protocol](tests/wayland/vendor/README.md) retain their upstream notices.
