@@ -1,0 +1,260 @@
+//! Language and calendar preferences for this Aster profile. None of these
+//! settings change the process locale, system timezone or a child environment.
+mod dates;
+mod spanish;
+
+use crate::{config, panel::Panel, ui, widgets::Board};
+use gtk::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Language {
+    #[default]
+    English,
+    Spanish,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Order {
+    #[default]
+    Automatic,
+    MonthFirst,
+    DayFirst,
+    Iso,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Week {
+    #[default]
+    Automatic,
+    Sunday,
+    Monday,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Preferences {
+    language: Language,
+    date: Order,
+    week: Week,
+}
+
+thread_local! {
+    // UI strings are read on the GTK thread. Workers remain independent of
+    // display preferences and no menu or calendar cell has to read a file.
+    static PREFS: Cell<Preferences> = Cell::new(Preferences::default());
+    // The taskbar already owns the 12/24-hour preference. A second copy here
+    // would get out of sync on restoring a taskbar backup or editing the Dock.
+    static BOARD: RefCell<Weak<Board>> = const { RefCell::new(Weak::new()) };
+    static CLOCK: RefCell<Weak<Panel>> = const { RefCell::new(Weak::new()) };
+}
+
+/// Call after acquiring the profile lock, before constructing any shell UI.
+pub(crate) fn initialize() {
+    PREFS.set(config::load("language"));
+}
+
+pub(crate) fn bind_clock(panel: &Rc<Panel>) {
+    CLOCK.with_borrow_mut(|weak| *weak = Rc::downgrade(panel));
+}
+
+pub(crate) fn bind_board(board: &Rc<Board>) {
+    BOARD.with_borrow_mut(|weak| *weak = Rc::downgrade(board));
+}
+
+fn clock() -> Option<Rc<Panel>> {
+    CLOCK.with_borrow(Weak::upgrade)
+}
+
+/// Only pass interface strings. User text, protocol tags and stored IDs
+/// stay exactly as supplied, even if they look like an English menu label.
+pub(crate) fn tr(text: &str) -> &str {
+    match PREFS.get().language {
+        Language::English => text,
+        Language::Spanish => spanish::tr(text),
+    }
+}
+
+pub(crate) fn date(instant: &glib::DateTime, format: &str) -> String {
+    PREFS.get().date(instant, format)
+}
+
+/// A separate period picker must display exactly the same digits as
+/// the agenda. Never split a localized string (Spanish periods have spaces).
+pub(crate) fn time_digits(minute: u16, hours24: bool) -> String {
+    let (h, m) = (minute / 60, minute % 60);
+    if hours24 {
+        format!("{h:02}:{m:02}")
+    } else {
+        format!("{}:{m:02}", (h + 11) % 12 + 1)
+    }
+}
+
+pub(crate) fn period(pm: bool) -> &'static str {
+    PREFS.get().period(pm)
+}
+
+pub(crate) fn time(minute: u16, hours24: bool) -> String {
+    PREFS.get().time(minute, hours24)
+}
+
+/// A short local wall-clock reading, shared by preview and status cards.
+pub(crate) fn timestamp(now: &glib::DateTime) -> String {
+    time(
+        (now.hour() * 60 + now.minute()) as u16,
+        clock().is_some_and(|panel| panel.hours24()),
+    )
+}
+
+/// Offset from Sunday for display only. Weekday recurrences always use
+/// GLib's weekday numbering, independent of the first visible column.
+pub(crate) fn week_offset() -> i32 {
+    PREFS.get().week_offset()
+}
+
+pub(crate) fn panel() -> gtk::Widget {
+    let root = ui::vbox(14);
+    form(&root);
+    // Taskbar & Dock edits the shared clock format even while Settings
+    // is minimized. Rebuild only after another editor changed the value.
+    let current = || (PREFS.get(), clock().is_some_and(|p| p.hours24()));
+    let seen = Rc::new(Cell::new(current()));
+    root.connect_unmap(glib::clone!(@strong seen => move |_| seen.set(current())));
+    root.connect_map(move |root| {
+        if seen.get() != current() {
+            rebuild(root, false);
+        }
+    });
+    root.upcast()
+}
+
+fn example(label: &gtk::Label) {
+    let Ok(now) = glib::DateTime::now_local() else {
+        label.set_text("–");
+        return;
+    };
+    let first = if week_offset() == 1 {
+        "Monday"
+    } else {
+        "Sunday"
+    };
+    label.set_text(&format!(
+        "{}  ·  {}\n{}  ·  {}",
+        date(&now, "%A, %B %e, %Y"),
+        timestamp(&now),
+        tr("First day of the week"),
+        tr(first),
+    ));
+}
+
+fn change(root: &gtk::Box, preview: &gtk::Label, update: impl FnOnce(&mut Preferences)) {
+    let saved = PREFS.get();
+    let mut next = saved;
+    update(&mut next);
+    let failed = config::save("language", &next).is_err();
+    if !failed {
+        PREFS.set(next);
+        if let Some(panel) = clock() {
+            panel.refresh_language();
+        }
+        if let Some(board) = BOARD.with_borrow(Weak::upgrade) {
+            board.refresh_clock();
+        }
+    }
+    if !failed && next.language == saved.language {
+        for child in root.children() {
+            if child.widget_name() == "regional-save-error" {
+                root.remove(&child);
+            }
+        }
+        example(preview);
+        return;
+    }
+    // Wait for GTK to finish emitting toggled. A minimized page still needs
+    // the new labels or save error. The weak reference releases a closed page.
+    glib::idle_add_local_once(glib::clone!(@weak root => move || {
+        rebuild(&root, failed);
+    }));
+}
+
+fn rebuild(root: &gtk::Box, failed: bool) {
+    let focused = root.is_mapped() && root.focus_child().is_some();
+    for child in root.children() {
+        root.remove(&child);
+    }
+    if failed {
+        let error = ui::paragraph(
+            tr("Couldn’t save the change. Previous settings restored."),
+            "pref-value",
+        );
+        error.set_widget_name("regional-save-error");
+        root.add(&error);
+    }
+    form(root);
+    root.show_all();
+    if focused {
+        root.child_focus(gtk::DirectionType::TabForward);
+    }
+}
+
+fn form(root: &gtk::Box) {
+    use crate::ui::preferences::{choices, group};
+    let prefs = PREFS.get();
+    let preview = ui::paragraph("", "pref-value");
+    preview.set_widget_name("regional-example");
+    preview.connect_map(example);
+    let language = group(tr("Display language"));
+    language.add(&choices(
+        "",
+        &["English", "Español"],
+        prefs.language as usize,
+        glib::clone!(@weak root, @weak preview => move |i| {
+            change(&root, &preview, |p| p.language = [Language::English, Language::Spanish][i]);
+        }),
+    ));
+    language.add(&ui::paragraph(tr("Reopen Settings, Start and Calendar to see the new language. Restart Aster to update all tooltips. Some tools remain in English."), "pref-help"));
+    root.add(&language);
+
+    let dates = group(tr("Calendar and clock"));
+    dates.add(&preview);
+    dates.add(&choices(
+        tr("Date order"),
+        &[tr("Auto"), tr("Month first"), tr("Day first"), "ISO"],
+        prefs.date as usize,
+        glib::clone!(@weak root, @weak preview => move |i| {
+            change(&root, &preview, |p| p.date = [Order::Automatic, Order::MonthFirst, Order::DayFirst, Order::Iso][i]);
+        }),
+    ));
+    dates.add(&choices(
+        tr("Week starts"),
+        &[tr("Auto"), tr("Sunday"), tr("Monday")],
+        prefs.week as usize,
+        glib::clone!(@weak root, @weak preview => move |i| {
+            change(&root, &preview, |p| p.week = [Week::Automatic, Week::Sunday, Week::Monday][i]);
+        }),
+    ));
+    if let Some(panel) = clock() {
+        dates.add(&choices(
+            tr("Clock"),
+            &[tr("12-hour"), tr("24-hour")],
+            usize::from(panel.hours24()),
+            glib::clone!(@weak panel, @weak preview => move |i| {
+                panel.set_hours24(i == 1);
+                example(&preview);
+            }),
+        ));
+    }
+    dates.add(&ui::paragraph(tr("Auto follows the language. Clock format applies to the taskbar, calendar and notifications. Enter dates as YYYY-MM-DD."), "pref-help"));
+    root.add(&dates);
+    root.add(&ui::paragraph(
+        tr("These settings only affect Aster. Your system language and time zone stay the same."),
+        "pref-help",
+    ));
+}
