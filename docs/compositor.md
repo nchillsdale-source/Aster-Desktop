@@ -1,8 +1,35 @@
 # Aster compositor
 
-Aster Desktop 1.0 Alpha has a separate Wayland compositor, `aster-comp`. The shell and compositor are independent processes. The plain `./run` preview uses your current Wayland desktop. The private `./run --nested` desktop and the optional **Aster** login use the Aster compositor. Neither requires a full COSMIC desktop installation.
+Aster Desktop has a separate Wayland compositor, `aster-comp`. The shell and compositor are independent processes. The plain `./run` preview uses your current Wayland desktop. The private `./run --nested` desktop and the optional **Aster** login use the Aster compositor. Neither requires a full COSMIC desktop installation.
 
-Aster builds on [System76's cosmic-comp](https://github.com/pop-os/cosmic-comp) and Smithay. This release tracks [upstream revision 0681eaf](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/winit.rs) using the [Fedora 45 cosmic-comp package](https://packages.fedoraproject.org/pkgs/cosmic-comp/cosmic-comp/fedora-45-updates.html) as its source. The downstream version **1.12.0-aster.1** identifies the compositor separately from the desktop.
+Aster builds on [System76's cosmic-comp](https://github.com/pop-os/cosmic-comp) and Smithay. This tree tracks [upstream revision 0681eaf](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/winit.rs) using the [Fedora 45 cosmic-comp package](https://packages.fedoraproject.org/pkgs/cosmic-comp/cosmic-comp/fedora-45-updates.html) as its source. The downstream version **1.12.0-aster.1** identifies the compositor separately from the desktop.
+
+[Aster 1.0 Alpha 2](verification.md) adds animated window transitions and native tool windows. Use the matching shell and compositor from the same RPM or checkout. Alpha 1 and Alpha 2 share the upstream revision and compositor version string. Their Aster patches differ. Check the release checksum before comparing builds.
+
+## How window effects are rendered
+
+In a nested session or an Aster login, tools such as Settings and Agent Center are separate Wayland windows (`xdg_toplevel`). The compositor stacks, focuses and minimizes them alongside Lumen and other apps. The desktop stays below them. The panel, temporary menus and drop-down terminal use shell layers. See [window controls](windows.md#working-with-windows) and [Desktop Effects](windows.md#desktop-effects).
+
+- **Aster compositor.** The CPU calculates spring motion, position, scale and opacity. With accelerated OpenGL ES, the GPU composites existing window textures. A drag can bend the window, decorations and shadow together by drawing narrow bands. The grab point and drop location follow the pointer. This deformation needs no screen capture or extra full-window texture. A maximize transition changes the rendered geometry while the app receives its final size, avoiding a resize request on every frame.
+- **Single-window Plasma preview.** GTK draws a temporary in-memory image of the moving tool. Cairo transforms it in software and discards it when the effect ends. A click during a transition can finish the animation before a second click activates a control. This keeps invisible buttons from receiving the first press. Plasma controls the outer window and other applications.
+
+The graphics driver, render device and session permissions determine whether the compositor uses a GPU. A software OpenGL renderer can also display effects. **Aster Settings → Devices → Graphics** reports the [wallpaper rendering path](wallpapers.md#check-rendering-and-performance). **Check Graphics Support** probes the shell’s graphics context. **Use Hardware Acceleration When Available** changes wallpaper playback only. Neither control identifies or selects the compositor’s renderer.
+
+**Aster Settings → Desktop → Desktop Effects → Window Renderer** reports the compositor separately. In a nested session the backend copies the OpenGL ES driver string during initialization, before submitting a frame. When the page opens, the authenticated window service returns that name without changing the EGL draw surface. The single-window preview reports Cairo. The login backend reads the primary DRM device without binding a render thread’s context. If there is no primary, software rendering is reported only when every active device is software-backed. No active devices or a mixed selection with no primary gives **Unavailable**.
+
+A hidden application can upload a new texture even when the visible desktop stays the same. If this leaves the nested window unbound, Aster skips the [buffer age query](https://registry.khronos.org/EGL/extensions/EXT/EGL_EXT_buffer_age.txt). If damage tracking skips drawing, Aster restores the window’s drawing surface before presenting the frame. This preserves the host’s pacing and avoids a failed swap. See [EGL 1.5, sections 3.10.3–3.10.4](https://registry.khronos.org/EGL/specs/eglspec.1.5.pdf).
+
+### Checking the accelerated path
+
+Run `scripts/test-wayland --gpu --nested desktop_effect_preferences` for the Settings readout. Run it again without `--gpu` to verify the software path. The test checks the reported driver category, keyboard focus, preference changes and the absence of EGL draw-surface errors. It never changes the host session’s renderer.
+
+After building both components, install the [graphical test prerequisites](../tests/README.md#graphical-checks) and Konsole. From the checkout root, run `scripts/test-wayland --gpu --nested windows` to give the isolated test session access to a GPU render device. The default is `/dev/dri/renderD128`. To use another render node, set `ASTER_TEST_RENDER_NODE` to its path for the command.
+
+Check the renderer name in `results/wayland/cosmic-windows.log` before repeating the test, which replaces the log. To inspect the drag in order, open `cosmic-windows-active.png`, `cosmic-windows-drag.png`, `cosmic-windows-held.png` and `cosmic-windows-dropped.png` from the same run. Running the same command without `--gpu` exercises software rendering. `scripts/doctor --nested` checks prerequisites only.
+
+The current [Konsole test](../tests/wayland/windows.py) ran on a private virtual display with an NVIDIA GeForce RTX 4090 and OpenGL ES 3.2. It checked drag deformation, 92% opacity during the drag, return to normal opacity on release, maximize and restore, and keyboard input after restoring a minimized window from the taskbar. This result applies to that nested configuration. See [remaining hardware checks](verification.md#what-still-needs-hardware-testing).
+
+The nested tests also check the compositor log for invalid surface queries and failed frame submissions. To exercise updates from hidden apps, run `scripts/test-wayland --nested window_overview_clients` and `scripts/test-wayland --nested project_app_windows`. To check the interaction with animated wallpaper on a render device, run `scripts/test-wayland --gpu --nested performance-motion`.
 
 ## Build for Fedora 45
 
@@ -46,7 +73,7 @@ The outer window is called **Aster Desktop**. Closing it ends the nested session
 The cache is a flat directory named `build/compositor-inputs/`. It contains exactly the inputs listed in [inputs.sha256](../compositor/inputs.sha256) for a fresh download. Extra files are ignored. The cache totals about 89 MiB.
 
 1. On a connected Fedora 45 system, run `scripts/build-compositor --fetch-only` in the source tree.
-2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The separate `Aster-Compositor-Source-1.0-Alpha.zip` bundle includes the cache. A normal checkout and GitHub's generated repository archives omit it.
+2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The original `Aster-Compositor-Source-1.0-Alpha.zip` bundle includes the cache for that release. Reuse cached inputs only when they match the current manifest. A normal checkout and GitHub's generated repository archives omit the cache.
 3. Run `scripts/build-compositor --offline` on a compatible machine with the build prerequisites installed. This rebuilds only the compositor. The Aster shell has its own Cargo dependencies.
 4. Check `dist/aster-comp --version` and record `sha256sum dist/aster-comp` with the toolchain versions when comparing releases.
 
@@ -55,7 +82,7 @@ The [build helper](../scripts/build-compositor) uses [DNF5 download](https://dnf
 ### What the build verifies
 
 - The [manifest](../compositor/inputs.sha256) pins the SHA-256 of the Fedora source RPM `cosmic-comp-1.12.0-2.fc45.src.rpm` and ten x86-64 development packages. [RPM signature and digest verification](https://rpm.org/docs/6.0.x/man/rpmkeys.8) runs on private copies before extraction. RPM scriptlets never run.
-- The source RPM contains the upstream sources, lockfile, [vendored Rust dependencies](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html) and Cargo configuration. The helper applies [Aster's patch](../compositor/aster-comp.patch) with zero fuzz and adds the four modules below.
+- The source RPM contains the upstream sources, lockfile, [vendored Rust dependencies](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html) and Cargo configuration. The helper applies [Aster's patch](../compositor/aster-comp.patch) with zero fuzz and adds the Aster modules below.
 - [Bubblewrap](https://github.com/containers/bubblewrap) gives the compiler a private working tree, a temporary home, read-only system tools and development libraries, and no external network. [Cargo's frozen mode](https://doc.rust-lang.org/cargo/commands/cargo-build.html) prevents dependency updates. The build sets [SOURCE_DATE_EPOCH](https://reproducible-builds.org/docs/source-date-epoch/) to the upstream commit time so [embedded files](https://docs.rs/rust-embed-utils/latest/src/rust_embed_utils/lib.rs.html) use a stable timestamp on each extraction. Compiler, linker and system library versions still matter.
 - A staged executable must report the expected version and revision before an atomic rename replaces an earlier build.
 
@@ -65,21 +92,26 @@ The default `tests/compositor-build.sh` runs offline failure checks in a disposa
 
 | Source | Responsibility |
 | --- | --- |
-| [Downstream patch](../compositor/aster-comp.patch) | Builds a separate executable, identifies the nested window to the host, integrates placement at map time, honors the snap preference during a drag and refreshes keyboard focus immediately after a focused layer closes. |
+| [Downstream patch](../compositor/aster-comp.patch) | Builds a separate executable, identifies the nested window to the host, places windows as they open, honors drag snapping, restores keyboard focus when a layer closes and keeps the desktop usable if settings monitoring fails. |
 | [Session and socket](../compositor/src/aster.rs) | Reports the assigned Wayland and optional X11 display to the supervisor. Handles local window requests on the compositor event loop. |
 | [Protocol types](../compositor/src/protocol.rs) | Shares bounded data structures for placement rules, window inventory and restore. Window titles and document paths stay out of saved layouts. |
 | [Geometry](../compositor/src/geometry.rs) | Computes fractional tiles and enforces the client's width and height limits independently when placing and resizing windows. |
 | [Window placement](../compositor/src/placement.rs) | Applies rules to ordinary floating windows. Matches an app, output and window order and scales saved rectangles to the usable display area. |
+| [Motion model](../compositor/src/motion.rs) | Gives the shell and application renderer the same settings, timing curves and bounded spring. |
+| [Drag rendering](../compositor/src/wobble.rs) | Bends a moving window and its decorations using the existing client buffers. Tracks damage through release and settling. |
+| [Window transitions](../compositor/src/transition.rs) | Interpolates position, scale and opacity without sending a client new sizes on every animation frame. |
 
-Aster keeps the upstream rendering, device and Wayland backends. The nested desktop is a Wayland client of the host. The display-manager login uses the direct KMS backend. GPU availability depends on the driver, device permissions and display path. The **Graphics** page can check the shell's active renderer.
+Aster keeps the upstream rendering, device and Wayland backends. The nested desktop is a Wayland client of the host. The display-manager login selects the direct KMS backend. The [compositor source guide](../compositor/README.md) maps the local modules to the upstream build tree.
 
-For older X11 apps, install Fedora's optional [xorg-x11-server-Xwayland](https://packages.fedoraproject.org/pkgs/xorg-x11-server-Xwayland/xorg-x11-server-Xwayland/) package. Enable **Aster Settings → Apps & tools → App compatibility → Enable XWayland** and restart the nested desktop or sign out and back in. Only use it with trusted apps, as X11 clients share a server. Aster safe mode uses a temporary profile with XWayland disabled.
+For older X11 apps, install Fedora's optional [xorg-x11-server-Xwayland](https://packages.fedoraproject.org/pkgs/xorg-x11-server-Xwayland/xorg-x11-server-Xwayland/) package. Enable **Aster Settings → Apps & Tools → App Compatibility → Enable XWayland** and restart the nested desktop or sign out and back in. Only use it with trusted apps, as X11 clients share a server. Aster safe mode uses a temporary profile with XWayland disabled.
 
 ## Window placement and recovery
 
 [Window management](windows.md) sends small, bounded requests over a private Unix datagram socket. The compositor checks the sending user and running desktop executable. A one-time window selection includes a surface number so closing one instance cannot move another. Saved layouts use portable app and output identifiers instead. This interface has no arbitrary command or network endpoint.
 
 The nested backend starts each new or resized surface with a full repaint. It reuses buffer age only after a successful submission at matching dimensions. A display-manager login checks for a live listener before starting, leaving stale socket recovery to the Wayland library. At logout the supervisor checks for other graphical logins before releasing the graphical target and clearing the display activation environment.
+
+If the log says `Aster cannot watch compositor settings`, Aster still reads the saved configuration at startup. Changes that rely on the file watcher may take effect only after a restart. Linux limits [inotify instances per user](https://man7.org/linux/man-pages/man2/inotify_init.2.html), so several development tools and test desktops can share the same limit. Close unused sessions, save your work and restart Aster to try live updates again.
 
 ## Source and notices
 
