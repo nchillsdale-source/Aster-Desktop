@@ -47,7 +47,7 @@ impl Origin {
             let head = ui::hbox(8);
             if !matches!(self, Self::WallpaperInSettings) {
                 let label = if title == "Widgets" {
-                    "Add a widget"
+                    "Add a Widget"
                 } else {
                     title
                 };
@@ -167,7 +167,7 @@ impl Workspace {
     }
 
     pub(super) fn library(self: &Rc<Self>, page: &gtk::Box, origin: Origin) {
-        let (head, body) = origin.frame(page, "Widgets", "view-grid-symbolic");
+        let (head, body) = origin.frame(page, "Widgets", super::ICON);
         let fields = origin.fields(&body);
         let available = ui::vbox(9);
         if !origin.standalone() {
@@ -178,7 +178,7 @@ impl Workspace {
             ));
         }
         fields.add(&available);
-        let create = ui::button("Create widget", "primary");
+        let create = ui::button("Create Widget", "primary");
         create.set_valign(gtk::Align::Center);
         create.connect_clicked(
             glib::clone!(@weak page, @weak self as board, @strong origin => move |button| {
@@ -240,8 +240,8 @@ impl Workspace {
         }
         let deck = self.desktop.borrow();
         let status = ui::hbox(6);
-        status.pack_start(&ui::label("On this desktop", "widget-title"), true, true, 0);
-        let lock = gtk::CheckButton::with_label("Lock positions");
+        status.pack_start(&ui::label("On This Desktop", "widget-title"), true, true, 0);
+        let lock = gtk::CheckButton::with_label("Lock Positions");
         lock.set_active(deck.locked);
         lock.connect_toggled(glib::clone!(@weak self as board => move |item| {
             if !item.is_mapped() { return; }
@@ -292,7 +292,7 @@ impl Workspace {
         // A hand-edited template file cannot bypass the native project
         // control above or add a second copy of a single-project card.
         if templates.iter().any(|recipe| !recipe.kind.unique()) {
-            list.add(&ui::label("Saved templates", "widget-title"));
+            list.add(&ui::label("Saved Templates", "widget-title"));
         }
         for (index, recipe) in templates.into_iter().enumerate() {
             if recipe.kind.unique() {
@@ -309,7 +309,7 @@ impl Workspace {
                 }),
             );
             controls.pack_start(&add, true, true, 0);
-            let forget = ui::icon_button("edit-delete-symbolic", "Remove template");
+            let forget = ui::icon_button("edit-delete-symbolic", "Remove Template");
             forget.connect_clicked(glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
                 if !button.is_mapped() { return; }
                 confirm(&page,&origin,"Remove this saved template?", "Existing widgets on the desktop will stay in place.",
@@ -347,13 +347,13 @@ impl Workspace {
         origin: Origin,
     ) {
         let name = if version.is_some() {
-            "Edit widget"
+            "Edit Widget"
         } else {
-            "Create widget"
+            "Create Widget"
         };
-        let (head, controls) = origin.frame(page, name, "view-grid-symbolic");
+        let (head, controls) = origin.frame(page, name, super::ICON);
         let fields = origin.fields(&controls);
-        let back = ui::icon_button("go-previous-symbolic", "Back to widgets");
+        let back = ui::icon_button("go-previous-symbolic", "Back to Widgets");
         back.set_valign(gtk::Align::Center);
         back.connect_clicked(
             glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
@@ -369,12 +369,12 @@ impl Workspace {
         let title = gtk::Entry::new();
         title.set_placeholder_text(Some("Widget name"));
         title.set_max_length(52);
-        title.set_text(&recipe.title);
+        title.set_text(recipe.display_title());
         if !clock {
             fields.add(&title);
         }
         let body = gtk::TextBuffer::new(gtk::TextTagTable::NONE);
-        let reusable = gtk::CheckButton::with_label("Save a reusable template");
+        let reusable = gtk::CheckButton::with_label("Save a Reusable Template");
         if custom {
             let editor = gtk::TextView::with_buffer(&body);
             editor.set_wrap_mode(gtk::WrapMode::WordChar);
@@ -388,7 +388,7 @@ impl Workspace {
             tokens.set_homogeneous(true);
             for (label, token) in data::FIELDS {
                 let insert = ui::button(label, "token");
-                insert.set_tooltip_text(Some(&format!("Insert live {label}")));
+                insert.set_tooltip_text(Some(&format!("Insert Live {label}")));
                 insert.connect_clicked(glib::clone!(@weak editor,@strong body => move |_| {
                     body.delete_selection(true,true);
                     body.insert_at_cursor(token);
@@ -424,8 +424,11 @@ impl Workspace {
         let format = Rc::new(Cell::new(recipe.twenty_four_hour));
         if clock {
             fields.add(&choices(
-                "Time format",
-                &[("12 hour", false), ("24 hour", true)],
+                "Time Format",
+                &[
+                    (crate::locale::tr("12-Hour"), false),
+                    (crate::locale::tr("24-Hour"), true),
+                ],
                 format.get(),
                 glib::clone!(@strong format => move |v|format.set(v)),
             ));
@@ -467,9 +470,9 @@ impl Workspace {
         }
         let save = ui::button(
             if version.is_none() {
-                "Add widget"
+                "Add Widget"
             } else {
-                "Save changes"
+                "Save Changes"
             },
             "primary",
         );
@@ -536,7 +539,7 @@ fn row(recipe: &Recipe, action: &str) -> gtk::Button {
     icon.style_context().add_class("tint");
     icon.style_context().add_class(recipe.tint.class());
     row.add(&icon);
-    let label = ui::label(&recipe.title, "widget-title");
+    let label = ui::label(recipe.display_title(), "widget-title");
     label.set_max_width_chars(27);
     label.set_ellipsize(pango::EllipsizeMode::End);
     row.pack_start(&label, true, true, 0);
