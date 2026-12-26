@@ -110,7 +110,7 @@ pub(super) enum Command {
 
 pub(super) fn cards(job: &Job) -> Vec<Card> {
     links(job)
-        .unwrap_or_else(|_| vec![Card::new("Network adapters", "aster-network").explain(NO_NM)])
+        .unwrap_or_else(|_| vec![Card::new("Network Adapters", "aster-network").explain(NO_NM)])
 }
 
 fn links(job: &Job) -> Result<Vec<Card>> {
@@ -147,7 +147,7 @@ fn links(job: &Job) -> Result<Vec<Card>> {
             if !wifi {
                 if let Some(on) = enabled {
                     let mut radio = Row::new(
-                        if on { "Wi-Fi on" } else { "Wi-Fi off" },
+                        if on { "Wi-Fi On" } else { "Wi-Fi Off" },
                         "Applies to all Wi-Fi adapters",
                     );
                     if on && state >= 30 {
@@ -157,12 +157,12 @@ fn links(job: &Job) -> Result<Vec<Card>> {
                             None,
                         );
                     }
-                    card.rows.push(radio.button(if on { "Turn off" } else { "Turn on" },
+                    card.rows.push(radio.button(if on { "Turn Off" } else { "Turn On" },
                         Action::Network(Command::Wireless(!on)),
                         Some("This changes Wi-Fi for the whole computer and can interrupt active connections.")));
                 }
             } else if state >= 30 && enabled == Some(true) {
-                card.rows.push(Row::new("Nearby networks", "").button(
+                card.rows.push(Row::new("Nearby Networks", "").button(
                     "Scan",
                     Action::Network(Command::Scan(target.clone())),
                     None,
@@ -221,7 +221,7 @@ fn links(job: &Job) -> Result<Vec<Card>> {
     }
     if cards.is_empty() {
         cards.push(
-            Card::new("Network adapters", "aster-network")
+            Card::new("Network Adapters", "aster-network")
                 .explain("No Ethernet or Wi-Fi adapter reported."),
         );
     }
@@ -231,7 +231,7 @@ fn links(job: &Job) -> Result<Vec<Card>> {
 fn join_buttons(row: Row, target: &Target, point: Option<Point>) -> Row {
     let op = |temporary| Action::Network(Command::Join(target.clone(), point.clone(), temporary));
     row.button("Connect", op(false), Some(SWITCH))
-        .button("Join once", op(true), Some(ONCE))
+        .button("Join Once", op(true), Some(ONCE))
 }
 
 fn nearby(card: &mut Card, bus: &Bus, target: &Target, current: Option<&Point>) {
