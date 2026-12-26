@@ -2,13 +2,17 @@
 
 [Project overview](../README.md) · [Source guide](../src/README.md) · [Verification commands](../docs/development.md#verification) · [Results and limitations](../docs/verification.md)
 
-Aster Desktop 1.0 Alpha keeps most Rust assertions beside the code they exercise. This directory holds the release checks, private Wayland fixtures and one optional live model test. Run commands from the repository root as an ordinary user.
+Aster Desktop keeps most Rust assertions beside the code they exercise. This directory holds the release checks, private Wayland fixtures and one optional live model test. Run commands from the repository root as an ordinary user.
 
 | What to check | Command |
 | --- | --- |
 | Rust tests that run without a display | `./dev cargo test --locked --all-targets` |
 | Graphical tests in a private Wayland window | `scripts/test-wayland` |
 | Graphical tests with the Aster compositor | `scripts/test-wayland --nested` |
+| Window renderer readout and EGL surface stability | `scripts/test-wayland --gpu --nested desktop_effect_preferences` |
+| Konsole wobble and opacity with an accelerated renderer | `scripts/test-wayland --gpu --nested windows` |
+| Keyboard ownership after switching to the same tool or launching a service | `scripts/test-wayland --nested tool_no_op_activation` |
+| Lumen keyboard targets and bounded cache | Run `scripts/test-wayland lumen_keyboard_cursor` and `scripts/test-wayland thumbnail_cache_reuse`, then repeat with `--nested`. |
 | Packaged shell and launchers | `scripts/test-wayland release` or `scripts/test-wayland --nested release` |
 | Packaged MCP adapter without a display | `scripts/build && python3 tests/wayland/mcp.py` |
 
@@ -33,10 +37,10 @@ For one Rust test, append a filter such as `scripts/test-wayland --nested projec
 | File | Arguments | What it checks |
 | --- | --- | --- |
 | [`wayland/release.sh`](wayland/release.sh) | `release` | Starts the optimized shell from a path with spaces and exercises keyboard shortcuts, project routing and app launch. |
-| [`wayland/startup.py`](wayland/startup.py) | `--nested startup` | Starts the session supervisor, launches an X11 client with XWayland enabled and checks safe startup and profile recovery. |
+| [`wayland/startup.py`](wayland/startup.py) | `--nested startup` | Checks first-run Quick Setup and Skip across restarts, local approval of an MCP request to open Lumen, XWayland opt-in, Safe Mode and profile recovery. |
 | [`wayland/lumen.py`](wayland/lumen.py) | `lumen-release` | Exercises the packaged file manager and verifies that Open Bin routes to Lumen. |
 | [`wayland/notifications.py`](wayland/notifications.py) | `--nested notifications` | Sends a notification to the verified Aster service on the inner session bus. |
-| [`wayland/windows.py`](wayland/windows.py) | `--nested windows` | Opens Konsole and checks the compositor’s title bar, button behavior, contrast and keyboard focus. |
+| [`wayland/windows.py`](wayland/windows.py) | `--nested windows` | Checks Konsole’s title bar, contrast, focus, maximize, minimize, restore and close. Samples rendered edges during a drag and compares pixels while held and after release. |
 | [`wayland/repaint.py`](wayland/repaint.py) | `repaint` or `repaint-motion` | Compares pixels captured from the private display after resize drags over still and animated wallpapers. |
 | [`wayland/performance.py`](wayland/performance.py) | `performance` or `performance-motion` | Samples resource use in an idle release build or with wallpaper animation running. |
 
