@@ -39,13 +39,13 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, recipe: &Recipe) -> Vie
     let head = ui::hbox(7);
     let mark = ui::icon(recipe.kind.icon(), 17);
     mark.style_context().add_class("tint");
-    let title = ui::label(&recipe.title, "widget-title");
+    let title = ui::label(recipe.display_title(), "widget-title");
     title.set_ellipsize(pango::EllipsizeMode::End);
     head.add(&mark);
     head.pack_start(&title, true, true, 0);
     let row = ui::hbox(0);
     row.pack_start(&drag_handle(board, index, &head), true, true, 0);
-    let menu = ui::icon_button("view-more-horizontal-symbolic", "Edit widget");
+    let menu = ui::icon_button("view-more-horizontal-symbolic", "Edit Widget");
     menu.style_context().add_class("widget-edit");
     let weak = Rc::downgrade(board);
     menu.connect_clicked(move |button| {
@@ -196,7 +196,7 @@ fn monitor(recipe: &Recipe) -> Live {
 fn note(parent: &gtk::Box, recipe: &Recipe, board: &Rc<Workspace>, index: usize) {
     let area = gtk::Overlay::new();
     let text = gtk::TextView::new();
-    ui::accessible_name(&text, &recipe.title);
+    ui::accessible_name(&text, recipe.display_title());
     text.set_wrap_mode(gtk::WrapMode::WordChar);
     text.set_pixels_below_lines(4);
     text.style_context().add_class("note-text");
