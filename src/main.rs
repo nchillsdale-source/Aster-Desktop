@@ -10,6 +10,7 @@ mod config;
 mod default_apps;
 mod devices;
 mod displays;
+mod effects;
 mod guidance;
 mod indicators;
 mod landscape;
@@ -36,6 +37,8 @@ mod workspaces;
 use gtk::prelude::*;
 use shell::{Page, Shell};
 use std::{cell::RefCell, rc::Rc};
+
+const SHELL_ID: &str = "io.asterdesktop.Shell";
 
 const STYLE: &str = concat!(
     include_str!("../assets/base.css"),
@@ -114,7 +117,7 @@ fn create_shell(app: &gtk::Application) -> Rc<Shell> {
     ui::window::native_size(&window, (1280, 800), (760, 560));
     let nested = std::env::var_os("ASTER_NESTED").is_some();
     if !nested {
-        let header = ui::window::native("Aster Desktop", "user-desktop-symbolic", false);
+        let header = ui::window::native("Aster Desktop", "aster-logo", false);
         window.set_titlebar(Some(&header));
     }
     let shell = Shell::build(&window, nested);
@@ -211,7 +214,8 @@ fn main() -> glib::ExitCode {
         "" => "desktop",
         "--terminal" | "--overview" | "--palette" | "--launcher" | "--widgets" | "--assistant"
         | "--taskbar" | "--settings" | "--fullscreen" | "--agents" | "--workspaces"
-        | "--project" | "--local-mcp" | "--guide" => &arg[2..],
+        | "--project" | "--local-mcp" | "--guide" | "--setup" | "--troubleshoot"
+        | "--model-monitor" | "--handoff" => &arg[2..],
         "--version" | "-V" => {
             println!("Aster Desktop {}", env!("CARGO_PKG_VERSION"));
             return glib::ExitCode::SUCCESS;
@@ -222,7 +226,7 @@ fn main() -> glib::ExitCode {
             // strings is unreliable after rustc inlines short comparisons.
             const HELP: &str = concat!(
                 "Aster Desktop ", env!("CARGO_PKG_VERSION"), " · Wayland session interface 1\n",
-                "Usage: aster-desktop [--files [FOLDER] | --launcher | --overview | --palette | --terminal | --widgets | --assistant | --settings | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --version]"
+                "Usage: aster-desktop [--files [FOLDER] | --launcher | --overview | --palette | --terminal | --widgets | --assistant | --settings | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --setup | --troubleshoot | --model-monitor | --handoff | --version]"
             );
             eprintln!("{HELP}");
             return if arg == "--help" || arg == "-h" {
@@ -232,7 +236,9 @@ fn main() -> glib::ExitCode {
             };
         }
     };
-    let mut arguments = vec!["aster-desktop".to_string(), action.to_string()];
+    // GTK's Wayland app ID must match the installed desktop entry, both
+    // for the preview window and for task-switcher icon resolution.
+    let mut arguments = vec![SHELL_ID.to_owned(), action.to_string()];
     if action == "project" {
         let Some(folder) = std::env::args_os().nth(2).filter(|p| !p.is_empty()) else {
             eprintln!("Usage: ./run --project PATH");
@@ -253,10 +259,7 @@ fn main() -> glib::ExitCode {
     // never acquire an external provider key just by inheriting our env.
     clients::take_session_keys();
     glib::set_application_name("Aster Desktop");
-    let app = gtk::Application::new(
-        Some("io.asterdesktop.Shell"),
-        gio::ApplicationFlags::HANDLES_COMMAND_LINE,
-    );
+    let app = gtk::Application::new(Some(SHELL_ID), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
     let desktop: Rc<RefCell<Option<Rc<Shell>>>> = Rc::new(RefCell::new(None));
     // A private COSMIC session dispatches fixed actions on its private
     // bus. No executable path, text from a user or display name needs to be
@@ -278,6 +281,7 @@ fn main() -> glib::ExitCode {
             "agents",
             "settings",
             "local-mcp",
+            "troubleshoot",
             "previous",
             "next",
         ] {
@@ -306,6 +310,7 @@ fn main() -> glib::ExitCode {
                         "agents" => shell.toggle(Page::Agents),
                         "settings" => shell.toggle(Page::Settings),
                         "local-mcp" => shell.toggle(Page::LocalMcp),
+                        "troubleshoot" => shell.troubleshoot(""),
                         "previous" | "next" => shell.cycle(name == "next"),
                         _ => unreachable!("registered actions have a fixed name"),
                     }
@@ -328,12 +333,15 @@ fn main() -> glib::ExitCode {
             return 1;
         }
         let action = cmd.arguments().get(1).cloned().unwrap_or_default();
+        let first = instance.borrow().is_none();
+        let mut welcome = false;
         let shell = instance
             .borrow_mut()
             .get_or_insert_with(|| {
                 // Only the first invocation owns startup. Finish or undo
                 // any approved restore before features read their settings.
                 let notice = backups::startup();
+                welcome = notice.is_none() && first_desktop_launch(&config::directory());
                 locale::initialize();
                 let shell = create_shell(app);
                 if let Some(text) = notice {
@@ -343,6 +351,12 @@ fn main() -> glib::ExitCode {
             })
             .clone();
         shell.present(action.to_str().unwrap_or_default());
+        if first
+            && (action == "desktop" || action == "fullscreen")
+            && std::env::var_os("ASTER_SAFE_MODE").is_none()
+        {
+            shell.startup_page(welcome);
+        }
         if action == "project" {
             let args = cmd.arguments();
             let Some(path) = args.get(2) else { return 1 };
@@ -359,4 +373,45 @@ fn main() -> glib::ExitCode {
         desktop.take();
     });
     app.run_with_args(&arguments)
+}
+
+/// Called after recovery but before the shell creates profile defaults.
+/// A lock file or a cache directory alone does not mark a user as onboarded.
+/// Existing profiles have at least one feature's JSON settings. Never show
+/// first-run prompts over an unreadable or partially restored profile.
+fn first_desktop_launch(root: &std::path::Path) -> bool {
+    match std::fs::read_dir(root) {
+        Ok(mut files) => !files.any(|entry| {
+            entry.is_err()
+                || entry.is_ok_and(|e| {
+                    e.path().extension().is_some_and(|ext| ext == "json")
+                        || e.file_name() == "projects"
+                })
+        }),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+#[test]
+fn quick_setup_only_starts_for_new_desktop_profiles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("profile");
+    assert!(first_desktop_launch(&root));
+    let _lock = lock_profile(&root).unwrap();
+    std::fs::create_dir(root.join("cache")).unwrap();
+    assert!(first_desktop_launch(&root));
+
+    for name in ["welcome.json", "taskbar.json", "lumen-views.json"] {
+        let file = root.join(name);
+        std::fs::write(&file, b"{}").unwrap();
+        assert!(!first_desktop_launch(&root), "{name}");
+        std::fs::remove_file(file).unwrap();
+    }
+    std::fs::create_dir(root.join("projects")).unwrap();
+    assert!(!first_desktop_launch(&root));
+    // Treat a broken profile location conservatively, even when running
+    // the tests with permission to read ordinary users' files.
+    let invalid = tmp.path().join("not-a-directory");
+    std::fs::write(&invalid, b"").unwrap();
+    assert!(!first_desktop_launch(&invalid));
 }
