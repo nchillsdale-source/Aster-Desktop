@@ -24,6 +24,56 @@ pub enum Maximize {
     Spring,
 }
 
+/// The effective style for one trip between a window and its task icon.
+/// This is derived at runtime, never stored as another preference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskStyle {
+    Off,
+    Zoom,
+    Fade,
+    Slide,
+    Spring,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TaskFrame {
+    travel: f64,
+    scale: f64,
+    pub alpha: f64,
+}
+
+impl TaskFrame {
+    /// Move the center along the path, allowing the size alone to bounce.
+    /// Extrapolating the path can throw a narrow snap past the far edge
+    /// of an ultrawide display when its icon is on the opposite side.
+    pub fn axis(self, icon: (i32, i32), window: (i32, i32)) -> (i32, i32) {
+        let delta = f64::from(window.1) - f64::from(icon.1);
+        let size = f64::from(icon.1) + delta * self.scale;
+        let origin = f64::from(icon.0)
+            + (f64::from(window.0) - f64::from(icon.0)) * self.travel
+            + delta * (self.travel - self.scale) * 0.5;
+        (origin.round() as i32, (size.round() as i32).max(1))
+    }
+}
+
+impl TaskStyle {
+    /// Both layouts supply eased visibility, from hidden (0) to visible (1).
+    pub fn sample(self, visible: f64) -> TaskFrame {
+        let visible = visible.clamp(0., 1.);
+        let (travel, scale, alpha) = match self {
+            Self::Off | Self::Fade => (1., 1., visible),
+            Self::Slide => (visible, visible, visible),
+            Self::Zoom => (visible, visible, (visible * 2.).min(1.)),
+            Self::Spring => (spring_travel(visible), spring_ease(visible), 1.),
+        };
+        TaskFrame {
+            travel,
+            scale,
+            alpha,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Effects {
@@ -53,6 +103,26 @@ impl Default for Effects {
 }
 
 impl Effects {
+    /// Minimize controls hiding. Maximize controls bringing a window back,
+    /// including when the window returns to a custom snapped size.
+    pub fn task_style(self, restoring: bool) -> TaskStyle {
+        if restoring {
+            match self.maximize {
+                Maximize::Off => TaskStyle::Off,
+                Maximize::Zoom => TaskStyle::Zoom,
+                Maximize::Fade => TaskStyle::Fade,
+                Maximize::Spring => TaskStyle::Spring,
+            }
+        } else {
+            match self.minimize {
+                Minimize::Off => TaskStyle::Off,
+                Minimize::Zoom => TaskStyle::Zoom,
+                Minimize::Fade => TaskStyle::Fade,
+                Minimize::Slide => TaskStyle::Slide,
+            }
+        }
+    }
+
     pub fn valid(self) -> bool {
         (1..=100).contains(&self.strength)
             && (1..=100).contains(&self.damping)
@@ -80,11 +150,36 @@ pub fn ease(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// A single soft overshoot (~3%) with zero final velocity. This changes
-/// only the painted rectangle. The actual placement never overshoots.
+fn spring_travel(t: f64) -> f64 {
+    1. - (1. - 2. * t.clamp(0., 0.5)).powi(2)
+}
+
+/// Settle after a 5% overshoot and a smaller rebound. The inward movement
+/// stays visible even when the output clips the first peak on maximize.
+/// Velocity is zero at both turning points and at the final client bounds.
 pub fn spring_ease(t: f64) -> f64 {
-    let r = 1.0 - t.clamp(0.0, 1.0);
-    1.0 + r * r * (0.9 - 1.9 * r)
+    let t = t.clamp(0., 1.);
+    if t < 0.5 {
+        1.05 * spring_travel(t)
+    } else if t < 0.75 {
+        1.05 - 0.08 * ease((t - 0.5) * 4.)
+    } else {
+        0.97 + 0.03 * ease((t - 0.75) * 4.)
+    }
+}
+
+/// A small utility restored from a very large maximized area should
+/// never collapse to a sliver. Cap the overshoot at 10% of its final size.
+pub fn resize_spring(t: f64, from: (i32, i32), to: (i32, i32)) -> f64 {
+    let mut amplitude = 1.0_f64;
+    for (start, end) in [(from.0, to.0), (from.1, to.1)] {
+        if start > end {
+            amplitude =
+                amplitude.min(2. * f64::from(end.max(0)) / (f64::from(start) - f64::from(end)));
+        }
+    }
+    let travel = spring_travel(t);
+    travel + (spring_ease(t) - travel) * amplitude
 }
 
 #[derive(Default, Clone, Copy, Debug)]
