@@ -36,6 +36,7 @@ IFS= read -r -d '' GEMINI_API_KEY
 assets="$(dirname -- "$shell")/../assets"
 export ASTER_SESSION_DIR="$XDG_RUNTIME_DIR"
 ASTER_SHELL_EXE="$shell" XDG_STATE_HOME="$XDG_RUNTIME_DIR/state" XDG_DATA_DIRS="$assets:$XDG_DATA_DIRS" \
+    ASTER_WINDOW_STATE_DIR="$profile/aster-desktop" \
     "$comp" "${aster_options[@]}" &
 compositor=$!
 client=
