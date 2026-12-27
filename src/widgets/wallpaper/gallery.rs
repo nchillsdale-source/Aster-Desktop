@@ -2,10 +2,53 @@
 //! immutable picture. Resizes repaint it at the new size without opening
 //! an SVG, starting a player, or reading anything from the user's profile.
 use super::{Origin, Scene, Source, Workspace, SCENES, STILLS};
-use crate::{landscape, ui};
+use crate::{landscape, locale::tr, ui};
 use cairo::ImageSurface;
 use gtk::prelude::*;
 use std::{f64::consts::FRAC_PI_2, rc::Rc};
+
+// Give the editor a natural width without raising its minimum. A full-width
+// GTK box otherwise stretches the three stills past 1000 px each on an
+// ultrawide display. The narrow Widgets editor must still reflow freely.
+mod column {
+    use gtk::{prelude::WidgetExt, subclass::prelude::*};
+
+    #[derive(Default)]
+    pub struct Layout;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Layout {
+        const NAME: &'static str = "AsterWallpaperColumn";
+        type Type = super::Column;
+        type ParentType = gtk::Box;
+    }
+    impl ObjectImpl for Layout {}
+    impl ContainerImpl for Layout {}
+    impl BoxImpl for Layout {}
+    impl WidgetImpl for Layout {
+        fn preferred_width(&self) -> (i32, i32) {
+            let (min, _) = self.parent_preferred_width();
+            // Three stills at most one device pixel per poster pixel, 6 px
+            // tile edges, two 8 px gaps and the group's 12 px padding.
+            let width = 688 / self.obj().scale_factor().max(1);
+            (min, min.max(3 * (width + 12) + 2 * 8 + 24))
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct Column(ObjectSubclass<column::Layout>)
+        @extends gtk::Box, gtk::Container, gtk::Widget,
+        @implements gtk::Buildable, gtk::Orientable;
+}
+
+pub(super) fn fields() -> gtk::Box {
+    let column = glib::Object::new::<Column>();
+    column.set_orientation(gtk::Orientation::Vertical);
+    column.set_spacing(12);
+    column.set_halign(gtk::Align::Center);
+    column.upcast()
+}
 
 /// Keep the center of each illustration visible as the gallery reflows.
 /// The labels remain usable even if a preview cannot be allocated.
@@ -63,7 +106,7 @@ fn tile(title: &str, active: bool, content: &gtk::Box) -> gtk::Button {
     if let Some(accessible) = button.accessible() {
         accessible.set_name(title);
         if active {
-            accessible.set_description("Current Wallpaper");
+            accessible.set_description(tr("Current Wallpaper"));
         }
     }
     button.style_context().add_class("wallpaper-tile");
@@ -72,9 +115,11 @@ fn tile(title: &str, active: bool, content: &gtk::Box) -> gtk::Button {
     if active {
         button.style_context().add_class("wallpaper-selected");
         caption.add(&ui::icon("object-select-symbolic", 14));
-        button.set_tooltip_text(Some(&format!("{title} · Current Wallpaper")));
+        button.set_tooltip_text(Some(
+            &tr("{title} · Current Wallpaper").replace("{title}", title),
+        ));
     } else {
-        button.set_tooltip_text(Some(&format!("Use {title}")));
+        button.set_tooltip_text(Some(&tr("Use {title}").replace("{title}", title)));
     }
     caption.add(&gtk::Label::new(Some(title)));
     content.add(&caption);
@@ -82,44 +127,64 @@ fn tile(title: &str, active: bool, content: &gtk::Box) -> gtk::Button {
     button
 }
 
+/// The selected tile is replaced when its check mark and fit controls
+/// change. Restore keyboard navigation after allocation, on this page only.
+pub(super) fn focus_selection(page: &gtk::Box) {
+    fn selected(w: &gtk::Widget) -> Option<gtk::Widget> {
+        if w.style_context().has_class("wallpaper-selected") {
+            return Some(w.clone());
+        }
+        w.downcast_ref::<gtk::Container>()?
+            .children()
+            .iter()
+            .find_map(selected)
+    }
+    if let Some(tile) = selected(page.upcast_ref()) {
+        glib::idle_add_local_once(glib::clone!(@weak tile => move || {
+            if tile.is_mapped() && tile.is_sensitive() {
+                tile.grab_focus();
+            }
+        }));
+    }
+}
+
 impl Workspace {
-    /// Let GTK measure two pairs instead of four separate children. Wide
-    /// panels get a single row, narrow ones a balanced two-by-two grid.
-    /// No resize callback needs to move buttons or disturb keyboard focus.
-    pub(super) fn animated_gallery(
+    /// Give each preview its own equal-sized cell. GTK can wrap a final
+    /// incomplete row without stretching it or changing the focus order.
+    pub(super) fn svg_gallery(
         source: Source,
-        select: impl Fn(&Scene) + 'static,
+        animated: bool,
+        select: impl Fn(&Scene, bool) + 'static,
     ) -> gtk::FlowBox {
         let select = Rc::new(select);
         let gallery = gtk::FlowBox::new();
-        gallery.set_widget_name("wallpaper-scenes");
+        gallery.set_widget_name(if animated {
+            "wallpaper-scenes"
+        } else {
+            "wallpaper-stills"
+        });
         gallery.set_selection_mode(gtk::SelectionMode::None);
         gallery.set_min_children_per_line(1);
-        gallery.set_max_children_per_line(2);
+        gallery.set_max_children_per_line(if animated { 4 } else { 3 });
         gallery.set_homogeneous(true);
         gallery.set_column_spacing(8);
         gallery.set_row_spacing(8);
-        for pair in SCENES.chunks(2) {
-            let row = ui::hbox(8);
-            row.set_homogeneous(true);
-            row.set_width_request(262);
-            for scene in pair {
-                let content = ui::vbox(6);
-                let mut data = scene.preview;
-                if let Ok(image) = ImageSurface::create_from_png(&mut data) {
-                    content.add(&thumbnail(image, -1, 72));
-                }
-                let button = tile(scene.title, scene.source == source, &content);
-                button.connect_clicked(glib::clone!(@strong select => move |button| {
-                    if button.is_mapped() && button.is_sensitive() && scene.source != source {
-                        select(scene);
-                    }
-                }));
-                row.pack_start(&button, true, true, 0);
+        for scene in SCENES.iter().filter(|s| s.animated == animated) {
+            let content = ui::vbox(6);
+            let mut data = scene.preview;
+            if let Ok(image) = ImageSurface::create_from_png(&mut data) {
+                content.add(&thumbnail(image, -1, 72));
             }
+            let button = tile(scene.title, scene.source == source, &content);
+            button.set_width_request(132);
+            button.connect_clicked(glib::clone!(@strong select => move |button| {
+                if button.is_mapped() && button.is_sensitive() && scene.source != source {
+                    select(scene,button.is_focus());
+                }
+            }));
             let child = gtk::FlowBoxChild::new();
             child.set_can_focus(false);
-            child.add(&row);
+            child.add(&button);
             gallery.add(&child);
         }
         gallery
@@ -147,8 +212,10 @@ impl Workspace {
             button.connect_clicked(
                 glib::clone!(@weak self as board, @weak page => move |button| {
                     if !button.is_mapped() || board.wall.loading.borrow().is_some() { return; }
+                    let focus = button.is_focus();
                     board.set_still(style);
                     board.wallpaper_settings(&page, origin.clone());
+                    if focus { focus_selection(&page); }
                 }),
             );
             row.pack_start(&button, true, true, 0);
