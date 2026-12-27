@@ -53,6 +53,21 @@ window.layer-window, .layer-stage, .panel-hit, .panel-hit > revealer { backgroun
 .desktop-panel.dock.narrow .panel-tray { padding: 0 1px; }
 .desktop-panel.narrow { padding-left: 6px; padding-right: 6px; }
 .desktop-panel.narrow button { padding-left: 4px; padding-right: 4px; }
+/* Trade inset for usable button height on short panels. Accommodate
+ * oversized content naturally instead of clipping the clock or icons. */
+.desktop-panel.compact-height { padding-top: 2px; padding-bottom: 2px; }
+.desktop-panel.compact-height button { padding-top: 1px; padding-bottom: 1px; }
+/* The per-panel provider supplies the chosen text style. Keep the Start
+ * label and date in proportion, including the user's accessibility scale. */
+.desktop-panel.custom-size .tool-text,
+.desktop-panel.custom-size .task-title,
+.desktop-panel.custom-size .panel-hours { font-size: inherit; }
+.desktop-panel.custom-size .start .tool-text { font-size: 1.23em; }
+.desktop-panel.custom-size .panel-date { font-size: 0.85em; }
+.desktop-panel.custom-weight .tool-text,
+.desktop-panel.custom-weight .task-title,
+.desktop-panel.custom-weight .panel-hours,
+.desktop-panel.custom-weight .panel-date { font-weight: inherit; }
 .panel-hit.hidden-edge { background-color: rgba(255,192,161,.54); border-radius: 4px; }
 /* Shared controls built in ui/preferences.rs. Keep matching sizes and
  * focus feedback in right-click editors and the embedded Settings pages. */
