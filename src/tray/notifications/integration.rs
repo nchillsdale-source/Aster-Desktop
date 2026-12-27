@@ -278,7 +278,7 @@ fn private_notifications() {
     window.set_default_size(500, 385);
     let container = ui::vbox(0);
     container.style_context().add_class("surface");
-    container.add(&service.center());
+    container.add(&service.center(None));
     window.add(&container);
     window.show_all();
     until(|| window.is_mapped() && count.get() == 0);
