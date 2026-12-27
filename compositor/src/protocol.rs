@@ -3,7 +3,7 @@
 //! connectors, never window titles, process command lines or file names.
 //! Payloads are a single bounded JSON datagram. There are no path, launch,
 //! arbitrary input, session unlock or generic execution operations here.
-use super::effects::Effects;
+use super::{effects::Effects, mouse::Mouse};
 use serde::{Deserialize, Serialize};
 
 pub const PACKET_BYTES: usize = 32768;
@@ -40,13 +40,20 @@ pub struct Rule {
 #[serde(deny_unknown_fields)]
 pub struct Options {
     pub snap: bool,
+    #[serde(default = "remember_by_default")]
+    pub remember: bool,
     pub rules: Vec<Rule>,
+}
+
+fn remember_by_default() -> bool {
+    true
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
             snap: true,
+            remember: true,
             rules: Vec::new(),
         }
     }
@@ -119,6 +126,7 @@ pub struct LiveSlot {
 pub enum Request {
     Configure(Options),
     Effects(Effects),
+    Mouse(Mouse),
     WindowRenderer,
     Inventory,
     Place(u64, Key, Zone),
@@ -129,6 +137,7 @@ pub enum Request {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Configured,
+    Mouse { connected: bool, complete: bool },
     WindowRenderer(WindowRenderer),
     Windows(Vec<LiveSlot>),
     Moved(usize),
