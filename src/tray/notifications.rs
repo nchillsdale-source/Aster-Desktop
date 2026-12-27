@@ -8,7 +8,7 @@ pub(crate) use bus::private_address;
 mod integration;
 mod model;
 
-use crate::ui;
+use crate::{locale::tr, ui};
 use gtk::prelude::*;
 use model::{Closed, Inbox, Notice};
 use std::{
@@ -269,23 +269,46 @@ impl Notifications {
         }));
     }
 
-    pub fn center(self: &Rc<Self>) -> gtk::Widget {
+    /// A populated inbox enables Clear All, the first button in layout
+    /// order. Opening it from the keyboard should land on a safe action.
+    pub(crate) fn focus_close(&self) {
+        if let Some(close) = self
+            .view
+            .borrow()
+            .upgrade()
+            .and_then(|view| view.close.clone())
+        {
+            if close.is_mapped() {
+                close.grab_focus();
+            }
+        }
+    }
+
+    pub fn center(self: &Rc<Self>, close: Option<&gtk::Button>) -> gtk::Widget {
         let root = ui::vbox(11);
         root.set_width_request(432);
         root.set_vexpand(true);
         root.style_context().add_class("notifications");
         let head = ui::hbox(9);
         head.add(&ui::icon("preferences-system-notifications-symbolic", 20));
-        head.pack_start(&ui::label("Notifications", "title"), true, true, 0);
-        let clear = ui::button("Clear All", "secondary");
+        head.pack_start(
+            &ui::label(crate::locale::tr("Notifications"), "title"),
+            true,
+            true,
+            0,
+        );
+        let clear = ui::button(tr("Clear All"), "secondary");
         clear.set_widget_name("notification-clear");
         clear.connect_clicked(glib::clone!(@weak self as service => move |button| {
             if button.is_mapped() { service.dismiss(None); }
         }));
         head.add(&clear);
+        if let Some(close) = close {
+            head.add(close);
+        }
         root.add(&head);
 
-        let silent = gtk::CheckButton::with_label("Do Not Disturb");
+        let silent = gtk::CheckButton::with_label(tr("Do Not Disturb"));
         silent.set_widget_name("notification-dnd");
         silent.set_active(self.silent.get());
         silent.connect_toggled(glib::clone!(@weak self as service => move |check| {
@@ -296,11 +319,12 @@ impl Notifications {
         root.add(&hint);
         let rows = ui::vbox(8);
         let scroll = ui::scroll(&rows);
-        scroll.set_min_content_height(215);
+        scroll.set_min_content_height(if close.is_some() { 48 } else { 215 });
         root.pack_start(&scroll, true, true, 0);
 
         let view = Rc::new(View {
             service: self.clone(),
+            close: close.cloned(),
             clear,
             silent,
             hint,
@@ -345,6 +369,7 @@ fn alarm_sound() {}
 
 struct View {
     service: Rc<Notifications>,
+    close: Option<gtk::Button>,
     clear: gtk::Button,
     silent: gtk::CheckButton,
     hint: gtk::Label,
@@ -363,7 +388,7 @@ impl View {
     fn render(&self) {
         let state = self.service.status.get();
         self.silent.set_active(self.service.silent.get());
-        self.hint.set_text(match state {
+        self.hint.set_text(tr(match state {
             _ if self.service.silent.get() => "Banners and calendar sounds are paused. New messages still appear here.",
             Status::Inactive => "Calendar reminders appear here. Plasma handles other application notifications in this preview.",
             Status::Starting => "Connecting to the private session…",
@@ -371,7 +396,7 @@ impl View {
             Status::Unavailable => "Calendar reminders are available. The app notification service is offline.",
 
             Status::Ready => "Up to 32 recent messages, kept only for this session.",
-        });
+        }));
         // DND and ordinary expiry change no visible row. Keep text
         // selection and scroll position intact in those cases.
         let inbox = self.service.inbox.borrow();
@@ -409,7 +434,7 @@ impl View {
             empty.set_valign(gtk::Align::Center);
             empty.set_halign(gtk::Align::Center);
             empty.add(&ui::icon("notifications-disabled-symbolic", 26));
-            empty.add(&ui::label("No Notifications", "muted"));
+            empty.add(&ui::label(tr("No Notifications"), "muted"));
             self.rows.pack_start(&empty, true, true, 0);
             empty.show_all();
         }
@@ -432,7 +457,7 @@ impl View {
             if let Some(when) = &entry.received {
                 line.add(&ui::label(&crate::locale::timestamp(when), "caption"));
             }
-            let dismiss = ui::icon_button("window-close-symbolic", "Dismiss Notification");
+            let dismiss = ui::icon_button("window-close-symbolic", tr("Dismiss Notification"));
             if let Some(accessible) = dismiss.accessible() {
                 accessible
                     .set_description(&format!("{} · {}", entry.notice.app, entry.notice.heading));
