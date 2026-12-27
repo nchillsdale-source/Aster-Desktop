@@ -8,7 +8,7 @@ if [[ ${1:-} == --help || ${1:-} == -h ]]; then
     echo "$usage"
     echo 'Use --probe-gl to exercise automatic software GL detection on the private Mesa display.'
     echo 'Use --nested startup to verify XWayland opt-in, safe mode and profile recovery.'
-    echo 'For performance-motion set ASTER_TEST_SIZE=3440x1440 or 3840x2160 and ASTER_TEST_WALLPAPER=emberfall, tidelight, starveil or northlight.'
+    echo 'For performance-motion set ASTER_TEST_SIZE=3440x1440 or 3840x2160 and ASTER_TEST_WALLPAPER=emberfall, tidelight, starveil, northlight, jellylight, cindergrove or prismflow.'
     echo 'Use --gpu wallpaper-throughput to time 240 offscreen composites per scene without measuring display refresh.'
     echo 'See docs/development.md and docs/tray.md for dependencies and isolation details.'
     exit
@@ -164,7 +164,7 @@ fi
 if [[ ${1:-} == performance-motion ]]; then
     case ${ASTER_TEST_WALLPAPER:-} in
         '') ;;
-        northlight|emberfall|tidelight|starveil) render_env+=(ASTER_TEST_WALLPAPER="$ASTER_TEST_WALLPAPER") ;;
+        northlight|emberfall|tidelight|starveil|jellylight|cindergrove|prismflow) render_env+=(ASTER_TEST_WALLPAPER="$ASTER_TEST_WALLPAPER") ;;
         *) echo 'Choose a built-in animated wallpaper.' >&2; exit 2 ;;
     esac
     if [[ $mode == cosmic && ${ASTER_TEST_SIZE:-} == 3840x2160 ]]; then
