@@ -42,7 +42,8 @@ button.preset { background: rgba(255,255,255,.055); padding: 12px 5px; font-size
 button.preset:hover { background: rgba(255,255,255,.10); }
 /* The flow box handles layout only. Keep the actual scene buttons as
  * keyboard targets and avoid theme-dependent selection behind them. */
-#wallpaper-scenes, #wallpaper-scenes flowboxchild {
+#wallpaper-scenes, #wallpaper-scenes flowboxchild,
+#wallpaper-stills, #wallpaper-stills flowboxchild {
     padding: 0;
     border: none;
     background: transparent;
