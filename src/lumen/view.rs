@@ -138,16 +138,25 @@ pub(super) async fn dialog_response(dialog: &gtk::Dialog) -> gtk::ResponseType {
 /// the decoration buttons and excludes them from ordinary children().
 #[cfg(test)]
 #[track_caller]
-pub(super) fn check_header(window: &gtk::Window, parent: Option<&gtk::Window>) -> gtk::Button {
-    fn close_button(widget: &gtk::Widget, found: &mut Vec<gtk::Button>) {
+pub(super) fn title_button(window: &gtk::Window, class: &str) -> gtk::Button {
+    fn find(widget: &gtk::Widget, class: &str, found: &mut Vec<gtk::Button>) {
         if let Some(button) = widget.downcast_ref::<gtk::Button>() {
-            if button.style_context().has_class("close") && button.is_mapped() {
+            if button.style_context().has_class(class) && button.is_mapped() {
                 found.push(button.clone());
             }
         } else if let Some(container) = widget.downcast_ref::<gtk::Container>() {
-            container.forall(|child| close_button(child, found));
+            container.forall(|child| find(child, class, found));
         }
     }
+    let mut buttons = Vec::new();
+    find(&window.titlebar().unwrap(), class, &mut buttons);
+    assert_eq!(buttons.len(), 1, "{class} button");
+    buttons.pop().unwrap()
+}
+
+#[cfg(test)]
+#[track_caller]
+pub(super) fn check_header(window: &gtk::Window, parent: Option<&gtk::Window>) -> gtk::Button {
     let header = window
         .titlebar()
         .unwrap()
@@ -163,10 +172,7 @@ pub(super) fn check_header(window: &gtk::Window, parent: Option<&gtk::Window>) -
     assert_eq!(header.decoration_layout().as_deref(), Some(layout));
     assert!(header.style_context().has_class("window-header"));
     assert!(header.is_mapped() && header.shows_close_button());
-    let mut buttons = Vec::new();
-    close_button(header.upcast_ref(), &mut buttons);
-    assert_eq!(buttons.len(), 1);
-    buttons.pop().unwrap()
+    title_button(window, "close")
 }
 
 fn flat_box(class: &str, spacing: i32) -> gtk::Box {
@@ -259,7 +265,13 @@ impl View {
         window.set_title("Lumen");
         window.connect_delete_event(dismiss_tooltip);
         window.set_icon_name(Some("system-file-manager"));
-        ui::window::native_size(window, (prefs.width, prefs.height), (530, 380));
+        let size = if crate::shell::remember_app_windows() {
+            (prefs.width, prefs.height)
+        } else {
+            let defaults = Preferences::default();
+            (defaults.width, defaults.height)
+        };
+        ui::window::native_size(window, size, (530, 380));
         window.style_context().add_class("lumen");
         let header = ui::window::native("Lumen", "folder-open-symbolic", false);
         let tabs = flat_box("lumen-tabs", 4);
