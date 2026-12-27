@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Aster Desktop additions to cosmic-comp, 2026-12-26.
-//! Commands only run on the compositor's event loop. No polling, threads,
-//! file watchers or child programs are needed to manage normal windows.
+//! Commands run on the compositor event loop. A single parked worker
+//! handles placement writes without delaying input or rendering.
 mod geometry;
 mod motion;
+mod mouse;
 mod placement;
+pub(crate) mod pointer;
 mod protocol;
+mod recall;
+mod reopen;
+mod smoothing;
+
+pub use self::placement::Snap;
+pub(super) use self::recall::Recall;
 
 /// The render path can run on another thread (KMS). Copy a small snapshot,
 /// never a reference to mutable shell state or a guard held across drawing.
@@ -85,6 +93,7 @@ pub(crate) fn install(common: &Common) -> Result<()> {
         return Ok(());
     };
     let expected = fs::metadata(env::var_os("ASTER_SHELL_EXE").context("missing Aster shell")?)?;
+    common.shell.write().aster_recall.load();
     let socket = UnixDatagram::bind(dir.join("windows"))?;
     socket.set_nonblocking(true)?;
     set_socket_passcred(&socket, true)?;
@@ -128,6 +137,9 @@ pub(crate) fn install(common: &Common) -> Result<()> {
                         let mut shell = state.common.shell.write();
                         if shell.session_lock.is_some() {
                             Reply::Unavailable
+                        } else if let Request::Mouse(mouse) = request {
+                            drop(shell);
+                            pointer::configure(state, mouse)
                         } else if matches!(request, Request::WindowRenderer) {
                             // Layout and renderer snapshots are independent.
                             drop(shell);
