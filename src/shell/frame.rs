@@ -93,6 +93,14 @@ impl Rect {
     }
 }
 
+fn load_placement(spec: Spec) -> Placement {
+    if super::settings::windows::remember_enabled() {
+        config::load(spec.key)
+    } else {
+        Placement::default()
+    }
+}
+
 impl Placement {
     fn fit(
         self,
@@ -221,7 +229,7 @@ impl Frame {
                 layer.queue_resize();
             }
         }
-        if save {
+        if save && super::settings::windows::remember_enabled() {
             if let Err(error) = config::save(self.spec.key, &placement) {
                 eprintln!("Could not save {} layout. {error}", self.spec.title);
             }
@@ -533,7 +541,7 @@ impl Shell {
         surface: &gtk::Box,
         spec: Spec,
     ) {
-        let placement: Placement = config::load(spec.key);
+        let placement = load_placement(spec);
         let frame = Rc::new(Frame {
             spec,
             shell: Rc::downgrade(self),
