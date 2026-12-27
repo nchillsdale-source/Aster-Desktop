@@ -196,6 +196,55 @@ def drag(window, active, desktop):
     assert edge(restored) == edge(active) and restored.getpixel(sample) == base, "stale drag"
 
 
+def resized_snap(window, desktop):
+    """Snap a real client, resize its inner edge and check the actual frames."""
+    def point(x, y, delay=0.10):
+        (PULSE.parent / "aster-window-point").write_text(f"{x} {y}")
+        step(":", delay)
+
+    def pull(x, y, end_x, end_y):
+        point(x, y, 0.2)
+        step("b", 0.18)
+        point(x + 8, y, 0.1)
+        for i in range(1, 13):
+            point(x + (end_x - x) * i // 12, y + (end_y - y) * i // 12, 0.04)
+        time.sleep(0.17)
+        step("u", 0.65)
+        point(360, 500)
+
+    def title(name):
+        image = capture(name)
+        pixels = image.load()
+        xs = [x for x in range(1600)
+              if all(abs(v - base) <= 1 for v, base in zip(pixels[x, 26], (29, 33, 43)))]
+        assert len(xs) > 300, (name, "no snapped title bar")
+        bounds = min(xs), max(xs) + 1
+        print(name, bounds, flush=True)
+        return bounds
+
+    pull(window.left + 185, window.top - 18, 1586, 460)
+    left, right = title("snap-right")
+    assert 790 <= left <= 820 and 1580 <= right <= 1600
+    pull(left - 2, 440, left + 175, 440)
+    resized = title("snap-narrow")
+    assert resized[0] > left + 120 and resized[1] == right, "inner edge did not move"
+    (PULSE.parent / "konsole-controls").write_text(f"{right - 104} {right - 64} {right - 24} 26")
+    click("9")
+    # Check the exposed wallpaper well inside the former client. The
+    # minimize button itself can change color just from pointer hover.
+    inside = (resized[0] + 12, 360, resized[0] + 72, 420)
+    assert capture("snap-minimized").crop(inside).tobytes() == desktop.crop(inside).tobytes()
+    click("[")
+    point(360, 500)
+    assert title("snap-reactivated") == resized, "taskbar restore lost resized snap"
+    click("Q")
+    assert controls(capture("snap-maximized")).width > 1580
+    click("Q")
+    point(360, 500)
+    assert title("snap-unmaximized") == resized, "unmaximize lost resized snap"
+    (PULSE.parent / "konsole-controls").write_text(f"{right - 104} {right - 64} {right - 24} 26")
+
+
 def check():
     time.sleep(2.2)
     step("0")
@@ -260,6 +309,7 @@ def check():
     diff = ImageChops.difference(blank.crop(patch), typed.crop(patch)).convert("L")
     bounds = diff.point(lambda v: 255 if v > 70 else 0).getbbox()
     assert bounds and bounds[2] - bounds[0] >= 20, "Konsole did not receive keyboard focus"
+    resized_snap(active, desktop)
     click("z")
     assert capture("closed").crop(middle).tobytes() == clear, "close missed"
     assert not konsole(), "client still running"
