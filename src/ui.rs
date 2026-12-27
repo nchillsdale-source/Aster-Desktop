@@ -96,6 +96,39 @@ pub fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     scroll
 }
 
+/// Size menus to their actual GTK rows, including separators and scaled
+/// fonts. Leave room for the popover border, arrow and an outer gap. The
+/// automatic scrollbar only takes a column if the contents really overflow.
+pub(crate) fn menu_scroll(child: &impl IsA<gtk::Widget>, room: i32) -> gtk::ScrolledWindow {
+    let frame = scroll(child);
+    frame.set_propagate_natural_height(true);
+    frame.set_propagate_natural_width(true);
+    frame.set_max_content_height((room - 32).max(1));
+    frame
+}
+
+pub(crate) fn menu_room(anchor: &impl IsA<gtk::Widget>) -> i32 {
+    let display = anchor.display();
+    anchor
+        .window()
+        .and_then(|surface| display.monitor_at_window(&surface))
+        .or_else(|| display.primary_monitor())
+        .or_else(|| {
+            (display.n_monitors() > 0)
+                .then(|| display.monitor(0))
+                .flatten()
+        })
+        .map(|monitor| monitor.workarea().height())
+        .filter(|&height| height > 1)
+        .or_else(|| {
+            anchor
+                .toplevel()
+                .map(|w| w.allocated_height())
+                .filter(|&h| h > 1)
+        })
+        .unwrap_or(600)
+}
+
 /// A wrapped text view may report the width of its previous layout as
 /// its minimum. External horizontal policy lets WordChar reflow the text
 /// after a compositor resize without pushing adjacent actions offscreen.
@@ -103,4 +136,22 @@ pub(crate) fn wrapped_scroll(view: &gtk::TextView) -> gtk::ScrolledWindow {
     let scroll = scroll(view);
     scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::Automatic);
     scroll
+}
+
+/// Capture only the requested widget on the disposable Wayland seat.
+#[cfg(test)]
+pub(crate) fn capture_widget(widget: &impl IsA<gtk::Widget>, name: &str) {
+    assert_eq!(
+        std::env::var("ASTER_TEST_OUTPUT").as_deref(),
+        Ok("/case/results")
+    );
+    let mode = std::env::var("ASTER_TEST_COMPOSITOR").unwrap();
+    let path = format!("/case/results/{mode}-{name}.png");
+    let (w, h) = (widget.allocated_width(), widget.allocated_height());
+    let image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+    widget.draw(&cairo::Context::new(&image).unwrap());
+    image
+        .write_to_png(&mut std::fs::File::create(&path).unwrap())
+        .unwrap();
+    eprintln!("Captured {path:?}, {w} x {h}");
 }
