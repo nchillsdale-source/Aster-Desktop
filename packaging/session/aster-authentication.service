@@ -3,7 +3,7 @@ Description=Aster session authentication prompts
 PartOf=aster-session.target
 After=graphical-session.target
 ConditionEnvironment=XDG_CURRENT_DESKTOP=Aster
-ConditionPathIsExecutable=/usr/libexec/xfce-polkit
+ConditionFileIsExecutable=/usr/libexec/xfce-polkit
 
 [Service]
 ExecStart=/usr/libexec/xfce-polkit
