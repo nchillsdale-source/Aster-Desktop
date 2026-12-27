@@ -362,12 +362,15 @@ impl Browser {
         view.connect_size_allocate(|view, rect| {
             let style = view.style_context();
             // The tallest cards now contain six and five links respectively.
-            let compact = rect.height() < 690;
-            if compact != style.has_class("short-index") {
-                if compact {
-                    style.add_class("short-index");
+            for (class, height) in [("short-index", 690), ("compact-index", 595)] {
+                let needed = rect.height() < height;
+                if needed == style.has_class(class) {
+                    continue;
+                }
+                if needed {
+                    style.add_class(class);
                 } else {
-                    style.remove_class("short-index");
+                    style.remove_class(class);
                 }
             }
         });
