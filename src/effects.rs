@@ -191,11 +191,83 @@ mod tests {
             assert_eq!(curve(1.), 1.);
             assert_eq!(curve(2.), 1.);
         }
-        assert!(spring_ease(0.7) > 1.);
+        assert!(spring_ease(0.5) > 1.);
+        assert!(spring_ease(0.75) < 1.);
         for i in 0..=100 {
             let t = f64::from(i) / 100.;
             assert!((0.0..=1.0).contains(&ease(t)));
-            assert!((0.0..=1.031).contains(&spring_ease(t)));
+            assert!((0.0..=1.05).contains(&spring_ease(t)));
+        }
+    }
+
+    #[test]
+    fn minimize_and_return_are_independent_for_every_style_pair() {
+        for (minimize, hide) in [
+            (Minimize::Off, TaskStyle::Off),
+            (Minimize::Fade, TaskStyle::Fade),
+            (Minimize::Zoom, TaskStyle::Zoom),
+            (Minimize::Slide, TaskStyle::Slide),
+        ] {
+            for (maximize, show) in [
+                (Maximize::Off, TaskStyle::Off),
+                (Maximize::Fade, TaskStyle::Fade),
+                (Maximize::Zoom, TaskStyle::Zoom),
+                (Maximize::Spring, TaskStyle::Spring),
+            ] {
+                let prefs = Effects {
+                    minimize,
+                    maximize,
+                    ..Effects::default()
+                };
+                assert_eq!(prefs.task_style(false), hide);
+                assert_eq!(prefs.task_style(true), show);
+                for restoring in [false, true] {
+                    assert_eq!(prefs.effective(true).task_style(restoring), TaskStyle::Off);
+                    let disabled = Effects {
+                        enabled: false,
+                        ..prefs
+                    };
+                    assert_eq!(
+                        disabled.effective(false).task_style(restoring),
+                        TaskStyle::Off
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spring_returns_at_full_opacity_and_rebounds_inside_the_screen() {
+        let icon = (48, 32);
+        let snap = (2925, 507);
+        let fade = TaskStyle::Fade.sample(0.5);
+        assert_eq!((fade.axis(icon, snap), fade.alpha), (snap, 0.5));
+        let zoom = TaskStyle::Zoom.sample(0.5);
+        assert_eq!((zoom.axis(icon, snap), zoom.alpha), ((1487, 270), 1.));
+        let slide = TaskStyle::Slide.sample(0.5);
+        assert_eq!(
+            (slide.axis((160, 80), (80, 80)), slide.alpha),
+            ((120, 80), 0.5)
+        );
+        let sample = |t| TaskStyle::Spring.sample(ease(t)).axis(icon, snap);
+        assert_eq!(sample(0.), icon);
+        assert!(sample(0.5).1 > snap.1 + 20);
+        assert!(sample(0.67).1 < snap.1 - 10);
+        assert_eq!(sample(1.), snap);
+        for tick in 0..=100 {
+            let t = f64::from(tick) / 100.;
+            let frame = TaskStyle::Spring.sample(ease(t));
+            let (x, w) = frame.axis(icon, snap);
+            assert_eq!(frame.alpha, 1.);
+            let center = 2 * x + w;
+            let target = 2 * snap.0 + snap.1;
+            assert!(center <= target + 1);
+            if t >= 0.5 {
+                assert!((center - target).abs() <= 1);
+            }
+            let p = resize_spring(t, (7680, 4320), (180, 600));
+            let width = 7680. + (180. - 7680.) * p;
+            assert!(width >= 162. - 1e-9);
         }
     }
 }
