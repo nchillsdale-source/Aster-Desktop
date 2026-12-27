@@ -60,6 +60,266 @@ fn tray_boundary(shell: &Shell) {
 }
 
 #[test]
+#[ignore = "private virtual Wayland display"]
+fn tall_dock_on_short_display() {
+    let shell = private_shell_at("tall-dock", 700, 450);
+    assert_eq!(shell.window.allocated_height(), 450);
+    shell.show_setting("accessibility");
+    pump(150);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    shell.close();
+    let check = |name: &str| {
+        let view = shell.popup.borrow().as_ref().unwrap().surface.clone();
+        let (_, y) = view.translate_coordinates(&shell.window, 0, 0).unwrap();
+        let panel = shell.taskbar();
+        let (low, high) = if panel.top() {
+            (panel.height(), 450)
+        } else {
+            (0, 450 - panel.height())
+        };
+        let height = view.allocated_height();
+        assert!(
+            low <= y && y + height <= high,
+            "{name}: surface {y}+{height} outside {low}..{high}"
+        );
+        let target = named(&shell, name).unwrap();
+        let (_, button_y) = target.translate_coordinates(&view, 0, 0).unwrap();
+        assert!(button_y >= 0 && button_y + target.allocated_height() <= height);
+    };
+    for edge in ["Top", "Bottom"] {
+        shell.show_setting("panel");
+        pump(130);
+        click(&shell, "Dock");
+        click(&shell, edge);
+        scale(&shell, "Screen Gap", 30.);
+        scale(&shell, "Bar Height", 112.);
+        shell.close();
+        pump(170);
+        assert!(shell.taskbar().height() >= 142);
+        shell.show(Page::Status(false));
+        pump(350);
+        check("status-device");
+        click(&shell, "status-tasks");
+        pump(180);
+        check("task-end");
+        let table = named(&shell, "task-list")
+            .unwrap()
+            .downcast::<gtk::TreeView>()
+            .unwrap();
+        let visible = table.visible_rect();
+        let row = table.background_area(
+            Some(&gtk::TreePath::from_indicesv(&[0])),
+            gtk::TreeViewColumn::NONE,
+        );
+        assert!(
+            row.height() > 0 && visible.height() >= row.height(),
+            "table {:?} row {:?} allocated height {}",
+            visible,
+            row,
+            table.allocated_height()
+        );
+        screenshot(&shell, &format!("tall-dock-tasks-{edge}"));
+        shell.show(Page::Status(true));
+        pump(180);
+        check("notification-dnd");
+        screenshot(&shell, &format!("tall-dock-notifications-{edge}"));
+        shell.close();
+        pump(100);
+    }
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--nested] notification_banner_follows_panel"]
+fn notification_banner_follows_panel() {
+    use crate::panel::Adjustment;
+    let shell = private_shell("banner-edge");
+    let panel = shell.taskbar();
+    let check = |name| {
+        pump(210);
+        let banner = named(&shell, "notification-banner").unwrap();
+        assert!(shell.stage.is_overlay_pass_through(&banner));
+        assert!(!banner.can_focus());
+        let (x, y) = banner.translate_coordinates(&shell.stage, 0, 0).unwrap();
+        let right = shell.stage.allocated_width() - x - banner.allocated_width();
+        let edge = if panel.top() {
+            y
+        } else {
+            shell.stage.allocated_height() - y - banner.allocated_height()
+        };
+        eprintln!(
+            "banner {name} right {right} edge {edge} panel {}",
+            panel.height()
+        );
+        assert_eq!(right, 16, "{name} right edge");
+        assert_eq!(edge, panel.height() + 16, "{name} panel clearance");
+    };
+    shell.banner("Calendar", "The next meeting starts in five minutes.", 8000);
+    check("taskbar-bottom");
+    // Reposition the same banner without extending its timer, including
+    // when a hidden Dock reserves no workspace for maximized apps.
+    panel.adjust(Adjustment::Top);
+    check("taskbar-top");
+    panel.adjust(Adjustment::CenteredDock);
+    check("dock-top");
+    panel.adjust(Adjustment::Bottom);
+    panel.adjust(Adjustment::Covered);
+    check("dock-bottom");
+    screenshot(&shell, "banner-dock-bottom");
+    panel.adjust(Adjustment::AutoHide);
+    pump(680);
+    assert!(!panel_is_open(&shell));
+    shell.banner("Files", "Copy complete", 1200);
+    check("dock-hidden");
+    until("banner expiry", || {
+        named(&shell, "notification-banner").is_none()
+    });
+    assert!(!panel_is_open(&shell));
+}
+
+#[test]
+#[ignore = "scripts/test-wayland dock_clock_alignment"]
+fn dock_clock_alignment() {
+    let shell = private_shell("dock-clock");
+    let check = |with_date, name| {
+        pump(175);
+        let tray = named(&shell, "panel-system-tray").unwrap();
+        let clock = button(&shell, "panel-clock");
+        let time = named(&shell, "panel-time").unwrap();
+        let date = named(&shell, "panel-date");
+        assert_eq!(date.is_some(), with_date);
+        let last = date.as_ref().unwrap_or(&time);
+        let top = time.translate_coordinates(&tray, 0, 0).unwrap().1;
+        let bottom = tray.allocated_height()
+            - last
+                .translate_coordinates(&tray, 0, last.allocated_height())
+                .unwrap()
+                .1;
+        eprintln!("clock offsets {name} top {top} bottom {bottom}");
+        ui::capture_widget(&tray.parent().unwrap(), name);
+        assert!(
+            (top - bottom).abs() <= 1,
+            "off-center clock in {name}: {top} vs {bottom}"
+        );
+        assert!(clock.allocated_height() >= 36);
+    };
+    open_panel(&shell);
+    click(&shell, "Dock");
+    check(true, "dock-clock");
+    scale(&shell, "Icon Size", 40.);
+    click(&shell, "Top");
+    click(&shell, "Items");
+    click(&shell, "24-Hour Clock");
+    check(true, "dock-clock-large");
+    click(&shell, "Show Date");
+    check(false, "dock-clock-time");
+    click(&shell, "Done");
+    click(&shell, "panel-clock");
+    assert_eq!(opened(&shell), Some(Page::Calendar));
+    shell.close();
+    shell.show_setting("accessibility");
+    pump(125);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    shell.close();
+    open_panel(&shell);
+    click(&shell, "Items");
+    click(&shell, "Show Date");
+    check(true, "dock-clock-contrast");
+    click(&shell, "Done");
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--nested] panel_appearance_and_tray"]
+fn panel_appearance_and_tray() {
+    let shell = private_shell("panel-appearance");
+    let panel = shell.taskbar();
+    let font = || {
+        named(&shell, "panel-time")
+            .unwrap()
+            .pango_context()
+            .font_description()
+            .unwrap()
+    };
+    let original = font();
+    let height = panel.height();
+    let monitor = button(&shell, "System Monitor");
+    let inbox = button(&shell, "Notifications · Ctrl+Alt+N");
+    shell.show_setting("panel");
+    pump(160);
+    for name in ["Bar Height", "panel-font-family", "Font Size", "Bold"] {
+        let w = named(&shell, name).unwrap();
+        assert!(w
+            .accessible()
+            .and_then(|a| a.name())
+            .is_some_and(|s| !s.is_empty()));
+        w.grab_focus();
+        assert!(
+            w.is_focus()
+                || shell
+                    .focus_host()
+                    .focused_widget()
+                    .is_some_and(|focused| focused.is_ancestor(&w))
+        );
+    }
+    let family = named(&shell, "panel-font-family")
+        .unwrap()
+        .downcast::<gtk::ComboBoxText>()
+        .unwrap();
+    assert_eq!(family.active(), Some(0));
+    // Scrolling through Appearance should not silently pick a different
+    // installed font when the closed combo passes beneath the pointer.
+    let mut event = gdk::Event::new(gdk::EventType::Scroll);
+    event
+        .downcast_mut::<gdk::EventScroll>()
+        .unwrap()
+        .as_mut()
+        .direction = gdk::ffi::GDK_SCROLL_DOWN;
+    assert!(!family.emit_by_name::<bool>("scroll-event", &[&event]));
+    assert_eq!(family.active(), Some(0));
+    assert!(family.set_active_id(Some("Monospace")));
+    click(&shell, "Bold");
+    scale(&shell, "Font Size", 20.);
+    scale(&shell, "Bar Height", 90.);
+    let custom = font();
+    assert!(custom.size() > original.size());
+    assert_eq!(custom.weight(), pango::Weight::Bold);
+    assert!(custom.family().unwrap().contains("Monospace"));
+    assert!(panel.height() > height && panel.height() >= 90);
+    click(&shell, "Dock");
+    assert_eq!(family.active(), Some(0));
+    assert_eq!(font().size(), original.size());
+    scale(&shell, "Bar Height", 78.);
+    click(&shell, "Taskbar");
+    assert_eq!(family.active_id().as_deref(), Some("Monospace"));
+    assert_eq!(font(), custom);
+    click(&shell, "Items");
+    click(&shell, "System Monitor");
+    assert!(!monitor.is_mapped() && inbox.is_mapped());
+    click(&shell, "Notifications");
+    click(&shell, "Settings Icon");
+    click(&shell, "Show App Icons");
+    assert!(!monitor.is_mapped() && !inbox.is_mapped());
+    shell.close();
+    pump(150);
+    let saved: serde_json::Value = crate::config::load("taskbar");
+    assert_eq!(saved["bar_style"]["font_family"], "Monospace");
+    assert_eq!(saved["bar_style"]["font_weight"], "bold");
+    assert_eq!(saved["dock_style"]["height"], 78);
+    assert_eq!(saved["bar_style"]["height"], 90);
+    for name in ["status", "system", "tray_settings", "indicators"] {
+        assert_eq!(saved[name], false);
+    }
+    open_panel(&shell);
+    click(&shell, "Reset Defaults");
+    pump(120);
+    assert!(monitor.is_mapped() && inbox.is_mapped());
+    assert_eq!(font(), original);
+    assert_eq!(panel.height(), height);
+}
+
+#[test]
 #[ignore = "requires an isolated desktop via scripts/test-wayland"]
 fn taskbar_and_dock() {
     assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
