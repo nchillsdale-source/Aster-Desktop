@@ -1,6 +1,76 @@
 //! Check the actual tab layout and theme pixels on a private Wayland display.
 use super::*;
 
+/// A mapped button can still be empty. Inspect the paint in the center,
+/// excluding focus rings and the outline of the hit target.
+fn title_glyph(button: &gtk::Button, name: &str) -> Vec<bool> {
+    let (w, h) = (button.allocated_width(), button.allocated_height());
+    assert!(w >= 24 && h >= 24);
+    let mut image = cairo::ImageSurface::create(cairo::Format::Rgb24, w, h).unwrap();
+    button.draw(&cairo::Context::new(&image).unwrap());
+    let stride = image.stride() as usize;
+    let data = image.data().unwrap();
+    let mut mask = Vec::new();
+    for y in h / 2 - 9..h / 2 + 9 {
+        for x in w / 2 - 9..w / 2 + 9 {
+            let i = y as usize * stride + x as usize * 4;
+            mask.push(data[i + 1] >= 100);
+        }
+    }
+    let lit = mask.iter().filter(|&&pixel| pixel).count();
+    eprintln!("title glyph {name} {lit} pixels, button {w} × {h}");
+    assert!((6..220).contains(&lit), "missing or solid {name} symbol");
+    mask
+}
+
+#[test]
+#[ignore = "scripts/test-wayland lumen_title_controls"]
+fn lumen_title_controls() {
+    let folder = sample_at("/case/fixture/lumen-title", "Northlight");
+    // Breeze draws its own background glyph and hides the native image.
+    // Aster resets GTK button backgrounds, so check that combination too.
+    let breeze = Path::new("/usr/share/themes/Breeze/gtk-3.0/gtk.css").is_file();
+    if breeze {
+        std::env::set_var("GTK_THEME", "Breeze:dark");
+    }
+    gtk::init().unwrap();
+    if breeze && Path::new("/usr/share/icons/breeze-dark/index.theme").is_file() {
+        gtk::Settings::default()
+            .unwrap()
+            .set_gtk_icon_theme_name(Some("breeze-dark"));
+    }
+    styles();
+    let browser = Browser::open(None, folder);
+    ready(&browser);
+    let window = browser.window.upgrade().unwrap();
+    let buttons = || {
+        ["minimize", "maximize", "close"]
+            .map(|name| title_glyph(&view::title_button(&window, name), name))
+    };
+    ui::capture_widget(&window.titlebar().unwrap(), "lumen-title");
+    let [minimize, maximize, close] = buttons();
+    assert!(minimize != maximize && maximize != close && minimize != close);
+    view::title_button(&window, "maximize").emit_clicked();
+    pump(450);
+    assert!(window.is_maximized());
+    ui::capture_widget(&window.titlebar().unwrap(), "lumen-title-maximized");
+    assert_ne!(buttons()[1], maximize, "Restore should replace Maximize");
+    view::title_button(&window, "maximize").emit_clicked();
+    pump(450);
+    assert!(!window.is_maximized());
+    let dialog = view::dialog(&window, "Details", "folder", (400, 260), &[]);
+    dialog.show_all();
+    pump(200);
+    let dismiss = view::check_header(dialog.upcast_ref(), Some(&window));
+    title_glyph(&dismiss, "dialog close");
+    dismiss.emit_clicked();
+    pump(150);
+    assert!(!dialog.is_mapped());
+    view::check_header(&window, None).emit_clicked();
+    pump(150);
+    assert!(!window.is_mapped());
+}
+
 /// Compare positions in the header, not in the scrollable tab content.
 /// The last tab should sit beside + both at rest and after scrolling to it.
 #[track_caller]
