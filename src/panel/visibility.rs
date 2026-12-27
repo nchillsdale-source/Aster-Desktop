@@ -125,7 +125,7 @@ impl Panel {
     }
 
     fn bounds(&self, shell: &Shell) -> Rect {
-        let settings = self.settings.get();
+        let settings = self.settings.borrow();
         let width = shell.desktop_area().allocated_width();
         let height = shell.desktop_area().allocated_height();
         let gap = if settings.dock {
@@ -202,13 +202,15 @@ impl Panel {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
-        let prefs = self.settings.get();
+        let (mode, hide_ms, reveal_ms) = {
+            let prefs = self.settings.borrow();
+            (prefs.visibility, prefs.hide_ms, prefs.reveal_ms)
+        };
         let menu = shell.menu_open()
             || shell.editing_taskbar()
             || self.tasks.menu_open()
             || self.navigating.get()
             || crate::indicators::menu_open(&self.indicators);
-        let mode = prefs.visibility;
         let show = mode.show(self.covered(&shell, mode), self.hovering.get(), menu);
         let immediate = menu || mode == Visibility::Always;
         // Window geometry can change on every drag frame. Do not keep
@@ -231,9 +233,9 @@ impl Panel {
         let delay = if immediate {
             0
         } else if !show {
-            prefs.hide_ms
+            hide_ms
         } else if self.hovering.get() {
-            prefs.reveal_ms
+            reveal_ms
         } else {
             0
         };
