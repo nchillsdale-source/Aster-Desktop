@@ -10,7 +10,9 @@
     box-shadow: inset 0 -2px #ffb38b;
 }
 #app-indicator-menu button { padding: 7px 10px; }
-#app-indicator-menu button:disabled { opacity: .5; }
+#app-indicator-menu button:disabled { color: #a5acb9; }
+#app-indicator-menu button:disabled .indicator-toggle { color: #a5acb9; }
+#app-indicator-menu button:focus { box-shadow: inset 0 0 0 2px #ffb38b; }
 #app-indicator-menu .indicator-heading {
     color: #a5acb9;
     font-size: 13px;
