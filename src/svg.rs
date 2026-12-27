@@ -29,6 +29,13 @@ pub const EMBERFALL: &str = include_str!("../assets/wallpapers/emberfall.svg");
 pub const TIDELIGHT: &str = include_str!("../assets/wallpapers/tidelight.svg");
 pub const STARVEIL: &str = include_str!("../assets/wallpapers/starveil.svg");
 
+pub const JELLYLIGHT: &str = include_str!("../assets/wallpapers/jellylight.svg");
+pub const CINDERGROVE: &str = include_str!("../assets/wallpapers/cindergrove.svg");
+pub const PRISMFLOW: &str = include_str!("../assets/wallpapers/prismflow.svg");
+pub const SUNSPOKE: &str = include_str!("../assets/wallpapers/sunspoke.svg");
+pub const OVERTONE: &str = include_str!("../assets/wallpapers/overtone.svg");
+pub const UMBRA: &str = include_str!("../assets/wallpapers/umbra.svg");
+
 /// A gallery selection is a compile-time document. Only an explicit import
 /// or the workspace's stored copy can request a read from the filesystem.
 pub enum Input {
