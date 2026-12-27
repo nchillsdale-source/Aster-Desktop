@@ -109,6 +109,11 @@ pub(crate) fn reading_width(width: i32) -> i32 {
     width.saturating_mul(100) / i32::from(CURRENT.get().size.percent())
 }
 
+/// Match the rounding applied to the bundled CSS for user-sized text.
+pub(crate) fn font_pixels(px: i32) -> i32 {
+    (px * i32::from(CURRENT.get().size.percent()) + 50) / 100
+}
+
 struct Controls {
     board: Weak<Board>,
     panel: Weak<Panel>,
