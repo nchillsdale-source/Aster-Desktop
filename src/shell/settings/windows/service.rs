@@ -144,6 +144,10 @@ impl Endpoint {
         self.send(Request::Configure(options.clone())).is_ok()
     }
 
+    pub(super) fn configure_mouse(&self, value: super::Mouse) -> bool {
+        self.send(Request::Mouse(value)).is_ok()
+    }
+
     pub(super) fn effects(&self, value: crate::effects::Effects) -> bool {
         self.send(Request::Effects(value)).is_ok()
     }
@@ -178,6 +182,17 @@ impl Endpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_rules_upgrade_without_losing_snap_or_placement() {
+        let prefs: Preferences = serde_json::from_str(
+            r#"{"options":{"snap":false,"rules":[{"app":"org.editor","zone":"left"}]}}"#,
+        )
+        .unwrap();
+        assert!(prefs.options.remember);
+        assert!(!prefs.options.snap);
+        assert_eq!(prefs.options.rules[0].zone, Zone::Left);
+    }
 
     fn slot() -> Slot {
         Slot {
