@@ -342,6 +342,9 @@ impl Browser {
         use Action::*;
         let popover = gtk::Popover::new(Some(anchor));
         popover.set_position(gtk::PositionType::Bottom);
+        // A small Lumen window can still have an entire monitor of space
+        // for a context menu. Let the compositor flip or slide the popup.
+        popover.set_constrain_to(gtk::PopoverConstraint::None);
         if let Some((x, y)) = point {
             popover.set_pointing_to(&gdk::Rectangle::new(x, y, 1, 1));
         }
@@ -493,10 +496,8 @@ impl Browser {
                 item("Properties", "document-properties-symbolic", Properties);
             }
         }
-        let frame = ui::scroll(&body);
+        let frame = ui::menu_scroll(&body, ui::menu_room(anchor) - 10);
         frame.set_width_request(257);
-        frame.set_max_content_height((self.view.root.allocated_height() - 96).clamp(180, 510));
-        frame.set_propagate_natural_height(true);
         frame.set_margin(5);
         popover.add(&frame);
         frame.show_all();
