@@ -134,6 +134,90 @@ fn gallery_resizes() {
 }
 
 #[test]
+#[ignore = "private virtual Wayland display"]
+fn maximized_gallery_uses_native_posters() {
+    let shell = private_shell_at("maximized-gallery", 3440, 1440);
+    shell.show_setting("wallpaper");
+    pump(180);
+    let art_size = |name| {
+        let art = tree(&button(&shell, name))
+            .into_iter()
+            .find(|w| w.is::<gtk::DrawingArea>())
+            .unwrap();
+        (art.allocated_width(), art.allocated_height())
+    };
+    let before = art_size("Sunspoke");
+    click(&shell, "frame-maximize");
+    pump(240);
+    for name in [
+        "Jellylight",
+        "Cindergrove",
+        "Prismflow",
+        "Sunspoke",
+        "Overtone",
+        "Umbra",
+    ] {
+        let (w, h) = art_size(name);
+        let scale = button(&shell, name).scale_factor();
+        assert!(
+            w > 0 && w * scale <= 688 && h > 0 && h * scale <= 288,
+            "{name} poster is {w} × {h} at {scale}×"
+        );
+        assert!((h - w * 144 / 344).abs() <= 1);
+    }
+    assert!(shell.board.animation_state().is_none());
+    screenshot(&shell, "maximized-gallery");
+    click(&shell, "frame-maximize");
+    pump(240);
+    assert_eq!(before, art_size("Sunspoke"));
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "private virtual Wayland display"]
+fn ultrawide_gallery() {
+    let shell = private_shell("ultrawide-gallery");
+    shell.show_setting("wallpaper");
+    pump(150);
+    for (name, animated) in [
+        ("Jellylight", true),
+        ("Sunspoke", false),
+        ("Cindergrove", true),
+        ("Umbra", false),
+        ("Prismflow", true),
+        ("Overtone", false),
+    ] {
+        let section = if animated {
+            "wallpaper-scenes"
+        } else {
+            "wallpaper-stills"
+        };
+        assert!(button(&shell, name).is_ancestor(&named(&shell, section).unwrap()));
+        button(&shell, name).grab_focus();
+        click(&shell, name);
+        until(name, || {
+            named(&shell, name)
+                .is_some_and(|tile| tile.style_context().has_class("wallpaper-selected"))
+        });
+        until("selected wallpaper has focus", || {
+            button(&shell, name).is_focus()
+        });
+        let saved = crate::config::load::<serde_json::Value>("wallpaper");
+        assert_eq!(saved["source"], name.to_ascii_lowercase());
+        assert_eq!(named(&shell, "wallpaper-rate").is_some(), animated);
+        assert!(button(&shell, "Contain").is_sensitive());
+        if animated {
+            assert!(button(&shell, "Pause Animation").is_sensitive());
+        }
+        if name == "Jellylight" || name == "Umbra" {
+            pump(150);
+            screenshot(&shell, &format!("gallery-{}", name.to_ascii_lowercase()));
+        }
+    }
+    shell.window.close();
+}
+
+#[test]
 #[ignore = "private virtual Wayland display via scripts/test-wayland"]
 fn gallery_scenes() {
     use crate::config;
