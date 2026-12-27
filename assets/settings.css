@@ -29,12 +29,15 @@
 }
 .aster-settings .index-title { padding: 5px 10px 7px; }
 .aster-settings .index-group { font-weight: 700; font-size: 15px; color: #ffc39e; }
-.aster-settings .settings-link { padding: 5px 10px; }
+.aster-settings .settings-link { padding: 4px 10px; }
 /* Keep all six Desktop links and the System row visible on laptops at
  * standard text size. The index can scroll at larger font sizes. */
 .aster-settings .short-index .settings-card { padding: 3px 8px; }
 .aster-settings .short-index .index-title { padding: 2px 10px; }
 .aster-settings .short-index .settings-link { padding: 1px 9px 2px; }
+/* Noto Sans has taller line boxes than Inter. Retain both text lines
+ * and a minimum target when the index has only a laptop's height. */
+.aster-settings .compact-index .settings-link { min-height: 36px; padding: 0 9px; }
 .aster-settings #settings-lumen-thumbnails:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
 .aster-settings .settings-link:hover { background: #2c3240; }
 .aster-settings .settings-caption { font-size: 14px; font-weight: 500; }
@@ -59,6 +62,9 @@
 .aster-settings .settings-detail scrolledwindow { -GtkScrolledWindow-scrollbar-spacing: 0; }
 .aster-settings .settings-detail > box > *:not(scrolledwindow),
 .aster-settings #settings-mcp > scrolledwindow > viewport > box { margin-right: 10px; }
+/* Overview and Tasks each own a scroller inside the shared stack.
+ * Leave the gutter to the page so its scrollbar stays on the edge. */
+.aster-settings .settings-detail > #system-monitor > stack { margin-right: 0; }
 
 /* The selected arrangement has a double border as well as a color change.
  * Keep the keyboard outline independent of the current radio selection. */
@@ -79,8 +85,16 @@
 .aster-settings .window-position:focus { box-shadow: inset 0 0 0 2px #ffffff; }
 .aster-settings #windows-status { color: #cdd5e6; }
 
-/* Desktop Effects uses full-width check targets and keyboard-operable
- * sliders. Focus belongs to the whole control, separate from its value. */
+/* Keep keyboard focus on the entire target, distinct from its value. */
+.aster-settings .mouse-page checkbutton,
+.aster-settings .window-preferences checkbutton { padding: 2px 6px; border-radius: 7px; }
+.aster-settings .mouse-page scale { border-radius: 7px; padding: 12px 8px; }
+.aster-settings .mouse-page scale.pref-adjustment trough { background: #657087; }
+.aster-settings .mouse-page scale.pref-adjustment highlight { background: #ffc39e; }
+.aster-settings .mouse-page scale:focus,
+.aster-settings .mouse-page checkbutton:focus,
+.aster-settings .mouse-page button:focus,
+.aster-settings .window-preferences checkbutton:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
 .aster-settings .effects-page checkbutton { padding: 0 6px; }
 .aster-settings .effects-page scale,
 .aster-settings .effects-page checkbutton { border-radius: 7px; }
