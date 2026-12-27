@@ -157,6 +157,9 @@ impl Shell {
         // panel should never make the clock jump or hide a card's drag area
         // when it returns. App windows can still use the entire output.
         let full = panel.height();
+        if let Some(banner) = self.banner.upgrade() {
+            Self::position_banner(&banner, panel.top(), full);
+        }
         self.board.set_insets(
             if panel.top() { full } else { 0 },
             if panel.top() { 0 } else { full },
