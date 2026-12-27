@@ -55,13 +55,13 @@ sleep 3.2
 printf 'Idle shell CPU ticks over 3.2 s: %d at %d Hz\n' "$(( $(ticks) - before ))" "$(getconf CLK_TCK)" >> "$out-memory.txt"
 
 step() { printf %s "$1" >"$ASTER_TEST_PULSE"; sleep 0.12; }
-# These 840×630 tools are centered in the preview. On the private
-# compositor's 1600×1000 seat they open alongside the existing editor.
-# Send offsets relative to the frame, keeping the actual clicks, clipboard
-# contents and socket operations as the checks.
+# On the private 1600×1000 seat the editor now reopens at its remembered
+# position, outside the new-window cascade. Both 840×630 tools therefore
+# start centered horizontally. The preview and compositor use different
+# vertical offsets. Keep all clicks relative to the tool's frame.
 tool_point() {
     local left=380 top=156
-    if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then left=248; top=165; fi
+    if [[ $ASTER_TEST_COMPOSITOR == cosmic ]]; then top=117; fi
     printf '%s %s\n' "$((left+$1))" "$((top+$2))" > "/case/fixture/runtime/aster-window-point"
     step :
 }
