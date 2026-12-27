@@ -2,6 +2,9 @@
  * strengthen control boundaries and make keyboard focus unmistakable.
  * Inset shadows preserve layout, including Lumen's saved preview width. */
 window, .aster { color: #ffffff; }
+/* Retain the chosen tint for normal mode. In high contrast even a pale
+ * wallpaper behind a 35% panel must not wash out the text and icons. */
+.desktop-panel { background-color: #111621; }
 /* Back the freestanding clock on light or busy user-supplied SVGs. */
 .clock-small, .clock-medium, .clock-large {
     background-color: rgba(12,17,29,.95);
