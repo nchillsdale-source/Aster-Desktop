@@ -177,6 +177,7 @@ impl Fixture {
 
 const APP_XML: &str = r#"<node>
   <interface name="org.kde.StatusNotifierItem">
+    <property name="Id" type="s" access="read"/>
     <property name="Title" type="s" access="read"/>
     <property name="Status" type="s" access="read"/>
     <property name="IconName" type="s" access="read"/>
@@ -203,6 +204,9 @@ struct App {
     passive: bool,
     menu_only: bool,
     changed: bool,
+    extra_rows: i32,
+    disabled_tail: bool,
+    anonymous: bool,
     renamed: bool,
     clicks: Vec<String>,
 }
@@ -231,6 +235,8 @@ fn export(c: &gio::DBusConnection, count: usize) -> Arc<Mutex<App>> {
                     "Status" if info.passive => "Passive".to_variant(),
                     "Status" if number == 0 => "NeedsAttention".to_variant(),
                     "Status" => "Active".to_variant(),
+                    "Id" if info.anonymous => "".to_variant(),
+                    "Id" => format!("test-studio-{number}").to_variant(),
                     "Title" if number == 0 => "Studio".to_variant(),
                     "Title" if number == 3 && info.renamed => "Build finished".to_variant(),
                     "Title" => format!("Service {number}").to_variant(),
@@ -272,7 +278,7 @@ fn export(c: &gio::DBusConnection, count: usize) -> Arc<Mutex<App>> {
                         )
                             .to_variant()
                     };
-                    let children = if id == 0 {
+                    let mut children = if id == 0 {
                         vec![
                             row(1, "_Options", "children-display", "submenu".to_variant()),
                             row(2, "Locked", "enabled", false.to_variant()),
@@ -287,6 +293,16 @@ fn export(c: &gio::DBusConnection, count: usize) -> Arc<Mutex<App>> {
                     } else {
                         vec![row(5, "Open _editor", "enabled", true.to_variant())]
                     };
+                    if id == 0 {
+                        for index in 0..state.extra_rows {
+                            children.push(row(
+                                10 + index,
+                                &format!("Extra {index}"),
+                                "enabled",
+                                (!state.disabled_tail || index <= 30).to_variant(),
+                            ));
+                        }
+                    }
                     (1u32, (id, HashMap::<String, Variant>::new(), children)).to_variant()
                 }
                 _ => {
@@ -313,6 +329,84 @@ fn press_button(button: &gtk::Button, mouse: u32) {
         .as_mut()
         .button = mouse;
     assert!(button.emit_by_name::<bool>("button-press-event", &[&event]));
+}
+
+#[test]
+#[ignore = "private virtual Wayland display"]
+fn app_indicators_choices_survive_only_stable_registrations() {
+    let fixture = Fixture::new("indicator-choices");
+    fixture.start();
+    until("watcher", || watcher(&fixture.owner).is_some());
+    let register_studio = |anonymous| {
+        let app = peer(&fixture.address);
+        own(&app, APP);
+        export(&app, 1).lock().unwrap().anonymous = anonymous;
+        register(&fixture.owner, APP).unwrap();
+        until("registered", || {
+            property(&fixture.owner, "RegisteredStatusNotifierItems")
+                .get::<Vec<String>>()
+                .is_some_and(|items| items.len() == 1)
+        });
+        app
+    };
+    let unregister = |app: gio::DBusConnection| {
+        app.close_sync(gio::Cancellable::NONE).unwrap();
+        until("unregistered", || {
+            property(&fixture.owner, "RegisteredStatusNotifierItems")
+                .get::<Vec<String>>()
+                .is_some_and(|items| items.is_empty())
+        });
+        pump(70);
+    };
+    let shell = &fixture._shell;
+    shell.show_setting("panel");
+    pump(200);
+    click(shell, "Items");
+    let choices = || {
+        tree(&named(shell, "tray-app-choices").unwrap())
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::CheckButton>().ok())
+            .collect::<Vec<_>>()
+    };
+    let saved = || crate::config::load::<Vec<String>>("hidden-indicators");
+    assert!(choices().is_empty());
+    let app = register_studio(false);
+    until("studio", || fixture.icon().is_some());
+    let toggle = choices().pop().unwrap();
+    toggle.grab_focus();
+    toggle.clicked();
+    assert!(toggle.is_focus() && !toggle.is_active());
+    assert!(fixture.icon().is_none());
+    assert_eq!(saved(), ["test-studio-0"]);
+    click(shell, "Show App Icons");
+    assert!(!toggle.is_sensitive());
+    click(shell, "Show App Icons");
+    assert!(toggle.is_sensitive() && fixture.icon().is_none());
+    unregister(app);
+    assert_eq!(
+        choices()[0].tooltip_text().as_deref(),
+        Some("test-studio-0 (closed)")
+    );
+    let app = register_studio(false);
+    assert!(!choices()[0].is_active() && fixture.icon().is_none());
+    choices()[0].clicked();
+    until("studio restored", || fixture.icon().is_some());
+    assert!(saved().is_empty());
+    unregister(app);
+    let app = register_studio(true);
+    assert_eq!(
+        choices()[0].tooltip_text().as_deref(),
+        Some("Studio (this session)")
+    );
+    choices()[0].clicked();
+    assert!(fixture.icon().is_none() && saved().is_empty());
+    unregister(app);
+    assert!(choices().is_empty());
+    let app = register_studio(true);
+    until("new instance visible", || fixture.icon().is_some());
+    assert!(choices()[0].is_active());
+    unregister(app);
+    shell.window.close();
 }
 
 #[test]
@@ -365,6 +459,86 @@ fn app_indicators_watch_items_and_relay_user_actions() {
         popup.allocated_height()
     );
     assert!(popup.allocated_width() >= 246);
+    let frame = tree(&popup)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::ScrolledWindow>().ok())
+        .unwrap();
+    let check_scroll = |overflow: bool| {
+        let range = frame.vadjustment();
+        assert_eq!(range.upper() > range.page_size() + 0.5, overflow);
+        assert_eq!(frame.vscrollbar().unwrap().is_mapped(), overflow);
+    };
+    check_scroll(false);
+    // A live DBusMenu can grow past the old 320px limit, overflow the
+    // output, then shrink again without closing or losing a focused row.
+    let first = fixture.action("Options").unwrap();
+    assert!(first.is_focus());
+    for (extra, overflow, disabled_tail) in [
+        (9, false, false),
+        (80, true, false),
+        (81, true, true),
+        (9, false, false),
+        (0, false, false),
+    ] {
+        {
+            let mut state = model.lock().unwrap();
+            state.extra_rows = extra;
+            state.disabled_tail = disabled_tail;
+        }
+        app.emit_signal(
+            None,
+            "/Menu",
+            MENU,
+            "LayoutUpdated",
+            Some(&(2u32, 0i32).to_variant()),
+        )
+        .unwrap();
+        until("changed DBusMenu length", || {
+            tree(&popup)
+                .into_iter()
+                .filter(|widget| widget.widget_name() == "app-indicator-action")
+                .count()
+                == 3 + extra as usize
+        });
+        pump(185);
+        if extra > 0 {
+            assert!(frame.allocated_height() > 320);
+        }
+        check_scroll(overflow);
+        assert!(first.is_focus());
+        if overflow {
+            let jump = |key: gdk::keys::Key| {
+                let mut event = gdk::Event::new(gdk::EventType::KeyPress);
+                event
+                    .downcast_mut::<gdk::EventKey>()
+                    .unwrap()
+                    .as_mut()
+                    .keyval = *key;
+                assert!(popup.emit_by_name::<bool>("key-press-event", &[&event]));
+                pump(130);
+            };
+            jump(key::End);
+            let range = frame.vadjustment();
+            if disabled_tail {
+                // A long disabled tail must not hide the final focusable row.
+                let last = fixture.action("Extra 30").unwrap();
+                assert!(last.is_focus());
+                let (_, y) = last.translate_coordinates(&frame, 0, 0).unwrap();
+                assert!(y >= 0 && y + last.allocated_height() <= frame.allocated_height());
+            } else {
+                assert!(fixture.action("Extra 79").unwrap().is_focus());
+                assert!(range.value() + range.page_size() >= range.upper() - 1.);
+            }
+            jump(key::Home);
+            assert!(first.is_focus());
+            assert_eq!(range.value(), range.lower());
+            jump(key::Down);
+            assert!(fixture.action("Start").unwrap().is_focus());
+            jump(key::Up);
+            assert!(first.is_focus());
+        }
+    }
+    drop(frame);
     drop(popup);
     assert!(!fixture.action("Locked").unwrap().is_sensitive());
     assert!(fixture.action("Hidden").is_none());
