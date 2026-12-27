@@ -13,6 +13,10 @@ headerbar.window-header, .window-header {
     color: #eef1f8;
     padding: 6px;
 }
+/* Breeze hides the symbolic image in favor of a button background.
+ * base.css removes that background. Keep GTK's own changing symbols
+ * visible on native headers, including Restore and dialog Close. */
+headerbar.window-header button.titlebutton image { color: inherit; }
 .window-header button.titlebutton.close:hover { background-color: #ad463e; }
 .window-brand { color: #ffbd96; padding: 0 8px; }
 .window-name { font-size: 16px; font-weight: 700; }
