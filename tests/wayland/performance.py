@@ -3,7 +3,7 @@
 Use scripts/test-wayland [--nested] performance for a clean default profile.
 performance-motion selects Northlight at 12 strict fps in a separate run.
 Set ASTER_TEST_SIZE=3440x1440 or 3840x2160 for a full-size KWin output
-and ASTER_TEST_WALLPAPER=emberfall, tidelight, starveil or northlight.
+and ASTER_TEST_WALLPAPER=emberfall, tidelight, starveil, northlight, jellylight, cindergrove or prismflow.
 Use --probe-gl to measure the full software GL detection and fallback path.
 Record observations, not hardware-dependent performance pass/fail thresholds.
 """
