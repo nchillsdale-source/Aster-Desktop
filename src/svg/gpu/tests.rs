@@ -277,7 +277,10 @@ fn gpu_composite_and_fallback() {
 /// The result describes layer compositing, excluding GTK and compositor
 /// presentation, so it cannot be interpreted as a monitor refresh rate.
 fn throughput() {
-    use crate::svg::{layers::Batch, Fit, Scene, AURORA, EMBERFALL, STARVEIL, TIDELIGHT};
+    use crate::svg::{
+        layers::Batch, Fit, Scene, AURORA, CINDERGROVE, EMBERFALL, JELLYLIGHT, PRISMFLOW, STARVEIL,
+        TIDELIGHT,
+    };
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     let area = gtk::GLArea::new();
     area.set_required_version(3, 2);
@@ -324,6 +327,9 @@ fn throughput() {
         ("Emberfall", EMBERFALL),
         ("Tidelight", TIDELIGHT),
         ("Starveil", STARVEIL),
+        ("Jellylight", JELLYLIGHT),
+        ("Cindergrove", CINDERGROVE),
+        ("Prismflow", PRISMFLOW),
     ] {
         let scene = Scene::load(xml).unwrap();
         let cache = Batch::build(&scene.source, size, Fit::Cover)
