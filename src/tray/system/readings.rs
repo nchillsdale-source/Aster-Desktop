@@ -1,6 +1,7 @@
 //! Linux reports process RSS in pages and overall available memory in KiB.
 //! Keep both in bytes until display. They answer different questions, so
 //! never add per-process estimates to derive the machine's total usage.
+use super::hardware::{self, Gpu, Hardware, Temperature};
 use std::{
     collections::HashMap,
     fs::{self, File},
@@ -19,6 +20,7 @@ pub(super) struct Snapshot {
     pub chip: String,
     pub threads: Option<usize>,
     pub cpu: Option<u8>,
+    pub hardware: Hardware,
     pub ram: Option<Capacity>,
     pub disk: Option<Capacity>,
     pub network: &'static str,
@@ -44,7 +46,7 @@ pub(super) struct Capacity {
 }
 
 impl Capacity {
-    fn new(total: u64, available: u64) -> Option<Self> {
+    pub(super) fn new(total: u64, available: u64) -> Option<Self> {
         (total > 0 && available <= total).then_some(Self { total, available })
     }
 
@@ -63,7 +65,7 @@ pub(super) fn size(bytes: u64) -> String {
     }
 }
 
-fn text(path: &Path, bytes: u64) -> Option<String> {
+pub(super) fn text(path: &Path, bytes: u64) -> Option<String> {
     let mut data = String::new();
     File::open(path)
         .ok()?
@@ -290,6 +292,7 @@ pub(super) fn snapshot() -> Snapshot {
     let disk = storage();
     let network = network(Path::new("/sys/class/net"));
     let power = power(Path::new("/sys/class/power_supply"));
+    let hardware = hardware::read();
     if let Some(remaining) = Duration::from_millis(160).checked_sub(began.elapsed()) {
         std::thread::sleep(remaining);
     }
@@ -301,6 +304,7 @@ pub(super) fn snapshot() -> Snapshot {
         chip,
         threads: usize::try_from(processors).ok().filter(|n| *n > 0),
         cpu,
+        hardware,
         ram,
         disk,
         network,
@@ -348,6 +352,21 @@ fn fixture() -> Snapshot {
         chip: "Example processor".into(),
         threads: Some(8),
         cpu: Some(23),
+        hardware: Hardware {
+            cpu_temp: Some(Temperature {
+                degrees: 51,
+                sensor: "Tctl",
+            }),
+            gpus: vec![Gpu {
+                name: "Example graphics processor".into(),
+                busy: Some(43),
+                vram: Capacity::new(8 * GIB, 5 * GIB),
+                temp: Some(Temperature {
+                    degrees: 42,
+                    sensor: "GPU",
+                }),
+            }],
+        },
         ram: Capacity::new(16 * GIB, 9 * GIB),
         disk: Capacity::new(500 * GIB, 186 * GIB),
         network: "Wi-Fi link active",
