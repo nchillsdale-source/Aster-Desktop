@@ -17,18 +17,20 @@ pub(super) enum Group {
     Wallpaper,
     Windows,
     Effects,
+    Mouse,
     Accessibility,
     Language,
     Lumen,
 }
 
-pub(super) const GROUPS: [Group; 9] = [
+pub(super) const GROUPS: [Group; 10] = [
     Group::Taskbar,
     Group::Menu,
     Group::Terminal,
     Group::Wallpaper,
     Group::Windows,
     Group::Effects,
+    Group::Mouse,
     Group::Accessibility,
     Group::Language,
     Group::Lumen,
@@ -58,6 +60,10 @@ impl Group {
                 "Language and Dates",
                 "Interface language, date order and start of week",
             ),
+            Self::Mouse => (
+                "Mouse",
+                "Speed, acceleration, smoothing, buttons and scrolling",
+            ),
             Self::Effects => (
                 "Desktop Effects",
                 "Window motion, drag opacity and animation styles",
@@ -81,6 +87,7 @@ impl Group {
             Self::Accessibility => &["accessibility"],
             Self::Language => &["language"],
             Self::Effects => &["desktop-effects"],
+            Self::Mouse => &["mouse"],
             Self::Lumen => &["lumen-views"],
             Self::Windows => &[
                 "agents-window",
@@ -181,6 +188,21 @@ const BAR: Rules = &[
     ("date", Switch),
     ("hours24", Switch),
 ];
+// Only portable typography and built-in choices cross machines. As with
+// the terminal, installed family names and per-app identifiers stay local.
+const WEIGHTS: &[&str] = &["default", "regular", "bold"];
+const BAR_APPEARANCE: Rules = &[
+    ("bar_style.height", Range(40, 112)),
+    ("bar_style.font_size", Range(11, 22)),
+    ("bar_style.font_weight", Word(WEIGHTS)),
+    ("dock_style.height", Range(40, 112)),
+    ("dock_style.font_size", Range(11, 22)),
+    ("dock_style.font_weight", Word(WEIGHTS)),
+    ("system", Switch),
+    ("tray_settings", Switch),
+    ("session", Switch),
+    ("indicators", Switch),
+];
 const MENU: Rules = &[
     ("grid", Switch),
     ("compact", Switch),
@@ -238,8 +260,19 @@ const EFFECTS: Rules = &[
     ("duration_ms", Range(80, 500)),
 ];
 
-fn rules(file: &str) -> Rules {
-    match file {
+// Keep personal device names, window history and app IDs out of the
+// portable profile. A mouse backup has only the six visible choices.
+const MOUSE: Rules = &[
+    ("speed", Range(-100, 100)),
+    ("acceleration", Switch),
+    ("smoothing", Range(0, 100)),
+    ("swap_buttons", Switch),
+    ("natural_scroll", Switch),
+    ("scroll_speed", Range(25, 300)),
+];
+
+fn rules(file: &str) -> impl Iterator<Item = &'static (&'static str, Kind)> {
+    let base: Rules = match file {
         "taskbar" => BAR,
         "launcher" => MENU,
         "terminal" => TERMINAL,
@@ -247,14 +280,37 @@ fn rules(file: &str) -> Rules {
         "wallpaper" => PLAYBACK,
         "accessibility" => ACCESSIBILITY,
         "desktop-effects" => EFFECTS,
+        "mouse" => MOUSE,
         "lumen-views" => LUMEN,
         "language" => LANGUAGE,
         f if Group::Windows.files().contains(&f) => FRAME,
         _ => &[],
-    }
+    };
+    base.iter().chain(if file == "taskbar" {
+        BAR_APPEARANCE
+    } else {
+        &[]
+    })
 }
 
 pub(super) type Fields = BTreeMap<String, Value>;
+
+/// Earlier v1 files have the complete original taskbar schema. Only
+/// migrate that exact shape, including in pending transactions and undo
+/// snapshots. Any partial set of new fields still fails validation.
+fn read_settings<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<BTreeMap<String, Fields>, D::Error> {
+    let mut settings = BTreeMap::<String, Fields>::deserialize(input)?;
+    if let Some(panel) = settings.get_mut("taskbar") {
+        if panel.len() == BAR.len() && BAR.iter().all(|(key, _)| panel.contains_key(*key)) {
+            for (key, _) in BAR_APPEARANCE {
+                panel.insert((*key).to_owned(), Value::Null);
+            }
+        }
+    }
+    Ok(settings)
+}
 
 /// A null field in the portable document means "use the application's
 /// default". It represents an absent profile key, never an arbitrary value
@@ -302,9 +358,8 @@ pub(super) fn merge(file: &str, doc: &mut Value, fields: &Fields) {
         if value.is_null() {
             if let Some(object) = parent.as_object_mut() {
                 object.remove(name);
-                // An absent dock_style uses the Dock preset. An empty
-                // object would instead inherit the regular taskbar style.
-                // Keep sections containing any unreviewed extension keys.
+                // Restore absent sections exactly. Keep sections containing
+                // local values such as an installed panel font family.
                 if object.is_empty() {
                     if let Some((section, _)) = path.split_once('.') {
                         doc.as_object_mut().unwrap().remove(section);
@@ -323,6 +378,7 @@ pub(super) struct Snapshot {
     format: String,
     version: u8,
     pub exported_at: i64,
+    #[serde(deserialize_with = "read_settings")]
     pub settings: BTreeMap<String, Fields>,
 }
 
@@ -378,7 +434,7 @@ impl Snapshot {
             for &file in group.files() {
                 count += 1;
                 let fields = self.settings.get(file).ok_or(invalid)?;
-                if rules(file).len() != fields.len() {
+                if rules(file).count() != fields.len() {
                     return Err(invalid.into());
                 }
                 for (key, rule) in rules(file) {
