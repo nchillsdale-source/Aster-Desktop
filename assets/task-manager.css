@@ -1,0 +1,44 @@
+/* This table belongs to both the tray and Settings. Keep the columns
+ * aligned and make keyboard focus distinct from a retained selection. */
+.task-manager treeview.view {
+    color: #eef1f8;
+    background: #171b24;
+    font-size: 13px;
+    -GtkTreeView-horizontal-separator: 0;
+    -GtkTreeView-vertical-separator: 2;
+}
+.task-manager treeview.view header button {
+    background: #272c38;
+    color: #ccd4e5;
+    padding: 9px 6px;
+    border-radius: 0;
+    font-weight: 600;
+}
+.task-manager treeview.view header button:hover { background: #373e4e; }
+.task-manager treeview.view:hover { background: #262d3a; }
+.task-manager treeview.view:selected {
+    background: #526a8b;
+    color: #ffffff;
+}
+.task-manager treeview.view:focus:selected {
+    outline: 2px solid #ffbd96;
+    outline-offset: -2px;
+}
+.task-manager #task-refresh { padding: 14px; }
+.task-manager button.danger {
+    background: #553138;
+    color: #ffd1cd;
+    font-weight: 600;
+    min-height: 22px;
+    padding: 11px 14px;
+}
+.task-manager button.danger:hover { background: #6e3439; }
+.task-manager button.danger:disabled { color: #b0b9cc; background: #303643; }
+.task-manager button:focus,
+.task-manager entry:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+/* Reclaim padding before sacrificing the only visible task row on short
+ * screens. Preserve labels, tab order and the full-size confirmation action. */
+.task-manager.compact #task-refresh { padding: 8px; }
+.task-manager.compact entry { padding: 4px 10px; }
+.task-manager.compact #task-end { min-height: 20px; padding: 5px 10px; }
+.task-manager.compact treeview.view header button { padding: 3px 6px; }
