@@ -1,6 +1,33 @@
 //! Compositor-free fixtures. These are always safe to run on Plasma.
 use super::layout::*;
 
+/// Publish an identical announcement or an independent scale change
+/// while the preview helper is waiting. Only the test harness's private
+/// winit seat is eligible.
+pub(crate) fn announce_virtual_layout(scale: Option<i32>) {
+    use super::{guard, wire::Commit};
+    assert_eq!(std::env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+    let (scope, path) = guard::endpoint(true).unwrap();
+    assert_eq!(scope, Scope::Virtual);
+    let mut wire = guard::open(scope, &path).unwrap();
+    let before = wire.snapshot().unwrap();
+    let mut choices = before.choices();
+    if let Some(scale) = scale {
+        choices[0].scale = scale;
+    }
+    before.validate(scope, &choices).unwrap();
+    let Commit::Confirmed(after) = wire.apply(before.serial, &choices).unwrap() else {
+        panic!("The private compositor did not reannounce the layout in time");
+    };
+    assert_ne!(before.serial, after.serial);
+    if scale.is_some() {
+        assert_ne!(before.outputs, after.outputs);
+        assert!(after.matches(&choices));
+    } else {
+        assert_eq!(before.outputs, after.outputs);
+    }
+}
+
 fn sample(count: u64) -> Layout {
     let mode = Mode {
         w: 1920,
@@ -262,11 +289,81 @@ pub(crate) fn sample_panel() -> gtk::Box {
     root.connect_map(move |_| {
         page.updated(super::Update {
             layout: sample(2),
-            confirming: false,
+            confirm_by_us: None,
             message: "Two-screen layout test".into(),
         })
     });
     root
+}
+
+/// Render the login prompt with a high-refresh mode, without ever opening
+/// an output-management connection. Use the smallest supported desktop
+/// and exercise the longer translated strings at the largest reading size.
+#[test]
+#[ignore = "scripts/test-wayland [--nested] display_controls_confirmation"]
+fn display_controls_confirmation() {
+    use gtk::prelude::*;
+    use std::{env, path::Path};
+    assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+    env::set_var("XDG_CONFIG_HOME", "/case/fixture/display-dialog");
+    if Path::new("/usr/share/themes/Breeze/gtk-3.0/gtk-dark.css").is_file() {
+        env::set_var("GTK_THEME", "Breeze:dark");
+    }
+    let large = env::var("ASTER_TEST_COMPOSITOR").as_deref() == Ok("cosmic");
+    gtk::init().unwrap();
+    if large {
+        crate::config::save(
+            "accessibility",
+            &serde_json::json!({"size":"larger","contrast":true}),
+        )
+        .unwrap();
+        crate::config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+    }
+    crate::locale::initialize();
+    crate::install_styles();
+    let (frame, page) = super::view(true, Some(Scope::Login));
+    let parent = gtk::Window::new(gtk::WindowType::Toplevel);
+    parent.set_default_size(700, 480);
+    parent.add(&frame);
+    parent.show_all();
+    let mut layout = sample(1);
+    let output = &mut layout.outputs[0];
+    output.name = "DP-3".into();
+    output.current.mode = Mode {
+        w: 3440,
+        h: 1440,
+        mhz: 240_000,
+    };
+    output.modes.push(output.current.mode);
+    let show = |us| {
+        page.updated(super::Update {
+            layout: layout.clone(),
+            confirm_by_us: Some(glib::monotonic_time() + us),
+            message: String::new(),
+        })
+    };
+    show(-1);
+    assert!(page.prompt.borrow().is_none());
+    show(9_000_000);
+    let dialog = page.prompt.borrow().clone().unwrap();
+    let wait = glib::MainLoop::new(None, false);
+    let done = wait.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(350), move || done.quit());
+    wait.run();
+    assert!(dialog.is_mapped());
+    assert!(dialog.allocated_width() < 700 && dialog.allocated_height() < 480);
+    let info = dialog.accessible().unwrap();
+    let description = info.description().unwrap();
+    assert!(description.contains("3440 × 1440") && description.contains("240 Hz"));
+    if large {
+        assert_eq!(
+            info.name().as_deref(),
+            Some("¿Guardar los cambios de pantalla?")
+        );
+    }
+    crate::ui::capture_widget(&dialog, "display-confirm-240");
+    page.disconnect();
+    parent.close();
 }
 
 #[test]
