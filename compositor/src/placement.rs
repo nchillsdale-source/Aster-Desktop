@@ -10,15 +10,16 @@ use crate::shell::{
     CosmicMapped, CosmicSurface, Shell, Workspace,
     layout::{floating::TiledCorners, is_dialog},
 };
+use crate::utils::prelude::{Local, SizeExt};
 use smithay::{
     desktop::layer_map_for_output,
-    utils::{Logical, Rectangle},
+    utils::{Logical, Rectangle, Size},
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Sequence(u64);
 
-fn sequence(window: &CosmicSurface) -> u64 {
+pub(super) fn sequence(window: &CosmicSurface) -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     window
         .user_data()
@@ -130,7 +131,7 @@ impl Shell {
                     }
                     Request::Restore(slots) => {
                         if let Some(slot) = slots.iter().find(|s| s.key == key) {
-                            workspace.aster_rect(window, slot.rect, area, Target::Saved);
+                            workspace.aster_rect(window, slot.rect, area, Anchor::Start);
                             count += 1;
                         }
                     }
@@ -146,13 +147,111 @@ impl Shell {
     }
 }
 
-enum Target {
-    Saved,
-    Center,
-    Tile(TiledCorners),
+/// A preset is a starting size. Keep edge identity for keyboard navigation
+/// and the pre-snap floating size for dragging away, separately from any
+/// rectangle the user chose by resizing the snapped window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snap {
+    pub(in crate::shell) corner: TiledCorners,
+    pub(in crate::shell) adjusted: Option<[i32; 4]>,
+}
+
+impl From<TiledCorners> for Snap {
+    fn from(corner: TiledCorners) -> Self {
+        Self {
+            corner,
+            adjusted: None,
+        }
+    }
+}
+
+impl Snap {
+    pub(in crate::shell) fn record_resize(
+        &mut self,
+        area: Rectangle<i32, Logical>,
+        actual: Rectangle<i32, Local>,
+    ) {
+        if area.size.w < 1 || area.size.h < 1 || actual.size.w < 1 || actual.size.h < 1 {
+            return;
+        }
+        let (x, w) = encode(actual.loc.x - area.loc.x, actual.size.w, area.size.w);
+        let (y, h) = encode(actual.loc.y - area.loc.y, actual.size.h, area.size.h);
+        self.adjusted = Some([x, y, w, h]);
+    }
+
+    pub(in crate::shell) fn geometry(
+        self,
+        window: &CosmicMapped,
+        area: Rectangle<i32, Logical>,
+        gaps: (i32, i32),
+    ) -> Rectangle<i32, Local> {
+        let preset = self.corner.relative_geometry(area, gaps);
+        if area.size.w < 1 || area.size.h < 1 {
+            return preset;
+        }
+        let rect = self.adjusted.unwrap_or_else(|| {
+            let (x, w) = encode(preset.loc.x - area.loc.x, preset.size.w, area.size.w);
+            let (y, h) = encode(preset.loc.y - area.loc.y, preset.size.h, area.size.h);
+            [x, y, w, h]
+        });
+        use TiledCorners::*;
+        let horizontal = match self.corner {
+            Right | TopRight | BottomRight => Anchor::End,
+            Top | Bottom if self.adjusted.is_none() => Anchor::Center,
+            _ => Anchor::Start,
+        };
+        let vertical = match self.corner {
+            Bottom | BottomRight | BottomLeft => Anchor::End,
+            Left | Right if self.adjusted.is_none() => Anchor::Center,
+            _ => Anchor::Start,
+        };
+        fitted(window, rect, area, horizontal, vertical)
+    }
+}
+
+fn fitted(
+    window: &CosmicMapped,
+    rect: [i32; 4],
+    area: Rectangle<i32, Logical>,
+    horizontal: Anchor,
+    vertical: Anchor,
+) -> Rectangle<i32, Local> {
+    let min = window.min_size().unwrap_or_default();
+    let max = window.max_size().unwrap_or_default();
+    let (x, w) = fit(rect[0], rect[2], area.size.w, min.w, max.w, horizontal);
+    let (y, h) = fit(rect[1], rect[3], area.size.h, min.h, max.h, vertical);
+    Rectangle::new((area.loc.x + x, area.loc.y + y).into(), (w, h).into())
 }
 
 impl Workspace {
+    pub(in crate::shell) fn aster_reopen(
+        &mut self,
+        window: CosmicMapped,
+        rect: [i32; 4],
+        snapped: Option<Zone>,
+        adjusted: bool,
+    ) -> Option<Size<i32, Logical>> {
+        let area = layer_map_for_output(&self.output).non_exclusive_zone();
+        if area.size.w < 1 || area.size.h < 1 {
+            self.floating_layer.map(window, None);
+            return None;
+        }
+        if let Some(zone) = snapped {
+            let corner = corners(zone)?;
+            let snap = Snap {
+                corner,
+                adjusted: adjusted.then_some(rect),
+            };
+            return Some(
+                self.floating_layer
+                    .restore_snap(&window, snap)
+                    .size
+                    .as_logical(),
+            );
+        }
+        Some(self.aster_rect(window, rect, area, Anchor::Start))
+    }
+
     pub(in crate::shell) fn aster_place(&mut self, window: CosmicMapped, zone: Zone) {
         let area = layer_map_for_output(&self.output).non_exclusive_zone();
         if area.size.w < 1 || area.size.h < 1 {
@@ -161,23 +260,15 @@ impl Workspace {
             }
             return;
         }
-        let corners = match zone {
-            Zone::Center => {
-                return self.aster_rect(window, [1500, 1500, 7000, 7000], area, Target::Center);
+        if let Some(corner) = corners(zone) {
+            if window.floating_tiled.lock().unwrap().is_none() {
+                *window.last_geometry.lock().unwrap() =
+                    self.floating_layer.element_geometry(&window);
             }
-            Zone::Left => TiledCorners::Left,
-            Zone::Right => TiledCorners::Right,
-            Zone::Top => TiledCorners::Top,
-            Zone::Bottom => TiledCorners::Bottom,
-            Zone::TopLeft => TiledCorners::TopLeft,
-            Zone::TopRight => TiledCorners::TopRight,
-            Zone::BottomLeft => TiledCorners::BottomLeft,
-            Zone::BottomRight => TiledCorners::BottomRight,
-        };
-        let target = self.floating_layer.snapped_geometry(&corners);
-        let (x, w) = encode(target.loc.x - area.loc.x, target.size.w, area.size.w);
-        let (y, h) = encode(target.loc.y - area.loc.y, target.size.h, area.size.h);
-        self.aster_rect(window, [x, y, w, h], area, Target::Tile(corners));
+            self.floating_layer.restore_snap(&window, corner.into());
+        } else {
+            self.aster_rect(window, [1500, 1500, 7000, 7000], area, Anchor::Center);
+        }
     }
 
     fn aster_rect(
@@ -185,43 +276,29 @@ impl Workspace {
         window: CosmicMapped,
         rect: [i32; 4],
         area: Rectangle<i32, Logical>,
-        target: Target,
-    ) {
-        let min = window.min_size().unwrap_or_default();
-        let max = window.max_size().unwrap_or_default();
-        let (zone, horizontal, vertical) = match target {
-            Target::Saved => (None, Anchor::Start, Anchor::Start),
-            Target::Center => (None, Anchor::Center, Anchor::Center),
-            Target::Tile(side) => {
-                use TiledCorners::*;
-                let horizontal = match side {
-                    Right | TopRight | BottomRight => Anchor::End,
-                    Top | Bottom => Anchor::Center,
-                    _ => Anchor::Start,
-                };
-                let vertical = match side {
-                    Bottom | BottomRight | BottomLeft => Anchor::End,
-                    Left | Right => Anchor::Center,
-                    _ => Anchor::Start,
-                };
-                (Some(side), horizontal, vertical)
-            }
-        };
-        let (x, w) = fit(rect[0], rect[2], area.size.w, min.w, max.w, horizontal);
-        let (y, h) = fit(rect[1], rect[3], area.size.h, min.h, max.h, vertical);
+        anchor: Anchor,
+    ) -> Size<i32, Logical> {
+        let geo = fitted(&window, rect, area, anchor, anchor);
         let old = self.floating_layer.element_geometry(&window);
-        let previous = std::mem::replace(&mut *window.floating_tiled.lock().unwrap(), zone);
-        if previous.is_none() && zone.is_some() {
-            *window.last_geometry.lock().unwrap() = old;
-        } else if zone.is_none() {
-            *window.last_geometry.lock().unwrap() = None;
-        }
+        *window.floating_tiled.lock().unwrap() = None;
+        *window.last_geometry.lock().unwrap() = None;
         window.moved_since_mapped.store(true, Ordering::SeqCst);
-        self.floating_layer.map_internal(
-            window,
-            Some((area.loc.x + x, area.loc.y + y).into()),
-            Some((w, h).into()),
-            old,
-        );
+        self.floating_layer
+            .map_internal(window, Some(geo.loc), Some(geo.size.as_logical()), old);
+        geo.size.as_logical()
     }
+}
+
+fn corners(zone: Zone) -> Option<TiledCorners> {
+    Some(match zone {
+        Zone::Center => return None,
+        Zone::Left => TiledCorners::Left,
+        Zone::Right => TiledCorners::Right,
+        Zone::Top => TiledCorners::Top,
+        Zone::Bottom => TiledCorners::Bottom,
+        Zone::TopLeft => TiledCorners::TopLeft,
+        Zone::TopRight => TiledCorners::TopRight,
+        Zone::BottomLeft => TiledCorners::BottomLeft,
+        Zone::BottomRight => TiledCorners::BottomRight,
+    })
 }
