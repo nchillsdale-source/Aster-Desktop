@@ -2,13 +2,28 @@
 
 Press **Ctrl+Alt+S** to open Aster Settings. Choose **Connections → Network & Wi-Fi** or **Bluetooth**, or open **Devices → Sound** or **Power & Battery**. Each page checks its own devices on opening. **Refresh** updates the reading and the time it was checked. There is no background poll or automatic radio scan. Expand **more options** on a long list to see the remaining choices.
 
-For quick access press **Ctrl+Alt+N** and choose **System**. Use **Left** or **Right** on the tabs to switch between System and Notifications. Press **Tab** to reach the five shortcuts. Use arrow keys, **Home** or **End** to move between them, then press **Enter** to open a page. **Sharing** opens [Screen sharing](portals.md). Opening a shortcut never changes a setting.
+For quick access, click the **System Monitor** icon in the tray. Use **Left** or **Right** on the tabs to switch between **Overview** and **Tasks**. The bell and **Ctrl+Alt+N** open the separate notification inbox. Press **Tab** to reach the five shortcuts. Use arrow keys, **Home** or **End** to move between them, then press **Enter** to open a page. **Sharing** opens [Screen sharing](portals.md). Opening a shortcut never changes a setting.
 
 Check marks identify connected devices, default audio endpoints and the active power profile. When an action requires review, read the target and current state. **Cancel** starts focused. Press **Escape** to return to the device, or **Tab** to the named action to continue. Arrow keys change a slider draft. Tab to **Set** to apply it.
 
-**These are real computer controls, even in Aster’s Plasma preview and nested Aster session.** Changes can affect other applications, active network transfers and your keyboard or pointer. Read the confirmation before continuing. Closing a page cancels outstanding local work. The system service may already have accepted a change.
+**Network, Bluetooth, sound and power controls affect your computer even in a preview.** Changes can affect other applications, active network transfers and your keyboard or pointer. Read the confirmation before continuing. Closing a page cancels outstanding local work. The system service may already have accepted a change. The [Mouse](#mouse) page changes pointer behavior only in an Aster login.
 
 After a Wi-Fi or Bluetooth scan, choose **Hide Nearby**. Aster clears the list immediately while it refreshes connected networks or paired devices. Saved networks and pairings stay intact. A denied scan also hides cached nearby names. Choose **Scan** again to redisplay nearby results.
+
+## Mouse
+
+Press **Ctrl+Alt+S**, open **Input & Access → Mouse** or search for **mouse smoothing**. In an Aster login you can try changes immediately. Your choices apply to all connected mice and to mice you connect later. Touchpads, pointing sticks, tablets and touchscreens use their own settings. In a preview the host desktop still controls the pointer.
+
+| Control | Default | What changes |
+| --- | --- | --- |
+| Pointer Speed | 0 | Move left for slower movement or right for faster movement. The range is −100 to 100. |
+| Pointer Acceleration | On | Faster hand movement covers more distance. Turn it off to use a constant speed factor on supported mice. |
+| Mouse Smoothing | 0% | Raise this gradually to soften small, uneven movements. Higher values add some lag. Set it to 0% for immediate motion. |
+| Swap Left and Right Buttons | Off | Use the right button for primary clicks. To change back with the keyboard, focus this switch and press **Space**. |
+| Reverse Scrolling | Off | Move the content in the same direction as the wheel. |
+| Scroll Speed | 100% | Change horizontal and vertical scrolling from 25% to 300%. |
+
+Use **Tab** or **Shift+Tab** to move between controls, the arrow keys to adjust a slider and **Space** to toggle a checkbox. **Use Defaults** resets only mouse settings. If a mouse lacks a capability, Aster applies the other supported choices. Games that lock the pointer continue to receive their original relative motion.
 
 ## Network & Wi-Fi
 
