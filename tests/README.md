@@ -9,6 +9,8 @@ Aster Desktop keeps most Rust assertions beside the code they exercise. This dir
 | Rust tests that run without a display | `./dev cargo test --locked --all-targets` |
 | Graphical tests in a private Wayland window | `scripts/test-wayland` |
 | Graphical tests with the Aster compositor | `scripts/test-wayland --nested` |
+| Window position and size on reopen, multiple windows, rules and a missing monitor | `scripts/test-wayland --nested shell::tests::reopen` |
+| Mouse controls, keyboard access, compact layout and save failures | `scripts/test-wayland mouse_preferences` and `scripts/test-wayland --nested mouse_preferences` |
 | Window renderer readout and EGL surface stability | `scripts/test-wayland --gpu --nested desktop_effect_preferences` |
 | Konsole wobble and opacity with an accelerated renderer | `scripts/test-wayland --gpu --nested windows` |
 | Keyboard ownership after switching to the same tool or launching a service | `scripts/test-wayland --nested tool_no_op_activation` |
@@ -24,7 +26,7 @@ Aster Desktop keeps most Rust assertions beside the code they exercise. This dir
 | [`compositor-build.sh`](compositor-build.sh) | Checks digest and RPM failures. With `--full`, also tests an incompatible patch and rebuilds offline from the [signed input cache](../docs/compositor.md#offline-and-repeat-builds). |
 | [`fetch-cosmic.sh`](fetch-cosmic.sh) | Exercises GTK Layer Shell extraction and recovery with real ELF libraries, simulated package tools and no downloads. |
 | [`doctor.sh`](doctor.sh) | Simulates missing dependencies, devices and session files in a temporary filesystem. |
-| [`distribution.sh`](distribution.sh) | Tests launcher quoting, safe startup, shortcut rollback and the files staged for an Aster login. |
+| [`distribution.sh`](distribution.sh) | Tests launcher quoting, safe startup, shortcut rollback, staged login files and session checks for closing, active, background and disappearing logins. |
 | [`updates.sh`](updates.sh) | Builds and signs disposable RPMs to check signer identity, update direction and transaction approval. |
 | [`session/transactions.py`](session/transactions.py) | Drives the interactive updater and checks the RPM database and installed files after approval, cancellation and rollback. Run only through `tests/updates.sh`. |
 
@@ -37,7 +39,7 @@ For one Rust test, append a filter such as `scripts/test-wayland --nested projec
 | File | Arguments | What it checks |
 | --- | --- | --- |
 | [`wayland/release.sh`](wayland/release.sh) | `release` | Starts the optimized shell from a path with spaces and exercises keyboard shortcuts, project routing and app launch. |
-| [`wayland/startup.py`](wayland/startup.py) | `--nested startup` | Checks first-run Quick Setup and Skip across restarts, local approval of an MCP request to open Lumen, XWayland opt-in, Safe Mode and profile recovery. |
+| [`wayland/startup.py`](wayland/startup.py) | `--nested startup` | Checks first-run Quick Setup and Skip across restarts, local approval of an MCP request to open Lumen, XWayland opt-in, X11 geometry on reopen, Safe Mode and profile recovery. |
 | [`wayland/lumen.py`](wayland/lumen.py) | `lumen-release` | Exercises the packaged file manager and verifies that Open Bin routes to Lumen. |
 | [`wayland/notifications.py`](wayland/notifications.py) | `--nested notifications` | Sends a notification to the verified Aster service on the inner session bus. |
 | [`wayland/windows.py`](wayland/windows.py) | `--nested windows` | Checks Konsole’s title bar, contrast, focus, maximize, minimize, restore and close. Samples rendered edges during a drag and compares pixels while held and after release. |
