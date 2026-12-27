@@ -162,7 +162,14 @@ impl Icon {
     }
 }
 
+/// A label can be shortened for display. A persisted identity cannot be
+/// shortened or normalized, since that would merge unrelated applications.
+pub(super) fn valid_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 512 && plain(value, 128) == value
+}
+
 pub(super) struct Info {
+    pub id: Option<String>,
     pub title: String,
     pub tooltip: String,
     pub visible: bool,
@@ -208,6 +215,11 @@ impl Info {
             .then(|| path.to_owned())
         });
         Some(Self {
+            id: dict
+                .lookup::<String>("Id")
+                .ok()
+                .flatten()
+                .filter(|id| valid_id(id)),
             title,
             tooltip,
             attention,
@@ -234,6 +246,24 @@ impl Info {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn indicator_keys_are_exact_or_ephemeral() {
+        assert!(valid_id("org.example.Studio"));
+        assert!(valid_id("Édition 漫画"));
+        assert!(valid_id(&"n".repeat(128)));
+        for key in [
+            "",
+            " demo",
+            "demo ",
+            "one  two",
+            "one\ntwo",
+            "a\u{202e}b",
+            &"n".repeat(129),
+        ] {
+            assert!(!valid_id(key));
+        }
+    }
 
     #[test]
     fn exact_argb_dimensions_and_nearest_resolution() {
