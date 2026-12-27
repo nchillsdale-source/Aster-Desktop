@@ -1,9 +1,11 @@
 //! A single device snapshot, requested on opening and Refresh. No timer,
 //! network probes, persistent history or sound connection at shell startup.
 mod audio;
+mod hardware;
 mod readings;
+mod tasks;
 
-use crate::ui;
+use crate::{locale::tr, ui};
 use gtk::prelude::*;
 use readings::{size, App, Apps, Capacity, Snapshot};
 use std::{
@@ -63,10 +65,75 @@ pub(crate) fn panel() -> gtk::Widget {
     overview(true)
 }
 
-/// Sound settings already have their own page in the Settings index.
-/// Keep the quick output controls only in the compact tray panel.
-pub(crate) fn preferences() -> gtk::Widget {
-    overview(false)
+/// Keep the same task controls in both locations. Each view owns its own
+/// vertical scrolling. Building the overview never starts a process poll.
+pub(crate) fn monitor(
+    shell: &std::rc::Rc<crate::shell::Shell>,
+    tray: Option<(&gtk::Box, &gtk::Button)>,
+) -> gtk::Widget {
+    let root = ui::vbox(10);
+    root.set_widget_name("system-monitor");
+    let header = ui::hbox(6);
+    if tray.is_some() {
+        header.pack_start(
+            &ui::short(tr("System Monitor"), "pref-title", 19),
+            true,
+            true,
+            0,
+        );
+    }
+    let stack = gtk::Stack::new();
+    stack.set_homogeneous(false);
+    let summary = ui::vbox(10);
+    let board = if let Some((quick, _)) = tray {
+        summary.add(quick);
+        panel()
+    } else {
+        let board = overview(false);
+        board.set_margin_end(10);
+        board
+    };
+    let details = ui::scroll(&board);
+    summary.pack_start(&details, true, true, 0);
+    stack.add_named(&summary, "overview");
+    let first = gtk::RadioButton::with_label(tr("Overview"));
+    let second = gtk::RadioButton::with_label_from_widget(&first, tr("Tasks"));
+    for (button, other, id, page) in [
+        (&first, &second, "status-device", "overview"),
+        (&second, &first, "status-tasks", "tasks"),
+    ] {
+        button.set_mode(false);
+        button.set_widget_name(id);
+        button.style_context().add_class("status-tab");
+        button.connect_toggled(glib::clone!(@weak stack, @weak shell => move |button| {
+            if !button.is_active() { return; }
+            if page == "tasks" && stack.child_by_name(page).is_none() {
+                let body = tasks::panel(&shell);
+                stack.add_named(&body, page);
+                body.show_all();
+            }
+            stack.set_visible_child_name(page);
+        }));
+        button.connect_key_press_event(glib::clone!(@weak other => @default-return glib::Propagation::Proceed, move |button, event| {
+            use gdk::{keys::constants as key, ModifierType as M};
+            if button.is_mapped() && matches!(event.keyval(), key::Left | key::Right)
+                && !event.state().intersects(M::CONTROL_MASK | M::MOD1_MASK | M::SHIFT_MASK | M::SUPER_MASK)
+            {
+                other.set_active(true);
+                other.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        }));
+        header.add(button);
+    }
+    if let Some((_, close)) = tray {
+        header.add(close);
+    }
+    root.add(&header);
+    root.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    root.pack_start(&stack, true, true, 0);
+    root.upcast()
 }
 
 fn overview(tray: bool) -> gtk::Widget {
@@ -76,11 +143,16 @@ fn overview(tray: bool) -> gtk::Widget {
     root.set_width_request(420);
     let head = ui::hbox(8);
     if tray {
-        head.pack_start(&ui::label("Device Snapshot", "pref-title"), true, true, 0);
+        head.pack_start(
+            &ui::label(tr("Device Snapshot"), "pref-title"),
+            true,
+            true,
+            0,
+        );
     } else {
         head.pack_start(
             &ui::paragraph(
-                "Refresh to see current resource use. Readings stay still while you compare apps.",
+                tr("Refresh to see current resource use. Readings stay still while you compare apps."),
                 "pref-help",
             ),
             true,
@@ -91,10 +163,10 @@ fn overview(tray: bool) -> gtk::Widget {
     let refresh = if tray {
         ui::icon_button(
             "view-refresh-symbolic",
-            "Refresh Device and Memory Snapshot",
+            tr("Refresh Device and Memory Snapshot"),
         )
     } else {
-        let refresh = ui::button("Refresh", "secondary");
+        let refresh = ui::button(tr("Refresh"), "secondary");
         refresh.set_image(Some(&ui::icon("view-refresh-symbolic", 16)));
         refresh.set_always_show_image(true);
         refresh.set_valign(gtk::Align::Center);
@@ -105,7 +177,7 @@ fn overview(tray: bool) -> gtk::Widget {
     root.add(&head);
     let device = ui::vbox(10);
     device.style_context().add_class("system-block");
-    device.add(&ui::label("Reading device information…", "caption"));
+    device.add(&ui::paragraph(tr("Reading device information…"), "caption"));
     root.add(&device);
     if tray {
         root.add(&audio::controls());
@@ -153,7 +225,10 @@ fn load(refresh: &gtk::Button, device: &gtk::Box, processes: &gtk::Box) {
                 summary(&device, &data);
                 memory(&processes, data.apps);
             }
-            Err(_) => device.add(&ui::label("No snapshot available. Try Refresh.", "warning")),
+            Err(_) => device.add(&ui::paragraph(
+                tr("No snapshot available. Try Refresh."),
+                "warning",
+            )),
         }
         device.show_all();
         processes.show_all();
@@ -161,28 +236,32 @@ fn load(refresh: &gtk::Button, device: &gtk::Box, processes: &gtk::Box) {
 }
 
 fn summary(root: &gtk::Box, data: &Snapshot) {
-    let device = ui::hbox(12);
-    let icon = ui::icon("computer-symbolic", 25);
-    icon.style_context().add_class("accent");
-    device.add(&icon);
-    let identity = ui::vbox(3);
-    identity.add(&ui::short(&data.system, "system-title", 24));
     let chip = match data.threads {
-        Some(n) => format!("{n} logical CPUs · {}", data.chip),
+        Some(1) => format!("{} · {}", tr("1 logical CPU"), data.chip),
+        Some(n) => format!("{n} {} · {}", tr("logical CPUs"), data.chip),
         None => data.chip.clone(),
     };
-    identity.add(&ui::short(&chip, "caption", 30));
-    device.pack_start(&identity, true, true, 0);
-    let cpu = data.cpu.map_or_else(
-        || "CPU unavailable".into(),
-        |percent| format!("CPU  {percent}%"),
-    );
-    let usage = ui::label(&cpu, "system-cpu");
-    usage.set_tooltip_text(Some(
-        "Processor use during this snapshot, excluding IO wait",
+    root.add(&processor(
+        "CPU",
+        &data.system,
+        &chip,
+        data.cpu,
+        data.hardware.cpu_temp,
     ));
-    device.add(&usage);
-    root.add(&device);
+    if data.hardware.gpus.is_empty() {
+        root.add(&ui::paragraph(tr("GPU readings unavailable"), "caption"));
+    }
+    for gpu in &data.hardware.gpus {
+        let memory = gpu.vram.as_ref().map_or_else(
+            || tr("VRAM unavailable").into(),
+            |v| {
+                tr("VRAM · {used} of {total} used")
+                    .replace("{used}", &size(v.total - v.available))
+                    .replace("{total}", &size(v.total))
+            },
+        );
+        root.add(&processor("GPU", &gpu.name, &memory, gpu.busy, gpu.temp));
+    }
     let meters = ui::hbox(16);
     meters.set_homogeneous(true);
     meters.add(&meter("Memory", data.ram.as_ref(), false));
@@ -195,10 +274,10 @@ fn summary(root: &gtk::Box, data: &Snapshot) {
         _ => "network-offline-symbolic",
     };
     status.add(&ui::icon(link_icon, 15));
-    let network = ui::label(data.network, "caption");
-    network.set_tooltip_text(Some(
+    let network = ui::paragraph(tr(data.network), "caption");
+    network.set_tooltip_text(Some(tr(
         "Local link state only. No internet test is performed.",
-    ));
+    )));
     status.pack_start(&network, true, true, 0);
     if let Some(power) = &data.power {
         let icon = if power.starts_with("Charging") {
@@ -209,22 +288,88 @@ fn summary(root: &gtk::Box, data: &Snapshot) {
             "battery-symbolic"
         };
         status.add(&ui::icon(icon, 15));
-        status.add(&ui::label(power, "caption"));
+        // The worker returns an English state and an optional charge
+        // percentage. Keep icon selection independent of the translation.
+        let text = match power.split_once(" · ") {
+            Some((state, level)) => format!("{} · {level}", tr(state)),
+            None => tr(power).to_owned(),
+        };
+        status.add(&ui::label(&text, "caption"));
     }
     root.add(&status);
+}
+
+/// Keep readings in text, including the VRAM total. Let the model name
+/// and memory details wrap on a narrow display or with larger type.
+fn processor(
+    kind: &str,
+    name: &str,
+    details: &str,
+    percent: Option<u8>,
+    temp: Option<hardware::Temperature>,
+) -> gtk::Box {
+    let device = ui::hbox(12);
+    let cpu = kind == "CPU";
+    device.add(&ui::icon(
+        if cpu {
+            "aster-computer"
+        } else {
+            "aster-graphics"
+        },
+        25,
+    ));
+    let identity = ui::vbox(3);
+    identity.add(&ui::paragraph(name, "system-title"));
+    identity.add(&ui::paragraph(details, "caption"));
+    device.pack_start(&identity, true, true, 0);
+    let values = ui::vbox(3);
+    let load = percent.map_or_else(
+        || tr("{kind} unavailable").replace("{kind}", kind),
+        |p| format!("{kind}  {p}%"),
+    );
+    let usage = ui::label(&load, "system-cpu");
+    usage.set_xalign(1.);
+    usage.set_tooltip_text(Some(tr(if cpu {
+        "Processor use during this snapshot, excluding IO wait"
+    } else {
+        "GPU use reported by the graphics driver"
+    })));
+    values.add(&usage);
+    if let Some(t) = temp {
+        let label = if t.sensor == "Tctl" {
+            format!("Tctl  {} °C", t.degrees)
+        } else {
+            format!("{} °C", t.degrees)
+        };
+        let reading = ui::label(&label, "caption");
+        reading.set_xalign(1.);
+        let description = tr(match t.sensor {
+            "Tctl" => "CPU fan control temperature (Tctl), which may include an offset",
+            "Die" => "Die temperature",
+            "Package" => "Package temperature",
+            "Hottest core" => "Hottest core temperature",
+            "GPU" => "GPU temperature",
+            _ => "CPU temperature",
+        });
+        reading.set_tooltip_text(Some(description));
+        ui::accessible_name(&reading, &format!("{description}, {} °C", t.degrees));
+        values.add(&reading);
+    }
+    device.add(&values);
+    device
 }
 
 fn meter(title: &str, capacity: Option<&Capacity>, storage: bool) -> gtk::Box {
     let block = ui::vbox(5);
     let row = ui::hbox(4);
-    row.pack_start(&ui::label(title, "system-key"), true, true, 0);
+    row.pack_start(&ui::label(tr(title), "system-key"), true, true, 0);
     let label = capacity.map_or_else(
-        || "Unavailable".into(),
+        || tr("Unavailable").into(),
         |value| {
             if storage {
-                format!("{} free", size(value.available))
+                tr("{size} free").replace("{size}", &size(value.available))
             } else {
-                format!("{} used", size(value.total - value.available))
+                tr("{size} used").replace("{size}", &size(value.total - value.available))
             }
         },
     );
@@ -236,11 +381,11 @@ fn meter(title: &str, capacity: Option<&Capacity>, storage: bool) -> gtk::Box {
     }
     if let Some(value) = capacity {
         bar.set_fraction(value.fraction());
-        block.set_tooltip_text(Some(&format!(
-            "{} available of {}",
-            size(value.available),
-            size(value.total)
-        )));
+        block.set_tooltip_text(Some(
+            &tr("{free} available of {total}")
+                .replace("{free}", &size(value.available))
+                .replace("{total}", &size(value.total)),
+        ));
     }
     block.add(&bar);
     block
@@ -249,11 +394,19 @@ fn meter(title: &str, capacity: Option<&Capacity>, storage: bool) -> gtk::Box {
 fn memory(root: &gtk::Box, apps: Apps) {
     const FIRST: usize = 5;
     let heading = ui::hbox(8);
-    heading.pack_start(&ui::label("Memory by App", "system-title"), true, true, 0);
-    heading.add(&ui::label("Resident RAM", "caption"));
+    heading.pack_start(
+        &ui::label(tr("Memory by App"), "system-title"),
+        true,
+        true,
+        0,
+    );
+    heading.add(&ui::label(tr("Resident RAM"), "caption"));
     root.add(&heading);
     if apps.rows.is_empty() {
-        root.add(&ui::label("No readable process memory data.", "caption"));
+        root.add(&ui::paragraph(
+            tr("No readable process memory data."),
+            "caption",
+        ));
         return;
     }
     let largest = apps.rows.iter().map(|row| row.bytes).max().unwrap_or(1);
@@ -266,7 +419,7 @@ fn memory(root: &gtk::Box, apps: Apps) {
         let more = ui::vbox(8);
         more.set_no_show_all(true);
         root.add(&more);
-        let toggle = gtk::ToggleButton::with_label("Show More");
+        let toggle = gtk::ToggleButton::with_label(tr("Show More"));
         toggle.set_widget_name("system-more");
         toggle.style_context().add_class("system-action");
         toggle.set_halign(gtk::Align::Start);
@@ -279,14 +432,14 @@ fn memory(root: &gtk::Box, apps: Apps) {
                 }
             }
             more.set_visible(button.is_active());
-            button.set_label(if button.is_active() { "Show Less" } else { "Show More" });
+            button.set_label(tr(if button.is_active() { "Show Less" } else { "Show More" }));
         }));
         root.add(&toggle);
     }
-    root.add(&ui::paragraph("Short process names can group unrelated apps. Resident memory (RSS) can count shared pages twice and does not measure GPU memory.", "caption"));
+    root.add(&ui::paragraph(tr("Short process names can group unrelated apps. Resident memory (RSS) can count shared pages twice and does not measure GPU memory."), "caption"));
     if apps.limited {
         root.add(&ui::paragraph(
-            "Showing up to 64 groups from the first 4,096 visible processes.",
+            tr("Showing up to 64 groups from the first 4,096 visible processes."),
             "caption",
         ));
     }
@@ -305,16 +458,16 @@ fn group(app: &App, largest: u64) -> gtk::Box {
     let bar = gtk::ProgressBar::new();
     bar.set_valign(gtk::Align::Center);
     bar.set_fraction(app.bytes as f64 / largest as f64);
-    bar.set_tooltip_text(Some(
+    bar.set_tooltip_text(Some(tr(
         "Relative to the largest process group in this snapshot",
-    ));
+    )));
     if app.name == "Ollama" {
         label.style_context().add_class("accent");
         bar.style_context().add_class("system-ollama");
         label.set_widget_name("system-ollama");
-        label.set_tooltip_text(Some(
+        label.set_tooltip_text(Some(tr(
             "Includes visible ollama and ollama_llama runner processes",
-        ));
+        )));
     }
     row.pack_start(&bar, true, true, 0);
     let bytes = ui::label(&size(app.bytes), "system-key");
