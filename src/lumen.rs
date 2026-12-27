@@ -160,7 +160,11 @@ impl Browser {
         view.root.pack_start(&operations.widget(), false, true, 0);
         let icons = Rc::new(RefCell::new(icons::Cache::default()));
         let preview = Preview::new(icons.clone());
-        view.split.pack2(&preview.root, false, false);
+        // Preview hides at compact widths. Let the compositor offer that
+        // size while all three panes are still visible, including on the
+        // first configure and when leaving a maximized window. The divider
+        // continues to honor the saved width whenever Preview is visible.
+        view.split.pack2(&preview.root, false, true);
         preview.root.show_all();
         let this = Rc::new(Self {
             window: window.downgrade(),
@@ -301,6 +305,9 @@ impl Browser {
     }
 
     fn save_geometry(&self, window: &gtk::Window) {
+        if !crate::shell::remember_app_windows() {
+            return;
+        }
         // A maximized or tiled window should never become the default size
         // for a normal window. Save on close instead of on every resize.
         if window.window().is_some_and(|w| {
