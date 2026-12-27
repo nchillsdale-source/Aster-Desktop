@@ -15,6 +15,8 @@ use std::{
     time::Duration,
 };
 
+const RESTORE_HINT: &str = "Restoring from the taskbar or Dock uses the Maximize effect.";
+
 struct Controls {
     enabled: gtk::CheckButton,
     wobble: gtk::CheckButton,
@@ -111,26 +113,6 @@ impl Controls {
     }
 }
 
-fn toggle(id: &str, label: &str, description: &str) -> (gtk::CheckButton, gtk::Label) {
-    let button = gtk::CheckButton::new();
-    button.set_widget_name(id);
-    button.style_context().add_class("pref-check");
-    button.set_height_request(44);
-    // Put the explanation inside the hit target. It wraps with the text
-    // size and stays next to its control even in a short Settings window.
-    let text = ui::vbox(3);
-    text.set_valign(gtk::Align::Center);
-    text.add(&ui::label(tr(label), "pref-caption"));
-    let hint = ui::paragraph(tr(description), "pref-help");
-    text.add(&hint);
-    button.add(&text);
-    if let Some(a) = button.accessible() {
-        a.set_name(tr(label));
-        a.set_description(tr(description));
-    }
-    (button, hint)
-}
-
 fn group(title: &str, hint: &str) -> gtk::Box {
     let body = pref::group("");
     body.set_spacing(5);
@@ -183,7 +165,7 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     } else {
         "Try dragging this window. In the windowed preview, effects apply only to Aster tools."
     };
-    let (enabled, help) = toggle("effects-enabled", "Enable Desktop Effects", tip);
+    let (enabled, help) = super::toggle("effects-enabled", "Enable Desktop Effects", tip);
     top.pack_start(&enabled, true, true, 0);
     let access = ui::button(tr("Accessibility"), "secondary");
     access.set_height_request(44);
@@ -232,10 +214,7 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
 
     let opaque = "Set opacity to 100% to keep windows solid.";
     let drag = group("While Dragging", opaque);
-    let animations = group(
-        "Window Animations",
-        "Each style also applies when you restore the window.",
-    );
+    let animations = group("Window Animations", RESTORE_HINT);
     let value = effects::preferences();
     let form = Rc::new_cyclic(|weak: &Weak<Controls>| {
         let slider = |group: &gtk::Box,
@@ -271,7 +250,7 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
         }
         let hint =
             "Strength controls how far windows bend. Higher damping makes them settle faster.";
-        let (wobble, _) = toggle("effects-wobble", "Wobbly Windows", hint);
+        let (wobble, _) = super::toggle("effects-wobble", "Wobbly Windows", hint);
         drag.add(&wobble);
         let strength = slider(
             &drag,
@@ -310,6 +289,11 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
                 (Maximize::Spring, "Spring"),
             ],
         );
+        for (_, button) in &maximize {
+            if let Some(a) = button.accessible() {
+                a.set_description(tr(RESTORE_HINT));
+            }
+        }
         let duration = slider(
             &animations,
             "duration",
