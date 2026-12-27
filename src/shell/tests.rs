@@ -22,6 +22,7 @@ mod panel;
 mod portals;
 mod project_tour;
 mod projects;
+mod reopen;
 mod session_handoff;
 mod settings;
 mod tour;
@@ -231,6 +232,10 @@ fn opened(shell: &Shell) -> Option<Page> {
 /// Each GTK test runs in a fresh process. Select a separate profile as
 /// well, since several tests can share the same disposable compositor.
 fn private_shell(profile: &str) -> Rc<Shell> {
+    private_shell_at(profile, 1280, 800)
+}
+
+fn private_shell_at(profile: &str, width: i32, height: i32) -> Rc<Shell> {
     assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
     assert_eq!(
         env::var("ASTER_TEST_OUTPUT").as_deref(),
@@ -242,7 +247,7 @@ fn private_shell(profile: &str) -> Rc<Shell> {
     crate::install_styles();
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_decorated(false);
-    window.set_default_size(1280, 800);
+    window.set_default_size(width, height);
     let shell = Shell::build(&window, nested);
     assert_eq!(shell.nested, nested);
     window.show_all();
