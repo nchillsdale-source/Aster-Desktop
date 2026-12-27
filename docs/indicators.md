@@ -2,6 +2,8 @@
 
 Aster can show app-owned icons beside its built-in tray controls. Launch `./run --nested` or use a dedicated Aster login session, then open a tray-capable app **inside** that desktop. Enable its tray option if needed. The regular Plasma window leaves application indicators with Plasma. Apps already running on a different session bus keep using that bus.
 
+Open **Aster Settings → Desktop → Taskbar & Dock → Items → App Tray Icons**. Hide individual icons, or turn off **Show App Icons** to hide the entire group and keep your selections. Apps continue running. Stable app IDs keep their choices across restarts. You can restore a hidden app marked **closed**. A **this session** choice lasts only for the current icon registration.
+
 Aster shows up to three active icons directly. **More Application Indicators** lists the rest. A highlighted icon means an app needs attention. Idle items marked *Passive* stay hidden. When the last visible item disappears the strip takes no space.
 
 | Interaction | Result |
@@ -12,7 +14,11 @@ Aster shows up to three active icons directly. **More Application Indicators** l
 | Right-click or keyboard menu key | Open the app menu |
 | Mouse wheel over a directly visible icon | Send a scroll step to the app |
 | Choose a submenu, then **Back** | Browse nested actions in the same popup |
+| **Up** or **Down** | Move between available actions |
+| **Home** or **End** | Focus the first or last available action |
 | **Esc** or click outside | Dismiss the popup |
+
+Aster sizes an app menu to its rows and the space beside the panel. A vertical scrollbar appears only when the menu would otherwise run off the screen. Submenus reuse the same popup. Apps that draw their own context menus control their own layout.
 
 Apps decide which actions they support. Aster renders standard DBusMenu entries, separators, checkboxes, radio state and submenus. If an app exposes only a native context menu, Aster asks it to display one. Wayland provides no global cursor location for this call, so positioning depends on the application.
 
