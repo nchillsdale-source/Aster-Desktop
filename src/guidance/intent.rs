@@ -165,7 +165,8 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
         ("open" | "show", "window overview" | "windows overview") => "overview",
         (
             "open" | "show",
-            "window management" | "window settings" | "window snapping" | "snap settings",
+            "window management" | "window settings" | "window snapping" | "snap settings"
+            | "window placement" | "window positions" | "window sizes",
         ) => "windows",
         ("open" | "show", "system controls" | "quick settings") => "system",
         ("open" | "show", "display settings" | "displays" | "display" | "monitors") => "displays",
@@ -187,6 +188,11 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
         ("open" | "show", "screen sharing settings" | "screen sharing" | "screenshot settings") => {
             "portals"
         }
+        (
+            "open" | "show",
+            "mouse" | "mouse settings" | "pointer settings" | "mouse speed" | "mouse acceleration"
+            | "mouse smoothing",
+        ) => "mouse",
         ("open" | "show", "keyboard layouts" | "keyboard layout settings") => "layouts",
         ("open" | "show", "accessibility settings" | "accessibility" | "text size settings") => {
             "accessibility"
@@ -415,6 +421,9 @@ mod tests {
             ("Show the calendar", "calendar"),
             ("Show the Wi-Fi settings", "network"),
             ("Open Keyboard Layouts", "layouts"),
+            ("Open Mouse Settings", "mouse"),
+            ("Show mouse smoothing", "mouse"),
+            ("Show window placement", "windows"),
             ("Show the sound settings", "audio"),
             ("Open the window overview", "overview"),
             ("Show window snapping", "windows"),
@@ -527,15 +536,7 @@ mod tests {
         );
         check("List current agent activity", Intent::AgentActivity);
         check("Use a centred dock", Intent::CenteredDock);
-        for name in [
-            "Dusk",
-            "Night",
-            "Plain",
-            "Northlight",
-            "Emberfall",
-            "Tidelight",
-            "Starveil",
-        ] {
+        for name in crate::widgets::wallpaper::preset_names() {
             check(
                 &format!("Set the wallpaper to {}", name.to_lowercase()),
                 Intent::Wallpaper(name),
