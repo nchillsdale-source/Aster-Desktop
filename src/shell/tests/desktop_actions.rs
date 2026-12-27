@@ -193,7 +193,18 @@ fn panel_and_wallpapers(shell: &Rc<Shell>) {
     assert_eq!(value["bar_style"]["align"], "left");
 
     let id = shell.project().id;
-    for name in ["Northlight", "Emberfall", "Tidelight", "Starveil"] {
+    for name in [
+        "Northlight",
+        "Emberfall",
+        "Tidelight",
+        "Starveil",
+        "Jellylight",
+        "Cindergrove",
+        "Prismflow",
+        "Sunspoke",
+        "Overtone",
+        "Umbra",
+    ] {
         apply(shell, Wallpaper(name));
         // The previous player remains mounted until the new one is ready.
         // Wait for the committed source so we cannot count an earlier frame.
