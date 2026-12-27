@@ -334,6 +334,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ultrawide_collection_has_native_vectors_and_matching_stills() {
+        use crate::svg::{CINDERGROVE, JELLYLIGHT, OVERTONE, PRISMFLOW, SUNSPOKE, UMBRA};
+        let load = |svg: &str| {
+            let doc = Document::parse(svg).unwrap();
+            let root = doc.root_element();
+            assert_eq!(root.attribute("width"), Some("3440"));
+            assert_eq!(root.attribute("height"), Some("1440"));
+            assert_eq!(root.attribute("viewBox"), Some("0 0 3440 1440"));
+            assert!(!doc.descendants().any(|node| node.has_tag_name("image")));
+            Scene::load(svg).unwrap()
+        };
+        for xml in [UMBRA, SUNSPOKE, OVERTONE] {
+            let still = load(xml);
+            assert!(still.finished(0.));
+            let image = still.render(0., (3440, 1440), Fit::Cover).unwrap();
+            assert_eq!(image.as_ref().len(), 3440 * 1440 * 4);
+        }
+        for (xml, still) in [
+            (
+                JELLYLIGHT,
+                include_str!("../../assets/wallpapers/jellylight-still.svg"),
+            ),
+            (
+                CINDERGROVE,
+                include_str!("../../assets/wallpapers/cindergrove-still.svg"),
+            ),
+            (
+                PRISMFLOW,
+                include_str!("../../assets/wallpapers/prismflow-still.svg"),
+            ),
+        ] {
+            let scene = load(xml);
+            let still = load(still);
+            assert!(!scene.finished(120.));
+            assert!(still.finished(0.));
+            let frame = |s: &Scene, time| s.render(time, (3440, 1440), Fit::Cover).unwrap();
+            let opening = frame(&scene, 0.);
+            assert!(opening.as_ref() == frame(&still, 0.).as_ref());
+            assert!(opening.as_ref() != frame(&scene, 4.).as_ref());
+        }
+    }
+
+    #[test]
     fn final_frame_lands_on_the_boundary_at_any_render_rate() {
         let scene = Scene::load(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4">
