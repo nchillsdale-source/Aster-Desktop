@@ -16,6 +16,7 @@ impl Glyph {
             Self::Files => "files",
             Self::Clipboard => "clipboard",
             Self::Bin => "trash",
+            Self::System => "system",
             Self::Status => "status",
             Self::Settings => "settings",
             Self::Keyboard => "keyboard",
@@ -44,6 +45,13 @@ impl Panel {
         let mut order = crate::config::load::<Vec<String>>("tray-order");
         let mut seen = std::collections::HashSet::new();
         order.retain(|key| buttons.iter().any(|(id, _)| *id == key) && seen.insert(key.clone()));
+        // Keep existing custom orders. The former joint control becomes
+        // the bell, with the new monitor beside it on the first upgrade.
+        if let Some(bell) = order.iter().position(|id| id == "status") {
+            if seen.insert("system".to_owned()) {
+                order.insert(bell, "system".to_owned());
+            }
+        }
         for (id, _) in &buttons {
             if seen.insert((*id).into()) {
                 order.push((*id).into());
@@ -83,20 +91,45 @@ impl Panel {
                 self.tray.reorder_child(widget, i as i32 + 1);
             }
         }
-        // Keep the original clock rule only between the icons and the
-        // clock/session pair, never beside an arbitrary moved shortcut.
+        // Keep the divider immediately before the clock for the default
+        // ending. A hidden button can come back without changing the order.
         if let Some(rule) = self
             .tray
             .children()
             .iter()
             .find(|w| w.is::<gtk::Separator>())
         {
-            let show = order.ends_with(&["clock".to_owned(), "session".to_owned()]);
             rule.set_no_show_all(true);
-            rule.set_visible(show);
-            if show {
-                self.tray.reorder_child(rule, (order.len() - 1) as i32);
-            }
+            self.tray.reorder_child(rule, (order.len() - 1) as i32);
         }
+        self.refresh_tray_visibility();
+    }
+
+    pub(super) fn refresh_tray_visibility(&self) {
+        let children = self.tray.children();
+        let icons: Vec<_> = children
+            .iter()
+            .filter(|w| !w.is::<gtk::Separator>() && w.get_visible())
+            .collect();
+        let Some(rule) = children.iter().find(|w| w.is::<gtk::Separator>()) else {
+            return;
+        };
+        let clock = self.clock.upcast_ref::<gtk::Widget>();
+        let session = self
+            .tools
+            .last()
+            .map(|tool| tool.button.upcast_ref::<gtk::Widget>());
+        // Reordering the clock or hiding one side must not leave an orphan
+        // divider. Preserve the tray's own position when all items are hidden.
+        let mut end = children.iter().rev();
+        let suffix = end.next() == session && end.next() == Some(clock) && end.next() == Some(rule);
+        rule.set_visible(
+            suffix
+                && icons.len() > 2
+                && self.clock.get_visible()
+                && session.is_some_and(|w| w.get_visible()),
+        );
+        self.tray.set_no_show_all(true);
+        self.tray.set_visible(!icons.is_empty());
     }
 }
