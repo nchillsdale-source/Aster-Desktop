@@ -9,11 +9,15 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
+limit = {"--width-limit": (550, 0), "--height-limit": (0, 410)}.get(sys.argv[-1])
+if limit or sys.argv[1:] == ["--resize"]:
+    # Each synthetic client starts at its own declared size. Reusing
+    # "other.py" would restore the preceding test's final window bounds.
+    GLib.set_prgname("AsterResizeProbe." + sys.argv[-1].removeprefix("--"))
 window = Gtk.Window(title="Editor")
 window.set_default_size(480, 320)
-limit = {"--width-limit": (550, 0), "--height-limit": (0, 410)}.get(sys.argv[-1])
 
 
 def mark_active(widget, _property):
