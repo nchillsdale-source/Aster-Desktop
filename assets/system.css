@@ -48,7 +48,7 @@
 #aster-status .status-link:hover { background-color: #353a46; }
 #aster-status .status-link-text { font-size: 13px; font-weight: 500; }
 #aster-status .status-link:focus,
-#aster-status .status-tab:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+#system-monitor .status-tab:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
 
 .session-action { padding: 9px 12px; background: #252a35; border-radius: 9px; }
 .session-action:hover { background: #343b49; }
