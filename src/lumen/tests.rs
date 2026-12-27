@@ -82,21 +82,8 @@ fn continuous_header(scroll: &gtk::ScrolledWindow) {
 }
 
 pub(super) fn capture_window(window: &gtk::Window, name: &str) {
-    assert_eq!(
-        std::env::var("ASTER_TEST_OUTPUT").as_deref(),
-        Ok("/case/results")
-    );
     window.check_resize();
-    let (w, h) = (window.allocated_width(), window.allocated_height());
-    let image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
-    let ctx = cairo::Context::new(&image).unwrap();
-    window.draw(&ctx);
-    let mode = std::env::var("ASTER_TEST_COMPOSITOR").unwrap();
-    let file = Path::new("/case/results").join(format!("{mode}-lumen-{name}.png"));
-    image
-        .write_to_png(&mut fs::File::create(&file).unwrap())
-        .unwrap();
-    eprintln!("Captured {file:?}, {w} x {h}");
+    ui::capture_widget(window, &format!("lumen-{name}"));
 }
 
 fn sample() -> PathBuf {
@@ -1086,4 +1073,32 @@ fn lumen_accessibility() {
     assert_eq!(base, size());
     browser.window.upgrade().unwrap().close();
     pump(45);
+}
+
+#[test]
+#[ignore = "requires scripts/test-wayland"]
+fn compact_restore_minimum() {
+    let project = sample();
+    gtk::init().unwrap();
+    styles();
+    let browser = Browser::open(None, project);
+    ready(&browser);
+    let window = browser.window.upgrade().unwrap();
+    let normal = browser.view.root.allocated_width();
+    let preview = &browser.preview.root;
+    let saved = browser.prefs.borrow().preview_width;
+    assert!(normal >= 790 && preview.is_visible());
+    // This is the minimum GTK advertises before the compositor sends the
+    // next configure. The wide layout used to require 680 px, blocking a
+    // 554 px snap even though dragging to that width worked.
+    assert!(browser.view.root.preferred_width().0 <= 530);
+    assert!(window.preferred_width().0 <= 554);
+    browser.layout(554);
+    assert!(!preview.is_visible() && browser.view.sidebar.is_visible());
+    browser.layout(normal);
+    pump(150);
+    assert!(preview.is_visible());
+    assert_eq!(preview.allocated_width(), saved);
+    assert_eq!(browser.prefs.borrow().preview_width, saved);
+    window.close();
 }
