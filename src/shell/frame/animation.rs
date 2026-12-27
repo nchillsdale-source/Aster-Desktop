@@ -7,7 +7,7 @@
 //! surface on GTK frame ticks. A minimize unmaps the real controls at once.
 //! A fresh interaction discards the old painting before handling the event.
 use super::{Rect, Shell};
-use crate::effects::{self, ease, spring_ease, Effects, Maximize, Minimize, Spring};
+use crate::effects::{self, ease, resize_spring, Effects, Maximize, Spring, TaskStyle};
 use gtk::prelude::*;
 use std::{
     cell::Cell,
@@ -153,12 +153,12 @@ impl Flight {
                 if t >= 1. {
                     return false;
                 }
-                let progress = if restoring { 1. - ease(t) } else { ease(t) };
-                pose.rect = self.from.mix(self.to, progress);
-                pose.alpha = match self.prefs.minimize {
-                    Minimize::Zoom => ((1. - progress) * 2.).min(1.),
-                    _ => 1. - progress,
-                };
+                let visible = ease(if restoring { t } else { 1. - t });
+                let frame = self.prefs.task_style(restoring).sample(visible);
+                let (x, w) = frame.axis((self.to.x, self.to.w), (self.from.x, self.from.w));
+                let (y, h) = frame.axis((self.to.y, self.to.h), (self.from.y, self.from.h));
+                pose.rect = Rect { x, y, w, h };
+                pose.alpha = frame.alpha;
             }
             Motion::Resize => {
                 let Some(surface) = surface else {
@@ -171,7 +171,10 @@ impl Flight {
                 // reveal the final, reflowed controls as the edges settle.
                 let (progress, reveal) = match self.prefs.maximize {
                     Maximize::Fade => (0., ease(t)),
-                    Maximize::Spring => (spring_ease(t), ease((t - 0.65) / 0.35)),
+                    Maximize::Spring => (
+                        resize_spring(t, (self.from.w, self.from.h), (self.to.w, self.to.h)),
+                        ease((t - 0.75) / 0.25),
+                    ),
                     _ => (ease(t), ease((t - 0.75) / 0.25)),
                 };
                 pose.rect = self.from.mix(self.to, progress);
@@ -394,8 +397,8 @@ impl Shell {
     }
 
     pub(super) fn minimize_flight(self: &Rc<Self>, surface: &gtk::Box, restoring: bool) {
-        let style = effects::current().minimize;
-        if style == Minimize::Off {
+        let style = effects::current().task_style(restoring);
+        if style == TaskStyle::Off {
             return;
         }
         self.cancel_flight();
@@ -416,11 +419,11 @@ impl Shell {
             self.stage.allocated_height()
         };
         let to = match style {
-            Minimize::Slide => Rect {
+            TaskStyle::Slide => Rect {
                 y: from.y + (from.h / 4).clamp(16, 96) * if top { -1 } else { 1 },
                 ..from
             },
-            Minimize::Zoom => {
+            TaskStyle::Zoom | TaskStyle::Spring => {
                 let x = self
                     .taskbar()
                     .restore_anchor()
