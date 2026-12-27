@@ -60,11 +60,12 @@ This index follows the current source. See the [verification report](../docs/ver
 | [`shell/settings.rs`](shell/settings.rs) | Creates a page’s controls and requests its data only when the page opens. |
 | [`shell/settings/catalog.rs`](shell/settings/catalog.rs) | Shares stable page IDs and search terms between the Settings sidebar, search and command palette. |
 | [`shell/settings/effects.rs`](shell/settings/effects.rs) | Shows the window renderer, edits drag and animation preferences and explains how Reduce Motion affects them. |
+| [`shell/settings/mouse.rs`](shell/settings/mouse.rs) | Edits the mouse profile, coalesces slider changes and reports what the login compositor could apply. |
 | [`shell/settings/tools.rs`](shell/settings/tools.rs) | Builds Help & Setup and AI Tools, including shortcuts into the guide and troubleshooting workflows. |
 | [`shell/settings/navigation.rs`](shell/settings/navigation.rs) | Maintains navigation history and keyboard focus as the available width changes. |
 | [`shell/settings/startup.rs`](shell/settings/startup.rs) | Offers XWayland preferences and a one-time safe start. |
 | [`shell/settings/verify.rs`](shell/settings/verify.rs) | Asks the verification helper to check an RPM against a trusted fingerprint before installation. |
-| [`shell/settings/windows.rs`](shell/settings/windows.rs) | Requests renderer details from the compositor, edits per-app placement rules and saves or recalls named window arrangements. |
+| [`shell/settings/windows.rs`](shell/settings/windows.rs) | Requests renderer details from the compositor, controls automatic position and size memory, edits per-app placement rules and manages named layouts. |
 | [`shell/settings/windows/service.rs`](shell/settings/windows/service.rs) | Validates layout data and passes placement requests to the compositor’s private socket. |
 | [`shell/settings/windows/tiles.rs`](shell/settings/windows/tiles.rs) | Draws keyboard-accessible diagrams for choosing window positions. |
 
@@ -291,6 +292,9 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | [`tray/notifications/integration.rs`](tray/notifications/integration.rs) | Exercises service ownership, quiet mode and banner expiry with D-Bus clients. |
 | [`tray/system.rs`](tray/system.rs) | Takes a resource snapshot when the overview opens or the user requests a refresh. |
 | [`tray/system/readings.rs`](tray/system/readings.rs) | Reads Linux counters and groups resident memory by app. |
+| [`tray/system/hardware.rs`](tray/system/hardware.rs) | Samples GPU load, VRAM and available CPU and GPU temperatures from local providers. |
+| [`tray/system/tasks.rs`](tray/system/tasks.rs) | Presents a sortable task list and a foreground-only exit confirmation. |
+| [`tray/system/tasks/process.rs`](tray/system/tasks/process.rs) | Verifies user and process identity, protects session processes and signals the reviewed process by its kernel handle. |
 | [`tray/system/audio.rs`](tray/system/audio.rs) | Makes explicit requests to query or change shared volume and mute state. |
 | [`tray/system/tests.rs`](tray/system/tests.rs) | Checks resource readings and sound controls with simulated devices. |
 
@@ -301,6 +305,7 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | [`indicators.rs`](indicators.rs) | Hosts StatusNotifier items in Aster’s own session and leaves the Plasma preview disconnected. |
 | [`indicators/bus.rs`](indicators/bus.rs) | Ties registrations and click requests to the original D-Bus owner. |
 | [`indicators/data.rs`](indicators/data.rs) | Validates item properties and chooses an icon at panel size. |
+| [`indicators/preferences.rs`](indicators/preferences.rs) | Separates saved icon choices from per-registration visibility in Settings. |
 | [`indicators/menu.rs`](indicators/menu.rs) | Fetches application submenus through DBusMenu when opened. |
 | [`indicators/strip.rs`](indicators/strip.rs) | Releases menus and service names as the panel closes. |
 
@@ -345,6 +350,7 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | --- | --- |
 | [`displays.rs`](displays.rs) | Presents display options and asks the user to confirm a trial layout. |
 | [`displays/diagram.rs`](displays/diagram.rs) | Lets the user drag monitor previews into alignment. |
+| [`displays/confirm.rs`](displays/confirm.rs) | Shows the applied display mode and countdown in a compact confirmation dialog. |
 | [`displays/layout.rs`](displays/layout.rs) | Validates rotations and positions and protects newer layouts during rollback. |
 | [`displays/wire.rs`](displays/wire.rs) | Submits changes against the latest Wayland output serial. |
 | [`displays/guard.rs`](displays/guard.rs) | Runs the confirmation deadline in a separate process so a stalled shell can still revert. |
