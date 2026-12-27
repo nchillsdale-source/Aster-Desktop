@@ -80,6 +80,7 @@ const STYLE: &str = concat!(
     include_str!("../assets/agents.css"),
     "\n",
     include_str!("../assets/system.css"),
+    include_str!("../assets/task-manager.css"),
     "\n",
     include_str!("../assets/notifications.css"),
     "\n",
