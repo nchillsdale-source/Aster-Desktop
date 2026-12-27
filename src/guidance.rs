@@ -168,6 +168,7 @@ pub(crate) const ACTIONS: &[Action] = &[
     setting("audio", "Open Sound Settings", "audio"),
     setting("power", "Open Power & Battery", "power"),
     setting("portals", "Open Screen Sharing Settings", "portals"),
+    setting("mouse", "Open Mouse Settings", "mouse"),
     setting("layouts", "Open Keyboard Layouts", "layouts"),
     setting(
         "accessibility",
@@ -361,7 +362,13 @@ mod tests {
             archived: false,
         };
         let guide = Guide::new(&p, true).system();
-        assert!(guide.contains("nested aster-comp desktop"));
+        // A layered shell can also be the verified desktop running this test.
+        let expected = if crate::session::standalone() {
+            "Aster login with aster-comp"
+        } else {
+            "nested aster-comp desktop"
+        };
+        assert!(guide.contains(&format!("Current mode: {expected}.")));
         assert!(guide.contains(MANUAL));
         assert!(!guide.contains("never include this name") && !guide.contains("/tmp/confidential"));
         // Gemini's prompt grammar treats literal at-signs as file references.
