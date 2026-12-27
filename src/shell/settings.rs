@@ -3,6 +3,7 @@
 //! system service for data. The palette uses the very same catalog.
 mod catalog;
 mod effects;
+mod mouse;
 mod navigation;
 mod startup;
 mod tools;
@@ -15,6 +16,26 @@ pub(super) use catalog::ENTRIES;
 use catalog::{Entry, Section::*};
 
 pub(super) type Destination = Option<&'static Entry>;
+
+fn toggle(id: &str, label: &str, description: &str) -> (gtk::CheckButton, gtk::Label) {
+    let button = gtk::CheckButton::new();
+    button.set_widget_name(id);
+    button.style_context().add_class("pref-check");
+    button.set_height_request(44);
+    // Put the explanation inside the hit target. It wraps with the text
+    // size and stays next to its control even in a short Settings window.
+    let text = ui::vbox(3);
+    text.set_valign(gtk::Align::Center);
+    text.add(&ui::paragraph(tr(label), "pref-caption"));
+    let hint = ui::paragraph(tr(description), "pref-help");
+    text.add(&hint);
+    button.add(&text);
+    if let Some(a) = button.accessible() {
+        a.set_name(tr(label));
+        a.set_description(tr(description));
+    }
+    (button, hint)
+}
 
 pub(super) struct Browser {
     shell: Weak<Shell>,
@@ -219,10 +240,11 @@ impl Browser {
             DefaultApps => crate::default_apps::panel(),
             Lumen => crate::lumen::thumbnail_settings::panel(),
             Terminal => shell.terminal.preferences().upcast(),
+            Mouse => mouse::panel(),
             Keyboard => shell.keyboard_menu(false),
             Clipboard => clipboard(&shell),
             ProjectApps => shell.project_apps(),
-            System => crate::tray::system::preferences(),
+            System => crate::tray::system::monitor(&shell, None),
             Displays => crate::displays::panel(shell.nested),
             Portals => crate::portals::panel(),
             Session => shell.lock_preferences(),
@@ -247,7 +269,7 @@ impl Browser {
         };
         // These pages already scroll their dynamic bodies and keep their
         // action rows fixed. The others must also fit a 760 × 560 desktop.
-        if matches!(item.section, Workspace | Mcp | Keyboard | Displays) {
+        if matches!(item.section, Workspace | Mcp | Keyboard | Displays | System) {
             self.detail.pack_start(&content, true, true, 0);
         } else {
             // Reserve breathing room *inside* the viewport, where it
