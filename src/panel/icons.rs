@@ -16,6 +16,7 @@ pub(super) enum Glyph {
     Widgets,
     Clipboard,
     Bin,
+    System,
     Status,
     Settings,
     Power,
@@ -62,6 +63,7 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
             Glyph::Terminal => "aster-terminal",
             Glyph::Settings => "aster-settings",
             Glyph::Power => "aster-power",
+            Glyph::System => "aster-computer",
             Glyph::Status => "aster-notifications",
             _ => "",
         };
@@ -230,6 +232,19 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
                     c.arc(19.8, 18.9, 3.2, 0., TAU);
                     let _ = c.fill();
                 }
+            }
+            Glyph::System => {
+                rect(2., 4., 20., 14., 2.);
+                line(&[(12., 18.), (12., 21.)]);
+                line(&[(8., 21.), (16., 21.)]);
+                line(&[
+                    (5., 12.),
+                    (8., 12.),
+                    (10., 8.),
+                    (13., 14.),
+                    (15., 10.),
+                    (19., 10.),
+                ]);
             }
             Glyph::Status => {
                 c.move_to(5., 10.);
