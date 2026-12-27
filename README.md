@@ -10,6 +10,17 @@
 
 **Fedora 45 x86-64 · Development preview.** Try Aster in a window, run its compositor inside Plasma or add a separate Aster login. The session RPM is **unsigned**. Keep a working fallback desktop. [See the test report](docs/verification.md#current-source) for the verified configurations and remaining hardware tests. The shell and file browser work without an AI model.
 
+## On main since Alpha 2
+
+The [Alpha 2 downloads](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.2) and [test report](docs/verification.md#current-source) cover the December 26 release. To try the changes below, [build from main](#try-it-on-plasma).
+
+Changing mouse settings and using **End Task** require a full Aster login. For that setup, build the shell and compositor from the same checkout and [package them together](docs/packaging.md#build-and-inspect-the-package).
+
+- **Arrange your windows.** Aster [remembers window positions and sizes](docs/windows.md#remember-window-positions-and-sizes), including the width you set after snapping a window to one side.
+- **Tune the desktop.** Adjust [mouse speed, acceleration, smoothing and button mapping](docs/devices.md#mouse). Set separate heights and fonts for the [Taskbar and Dock](docs/taskbar.md) and [choose which tray icons to show](docs/taskbar.md#choosing-tray-icons).
+- **Check a slow app.** Open [System Monitor](docs/tray.md#system-monitor) from its own tray icon to review tasks, ask an app to quit, or check GPU use, video memory and temperatures where available.
+- **Choose a new background.** Explore [six 3440 × 1440 SVG scenes](docs/wallpapers.md#choose-a-scene), including animated editions of Jellylight, Cindergrove and Prismflow.
+
 ## Watch the walkthrough
 
 The **66-second preview** shows the desktop in use. [Download the **full 9:29 tour**](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-alpha.2/Aster-Desktop-1.0-Alpha-2.mp4) for 17 chapters, from choosing a login to signing out.
@@ -121,6 +132,7 @@ Both desktops share your account’s files, Recycle Bin, app defaults and some d
 - **Desktop and panel** · [Create a widget](docs/widgets.md), right-click [Start](docs/launcher.md) to change its layout or switch between a [Taskbar and a Dock](docs/taskbar.md). Drag shortcuts to reorder them. Choose always visible, auto-hide or hide when covered.
 - **Apps and windows** · **Super+A** filters installed apps as you type. Use **Ctrl+Space** with Aster focused if Plasma captures the shortcut. **Super+Tab** opens the [window overview](docs/overview.md). [XWayland](docs/windows.md#older-x11-applications) is optional and off by default.
 - **[Desktop Effects](docs/windows.md#desktop-effects)** · Tune window wobble, drag opacity and minimize or maximize transitions. Search Settings for **Window Renderer** to see what draws your windows. [Check the accelerated path](docs/compositor.md#checking-the-accelerated-path) in a nested session.
+- **Taskbar and Dock** · [Change bar height, font and visible icons](docs/taskbar.md) in Settings. The [System Monitor](docs/tray.md#system-monitor) shows GPU and temperature readings where supported, plus a sortable task list.
 - **Tray and calendar** · Open [clipboard history, notifications and the Recycle Bin](docs/tray.md) from the panel. Select the clock for [events, tasks and alarms](docs/calendar.md), including multi-day times, colored dots and 12- or 24-hour display.
 - **Graphics and access** · Pick an [animated SVG](docs/wallpapers.md) or a still. Check wallpaper acceleration in **Devices → Graphics**. In **Input & Access**, adjust text size, contrast, motion, keyboard layouts and language.
 
