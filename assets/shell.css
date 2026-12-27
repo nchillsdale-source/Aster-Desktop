@@ -32,7 +32,7 @@
 }
 .resize-grip { background: transparent; }
 .status-tab { padding: 8px 12px; color: #b7bed0; }
-.status-tab.selected { background-color: #3f302d; color: #ffbd98; }
+.status-tab:checked { background-color: #3f302d; color: #ffbd98; }
 .desktop-banner {
     min-width: 285px;
     padding: 15px 17px;
