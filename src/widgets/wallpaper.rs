@@ -10,6 +10,7 @@ use super::{
 use crate::{
     config,
     landscape::Wallpaper,
+    locale::tr,
     svg::{self, Fit, Motion, Playback, Player},
     ui,
 };
@@ -30,6 +31,12 @@ enum Source {
     Emberfall,
     Tidelight,
     Starveil,
+    Jellylight,
+    Cindergrove,
+    Prismflow,
+    Sunspoke,
+    Overtone,
+    Umbra,
     Imported,
 }
 
@@ -41,6 +48,7 @@ struct Scene {
     source: Source,
     xml: &'static str,
     preview: &'static [u8],
+    animated: bool,
 }
 
 const SCENES: &[Scene] = &[
@@ -48,25 +56,71 @@ const SCENES: &[Scene] = &[
         title: "Northlight",
         source: Source::Northlight,
         xml: svg::AURORA,
+        animated: true,
         preview: include_bytes!("../../assets/wallpapers/aurora-preview.png"),
     },
     Scene {
         title: "Emberfall",
         source: Source::Emberfall,
         xml: svg::EMBERFALL,
+        animated: true,
         preview: include_bytes!("../../assets/wallpapers/emberfall-preview.png"),
     },
     Scene {
         title: "Tidelight",
         source: Source::Tidelight,
         xml: svg::TIDELIGHT,
+        animated: true,
         preview: include_bytes!("../../assets/wallpapers/tidelight-preview.png"),
     },
     Scene {
         title: "Starveil",
         source: Source::Starveil,
         xml: svg::STARVEIL,
+        animated: true,
         preview: include_bytes!("../../assets/wallpapers/starveil-preview.png"),
+    },
+    Scene {
+        title: "Jellylight",
+        source: Source::Jellylight,
+        xml: svg::JELLYLIGHT,
+        animated: true,
+        preview: include_bytes!("../../assets/wallpapers/jellylight-preview.png"),
+    },
+    Scene {
+        title: "Cindergrove",
+        source: Source::Cindergrove,
+        xml: svg::CINDERGROVE,
+        animated: true,
+        preview: include_bytes!("../../assets/wallpapers/cindergrove-preview.png"),
+    },
+    Scene {
+        title: "Prismflow",
+        source: Source::Prismflow,
+        xml: svg::PRISMFLOW,
+        animated: true,
+        preview: include_bytes!("../../assets/wallpapers/prismflow-preview.png"),
+    },
+    Scene {
+        title: "Sunspoke",
+        source: Source::Sunspoke,
+        xml: svg::SUNSPOKE,
+        animated: false,
+        preview: include_bytes!("../../assets/wallpapers/sunspoke-preview.png"),
+    },
+    Scene {
+        title: "Overtone",
+        source: Source::Overtone,
+        xml: svg::OVERTONE,
+        animated: false,
+        preview: include_bytes!("../../assets/wallpapers/overtone-preview.png"),
+    },
+    Scene {
+        title: "Umbra",
+        source: Source::Umbra,
+        xml: svg::UMBRA,
+        animated: false,
+        preview: include_bytes!("../../assets/wallpapers/umbra-preview.png"),
     },
 ];
 
@@ -91,7 +145,7 @@ pub(crate) fn preset_names() -> impl Iterator<Item = &'static str> {
 }
 
 pub(crate) const PRESET_HELP: &str =
-    "Choose Dusk, Night, Plain, Northlight, Emberfall, Tidelight or Starveil.";
+    "Choose Dusk, Night, Plain, Northlight, Emberfall, Tidelight, Starveil, Jellylight, Cindergrove, Prismflow, Sunspoke, Overtone or Umbra.";
 
 impl super::Board {
     /// Quick Setup only offers the bundled stills. Treat every other
@@ -422,7 +476,7 @@ impl Workspace {
             selected => SCENES
                 .iter()
                 .find(|scene| scene.source == selected)
-                .map_or("Animated SVG", |scene| scene.title)
+                .map_or(tr("Animated SVG"), |scene| scene.title)
                 .into(),
         }
     }
@@ -660,10 +714,10 @@ impl Workspace {
     fn wallpaper_settings(self: &Rc<Self>, page: &gtk::Box, origin: Origin) {
         let (head, body) =
             origin.frame(page, "Wallpaper", "preferences-desktop-wallpaper-symbolic");
-        let fields = ui::vbox(12);
+        let fields = gallery::fields();
         origin.fields(&body).add(&fields);
         if !matches!(origin, Origin::WallpaperInSettings) {
-            let back = ui::icon_button("go-previous-symbolic", "Back to Widgets");
+            let back = ui::icon_button("go-previous-symbolic", tr("Back to Widgets"));
             back.set_valign(gtk::Align::Center);
             back.set_widget_name("wallpaper-back");
             back.connect_clicked(
@@ -689,7 +743,7 @@ impl Workspace {
         // Reopening the editor during a load must show the *new* choice
         // when ready. Back and Done remain available in the meantime.
         if let Some(load) = self.wall.loading.borrow_mut().as_mut() {
-            let waiting = ui::label("Preparing wallpaper…", "muted");
+            let waiting = ui::label(tr("Preparing wallpaper…"), "muted");
             fields.add(&waiting);
             load.refresh
                 .push(Box::new(self.refresh_after_load(page, origin, &waiting)));
@@ -710,9 +764,9 @@ impl Workspace {
         let gallery = ui::preferences::group("");
         fields.add(&gallery);
         let animated = ui::hbox(12);
-        let heading = ui::label("Animated SVG", "widget-title");
+        let heading = ui::label(tr("Animated SVG"), "widget-title");
         animated.pack_start(&heading, true, true, 0);
-        let choose = ui::button("Choose SVG…", "secondary");
+        let choose = ui::button(tr("Choose SVG…"), "secondary");
         choose.connect_clicked(
             glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
                 if button.is_mapped() {
@@ -724,14 +778,27 @@ impl Workspace {
         gallery.add(&animated);
         // Leave the old artwork and all previews in place until the worker
         // has a complete first frame. Only Back and Done stay actionable.
-        gallery.add(&Self::animated_gallery(prefs.source, glib::clone!(
-            @weak self as board, @weak page, @weak fields, @weak heading, @strong origin => move |scene| {
+        let stills = ui::preferences::group("");
+        let still_heading = ui::label(tr("Still Backgrounds"), "pref-title");
+        stills.add(&still_heading);
+        let select_scene = glib::clone!(
+            @weak self as board, @weak page, @weak fields, @weak heading, @weak still_heading,
+            @strong origin => move |scene: &Scene, focus: bool| {
                 if board.wall.loading.borrow().is_some() { return; }
                 fields.set_sensitive(false);
-                heading.set_text(&format!("Preparing {}…", scene.title));
-                board.load_svg(scene.source, None, board.refresh_after_load(&page, origin.clone(), &fields));
+                let status = if scene.animated { &heading } else { &still_heading };
+                status.set_text(&tr("Preparing {title}…").replace("{title}", scene.title));
+                board.load_svg(scene.source, None, glib::clone!(
+                    @weak board, @weak page, @weak fields, @strong origin => move || {
+                        if fields.is_ancestor(&page) {
+                            board.wallpaper_settings(&page, origin);
+                            if focus { gallery::focus_selection(&page); }
+                        }
+                    }
+                ));
             }
-        )));
+        );
+        gallery.add(&Self::svg_gallery(prefs.source, true, select_scene.clone()));
         if !prefs.imported.is_empty() {
             let saved = ui::hbox(12);
             let name = ui::label(&prefs.imported, "muted");
@@ -740,9 +807,9 @@ impl Workspace {
             saved.pack_start(&name, true, true, 0);
             let apply = ui::button(
                 if prefs.source == Source::Imported {
-                    "In use"
+                    tr("In use")
                 } else {
-                    "Use Saved SVG"
+                    tr("Use Saved SVG")
                 },
                 "secondary",
             );
@@ -761,11 +828,14 @@ impl Workspace {
             fields.add(&note(message, "warning"));
         }
         gallery.add(&note(
-            "Import a self-contained SVG up to 2 MiB. Aster keeps a local copy.",
+            tr("Import a self-contained SVG up to 2 MiB. Aster keeps a local copy."),
             "pref-help",
         ));
+        stills.add(&Self::svg_gallery(prefs.source, false, select_scene));
+        stills.add(&self.still_gallery(page, &origin, prefs.source));
+        fields.add(&stills);
         if prefs.source != Source::Still {
-            let playback = ui::preferences::group("Playback");
+            let playback = ui::preferences::group(tr("Playback"));
             fields.add(&playback);
             playback.add(&self.playback_choices(
                 "Fit",
@@ -839,9 +909,6 @@ impl Workspace {
                 }
             }
         }
-        let stills = ui::preferences::group("Still Backgrounds");
-        stills.add(&self.still_gallery(page, &origin, prefs.source));
-        fields.add(&stills);
         page.show_all();
     }
 
