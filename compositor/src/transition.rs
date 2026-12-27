@@ -3,7 +3,7 @@
 //! Clients receive a single configure for the final size, so neither pointer
 //! targeting nor app layout depends on the compositor's animation frame rate.
 use crate::{
-    shell::aster::effects::{self, Maximize, Minimize},
+    shell::aster::effects::{self, Maximize, TaskStyle},
     utils::{prelude::Local, tween::EaseRectangle},
 };
 use keyframe::CanTween;
@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 type Rect = Rectangle<i32, Local>;
 
-pub(in crate::shell) fn minimize_duration() -> Duration {
+pub(in crate::shell) fn task_duration(restoring: bool) -> Duration {
     let prefs = effects::current();
-    if prefs.minimize == Minimize::Off {
+    if prefs.task_style(restoring) == TaskStyle::Off {
         Duration::ZERO
     } else {
         Duration::from_millis(prefs.duration_ms.into())
@@ -49,17 +49,16 @@ fn tween(a: Rect, b: Rect, fraction: f64) -> Rect {
     rect
 }
 
-/// The tiling queue has already eased its timestamps. Pass a visibility in
-/// [0,1] here, reversing it for minimize, so the two directions trace the
-/// same path. The icon is a destination only, never a new client size.
-pub(in crate::shell) fn minimize(
+/// The caller supplies visibility in [0,1], increasing on restore. The
+/// task icon is a render target only and never changes the client size.
+pub(in crate::shell) fn task(
     window: Rect,
     icon: Rect,
     visible: f64,
     restoring: bool,
 ) -> (Rect, f32) {
-    minimize_with(
-        effects::current().minimize,
+    task_with(
+        effects::current().task_style(restoring),
         window,
         icon,
         visible,
@@ -67,20 +66,18 @@ pub(in crate::shell) fn minimize(
     )
 }
 
-fn minimize_with(
-    style: Minimize,
+fn task_with(
+    style: TaskStyle,
     window: Rect,
     icon: Rect,
     visible: f64,
     restoring: bool,
 ) -> (Rect, f32) {
-    let visible = visible.clamp(0., 1.);
-    match style {
-        Minimize::Off => (window, if restoring { 1. } else { 0. }),
-        Minimize::Fade => (window, visible as f32),
-        Minimize::Slide => {
-            // Move toward the task icon (or the panel edge fallback).
-            // Limit travel on tall displays. The reverse uses the same path.
+    let frame = style.sample(visible);
+    let hidden = match style {
+        TaskStyle::Off => return (window, if restoring { 1. } else { 0. }),
+        TaskStyle::Fade => return (window, frame.alpha as f32),
+        TaskStyle::Slide => {
             let distance = (window.size.h / 4).clamp(16, 96);
             let top = icon.loc.y.saturating_add(icon.size.h / 2)
                 < window.loc.y.saturating_add(window.size.h / 2);
@@ -89,9 +86,9 @@ fn minimize_with(
                 .loc
                 .y
                 .saturating_add(if top { -distance } else { distance });
-            (tween(hidden, window, visible), visible as f32)
+            hidden
         }
-        Minimize::Zoom => {
+        TaskStyle::Zoom | TaskStyle::Spring => {
             // Keep the window's aspect ratio even for a square Dock icon.
             let scale = (icon.size.w.max(1) as f64 / window.size.w.max(1) as f64)
                 .min(icon.size.h.max(1) as f64 / window.size.h.max(1) as f64)
@@ -103,12 +100,12 @@ fn minimize_with(
                 (icon.size.h - hidden.size.h) / 2,
             )
                 .into();
-            (
-                tween(hidden, window, visible),
-                (visible * 2.).min(1.) as f32,
-            )
+            hidden
         }
-    }
+    };
+    let (x, w) = frame.axis((hidden.loc.x, hidden.size.w), (window.loc.x, window.size.w));
+    let (y, h) = frame.axis((hidden.loc.y, hidden.size.h), (window.loc.y, window.size.h));
+    (Rect::new((x, y).into(), (w, h).into()), frame.alpha as f32)
 }
 
 pub(in crate::shell) fn maximize(from: Rect, to: Rect, t: f64) -> (Rect, f32) {
@@ -119,7 +116,11 @@ fn maximize_with(style: Maximize, from: Rect, to: Rect, t: f64) -> (Rect, f32) {
     match style {
         Maximize::Off => (to, 1.),
         Maximize::Zoom => (tween(from, to, effects::ease(t)), 1.),
-        Maximize::Spring => (tween(from, to, effects::spring_ease(t)), 1.),
+        Maximize::Spring => {
+            let progress =
+                effects::resize_spring(t, (from.size.w, from.size.h), (to.size.w, to.size.h));
+            (tween(from, to, progress), 1.)
+        }
         // A single live buffer at the destination avoids snapshots of
         // private window contents and never leaves the window invisible.
         Maximize::Fade => (to, (0.25 + 0.75 * effects::ease(t)) as f32),
@@ -142,28 +143,34 @@ mod tests {
         );
         let w = Rect::new((30, 20).into(), (640, 480).into());
         let icon = Rect::new((400, 830).into(), (40, 40).into());
-        assert_eq!(minimize_with(Minimize::Off, w, icon, 0.4, false), (w, 0.));
-        assert_eq!(minimize_with(Minimize::Off, w, icon, 0.4, true), (w, 1.));
+        assert_eq!(task_with(TaskStyle::Off, w, icon, 0.4, false), (w, 0.));
+        assert_eq!(task_with(TaskStyle::Off, w, icon, 0.4, true), (w, 1.));
         assert_eq!(maximize_with(Maximize::Off, icon, w, 0.1), (w, 1.));
     }
 
     #[test]
-    fn minimized_frames_follow_the_selected_path_and_reverse_cleanly() {
+    fn task_frames_follow_the_selected_direction_and_land_exactly() {
+        use effects::{Effects, Minimize};
         let w = Rect::new((30, 20).into(), (640, 480).into());
         let icon = Rect::new((400, 830).into(), (40, 40).into());
-        for style in [Minimize::Zoom, Minimize::Fade, Minimize::Slide] {
-            assert_eq!(minimize_with(style, w, icon, 1., true), (w, 1.));
-            assert_eq!(minimize_with(style, w, icon, 0., false).1, 0.);
-            assert_eq!(
-                minimize_with(style, w, icon, 0.3, false),
-                minimize_with(style, w, icon, 0.3, true)
-            );
+        let prefs = Effects {
+            minimize: Minimize::Fade,
+            maximize: Maximize::Spring,
+            ..Effects::default()
+        };
+        let sample = |t, restoring| task_with(prefs.task_style(restoring), w, icon, t, restoring);
+        assert_eq!(sample(0.5, false), (w, 0.5));
+        assert_eq!(sample(0., false), (w, 0.));
+        assert!(sample(0.5, true).0.size.w > w.size.w);
+        assert!(sample(0.75, true).0.size.w < w.size.w);
+        assert_eq!(sample(0.75, true).1, 1.);
+        for style in [TaskStyle::Zoom, TaskStyle::Fade, TaskStyle::Spring] {
+            assert_eq!(task_with(style, w, icon, 1., true), (w, 1.));
         }
-        assert_eq!(minimize_with(Minimize::Fade, w, icon, 0.5, true), (w, 0.5));
-        let slide = minimize_with(Minimize::Slide, w, icon, 0.5, false).0;
+        let slide = task_with(TaskStyle::Slide, w, icon, 0.5, false).0;
         assert_eq!(slide.size, w.size);
         assert!(slide.loc.y > w.loc.y);
-        let zoom = minimize_with(Minimize::Zoom, w, icon, 0.5, true).0;
+        let zoom = task_with(TaskStyle::Zoom, w, icon, 0.5, true).0;
         assert_eq!(zoom.size.w * 3, zoom.size.h * 4);
         assert!(zoom.size.w < w.size.w && zoom.size.w > icon.size.w);
     }
@@ -174,9 +181,9 @@ mod tests {
             let window = Rect::new((40, 300).into(), (640, height).into());
             for (edge, sign) in [(0, -1), (1560, 1)] {
                 let icon = Rect::new((500, edge).into(), (40, 40).into());
-                let hidden = minimize_with(Minimize::Slide, window, icon, 0., false).0;
+                let hidden = task_with(TaskStyle::Slide, window, icon, 0., false).0;
                 assert_eq!(hidden.loc.y, window.loc.y + sign * distance);
-                let halfway = minimize_with(Minimize::Slide, window, icon, 0.5, true).0;
+                let halfway = task_with(TaskStyle::Slide, window, icon, 0.5, false).0;
                 assert_eq!(halfway.loc.y, window.loc.y + sign * distance / 2);
                 assert_eq!(halfway.size, window.size);
                 assert_eq!(halfway.loc.x, window.loc.x);
