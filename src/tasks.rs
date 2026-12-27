@@ -10,7 +10,7 @@ mod projects;
 mod tests;
 
 use crate::{
-    launcher::{actions, App, Change, Launcher, Observer},
+    launcher::{App, Change, Launcher, Observer},
     ui,
     windows::Windows,
 };
@@ -263,16 +263,9 @@ impl Tasks {
     }
 
     fn present_menu(&self, menu: &gtk::Popover, body: &gtk::Box) {
-        // A layer-shell panel can be only one button high. Place the native
-        // Wayland popup outside it, toward the interior of the desktop.
-        menu.set_constrain_to(gtk::PopoverConstraint::None);
-        if self
-            .root
-            .parent()
-            .is_some_and(|row| row.style_context().has_class("at-top"))
-        {
-            menu.set_position(gtk::PositionType::Bottom);
-        }
+        let shell = self.shell.get().and_then(Weak::upgrade);
+        body.set_margin(6);
+        let frame = crate::panel::menu_frame(menu, body, shell.as_deref());
         menu.style_context().add_class("task-popover");
         self.menu.set(Some(menu));
         menu.connect_closed(clone!(@strong self.owner as weak => move |menu| {
@@ -285,7 +278,9 @@ impl Tasks {
                 }
             }
         }));
-        actions::present(menu, body);
+        menu.add(&frame);
+        frame.show_all();
+        menu.popup();
         if let Some(callback) = self.menu_changed.borrow().as_ref() {
             callback();
         }
