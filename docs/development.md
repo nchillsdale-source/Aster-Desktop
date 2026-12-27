@@ -107,6 +107,8 @@ For a focused check use `scripts/test-wayland project_workspaces` or `scripts/te
 | `project_workspaces` | Folder picker, permissions, clearing saved history, live terminals, switching and archiving |
 | `workspace_round_trip`, `launcher_on_wayland`, `live_tabs` | Project widgets and wallpaper, launcher state and terminal sessions |
 | `agent_center::workflow` | Offline inventory, reviewed file snapshots, queued tasks, cancellation, guide, suggested buttons and saved history |
+| `mouse_preferences`, `startup_and_window_preferences` | Keyboard access, high contrast, profile changes, failure recovery and window placement preferences |
+| `shell::tests::reopen` with `--nested` | Window sizes and positions, multiple instances, explicit rules, maximized and snapped windows, and a missing output |
 | `local_mcp::approvals` | Real stdio process, private socket, consent, disconnect, workspace switching and draft-only tasks |
 | `assistant_resize`, `calendar_follows_clock`, `panel_hints_above_calendar` | Sidebar size and panel popup placement |
 | `svg_wallpaper`, `wallpaper_pacing`, `vector_interpolation` | SVG rendering, timing, smoothing and finite animation |
