@@ -160,7 +160,7 @@ for name in "${names[@]}"; do
     case "$name" in
         tray::*|tasks::*|lumen::*|shell::*shortcut_drag|shell::*pointer_at_edge|\
         shell::*terminal_anchor|shell::*window_frames|shell::*desktop_menu_stack|\
-        shell::*tool_window_effects|shell::*assistant_resize|shell::*tool_no_op_activation|\
+        shell::*tool_window_effects|shell::*assistant_resize|shell::*resized_assistant_snap|shell::*tool_no_op_activation|\
         shell::*display_controls_keyboard|shell::*device_controls_keyboard)
             if [[ ! -p "$ASTER_TEST_PULSE" ]]; then
                 attach_private_seat
@@ -190,12 +190,19 @@ for name in "${names[@]}"; do
         client_env=(env "PATH=/case/bin:$PATH" ANTHROPIC_API_KEY=fixture-only CODEX_API_KEY=must-stay-out)
     fi
     # Exercise the real, credential-checked compositor endpoint for this
-    # case only. Both the test and its compositor live in this namespace.
+    # group only. Both the test and its compositor live in this namespace.
     # Keep other fixtures free to supply their own synthetic peer.
     compositor_env=()
-    if [[ $ASTER_TEST_COMPOSITOR == cosmic && $name == shell::tests::settings::desktop_effect_preferences* ]]; then
-        directory=$(mktemp -d "$XDG_RUNTIME_DIR/effects.XXXXXXXX")
-        compositor_env=(env "ASTER_SESSION_DIR=$directory" ASTER_SHELL_EXE=/case/bin/tests ASTER_NESTED=1)
+    if [[ $ASTER_TEST_COMPOSITOR == cosmic && ( $name == shell::tests::settings::desktop_effect_preferences* ||
+          $name == shell::tests::reopen::* ) ]]; then
+        directory=$(mktemp -d "$XDG_RUNTIME_DIR/compositor.XXXXXXXX")
+        if [[ $name == shell::tests::reopen::disconnected_display ]]; then
+            # Simulate a window saved on a monitor that has been unplugged.
+            printf '%s\n' '[{"app":"tests","output":"Missing-1","rect":[4850,3800,5150,6200],"maximized":false,"snapped":null}]' \
+                >"$directory/window-positions.json"
+        fi
+        compositor_env=(env "ASTER_SESSION_DIR=$directory" "ASTER_WINDOW_STATE_DIR=$directory"
+                        ASTER_SHELL_EXE=/case/bin/tests ASTER_NESTED=1)
     fi
     command_line=(timeout --kill-after=3s 90s "${compositor_env[@]}" "${prefix[@]}" "${client_env[@]}"
         /case/bin/tests --exact "$name" --ignored --test-threads=1 --nocapture)
