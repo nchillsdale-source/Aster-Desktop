@@ -3,6 +3,7 @@
 //! These functions are also compiled into the shell's offline test suite.
 use super::protocol::UNIT;
 
+#[derive(Clone, Copy)]
 pub(super) enum Anchor {
     Start,
     Center,
