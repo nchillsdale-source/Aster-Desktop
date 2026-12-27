@@ -55,7 +55,7 @@ pub struct Panel {
     tint: gtk::CssProvider,
     windows: Rc<Windows>,
     tasks: Rc<Tasks>,
-    settings: Cell<Settings>,
+    settings: RefCell<Settings>,
     preference_observers: ui::preferences::Observers,
     width: Cell<i32>,
     hovering: Cell<bool>,
@@ -101,9 +101,31 @@ fn context_page(button: &gtk::Button, shell: &Rc<Shell>, page: Page) {
     );
 }
 
+/// A layer-shell panel's own window may be only one row tall. The desktop
+/// allocation gives us the full logical height on the same output, including
+/// when the Dock has been moved or the desktop is in a preview window.
+pub(crate) fn menu_frame(
+    menu: &gtk::Popover,
+    body: &gtk::Box,
+    shell: Option<&Shell>,
+) -> gtk::ScrolledWindow {
+    let panel = shell.and_then(|s| s.panel.get());
+    let height = shell
+        .map(|s| s.window.allocated_height())
+        .filter(|&h| h > 1)
+        .unwrap_or_else(|| ui::menu_room(body));
+    menu.set_constrain_to(gtk::PopoverConstraint::None);
+    menu.set_position(if panel.is_some_and(|p| p.top()) {
+        gtk::PositionType::Bottom
+    } else {
+        gtk::PositionType::Top
+    });
+    ui::menu_scroll(body, height - panel.map_or(0, |p| p.height()))
+}
+
 impl Panel {
     pub fn new(shell: &Rc<Shell>, launcher: &Launcher) -> Rc<Self> {
-        let settings = crate::config::load::<Settings>("taskbar").normalized();
+        let settings = Settings::load();
         let windows = Windows::new(shell.nested);
         let tasks = Tasks::new(launcher, windows.clone());
         tasks.set_shell(Rc::downgrade(shell));
@@ -209,7 +231,7 @@ impl Panel {
                 .collect(),
             divider(),
         );
-        let indicators = crate::indicators::panel(shell.nested);
+        let indicators = crate::indicators::panel(shell);
         tray.pack_start(&indicators, false, false, 0);
         for tool in [
             Tool::new(
@@ -232,12 +254,23 @@ impl Panel {
             ),
             Tool::new(Glyph::Bin, "", "Recycle Bin", open(Page::Trash)),
             Tool::new(
+                Glyph::System,
+                "",
+                "System Monitor",
+                glib::clone!(@weak shell => move || shell.toggle(Page::Status(false))),
+            ),
+            Tool::new(
                 Glyph::Status,
                 "",
-                "System and Notifications · Ctrl+Alt+N",
+                "Notifications · Ctrl+Alt+N",
                 glib::clone!(@weak shell => move || shell.toggle_status()),
             ),
         ] {
+            if tool.mark == Glyph::System {
+                tool.button.set_widget_name("tray-system");
+            } else if tool.mark == Glyph::Status {
+                tool.button.set_widget_name("tray-notifications");
+            }
             if tool.mark == Glyph::Bin {
                 context_page(&tool.button, shell, Page::Trash);
                 shell.tray.connect_trash_changed(
@@ -264,6 +297,9 @@ impl Panel {
         clock.set_no_show_all(true);
         clock.style_context().add_class("panel-clock");
         let stamp = ui::vbox(1);
+        // Center the visible lines as a unit in the extra space reserved
+        // for Dock magnification. The full button stays clickable.
+        stamp.set_valign(gtk::Align::Center);
         let hour = ui::label("", "panel-hours");
         let date = ui::label("", "panel-date");
         date.set_widget_name("panel-date");
@@ -320,7 +356,7 @@ impl Panel {
             tint,
             windows,
             tasks,
-            settings: Cell::new(settings),
+            settings: RefCell::new(settings),
             preference_observers: Default::default(),
             width: Cell::new(1280),
             hovering: Cell::new(false),
@@ -391,7 +427,7 @@ impl Panel {
 
     fn update_clock(&self) {
         let (mut time, day) = widgets::clock_text();
-        if self.settings.get().hours24 {
+        if self.hours24() {
             if let Ok(formatted) = glib::DateTime::now_local().and_then(|now| now.format("%H:%M")) {
                 time = formatted.to_string();
             }
@@ -406,8 +442,14 @@ impl Panel {
         self.preference_observers.notify();
     }
 
+    // Drop the borrow before applying a snapshot. GTK signals can update
+    // the other open settings editor synchronously.
+    fn settings(&self) -> Settings {
+        self.settings.borrow().clone()
+    }
+
     fn style(&self) {
-        let settings = self.settings.get();
+        let settings = self.settings();
         if self.shell.upgrade().is_some_and(|shell| !shell.nested) {
             self.tasks.preview_apps(settings.preview_apps);
         }
@@ -426,6 +468,9 @@ impl Panel {
         let labels =
             look.labels && !narrow && crate::accessibility::reading_width(width) >= required;
         let spacing = look.spacing.min(if narrow { 4 } else { 12 });
+        // The revealer must still collapse down to the separate edge
+        // target. Give only the visible panel a requested minimum height.
+        self.row.set_height_request(look.height);
         self.root.set_height_request(settings.hit_area);
         self.root.set_valign(if settings.top {
             gtk::Align::Start
@@ -460,6 +505,17 @@ impl Panel {
             .set_transition_duration(if settings.animate && motion { 135 } else { 0 });
         flag(&self.row, "at-top", settings.top);
         flag(&self.row, "dock", settings.dock);
+        flag(
+            &self.row,
+            "compact-height",
+            look.height < if settings.dock { 65 } else { 57 },
+        );
+        flag(&self.row, "custom-size", look.font_size != 13);
+        flag(
+            &self.row,
+            "custom-weight",
+            look.font_weight != model::Weight::Default,
+        );
         self.tray.set_margin_start(match (settings.dock, narrow) {
             (false, _) => 0,
             (true, true) => 7,
@@ -474,9 +530,23 @@ impl Panel {
         } else {
             "20,23,34"
         };
+        let family = if model::family_name(&look.font_family) {
+            format!(
+                "font-family: \"{}\", Inter, \"Noto Sans\", sans-serif;",
+                look.font_family
+            )
+        } else {
+            String::new()
+        };
+        let weight = match look.font_weight {
+            model::Weight::Default => "",
+            model::Weight::Regular => "font-weight: 400;",
+            model::Weight::Bold => "font-weight: 700;",
+        };
         let css = format!(
-            ".desktop-panel {{background-color: rgba({color},{:.2});}}",
-            look.opacity as f64 / 100.
+            ".desktop-panel {{background-color: rgba({color},{:.2}); {family} {weight} font-size: {}px;}}",
+            look.opacity as f64 / 100.,
+            crate::accessibility::font_pixels(look.font_size)
         );
         let _ = self.tint.load_from_data(css.as_bytes());
         for area in [&self.row, &self.tray] {
@@ -494,12 +564,16 @@ impl Panel {
                 Glyph::Clipboard => settings.clipboard,
                 Glyph::Keyboard => settings.keyboard,
                 Glyph::Bin => settings.trash,
+                Glyph::Settings => settings.tray_settings,
+                Glyph::System => settings.system,
                 Glyph::Status => settings.status,
+                Glyph::Power if crate::session::standalone() => settings.session,
                 _ => true,
             };
             let icon = match tool.mark {
                 Glyph::Logo if !settings.dock => size + 6,
                 Glyph::Bin
+                | Glyph::System
                 | Glyph::Status
                 | Glyph::Settings
                 | Glyph::Keyboard
@@ -512,6 +586,8 @@ impl Panel {
         }
         self.clock.set_visible(settings.clock);
         self.date.set_visible(settings.date);
+        crate::indicators::set_enabled(&self.indicators, settings.indicators);
+        self.refresh_tray_visibility();
         self.update_clock();
         let minimized = if self.restore.get_visible() {
             self.restore.preferred_width().1 + spacing
@@ -557,15 +633,16 @@ impl Panel {
     /// Apply continuously for interactive sliders. Coalesce disk writes and
     /// always flush the final value when leaving Settings or the application.
     fn edit(self: &Rc<Self>, update: impl FnOnce(&mut Settings)) {
-        let mut value = self.settings.get();
+        let mut value = self.settings();
         update(&mut value);
         let value = value.normalized();
-        let previous = self.settings.replace(value);
-        if previous == value {
+        if *self.settings.borrow() == value {
             return;
         }
-        if previous.hours24 != value.hours24 {
-            crate::locale::clock_changed(value.hours24);
+        let hours24 = value.hours24;
+        let previous = self.settings.replace(value);
+        if previous.hours24 != hours24 {
+            crate::locale::clock_changed(hours24);
         }
         self.style();
         self.preference_observers.notify();
@@ -587,7 +664,7 @@ impl Panel {
         if !self.dirty.replace(false) {
             return;
         }
-        if let Err(error) = crate::config::save("taskbar", &self.settings.get()) {
+        if let Err(error) = crate::config::save("taskbar", &*self.settings.borrow()) {
             eprintln!("Could not save the taskbar settings: {error}");
             self.dirty.set(true);
             if let Some(shell) = self.shell.upgrade() {
@@ -617,7 +694,7 @@ impl Panel {
     /// Narrow, explicit MCP projection. Never serialize preferences,
     /// pin identifiers or window titles for local client status requests.
     pub fn public_layout(&self) -> serde_json::Value {
-        let settings = self.settings.get();
+        let settings = self.settings.borrow();
         serde_json::json!({
             "layout":if settings.dock {"dock"} else {"taskbar"},
             "edge":if settings.top {"top"} else {"bottom"},
@@ -703,7 +780,7 @@ impl Panel {
     pub fn unread(&self, count: usize) {
         if let Some(tool) = self.tools.iter().find(|tool| tool.mark == Glyph::Status) {
             let label = if count == 0 {
-                tr("System and Notifications · Ctrl+Alt+N").into()
+                tr("Notifications · Ctrl+Alt+N").into()
             } else {
                 format!(
                     "{} · {count} {} · Ctrl+Alt+N",
@@ -727,11 +804,11 @@ impl Panel {
     }
 
     pub(crate) fn hours24(&self) -> bool {
-        self.settings.get().hours24
+        self.settings.borrow().hours24
     }
 
     pub fn top(&self) -> bool {
-        self.settings.get().top
+        self.settings.borrow().top
     }
 
     /// Return the actual center of a panel button in output coordinates.
@@ -746,7 +823,8 @@ impl Panel {
                     Page::Clipboard => Glyph::Clipboard,
                     Page::Trash => Glyph::Bin,
                     Page::Keys => Glyph::Keyboard,
-                    Page::Status(_) => Glyph::Status,
+                    Page::Status(true) => Glyph::Status,
+                    Page::Status(false) => Glyph::System,
                     Page::Menu | Page::MenuSettings => Glyph::Logo,
                     _ => return None,
                 };
@@ -763,7 +841,7 @@ impl Panel {
     }
 
     pub(crate) fn is_dock(&self) -> bool {
-        self.settings.get().dock
+        self.settings.borrow().dock
     }
 
     pub fn height(&self) -> i32 {
@@ -771,7 +849,7 @@ impl Panel {
     }
 
     pub fn reserve(&self) -> i32 {
-        if self.settings.get().visibility == Visibility::Always {
+        if self.settings.borrow().visibility == Visibility::Always {
             self.height()
         } else {
             0
