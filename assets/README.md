@@ -6,7 +6,7 @@ To try a wallpaper, open **Aster Settings → Wallpaper → Choose SVG…**. Ast
 
 ## Wallpapers
 
-The gallery loads a 344 × 144 PNG for each tile. Only the chosen scene needs animation. Select a scene name below to open its editable SVG.
+The gallery uses a 688 × 288 PNG for each tile. Its column adapts to display scale so maximizing Settings keeps the previews sharp. The desktop draws the selected SVG at the display size. Select a scene name below to open its editable SVG.
 
 | Gallery tile | Scene | SVG canvas | Motion |
 | --- | --- | --- | --- |
@@ -14,6 +14,12 @@ The gallery loads a 344 × 144 PNG for each tile. Only the chosen scene needs an
 | ![Sunlit granite ridge above a lake](wallpapers/emberfall-preview.png) | [Emberfall](wallpapers/emberfall.svg) | 3440 × 1440 | Swifts cross the clouds above copper reflections on a glacial lake. |
 | ![Lighthouse on a rocky coast](wallpapers/tidelight-preview.png) | [Tidelight](wallpapers/tidelight.svg) | 3440 × 1440 | Gulls pass the lighthouse as waves break below. |
 | ![Milky Way over a winding river](wallpapers/starveil-preview.png) | [Starveil](wallpapers/starveil.svg) | 3440 × 1440 | A meteor crosses the constellations and starlight flickers on the river. |
+| ![Cyan and peach jellyfish](wallpapers/jellylight-preview.png) | [Jellylight](wallpapers/jellylight.svg) · [Still](wallpapers/jellylight-still.svg) | 3440 × 1440 | A translucent bell and trailing ribbons drift in the deep ocean. |
+| ![Cat beside a lantern](wallpapers/cindergrove-preview.png) | [Cindergrove](wallpapers/cindergrove.svg) · [Still](wallpapers/cindergrove-still.svg) | 3440 × 1440 | A lantern and fireflies move over tiled roofs at dusk. |
+| ![Iridescent ribbons](wallpapers/prismflow-preview.png) | [Prismflow](wallpapers/prismflow.svg) · [Still](wallpapers/prismflow-still.svg) | 3440 × 1440 | Threads of glass flow across an inky background. |
+| ![Red alpine gondola](wallpapers/sunspoke-preview.png) | [Sunspoke](wallpapers/sunspoke.svg) | 3440 × 1440 | Still. A summer cable car above a mountain lake. |
+| ![Golden graphite ridges](wallpapers/overtone-preview.png) | [Overtone](wallpapers/overtone.svg) | 3440 × 1440 | Still. Warm light skims the edges of layered metal. |
+| ![Eclipse and spacecraft](wallpapers/umbra-preview.png) | [Umbra](wallpapers/umbra.svg) | 3440 × 1440 | Still. A research ship approaches an eclipse. |
 
 [The landscape renderer](../src/landscape.rs) draws the three still options **Dusk**, **Night** and **Plain**.
 
