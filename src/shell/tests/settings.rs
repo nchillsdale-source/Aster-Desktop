@@ -150,6 +150,13 @@ fn desktop_effect_preferences() {
         assert!(w.allocated_height() >= 44, "{id} {}", w.allocated_height());
         assert_eq!(w.accessible().unwrap().name().as_deref(), Some(name));
     }
+    for style in ["off", "zoom", "fade", "spring"] {
+        let control = button(&shell, &format!("effects-maximize-{style}"));
+        assert_eq!(
+            control.accessible().unwrap().description().as_deref(),
+            Some("Restoring from the taskbar or Dock uses the Maximize effect.")
+        );
+    }
     fits(&shell);
     screenshot(&shell, "settings-effects");
 
@@ -836,14 +843,34 @@ fn central_preferences() {
 fn tray_system_status() {
     let shell = private_shell("status-config");
     let shortcut = Mod::CONTROL_MASK | Mod::MOD1_MASK;
+    // A quiet inbox must still open the bell, never the device page.
     press(&shell, shortcut, key::n);
+    assert_eq!(opened(&shell), Some(Page::Status(true)));
+    assert!(named(&shell, "system-page").is_none());
+    assert!(named(&shell, "notification-dnd").is_some());
+    assert!(button(&shell, "Close Notifications").is_focus());
+    click(&shell, "tray-system");
     assert_eq!(opened(&shell), Some(Page::Status(false)));
-    pump(400);
-    assert!(named(&shell, "system-ollama").is_some());
+    assert!(named(&shell, "notification-dnd").is_none());
+    until("system summary", || {
+        named(&shell, "system-ollama").is_some()
+    });
     fits(&shell);
     screenshot(&shell, "system-tray");
-    click(&shell, "status-inbox");
+    assert!(named(&shell, "task-list").is_none());
+    click(&shell, "status-tasks");
+    until("running tasks", || named(&shell, "task-list").is_some());
+    assert!(named(&shell, "system-page").is_none());
+    assert!(named(&shell, "task-confirm").is_none());
+    assert!(!button(&shell, "task-end").is_sensitive());
+    fits(&shell);
+    shell
+        .notifications
+        .calendar("Reminder", "Focus regression", false);
+    click(&shell, "tray-notifications");
     assert_eq!(opened(&shell), Some(Page::Status(true)));
+    assert!(button(&shell, "notification-clear").is_sensitive());
+    assert!(button(&shell, "Close Notifications").is_focus());
     click(&shell, "notification-dnd");
     fits(&shell);
     screenshot(&shell, "notification-tray");
@@ -860,9 +887,11 @@ fn tray_system_status() {
     if !shell.nested {
         shell.window.resize(760, 560);
         pump(200);
-        press(&shell, shortcut, key::n);
+        click(&shell, "tray-system");
         fits(&shell);
-        click(&shell, "status-inbox");
+        click(&shell, "status-tasks");
+        fits(&shell);
+        press(&shell, shortcut, key::n);
         fits(&shell);
         screenshot(&shell, "notification-small");
     }
@@ -1103,6 +1132,17 @@ fn startup_and_window_preferences() {
     until("window list", || {
         named(&shell, "window-move").is_some_and(|b| b.is_sensitive())
     });
+    let remember = check("windows-remember");
+    assert!(remember.is_active());
+    assert_eq!(
+        remember.accessible().unwrap().name().as_deref(),
+        Some("Remember Window Positions and Sizes")
+    );
+    assert!(crate::shell::settings::windows::remember_enabled());
+    remember.grab_focus();
+    assert!(shell.focus_host().activate_focus());
+    pump(290);
+    assert!(!crate::shell::settings::windows::remember_enabled());
     assert!(check("windows-snap").is_active());
     assert!(crate::shell::settings::windows::snap_enabled());
     let zone = button(&shell, "window-position-5");
@@ -1179,6 +1219,10 @@ fn startup_and_window_preferences() {
         named(&shell, "window-move").is_some_and(|b| b.is_sensitive())
     });
     assert!(!check("windows-snap").is_active());
+    assert!(!check("windows-remember").is_active());
+    assert!(!crate::shell::remember_app_windows());
+    check("windows-remember").set_active(true);
+    assert!(crate::shell::remember_app_windows());
     click(&shell, "Saved Layouts");
     click(&shell, "window-remove-layout");
     click(&shell, "window-confirm-remove");
@@ -1193,10 +1237,155 @@ fn startup_and_window_preferences() {
         .unwrap();
     let requests = thread.join().unwrap();
     assert!(requests.iter().any(|r| r["configure"]["snap"] == false));
+    assert!(requests.iter().any(|r| r["configure"]["remember"] == false));
     assert!(requests
         .iter()
         .any(|r| r["place"][0] == 41 && r["place"][2] == "right"));
     assert!(requests
         .iter()
         .any(|r| r["restore"][0]["key"]["output"] == "DP-1"));
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--nested] mouse_preferences"]
+fn mouse_preferences() {
+    let shell = private_shell("mouse-settings");
+    let file = config::directory().join("mouse.json");
+    shell.show(Page::Settings);
+    pump(150);
+    press(&shell, Mod::CONTROL_MASK, key::f);
+    let input = search(&shell);
+    input.set_text("mouse smoothing");
+    input.emit_activate();
+    pump(130);
+    let scale = |id| named(&shell, id).unwrap().downcast::<gtk::Scale>().unwrap();
+    let toggle = |id| {
+        named(&shell, id)
+            .unwrap()
+            .downcast::<gtk::CheckButton>()
+            .unwrap()
+    };
+    let status = || {
+        named(&shell, "mouse-status")
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text()
+    };
+    let state = || config::load::<serde_json::Value>("mouse");
+    assert!(!file.exists());
+    assert!(status().contains("preview"));
+    assert_eq!(scale("mouse-speed").value(), 0.);
+    assert_eq!(scale("mouse-smoothing").value(), 0.);
+    assert_eq!(scale("mouse-scroll").value(), 100.);
+    assert!(toggle("mouse-acceleration").is_active());
+    assert!(!toggle("mouse-swap").is_active() && !toggle("mouse-natural").is_active());
+    for (id, name) in [
+        ("mouse-speed", "Pointer Speed"),
+        ("mouse-acceleration", "Pointer Acceleration"),
+        ("mouse-smoothing", "Mouse Smoothing"),
+        ("mouse-swap", "Swap Left and Right Buttons"),
+        ("mouse-natural", "Reverse Scrolling"),
+        ("mouse-scroll", "Scroll Speed"),
+    ] {
+        let widget = named(&shell, id).unwrap();
+        assert!(widget.can_focus());
+        assert_eq!(widget.accessible().unwrap().name().as_deref(), Some(name));
+        assert!(widget.allocated_height() >= 36);
+    }
+    let speed = scale("mouse-speed");
+    speed.grab_focus();
+    send_key(&shell, key::Right);
+    until("keyboard mouse speed", || state()["speed"] == 1);
+    scale("mouse-smoothing").set_value(38.);
+    toggle("mouse-acceleration").set_active(false);
+    let swap = toggle("mouse-swap");
+    swap.grab_focus();
+    assert!(shell.focus_host().activate_focus());
+    pump(290);
+    assert!(state()["swap_buttons"] == true);
+    screenshot(&shell, "settings-mouse");
+    assert!(shell.focus_host().activate_focus());
+    pump(290);
+    assert!(state()["swap_buttons"] == false);
+    toggle("mouse-natural").set_active(true);
+    scale("mouse-scroll").set_value(165.);
+    // Navigate away immediately, before the last slider timer fires.
+    shell.close();
+    pump(140);
+    assert_eq!(
+        state(),
+        serde_json::json!({
+            "speed":1,"acceleration":false,"smoothing":38,
+            "swap_buttons":false,"natural_scroll":true,"scroll_speed":165
+        })
+    );
+    shell.show_setting("mouse");
+    pump(150);
+    assert!(toggle("mouse-natural").is_active());
+    assert_eq!(scale("mouse-scroll").value(), 165.);
+    click(&shell, "mouse-reset");
+    assert!(scale("mouse-speed").is_focus());
+    assert_eq!(state()["scroll_speed"], 100);
+    assert_eq!(state()["smoothing"], 0);
+    assert_eq!(state()["speed"], 0);
+    assert!(!button(&shell, "mouse-reset").is_sensitive());
+    // A failed save restores the old controls and never changes a device.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    toggle("mouse-swap").set_active(true);
+    assert!(!toggle("mouse-swap").is_active());
+    assert!(status().contains("Could not save"));
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland [--nested] mouse_preferences_compact"]
+fn mouse_preferences_compact() {
+    let shell = private_shell("mouse-compact");
+    config::save(
+        "settings-window",
+        &serde_json::json!({"width":660,"height":450}),
+    )
+    .unwrap();
+    shell.show_setting("accessibility");
+    pump(150);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    visit(&shell, "mouse");
+    pump(180);
+    for id in [
+        "mouse-speed",
+        "mouse-acceleration",
+        "mouse-smoothing",
+        "mouse-swap",
+        "mouse-natural",
+        "mouse-scroll",
+    ] {
+        let w = named(&shell, id).unwrap();
+        w.grab_focus();
+        pump(100);
+        assert!(w.is_focus(), "{id}");
+        let view = w.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+        let (x, y) = w.translate_coordinates(&view, 0, 0).unwrap();
+        assert!(
+            x >= 0 && x + w.allocated_width() <= view.allocated_width(),
+            "{id}"
+        );
+        assert!(
+            y >= 0 && y + w.allocated_height() <= view.allocated_height(),
+            "{id} y={y} height={} view={}",
+            w.allocated_height(),
+            view.allocated_height()
+        );
+    }
+    fits(&shell);
+    screenshot(&shell, "settings-mouse-compact");
+    visit(&shell, "windows");
+    pump(150);
+    let w = named(&shell, "windows-remember").unwrap();
+    w.grab_focus();
+    fits(&shell);
+    screenshot(&shell, "settings-memory-compact");
+    shell.window.close();
 }
