@@ -111,25 +111,63 @@ mkdir empty
 ln -s empty linked
 if "${clean[@]}" "$tree/scripts/stage-session" linked >log 2>&1; then exit 1; fi
 [[ ! -e empty/usr ]]
-# Simulate logind with both a lingering user manager and an unrelated
-# login. Never query or stop a graphical session on the developer's host.
+# A wallet helper can outlive its Wayland login. Exercise the staged
+# supervisor's check without querying the host's logind or stopping apps.
 (
     # shellcheck source=scripts/session-environment
-    source "$tree/scripts/session-environment"
-    XDG_SESSION_ID=1
+    source "$app/scripts/session-environment"
+    XDG_SESSION_ID=17
+    sessions='17 10 9'
+    peer=$'Type=wayland\nActive=no\nState=closing'
     timeout() {
         [[ $1 == 2s && $2 == loginctl ]] || return 1
         case $3:$4 in
-            show-user:"$UID") echo '1 2 3' ;;
-            show-session:2) echo unspecified ;;
-            show-session:3) [[ $other != failure ]] || return 1; echo "$other" ;;
+            show-user:"$UID")
+                [[ $sessions != error ]] || return 1
+                if [[ -f vanished ]]; then echo "$refreshed"; else echo "$sessions"; fi ;;
+            show-session:10) printf '%s\n' Type=unspecified Active=yes State=active ;;
+            show-session:9)
+                case $peer in
+                    error) return 1 ;;
+                    vanished) touch vanished; return 1 ;;
+                esac
+                printf '%s\n' "$peer" ;;
+            show-session:11) printf '%s\n' Type=wayland State=active Active=yes ;;
             *) return 1 ;;
         esac
     }
-    other='tty'
-    aster_only_graphical_login
-    for other in wayland x11 mir failure; do
-        if aster_only_graphical_login; then exit 1; fi
+    expect_login() {
+        local result=refuse
+        if aster_only_graphical_login; then result=allow; fi
+        if [[ $result != "$1" ]]; then
+            printf 'Expected %s for sessions %s and peer %q, got %s\n' "$1" "$sessions" "$peer" "$result" >&2
+            exit 1
+        fi
+    }
+    expect_login allow
+    peer=$'State=online\nType=tty\nActive=no'
+    expect_login allow
+    for kind in wayland x11; do
+        peer=$(printf 'State=closing\nType=%s\nActive=no' "$kind")
+        expect_login allow
+        for info in $'Active=yes\nState=active' $'Active=no\nState=online' \
+            $'Active=no\nState=opening' $'Active=yes\nState=closing' \
+            $'Active=no\nState=unknown' State=closing Active=no ''; do
+            peer=$(printf 'Type=%s\n%s' "$kind" "$info")
+            expect_login refuse
+        done
     done
+    for peer in error '' $'State=closing\nActive=no' $'Type=mir\nActive=no\nState=closing' \
+        $'Type=wayland\nActive=no\nState=online\nState=closing'; do
+        expect_login refuse
+    done
+    peer=vanished
+    refreshed='17 10'
+    expect_login allow
+    rm vanished
+    refreshed='17 10 11'
+    expect_login refuse
+    rm vanished
+    for sessions in error '' '17 10 --help'; do expect_login refuse; done
 )
 echo 'PASS  isolated launcher, shortcut rollback, login ownership and staging checks'
