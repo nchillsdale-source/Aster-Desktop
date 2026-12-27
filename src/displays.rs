@@ -1,5 +1,6 @@
 //! The Displays page exists only while visible. A regular Plasma window
 //! never opens the configuration protocol, even on a supporting compositor.
+mod confirm;
 mod diagram;
 mod guard;
 mod layout;
@@ -9,7 +10,7 @@ pub(crate) use resume::watch_resume;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::sample_panel;
+pub(crate) use tests::{announce_virtual_layout, sample_panel};
 mod wire;
 
 use crate::ui;
@@ -17,11 +18,7 @@ use glib::clone;
 use gtk::prelude::*;
 use guard::{Client, Request, Update};
 use layout::{Choice, Layout, Mode, Scope};
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, rc::Rc};
 
 pub(crate) fn preview_worker() -> glib::ExitCode {
     guard::worker()
@@ -117,6 +114,7 @@ struct Page {
     scope: Option<Scope>,
     nested: bool,
     client: RefCell<Option<Client>>,
+    prompt: RefCell<Option<gtk::Window>>,
     draft: RefCell<Option<Draft>>,
     monitors: RefCell<Option<(gdk::Screen, glib::SignalHandlerId)>>,
 }
@@ -160,6 +158,7 @@ fn view(nested: bool, scope: Option<Scope>) -> (gtk::Box, Rc<Page>) {
         scope,
         nested,
         client: RefCell::default(),
+        prompt: RefCell::default(),
         draft: RefCell::default(),
         monitors: RefCell::default(),
     });
@@ -177,6 +176,8 @@ pub(crate) fn panel(nested: bool) -> gtk::Widget {
 
 impl Page {
     fn disconnect(&self) {
+        self.dismiss_prompt();
+        self.pending(false);
         self.client.take();
         self.draft.take();
         if let Some((screen, id)) = self.monitors.take() {
@@ -338,13 +339,23 @@ impl Page {
             self.fallback();
             return;
         }
-        if let Some(root) = self.header(false) {
-            root.add(&ui::label("Checking display settings…", "muted"));
-            root.show_all();
+        // Leave the layout in place under the confirmation dialog. Prevent
+        // edits during a request, including while the monitor is resyncing.
+        self.pending(true);
+        self.dismiss_prompt();
+    }
+
+    fn pending(&self, busy: bool) {
+        for part in [&self.root, &self.footer] {
+            if let Some(part) = part.upgrade() {
+                part.set_sensitive(!busy);
+            }
         }
     }
 
     fn updated(self: &Rc<Self>, update: Update) {
+        self.dismiss_prompt();
+        self.pending(update.confirm_by_us.is_some());
         let selected = self
             .draft
             .borrow()
@@ -364,57 +375,11 @@ impl Page {
             choices,
             selected,
         }));
-        if update.confirming {
-            self.confirm()
+        if let Some(deadline) = update.confirm_by_us {
+            self.confirm(deadline)
         } else {
             self.draw(&update.message)
         }
-    }
-
-    fn confirm(self: &Rc<Self>) {
-        let Some(root) = self.header(false) else {
-            return;
-        };
-        let Some(serial) = self.draft.borrow().as_ref().map(|d| d.layout.serial) else {
-            return;
-        };
-        let card = ui::preferences::group("Keep this display layout?");
-        let label = ui::paragraph("", "pref-help");
-        label.set_widget_name("display-timer");
-        card.add(&label);
-        let row = ui::hbox(10);
-        let revert = ui::button("Revert", "secondary");
-        revert.set_widget_name("display-revert");
-        revert.connect_clicked(
-            clone!(@weak self as page=>move |b|if b.is_mapped(){page.request(Request::Revert)}),
-        );
-        let keep = ui::button("Keep Changes", "primary");
-        keep.set_widget_name("display-keep");
-        keep.connect_clicked(clone!(@weak self as page=>move |b|if b.is_mapped(){page.request(Request::Keep(serial))}));
-        row.add(&revert);
-        row.pack_end(&keep, false, false, 0);
-        card.add(&row);
-        root.add(&card);
-        root.show_all();
-        revert.grab_focus();
-        // The helper enforces the real deadline. This clock is visual only.
-        let deadline = Instant::now() + Duration::from_secs(guard::SECONDS);
-        let tick = move |l: &gtk::Label| {
-            let left = deadline
-                .saturating_duration_since(Instant::now())
-                .as_secs_f64()
-                .ceil();
-            l.set_text(&format!("Restoring the previous layout in {left:.0} seconds. Leaving this page also reverts the change."));
-        };
-        tick(&label);
-        glib::timeout_add_local(
-            Duration::from_millis(250),
-            clone!(@weak label=>@default-return glib::ControlFlow::Break,move ||{
-                if !label.is_mapped(){return glib::ControlFlow::Break}
-                tick(&label);
-                glib::ControlFlow::Continue
-            }),
-        );
     }
 
     /// Replacing dependent drop-downs can otherwise send the next Tab
