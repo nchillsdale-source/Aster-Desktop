@@ -45,7 +45,7 @@ const GROUPS: &[Section] = &[
             ("Find Applications in Start", "Ctrl+F"),
             ("Terminal Drawer", "F12  /  Ctrl+`"),
             ("Aster Settings", "Ctrl+Alt+S"),
-            ("System and Notifications", "Ctrl+Alt+N"),
+            ("Notifications", "Ctrl+Alt+N"),
             ("Taskbar and Dock", "Ctrl+Alt+P"),
             ("Clipboard History", "Ctrl+Shift+V"),
             ("Widgets", "Ctrl+Shift+W"),
