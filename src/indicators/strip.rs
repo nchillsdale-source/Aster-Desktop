@@ -11,6 +11,8 @@ use std::{
 
 #[derive(Default)]
 pub struct State {
+    pub(super) shell: OnceCell<std::rc::Weak<crate::shell::Shell>>,
+    pub(super) preferences: super::preferences::Visibility,
     pub(super) closed: Cell<bool>,
     pub(super) generation: Cell<u64>,
     pub(super) bus: RefCell<Option<Bus>>,
