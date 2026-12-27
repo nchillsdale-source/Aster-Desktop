@@ -32,7 +32,29 @@ fn runtime() -> tempfile::TempDir {
     inner
 }
 
-fn scale(shell: &Shell, percent: &str) {
+fn prompt(shell: &Shell) -> Option<gtk::Window> {
+    let parent = shell.focus_host();
+    gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .find(|w| {
+            w.is_mapped()
+                && w.is_sensitive()
+                && w.widget_name() == "display-confirm"
+                && w.transient_for().as_ref() == Some(&parent)
+        })
+}
+
+#[track_caller]
+fn action(dialog: &gtk::Window, name: &str) -> gtk::Button {
+    tree(dialog)
+        .into_iter()
+        .find(|w| w.widget_name() == name && w.is_mapped())
+        .and_then(|w| w.downcast().ok())
+        .unwrap_or_else(|| panic!("Missing {name} in confirmation dialog"))
+}
+
+fn preview_scale(shell: &Shell, percent: &str) -> gtk::Window {
     let combo = named(shell, "display-scale")
         .unwrap()
         .downcast::<gtk::ComboBoxText>()
@@ -46,16 +68,25 @@ fn scale(shell: &Shell, percent: &str) {
     pump(85);
     assert!(button(shell, "display-apply").is_sensitive());
     click(shell, "display-apply");
-    until("confirmation", || named(shell, "display-keep").is_some());
+    until("confirmation", || prompt(shell).is_some());
+    pump(175);
+    let dialog = prompt(shell).unwrap();
+    assert!(dialog.is_modal() && dialog.must_destroy_with_parent());
+    assert!(dialog.has_group() && dialog.group() == shell.focus_host().group());
+    assert_eq!(dialog.accessible().unwrap().role(), gtk::atk::Role::Dialog);
+    assert!(!named(shell, "display-scale").unwrap().is_sensitive());
+    dialog
 }
 
 fn confirmed(shell: &Shell, percent: &str) {
-    until("effective scale", || {
-        named(shell, "display-scale")
-            .and_then(|w| w.downcast::<gtk::ComboBoxText>().ok())
-            .and_then(|c| c.active_text())
-            .as_deref()
-            == Some(percent)
+    until(&format!("effective scale {percent}"), || {
+        prompt(shell).is_none()
+            && named(shell, "display-scale")
+                .filter(|w| w.is_sensitive())
+                .and_then(|w| w.downcast::<gtk::ComboBoxText>().ok())
+                .and_then(|c| c.active_text())
+                .as_deref()
+                == Some(percent)
     });
     assert!(!button(shell, "display-apply").is_sensitive());
 }
@@ -81,12 +112,39 @@ fn display_controls_layout() {
     assert_eq!(crate::displays::connector(0).as_deref(), Some("WINIT-0"));
     assert!(named(&shell, "display-resolution").is_none());
     assert!(named(&shell, "display-enabled").is_none());
-    scale(&shell, "125%");
-    screenshot(&shell, "display-confirm");
-    click(&shell, "display-revert");
+    let dialog = preview_scale(&shell, "125%");
+    let preview = tree(&dialog)
+        .into_iter()
+        .find(|w| w.widget_name() == "display-preview-mode")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(preview.text().contains("Hz") && preview.text().contains("125%"));
+    eprintln!(
+        "dialog size {} × {}",
+        dialog.allocated_width(),
+        dialog.allocated_height()
+    );
+    ui::capture_widget(&dialog, "display-confirm");
+    assert!(dialog.allocated_width() <= 500 && dialog.allocated_height() <= 320);
+    assert!(action(&dialog, "display-revert").has_focus());
+    for name in ["display-revert", "display-keep"] {
+        assert!(action(&dialog, name).allocated_height() >= 44);
+    }
+    assert!(dialog.child_focus(gtk::DirectionType::TabForward));
+    assert!(action(&dialog, "display-keep").has_focus());
+    crate::displays::announce_virtual_layout(None);
+    pump(150);
+    action(&dialog, "display-revert").clicked();
     confirmed(&shell, "100%");
-    scale(&shell, "125%");
-    click(&shell, "display-keep");
+    assert!(!dialog.is_mapped());
+    let dialog = preview_scale(&shell, "125%");
+    // Some physical drivers send another display event during a successful
+    // modeset. A new serial alone must not dismiss the original Keep prompt.
+    crate::displays::announce_virtual_layout(None);
+    pump(350);
+    assert_eq!(prompt(&shell), Some(dialog.clone()));
+    action(&dialog, "display-keep").clicked();
     confirmed(&shell, "125%");
     // Confirm through a different helper connection, then close the page
     // while a new preview is live. This must cause an immediate rollback.
@@ -94,13 +152,23 @@ fn display_controls_layout() {
     pump(140);
     shell.show_setting("displays");
     confirmed(&shell, "125%");
-    scale(&shell, "100%");
+    let dialog = preview_scale(&shell, "100%");
+    dialog.close();
+    confirmed(&shell, "125%");
+    // A real change from another client must invalidate Keep and survive
+    // rollback, even though all the output names are unchanged.
+    let dialog = preview_scale(&shell, "100%");
+    crate::displays::announce_virtual_layout(Some(1100));
+    confirmed(&shell, "110%");
+    assert!(!dialog.is_mapped());
+    let dialog = preview_scale(&shell, "100%");
     shell.close();
     pump(450);
+    assert!(!dialog.is_mapped());
     shell.show_setting("displays");
-    confirmed(&shell, "125%");
-    scale(&shell, "100%");
-    click(&shell, "display-keep");
+    confirmed(&shell, "110%");
+    let dialog = preview_scale(&shell, "100%");
+    action(&dialog, "display-keep").clicked();
     confirmed(&shell, "100%");
     shell.close();
     crate::displays::shutdown();
@@ -116,11 +184,13 @@ fn display_controls_timeout() {
     let shell = private_shell("display-timeout");
     shell.show_setting("displays");
     confirmed(&shell, "100%");
-    scale(&shell, "125%");
+    let dialog = preview_scale(&shell, "125%");
     // Deliberately block GLib longer than the timer. The independent
     // helper must have reverted before an overdue Keep could take effect.
-    std::thread::sleep(Duration::from_millis(15_500));
-    button(&shell, "display-keep").clicked();
+    std::thread::sleep(Duration::from_secs(3));
+    crate::displays::announce_virtual_layout(None);
+    std::thread::sleep(Duration::from_millis(12_500));
+    action(&dialog, "display-keep").clicked();
     confirmed(&shell, "100%");
     shell.close();
     pump(250);
@@ -336,6 +406,25 @@ fn display_controls_keyboard() {
     assert!(button(&shell, "display-apply").is_sensitive());
     click(&shell, "display-reset");
     confirmed(&shell, "100%");
+    if cosmic {
+        let dialog = preview_scale(&shell, "125%");
+        event(b'e');
+        confirmed(&shell, "100%");
+        assert!(!dialog.is_mapped());
+        let dialog = preview_scale(&shell, "125%");
+        assert!(action(&dialog, "display-revert").has_focus());
+        event(b'r');
+        confirmed(&shell, "100%");
+        let dialog = preview_scale(&shell, "125%");
+        assert!(dialog.child_focus(gtk::DirectionType::TabForward));
+        event(b'r');
+        confirmed(&shell, "125%");
+        // The next test launches its own compositor on the same private
+        // seat. Restore the virtual output before leaving this case.
+        let dialog = preview_scale(&shell, "100%");
+        action(&dialog, "display-keep").clicked();
+        confirmed(&shell, "100%");
+    }
     shell.close();
     crate::displays::shutdown();
 }
