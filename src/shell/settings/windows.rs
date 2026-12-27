@@ -5,10 +5,28 @@
 #[cfg(test)]
 #[path = "../../../compositor/src/geometry.rs"]
 mod geometry;
+#[path = "../../../compositor/src/mouse.rs"]
+mod mouse;
+pub(super) use mouse::Mouse;
 #[path = "../../../compositor/src/protocol.rs"]
 mod protocol;
+#[cfg(test)]
+#[path = "../../../compositor/src/reopen.rs"]
+mod reopen;
 mod service;
+#[cfg(test)]
+#[path = "../../../compositor/src/smoothing.rs"]
+mod smoothing;
 mod tiles;
+
+#[cfg(test)]
+pub(in crate::shell) mod test_peer {
+    pub(in crate::shell) use super::protocol::{LiveSlot, Options, Reply, Request, Rule, Zone};
+
+    pub(in crate::shell) fn request(request: Request, done: impl FnOnce(Reply) + 'static) {
+        super::Endpoint::current().unwrap().request(request, done);
+    }
+}
 
 use self::{
     protocol::*,
@@ -29,10 +47,26 @@ thread_local! {
     // GTK gesture handlers share this value. Never reload settings during
     // pointer motion or hold a duplicate model for each internal frame.
     static SNAP: Cell<bool> = const { Cell::new(true) };
+    static REMEMBER: Cell<bool> = const { Cell::new(true) };
 }
 
 pub(in crate::shell) fn snap_enabled() -> bool {
     SNAP.get()
+}
+
+pub(in crate::shell) fn remember_enabled() -> bool {
+    REMEMBER.get()
+}
+
+/// Lumen runs outside the shell process. Keep its usual size preference
+/// on other desktops without reading Aster settings on every allocation.
+pub(crate) fn remember_app_windows() -> bool {
+    (std::env::var("ASTER_NESTED").as_deref() != Ok("1")
+        && !std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .split(':')
+            .any(|id| id.eq_ignore_ascii_case("Aster")))
+        || Preferences::load().options.remember
 }
 
 /// Install the initial snap policy before launching project applications.
@@ -40,8 +74,35 @@ pub(in crate::shell) fn snap_enabled() -> bool {
 pub(in crate::shell) fn configure() {
     let prefs = Preferences::load();
     SNAP.set(prefs.options.snap);
+    REMEMBER.set(prefs.options.remember);
     if let Some(endpoint) = Endpoint::current() {
         endpoint.configure(&prefs.options);
+        if crate::session::standalone() {
+            endpoint.configure_mouse(super::mouse::load());
+        }
+    }
+}
+
+/// The compositor checks the backend again. A nested preview has no
+/// physical devices of its own and never forwards preferences to its host.
+pub(super) fn apply_mouse(value: Mouse, done: impl FnOnce(&'static str) + 'static) {
+    if !crate::session::standalone() {
+        done(super::mouse::PREVIEW);
+    } else if let Some(endpoint) = Endpoint::current() {
+        endpoint.request(Request::Mouse(value), move |reply| {
+            done(match reply {
+                Reply::Mouse {
+                    connected: false, ..
+                } => "Saved. Settings will apply when you connect a mouse.",
+                Reply::Mouse {
+                    complete: false, ..
+                } => "Saved. Some options are unavailable on this mouse.",
+                Reply::Mouse { .. } => "Mouse settings applied.",
+                _ => "Saved for the next Aster session.",
+            })
+        });
+    } else {
+        done("Saved for the next Aster session.");
     }
 }
 
@@ -146,27 +207,41 @@ pub(super) fn panel() -> gtk::Widget {
         busy: Cell::new(false),
     });
 
-    let snap = pref::group("");
-    let toggle = gtk::CheckButton::with_label(tr("Snap Windows at Screen Edges"));
-    toggle.set_widget_name("windows-snap");
-    toggle.style_context().add_class("pref-check");
-    toggle.set_active(controls.prefs.borrow().options.snap);
-    let hint = tr("Drag to an edge for half the screen, a corner for a quarter or the top to maximize. Release when the preview appears.");
-    if let Some(a) = toggle.accessible() {
-        a.set_description(hint);
+    let behavior = pref::group("");
+    behavior.style_context().add_class("window-preferences");
+    let options = controls.prefs.borrow().options.clone();
+    for (id, title, hint, active, field, message) in [
+        (
+            "windows-remember",
+            "Remember Window Positions and Sizes",
+            "Reopen windows where you closed them. App Rules take priority.",
+            options.remember,
+            (|o: &mut Options, value| o.remember = value) as fn(&mut Options, bool),
+            "Window preference saved.",
+        ),
+        (
+            "windows-snap",
+            "Snap Windows at Screen Edges",
+            "Drag to an edge for half the screen, a corner for a quarter or the top to maximize. Release when the preview appears.",
+            options.snap,
+            |o: &mut Options, value| o.snap = value,
+            "Snap preference saved.",
+        ),
+    ] {
+        let (toggle, _) = super::toggle(id, title, hint);
+        toggle.set_active(active);
+        toggle.connect_toggled(glib::clone!(@weak controls => move |button| {
+            if !button.is_sensitive() || !button.is_mapped() { return; }
+            let value = button.is_active();
+            if !controls.change(|prefs| { field(&mut prefs.options, value); Ok(()) }, message) {
+                button.set_sensitive(false);
+                button.set_active(!value);
+                button.set_sensitive(true);
+            }
+        }));
+        behavior.add(&toggle);
     }
-    toggle.connect_toggled(glib::clone!(@weak controls => move |button| {
-        if !button.is_sensitive() || !button.is_mapped() { return; }
-        let value = button.is_active();
-        if !controls.change(|prefs| { prefs.options.snap = value; Ok(()) }, "Snap preference saved.") {
-            button.set_sensitive(false);
-            button.set_active(!value);
-            button.set_sensitive(true);
-        }
-    }));
-    snap.add(&toggle);
-    snap.add(&ui::paragraph(hint, "pref-help"));
-    page.add(&snap);
+    page.add(&behavior);
 
     let views = gtk::Stack::new();
     views.set_homogeneous(false);
@@ -218,6 +293,7 @@ impl Controls {
                 .as_ref()
                 .is_some_and(|e| e.configure(&prefs.options));
         SNAP.set(prefs.options.snap);
+        REMEMBER.set(prefs.options.remember);
         let previous = self.prefs.replace(prefs);
         let refresh = {
             let current = self.prefs.borrow();
