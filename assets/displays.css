@@ -6,6 +6,29 @@
 .display-panel combobox button:hover { background-color: #3a4050; }
 .display-panel combobox:disabled button { color: #c7cbd5; }
 .display-panel .secondary { padding: 8px 12px; }
+.display-panel button:focus, .display-confirm button:focus {
+    box-shadow: inset 0 0 0 2px #ffbd96;
+}
+.display-panel button.primary:focus, .display-confirm button.primary:focus {
+    box-shadow: inset 0 0 0 2px #30201c;
+}
+window.display-confirm { background-color: #1d212b; border-radius: 14px; }
+.display-confirm-body {
+    padding: 22px;
+    border: 1px solid #596175;
+    border-radius: 14px;
+}
+.display-confirm-title { font-size: 19px; font-weight: 700; }
+.display-confirm button { min-height: 28px; padding: 8px 12px; border-radius: 9px; }
+.display-confirm button.secondary { background-color: #333b4c; }
+.display-confirm button.secondary:hover { background-color: #434e65; }
+.display-confirm progressbar trough, .display-confirm progressbar progress {
+    min-height: 5px;
+    border-radius: 5px;
+    border: 0;
+    background: #404858;
+}
+.display-confirm progressbar progress { background: #ffb38b; }
 .display-panel checkbutton { min-height: 32px; }
 .display-panel checkbutton check:checked {
     color: #30201c;
