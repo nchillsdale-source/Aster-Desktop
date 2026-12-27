@@ -28,29 +28,38 @@ BRIDGE = RUNTIME / "aster-desktop/nested.sock"
 
 
 def x11_client():
+    GLib.set_prgname("AsterPlacementProbe")
     import gi
     gi.require_version("GdkX11", "3.0")
     gi.require_version("Gtk", "3.0")
     from gi.repository import GdkX11, Gtk
 
-    def mapped(widget, _event):
-        # MapNotify and a live XID require an actual connection to the
-        # X server. Merely testing the DISPLAY variable cannot prove that.
-        native = widget.get_window()
-        assert isinstance(native, GdkX11.X11Window) and native.get_xid()
-        assert widget.get_display().get_name() == os.environ["DISPLAY"]
-        report = REPORT.with_suffix(".tmp")
-        report.write_text(os.environ["DISPLAY"])
-        report.rename(REPORT)
-        # Let the compositor finish registering the new toplevel.
-        GLib.timeout_add(200, Gtk.main_quit)
+    def settle(ms):
+        loop = GLib.MainLoop()
+        GLib.timeout_add(ms, loop.quit)
+        loop.run()
 
-    window = Gtk.Window(title="Aster X11 probe")
-    window.connect("map-event", mapped)
-    window.show_all()
-    GLib.timeout_add_seconds(5, Gtk.main_quit)
-    Gtk.main()
-    window.destroy()
+    # Use a real WM_CLASS, but vary the title and the requested launch size.
+    # A second window can only match the first by using the saved placement.
+    rectangles = []
+    for index, (width, height) in enumerate(((512, 320), (310, 226))):
+        window = Gtk.Window(title=f"Aster X11 probe {index}")
+        window.set_default_size(width, height)
+        window.show_all()
+        settle(480)
+        native = window.get_window()
+        assert isinstance(native, GdkX11.X11Window) and native.get_xid()
+        display = window.get_display()
+        assert display.get_name() == os.environ["DISPLAY"]
+        rectangles.append((*window.get_position(), *window.get_size()))
+        window.destroy()
+        display.flush()
+        settle(220)
+
+    assert rectangles[0][2] > 450 and rectangles[0] == rectangles[1], rectangles
+    report = REPORT.with_suffix(".tmp")
+    report.write_text(os.environ["DISPLAY"])
+    report.rename(REPORT)
 
 
 def live(name):
@@ -244,6 +253,9 @@ while connection.recv(4096):
             assert not {"WAYLAND_SOCKET", "XAUTHORITY"}.intersection(child)
             assert child.get("ASTER_SAFE_MODE") == ("1" if safe else None)
             assert Path(child["XDG_CONFIG_HOME"]) == (runtime / "safe" if safe else PROFILE)
+            state_dir = Path(compositor["ASTER_WINDOW_STATE_DIR"])
+            assert state_dir == Path(child["XDG_CONFIG_HOME"]) / "aster-desktop"
+            assert "ASTER_WINDOW_STATE_DIR" not in child
             display = child.get("DISPLAY")
             assert (runtime / "ready").read_text().splitlines() == [socket, display or "none"]
             if safe:
@@ -292,6 +304,11 @@ while connection.recv(4096):
                 step("r")
                 wait_for(app, REPORT.is_file, "the X11 window launched from Super+A")
                 assert REPORT.read_text() == display
+                history = (state_dir / "window-positions.json").read_text()
+                assert "Aster X11 probe" not in history and "instance" not in history
+                assert any("asterplacementprobe" in entry["app"].lower()
+                           for entry in json.loads(history)), history
+                print("Passed XWayland position and size recall", flush=True)
             if safe:
                 # A normal editing operation must reach the temporary
                 # profile and disappear with it, even when X11 is opted in.
