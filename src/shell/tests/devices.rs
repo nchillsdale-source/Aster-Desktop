@@ -73,8 +73,9 @@ fn device_controls_keyboard() {
     pump(180);
     assert!(button(&shell, "status-device").is_focus());
     send_key(&shell, key::Right);
-    assert_eq!(opened(&shell), Some(Page::Status(true)));
-    assert!(button(&shell, "status-inbox").is_focus());
+    assert_eq!(opened(&shell), Some(Page::Status(false)));
+    assert!(button(&shell, "status-tasks").is_focus());
+    assert!(named(&shell, "task-search").is_some());
     send_key(&shell, key::Left);
     assert_eq!(opened(&shell), Some(Page::Status(false)));
     let links = named(&shell, "status-links").unwrap();
