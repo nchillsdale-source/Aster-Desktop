@@ -24,12 +24,20 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 | **Desktop** | Configure [Taskbar & Dock](taskbar.md), customize the [Start Menu](launcher.md), change [Wallpaper](wallpapers.md), arrange [Widgets](widgets.md), configure [Window Management](windows.md) or adjust [Desktop Effects](windows.md#desktop-effects). |
 | **Devices** | Set up [Displays](displays.md), change [Sound](devices.md#sound), adjust [Power & Battery](devices.md#power--battery) or inspect [Graphics](wallpapers.md). |
 | **Connections** | Join a network in [Network & Wi-Fi](devices.md#network--wi-fi), pair [Bluetooth](devices.md#bluetooth) devices or review [Screen Sharing](portals.md). |
-| **Input & Access** | Add [Keyboard Layouts](layouts.md), look up [Keyboard Shortcuts](usage.md#shortcuts), adjust Accessibility or change [Language & Time](language.md). |
+| **Input & Access** | Adjust the [Mouse](devices.md#mouse), add [Keyboard Layouts](layouts.md), look up [Keyboard Shortcuts](usage.md#shortcuts), adjust Accessibility or change [Language & Time](language.md). |
 | **Apps & Tools** | Set [Default Apps](default-apps.md), choose file views and thumbnails in [Lumen](lumen.md#choose-a-file-view), configure the [Terminal](terminal.md), manage [Clipboard & Trash](tray.md) or enable XWayland in [App Compatibility](windows.md#older-x11-applications). |
 | **Projects & AI** | Choose [Project Apps](workspaces.md#project-apps), review [Workspace & AI](workspaces.md#access-and-history) permissions and [Ollama Context](usage.md#local-model-context), open [AI Tools](#find-ai-tools), enable [Local MCP](mcp-clients.md) or manage [Agent Activity](agents.md#activity-and-undo). |
 | **System** | Open [Help & Setup](#help-and-quick-setup), read the System Monitor, adjust [Lock & Sleep](packaging.md#first-login-and-recovery), use [Backup & Restore](backups.md) or verify packages in [Updates & Recovery](updates.md). |
 
 ## Everyday changes
+
+### Reopen a window where you left it
+
+Select **Desktop → Windows** to open **Window Management**. **Remember Window Positions and Sizes** starts on. Move and resize a window, close it and open the app again. See [automatic placement and App Rules](windows.md#remember-window-positions-and-sizes).
+
+### Adjust your mouse
+
+Open **Input & Access → Mouse**. Change speed, acceleration or smoothing, swap the primary button or adjust the wheel. **Use Defaults** resets all six [mouse controls](devices.md#mouse). The windowed and nested previews leave the host desktop’s input settings alone.
 
 ### Find the window renderer
 
