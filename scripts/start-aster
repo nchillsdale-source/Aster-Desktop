@@ -14,7 +14,14 @@ export PATH=/usr/bin:/usr/sbin
 # import the whole environment into systemd, D-Bus or the compositor.
 export -n CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
 
-refuse() { printf 'Aster login: %s\n' "$*" >&2; exit 1; }
+refuse() {
+    # The greeter can overwrite its session log on the next attempt.
+    # Record only the supervisor's own diagnostic, never the environment.
+    local message="Aster login: $*"
+    printf '%s\n' "$message" >&2
+    timeout 1s systemd-cat --identifier=aster-session --priority=warning <<< "$message" 2>/dev/null || :
+    exit 1
+}
 (( EUID != 0 && UID == EUID )) || refuse "Use your own display-manager login."
 [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} && -z ${WAYLAND_SOCKET:-} &&
    ${XDG_SESSION_TYPE:-} == wayland && ${XDG_CURRENT_DESKTOP:-} == Aster &&
@@ -27,15 +34,17 @@ if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} && $DBUS_SESSION_BUS_ADDRESS != "unix:pat
     refuse "A different session bus is already present."
 fi
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-seat=$(loginctl show-session "$XDG_SESSION_ID" -p User -p Active -p Seat -p Type -p Remote -p Class)
+seat=$(timeout 2s loginctl show-session "$XDG_SESSION_ID" -p User -p Active -p Seat -p Type -p Remote -p Class) ||
+    refuse "Could not verify this login with logind."
 for property in "User=$UID" Active=yes Remote=no Type=wayland Class=user; do
     grep -Fxq "$property" <<<"$seat" || refuse "No local, active graphical login."
 done
 grep -Eq '^Seat=.+$' <<<"$seat" || refuse "No local seat."
 # A per-user bus cannot safely serve two unrelated graphical sessions.
-if systemctl --user is-active --quiet graphical-session.target || ! aster_only_graphical_login; then
-    refuse "Another graphical session is active for this account."
+if systemctl --user is-active --quiet graphical-session.target; then
+    refuse "The graphical session target is already active for this account."
 fi
+aster_only_graphical_login || refuse "Could not rule out another graphical login for this account."
 for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
     # The previous compositor may have crashed. Leave stale files for
     # Wayland's normal lock-aware bind process to reclaim.
@@ -79,6 +88,7 @@ config="$profile/aster-desktop/compositor"
 # A regular COSMIC desktop and Aster must also have separate outputs.ron
 # files. These overrides apply only to the compositor, never user apps.
 COSMIC_BACKEND=kms XDG_CONFIG_HOME="$config" XDG_STATE_HOME="$state/aster-desktop/compositor" \
+    ASTER_WINDOW_STATE_DIR="$state/aster-desktop" \
     ASTER_SHELL_EXE="$shell" XDG_DATA_DIRS="$base/assets:$XDG_DATA_DIRS" \
     /usr/bin/aster-comp "${aster_options[@]}" &
 compositor=$!
