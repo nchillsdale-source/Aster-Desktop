@@ -33,7 +33,68 @@ struct Row {
     separator: bool,
     submenu: bool,
     icon: Option<String>,
-    toggle: Option<&'static str>,
+    toggle: Option<Toggle>,
+}
+
+// Use drawn marks so missing Unicode symbols in an app's font cannot
+// turn both states into the same empty box. Only the row accepts input.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Toggle {
+    radio: bool,
+    checked: Option<bool>,
+}
+
+impl Toggle {
+    fn description(self) -> &'static str {
+        crate::locale::tr(match (self.radio, self.checked) {
+            (true, Some(true)) => "Selected",
+            (true, Some(false)) => "Not selected",
+            (false, Some(true)) => "Checked",
+            (false, Some(false)) => "Unchecked",
+            (_, None) => "Mixed",
+        })
+    }
+
+    fn mark(self) -> gtk::DrawingArea {
+        let mark = gtk::DrawingArea::new();
+        mark.set_size_request(16, 16);
+        mark.set_valign(gtk::Align::Center);
+        mark.style_context().add_class("indicator-toggle");
+        mark.connect_draw(move |area, cr| {
+            let c = area.style_context().color(area.state_flags());
+            cr.set_source_rgba(c.red(), c.green(), c.blue(), c.alpha());
+            cr.set_line_width(1.5);
+            cr.set_line_join(cairo::LineJoin::Round);
+            cr.set_line_cap(cairo::LineCap::Round);
+            if self.radio {
+                cr.arc(8., 8., 6.25, 0., std::f64::consts::TAU);
+            } else {
+                cr.rectangle(2., 2., 12., 12.);
+            }
+            let _ = cr.stroke();
+            cr.set_line_width(1.9);
+            match self.checked {
+                Some(true) if self.radio => {
+                    cr.arc(8., 8., 3.4, 0., std::f64::consts::TAU);
+                    let _ = cr.fill();
+                }
+                Some(true) => {
+                    cr.move_to(4.5, 8.);
+                    cr.line_to(7., 10.5);
+                    cr.line_to(11.5, 5.5);
+                    let _ = cr.stroke();
+                }
+                None => {
+                    cr.move_to(5., 8.);
+                    cr.line_to(11., 8.);
+                    let _ = cr.stroke();
+                }
+                Some(false) => (),
+            }
+            glib::Propagation::Stop
+        });
+        mark
+    }
 }
 
 /// A single underscore marks a mnemonic. Applications encode a literal
@@ -86,12 +147,15 @@ fn rows(reply: &Variant, parent: i32) -> Option<Vec<Row>> {
             || node.child_value(2).n_children() > 0;
         let icon = data::text(&props, "icon-name").filter(|name| data::icon_name(name).is_some());
         let state = props.lookup::<i32>("toggle-state").ok()?.unwrap_or(-1);
-        let toggle = match (data::text(&props, "toggle-type").as_deref(), state) {
-            (Some("checkmark"), 1) => Some("☑"),
-            (Some("checkmark"), 0) => Some("☐"),
-            (Some("radio"), 1) => Some("◉"),
-            (Some("radio"), 0) => Some("○"),
-            (Some("checkmark" | "radio"), _) => Some("−"),
+        let toggle = match data::text(&props, "toggle-type").as_deref() {
+            Some(kind @ ("checkmark" | "radio")) => Some(Toggle {
+                radio: kind == "radio",
+                checked: match state {
+                    1 => Some(true),
+                    0 => Some(false),
+                    _ => None,
+                },
+            }),
             _ => None,
         };
         result.push(Row {
@@ -117,6 +181,7 @@ pub(super) struct Popup {
     pub(super) window: gtk::Popover,
     strip: glib::WeakRef<Strip>,
     body: gtk::Box,
+    scroll: gtk::Adjustment,
     remote: RefCell<Option<Remote>>,
     // Bounded by the 128-row wire limit and cleared on each level change.
     // Repeated LayoutUpdated signals can concern another submenu entirely.
@@ -142,8 +207,6 @@ impl Popup {
         // The strip outlives buttons that a dynamic app list may remove.
         let window = gtk::Popover::new(Some(strip));
         window.set_widget_name("app-indicator-menu");
-        window.set_position(gtk::PositionType::Top);
-        window.set_constrain_to(gtk::PopoverConstraint::None);
         if let Some((x, y)) = anchor.translate_coordinates(strip, 0, 0) {
             window.set_pointing_to(&gdk::Rectangle::new(
                 x,
@@ -154,15 +217,15 @@ impl Popup {
         }
         let body = ui::vbox(2);
         body.set_margin(6);
-        let frame = ui::scroll(&body);
+        let shell = strip.imp().shell.get().and_then(Weak::upgrade);
+        let frame = crate::panel::menu_frame(&window, &body, shell.as_deref());
         frame.set_width_request(246);
-        frame.set_max_content_height(320);
-        frame.set_propagate_natural_height(true);
         window.add(&frame);
         let menu = Rc::new(Self {
             window,
             strip: strip.downgrade(),
             body,
+            scroll: frame.vadjustment(),
             remote: RefCell::default(),
             rendered: RefCell::default(),
             overflow,
@@ -177,6 +240,11 @@ impl Popup {
                     strip.changed();
                 }
             }));
+        menu.window.connect_key_press_event(
+            glib::clone!(@weak menu => @default-return glib::Propagation::Proceed, move |_, event| {
+                menu.navigate(event)
+            }),
+        );
         menu.window.connect_hide(|window| {
             glib::idle_add_local_once(glib::clone!(@weak window => move || {
                 window.set_relative_to(gtk::Widget::NONE);
@@ -194,7 +262,56 @@ impl Popup {
         menu.window.popup();
     }
 
+    fn navigate(&self, event: &gdk::EventKey) -> glib::Propagation {
+        use gdk::{keys::constants as key, ModifierType as M};
+        use glib::Propagation::{Proceed, Stop};
+        let key = event.keyval();
+        if !matches!(key, key::Home | key::End | key::Up | key::Down)
+            || event
+                .state()
+                .intersects(M::CONTROL_MASK | M::MOD1_MASK | M::SUPER_MASK | M::SHIFT_MASK)
+        {
+            return Proceed;
+        }
+        let mut actions = Vec::new();
+        for child in self.body.children() {
+            if let Some(head) = child.downcast_ref::<gtk::Box>() {
+                actions.extend(head.children());
+            } else {
+                actions.push(child);
+            }
+        }
+        actions.retain(|w| w.is::<gtk::Button>() && w.is_sensitive() && w.is_mapped());
+        if actions.is_empty() {
+            return Proceed;
+        }
+        let at = actions.iter().position(|w| w.is_focus());
+        let last = actions.len() - 1;
+        let next = match key {
+            key::Home => 0,
+            key::End => last,
+            key::Up => at.and_then(|n| n.checked_sub(1)).unwrap_or(last),
+            _ => at.filter(|i| *i < last).map_or(0, |i| i + 1),
+        };
+        let button = &actions[next];
+        button.grab_focus();
+        if next == 0 {
+            self.scroll.set_value(self.scroll.lower());
+        } else if next == last {
+            self.scroll.set_value(self.scroll.upper());
+        }
+        // Disabled leading or trailing actions can be taller than the
+        // viewport. Keep the actual focused row visible at either end.
+        if let Some((_, y)) = button.translate_coordinates(&self.body, 0, 0) {
+            let low = f64::from(y + self.body.margin_top());
+            self.scroll
+                .clamp_page(low, low + f64::from(button.allocated_height()));
+        }
+        Stop
+    }
+
     fn clear(&self) {
+        self.scroll.set_value(self.scroll.lower());
         self.rendered.take();
         for child in self.body.children() {
             self.body.remove(&child);
@@ -455,6 +572,11 @@ impl Popup {
         }
         self.rendered.replace(rows);
         self.body.show_all();
+        // The initial popup only contains a loading label. Focus a real
+        // control once this level arrives, never on ordinary live updates.
+        if self.window.is_mapped() {
+            self.body.child_focus(gtk::DirectionType::TabForward);
+        }
     }
 
     fn action_widget(self: &Rc<Self>, row: &Row, depth: usize) -> gtk::Widget {
@@ -466,10 +588,13 @@ impl Popup {
         button.set_sensitive(row.enabled && (!row.submenu || depth < DEPTH));
         if let Some(a) = button.accessible() {
             a.set_name(&row.label);
+            if let Some(toggle) = row.toggle {
+                a.set_description(toggle.description());
+            }
         }
         let line = ui::hbox(8);
         if let Some(toggle) = row.toggle {
-            line.add(&ui::label(toggle, "indicator-toggle"));
+            line.add(&toggle.mark());
         } else if let Some(icon) = &row.icon {
             line.add(&ui::icon(icon, 16));
         }
