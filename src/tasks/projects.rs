@@ -373,13 +373,7 @@ impl Tasks {
             button.set_tooltip_text(Some(&name));
             rows.add(&button);
         }
-        if state.names.len() > 4 {
-            let scroll = ui::scroll(&rows);
-            scroll.set_min_content_height(180);
-            page.add(&scroll);
-        } else {
-            page.add(&rows);
-        }
+        page.add(&rows);
         stack.add_named(&page, "assign");
         page.show_all();
         stack.set_visible_child_name("assign");
