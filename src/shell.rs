@@ -12,7 +12,7 @@ mod palette;
 mod projects;
 mod session;
 mod settings;
-pub(crate) use settings::windows::send_effects;
+pub(crate) use settings::windows::{remember_app_windows, send_effects};
 mod stack;
 mod status;
 mod welcome;
@@ -779,6 +779,7 @@ impl Shell {
         // A mapped layer can have an entry focused already. Advancing the
         // tab chain here would silently move the caret to the close button.
         match page {
+            Page::Status(true) => self.notifications.focus_close(),
             Page::Overview => self.focus_overview(),
             Page::Calendar => self.calendar.focus_selected(),
             Page::Guide(_) => {
