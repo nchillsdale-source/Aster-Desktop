@@ -38,22 +38,49 @@ aster_compositor_options() {
     : "${aster_options[@]}"
 }
 
-# A lingering user manager can outlive the greeter. Only the supervisor
-# that started the shared graphical target may stop it, and never while
-# another graphical login for this user is present. Text consoles, SSH
-# sessions and the user manager itself do not need a desktop portal.
-aster_only_graphical_login() {
-    local list session type
-    local -a ids
-    list=$(timeout 2s loginctl show-user "$UID" --property=Sessions --value) || return 1
-    read -r -a ids <<< "$list"
-    for session in "${ids[@]}"; do
-        [[ $session != "$XDG_SESSION_ID" ]] || continue
-        [[ $session =~ ^[a-zA-Z0-9_]+$ ]] || return 1
-        type=$(timeout 2s loginctl show-session "$session" --property=Type --value) || return 1
-        case $type in
-            tty|unspecified) ;;
+# A wallet helper can leave a signed-out desktop listed for the entire
+# boot. A desktop on a different VT is inactive too, but still owns its
+# services. Only accept a graphical peer if logind says it is both closing
+# and inactive. Read the named properties together, in any order.
+aster_peer_is_clear() {
+    local key value type='' state='' active=''
+    while IFS='=' read -r key value; do
+        [[ -n $value ]] || return 1
+        case $key in
+            Type)   [[ -z $type ]] || return 1; type=$value ;;
+            State)  [[ -z $state ]] || return 1; state=$value ;;
+            Active) [[ -z $active ]] || return 1; active=$value ;;
             *) return 1 ;;
         esac
+    done <<< "$1"
+    case $type in
+        tty|unspecified) return 0 ;;
+        wayland|x11) [[ $state == closing && $active == no ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# Shared by login and sign-out. If a peer disappears between enumeration
+# and inspection, check a fresh list once. Never assume a failed lookup
+# means that a desktop has gone away.
+aster_only_graphical_login() {
+    local attempt list session info
+    local -a ids
+    for attempt in 1 2; do
+        list=$(timeout 2s loginctl show-user "$UID" --property=Sessions --value) || return 1
+        [[ $list != *$'\n'* ]] || return 1
+        read -r -a ids <<< "$list"
+        (( ${#ids[@]} )) || return 1
+        for session in "${ids[@]}"; do
+            [[ $session != "$XDG_SESSION_ID" ]] || continue
+            [[ $session =~ ^[a-zA-Z0-9_]+$ ]] || return 1
+            if ! info=$(timeout 2s loginctl show-session "$session" \
+                --property=Type --property=State --property=Active); then
+                (( attempt == 1 )) || return 1
+                continue 2
+            fi
+            aster_peer_is_clear "$info" || return 1
+        done
+        return 0
     done
 }
