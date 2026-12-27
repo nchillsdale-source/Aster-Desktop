@@ -25,7 +25,7 @@ fn preset_names_profiles_and_small_previews() {
         assert_eq!(old.playback.fps, 20);
         let mut data = scene.preview;
         let thumbnail = cairo::ImageSurface::create_from_png(&mut data).unwrap();
-        assert_eq!((thumbnail.width(), thumbnail.height()), (344, 144));
+        assert_eq!((thumbnail.width(), thumbnail.height()), (688, 288));
         // A duplicated include path can otherwise show two different
         // labels for the very same poster or background.
         for previous in &SCENES[..index] {
