@@ -2,20 +2,37 @@
 
 Aster’s tray is shared across [project workspaces](workspaces.md). Drag a button onto another tray button to reorder it. **Aster Settings → Taskbar & Dock → Items** controls which buttons appear. Hiding a button leaves its service running. Click the clock for the [calendar](calendar.md).
 
-## System and notifications
+The monitor icon and the bell open separate panels. You can show, hide and reorder them independently. Hiding a button leaves its keyboard shortcuts available.
 
-Click **System and Notifications** or press **Ctrl+Alt+N**. Unread messages open **Notifications** first. Otherwise the panel opens **System**. Use the tabs to switch. Opening System leaves unread counts intact.
+## Notifications
 
-### Notifications
+Click the bell or press **Ctrl+Alt+N**. The inbox opens with keyboard focus on **Close**. Opening System Monitor leaves the unread count intact.
 
+- Banners appear on the right, above a bottom taskbar or Dock and below a top one. They leave space for the panel to reappear when it is hidden.
 - **Notifications** marks messages read while the inbox is open. Use **×** to dismiss one or **Clear All** to empty the inbox. Aster keeps up to 32 messages in memory for this session. Transient messages disappear on expiry.
 - **Do Not Disturb** silences Aster banners and calendar sounds for this session. Messages still arrive. Open the clock to snooze or dismiss a reminder. Clearing a notification leaves the reminder itself alone.
 - Calendar notices work in both modes. In the ordinary `./run` preview Plasma handles application notifications independently. In `./run --nested`, Aster accepts app messages on the private session bus when the notification service name is free. It never replaces another owner or imports Plasma history.
 - Treat app names and messages as untrusted text. Aster omits images and app actions. Banners take no input and are suppressed while an Aster popup is open.
 
-### System
+## System Monitor
 
-**Aster Settings → System → System Monitor** opens the same device snapshot. Use **Refresh** to sample again. The page shows processor use over a short interval, RAM, free space on `/`, local network link status and available power information. Aster does not poll in the background or contact a server to test internet access.
+Click the monitor icon or open **Aster Settings → System → System Monitor**. You can search Settings for **system info**, **GPU memory use**, **temperature** or **task manager**. Use the arrow keys on **Overview** and **Tasks** to switch tabs. The tray overview also has shortcuts to Network, Bluetooth, Sound, Power and Screen Sharing.
+
+### Overview
+
+Use **Refresh** for a new snapshot. Aster samples processor use over a short interval and shows RAM, free space on `/`, local network link status and available power information. It reads local counters on demand. Opening the panel makes no internet probe.
+
+Aster displays GPU names, load, used and total video memory, and CPU and GPU temperatures when the driver supplies them. Available fields vary by device. Shared graphics memory may have no separate VRAM counter. Values come from local Linux device and sensor files and, on supported NVIDIA systems, a time-limited `nvidia-smi` query. An AMD **Tctl** value is a control temperature and may differ from the die temperature. Missing readings remain unavailable.
+
+### Tasks
+
+Search by task name or PID. Select a column heading to sort by name, PID, CPU or memory. Press **Enter** in the search field to select the exact PID when present, or the first match. The list samples your processes on opening and on **Refresh**. It scans up to 4,096 process entries and marks a partial list. A reading of 100% CPU represents one logical processor. Resident memory can include pages shared with other processes.
+
+A full Aster login allows **End Task…** for eligible tasks owned by your account. Preview sessions are read-only. Aster protects its own session and requires a verifiable process identity. If session protection cannot be verified, the list remains available in read-only mode.
+
+Save your work first. Select a task, choose **End Task…** and check both the name and the PID. **Cancel** starts focused. **Escape** or switching away cancels the pending confirmation. Confirming **End Task** asks that process to exit with `SIGTERM`. An app can lose unsaved work or ignore the signal. Aster rechecks the process and uses its kernel handle to avoid targeting a reused PID. Use **Refresh** to check again.
+
+### Memory and sound
 
 **Memory by App** groups resident RAM by short Linux process name. Ollama is highlighted when detected. The initial five groups expand with **Show More**, up to 64 groups from the first 4,096 visible processes. Aster reads process names and resident counts without inspecting command lines or environment variables. Shared pages can count more than once, similar names can merge and GPU memory is excluded. Bars compare groups with the largest group.
 
