@@ -74,10 +74,10 @@ fn popup(strip: &Tasks) -> gtk::Popover {
     pump(180);
     let menu = strip.menu.upgrade().expect("opened task menu");
     assert!(menu.is_mapped());
-    let (minimum, _) = menu.preferred_height();
+    let (_, natural) = menu.preferred_height();
     assert!(
-        menu.allocated_height() >= minimum && minimum > 80,
-        "popup clipped to {} instead of {minimum}",
+        menu.allocated_height() >= natural && natural > 80,
+        "popup clipped to {} instead of {natural}",
         menu.allocated_height()
     );
     menu
