@@ -15,14 +15,15 @@ Press **Ctrl+Alt+S**, open **System → Backup & Restore**. Use a portable JSON 
 | Terminal | Size and position percentages, font size and opacity |
 | Home wallpaper playback | Fit, smoothing, sampling rate and pause state |
 | Tool windows | Size, position, snapping and maximized state of Aster tools |
+| Mouse | Pointer speed, acceleration, smoothing, primary button, wheel direction and scroll speed |
 | Desktop Effects | Wobble, strength, damping, drag opacity, animation styles and duration |
 | Accessibility | Interface text size, high contrast and reduced motion |
 | Language and dates | English or Spanish, date order and the first day of the week |
 | Lumen File Views | Preferred layout and the icon size and spacing for each of the five views |
 
-All groups are independent. Backups created before Desktop Effects or Lumen File Views were available leave those settings alone. When transferring preferences to an older Aster version, omit groups that version does not recognize.
+All groups are independent. An older backup leaves any settings groups it does not contain alone, including Mouse. When transferring preferences to an older Aster version, omit groups that version does not recognize.
 
-Automatic lock, display configurations, network profiles, account-wide application defaults, Quick Setup status and thumbnail permissions stay on the original machine. Project search access, terminal text sharing, session handoffs and model refresh choices also stay local.
+Automatic window history, app placement rules, automatic lock, display configurations, network profiles, account-wide application defaults, Quick Setup status and thumbnail permissions stay on the original machine. Project search access, terminal text sharing, session handoffs and model refresh choices also stay local.
 
 The file contains plain text. It excludes projects, private paths, personal notes, calendar entries, clipboard history, app pins and favorites, font names, wallpaper art, credentials, AI history, commands and approvals. Home settings refer to the Home workspace, even if you export while working in a project. Keep separate copies of any personal files you need.
 
