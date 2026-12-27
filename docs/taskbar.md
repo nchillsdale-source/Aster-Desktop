@@ -2,9 +2,9 @@
 
 Press **Ctrl+Alt+P**, right-click unused panel space or run `./run --taskbar` to open the standalone editor. You can also use **Aster Settings → Desktop → Taskbar & Dock**. Right-click the Aster symbol for [Start settings](launcher.md).
 
-Choose **Appearance** to switch layouts and preview the screen edge, alignment, icon size, spacing and opacity. **Behavior** controls when the panel hides and reappears. **Items** lets you show or hide individual shortcuts, tray controls and clock details. On smaller displays, scroll the editor to reach the lower controls. **Done** closes the standalone editor.
+Choose **Appearance** to switch layouts, resize the bar and change the font. **Behavior** controls when the panel hides and reappears. **Items** lets you show or hide shortcuts, tray icons and clock details. On smaller displays, scroll the editor to reach the lower controls. **Done** closes the standalone editor.
 
-Changes apply immediately across all workspaces in this profile. **Reset Defaults** restores both layouts and their shared settings. Your pins, shortcut order and tray order stay intact.
+Changes apply immediately across all workspaces in this profile. **Reset Defaults** restores both layouts and their shared settings. It keeps your pins, shortcut order, tray order and individual app icon choices.
 
 ## Two starting layouts
 
@@ -12,13 +12,18 @@ Changes apply immediately across all workspaces in this profile. **Reset Default
 | --- | --- | --- |
 | Shape | Full width | Rounded, content-sized |
 | Starting alignment | Left | Center |
+| Starting bar height | 57 px | 65 px |
 | Starting icon size | 19 px | 31 px |
 | Labels | Shown | Hidden |
 | Hover magnification | Off | On |
 | Opacity | 100% | 92% |
 | Screen gap | Flush | 12 px |
 
-The two layouts remember separate alignment, size, spacing, opacity, labels and magnification. Screen edge, visibility, timing and visible items are shared. Choose **Bottom** or **Top**. On a traditional bar, alignment moves the Start and task buttons in the space left by the tray. On a Dock, it moves the entire Dock. The Dock's gap adjusts the distance from the screen edge.
+The two layouts remember separate alignment, height, fonts, icon size, spacing, opacity, labels and magnification. Screen edge, visibility, timing and visible items are shared. Choose **Bottom** or **Top**. On a traditional bar, alignment moves the Start and task buttons in the space left by the tray. On a Dock, it moves the entire Dock. The Dock's gap adjusts the distance from the screen edge.
+
+Under **Appearance → Size and Appearance**, set **Bar Height** from 40 to 112 logical pixels. Large icons, magnification and larger text can raise the minimum height to keep everything visible. To make the bar slimmer, you can also reduce **Icon Size** or turn off **Magnify on Hover**.
+
+Under **Appearance → Labels and Clock**, choose an installed **Font Family**, adjust **Font Size** from 11 to 22 px and choose a **Weight**. The clock follows these settings even when **Show Labels** is off. Accessibility text scaling still applies. Select **Aster Default** to return to the built-in font family.
 
 Icons can range from 16 to 40 logical pixels. Spacing ranges from 0 to 12 px, opacity from 35% to 100%, and the Dock gap from 0 to 30 px. Hover magnification reserves its enlarged space so neighboring controls stay under the pointer. The tray uses smaller icons. Compact windows can temporarily suppress labels and magnification and limit icon size or spacing to keep controls reachable. Your full-size preferences remain saved.
 
@@ -67,7 +72,15 @@ In the Aster login or nested desktop, each application window and each Aster too
 
 When a tool, menu or terminal covers an app, the first click on the app’s task brings it forward with keyboard focus. The tool stays open behind it with its form intact. Temporary menus close and the drop-down terminal hides. Press **F12** to return to the same terminal tabs.
 
-**Items** controls Search Apps, Projects, Agents, Terminal, Assistant, Widgets, Lumen Files, Clipboard, Recycle Bin, System & Notifications, Keyboard Shortcuts and Clock. The clock has separate date and 24-hour controls. Hiding a button leaves its shortcut and service active. To pause clipboard collection or silence banners, use the [tray controls](tray.md). Start and the sliders remain available.
+### Choosing tray icons
+
+Open **Taskbar & Dock → Items**. These choices apply to both layouts.
+
+- **System Tray** lets you hide **System Monitor** and **Notifications** separately. The monitor opens system information and tasks. The bell or **Ctrl+Alt+N** opens Notifications. You can also hide the settings, keyboard, clipboard and Recycle Bin icons. In an Aster login you can hide **Session & Power** and still reach it with **Ctrl+Alt+Delete**.
+- **App Tray Icons** lists icons registered by apps. Uncheck an app to hide its icon while the app keeps running. Aster saves choices for apps that provide a stable StatusNotifierItem ID. An icon marked **this session** has no stable ID, so its choice lasts only until the app unregisters it or the session ends. Turn off **Show App Icons** to hide the whole group and keep your individual choices.
+- **Clock** controls the clock, date and 24-hour format. **Apps & Tools** controls Search Apps, Projects, Agents, Terminal, Assistant, Widgets and Lumen Files.
+
+Hiding a button leaves its shortcut and service active. To pause clipboard collection or silence banners, use the [tray controls](tray.md). If you hide the settings icon, press **Ctrl+Alt+S** to open Settings or **Ctrl+Alt+P** to return directly to this editor.
 
 Click the keyboard button to review shortcuts. **Ctrl+Alt+K** requests or releases shortcut capture while Aster has focus. Availability depends on the compositor. The session button toggles fullscreen in the windowed preview (**F11**) or closes the desktop in nested Aster.
 
@@ -96,7 +109,7 @@ Hovering a panel button briefly displays its label above open Aster popups. That
 
 ## Maintenance
 
-`taskbar.json` in the [profile root](usage.md#files-and-limitations) stores layouts and shared preferences. `tray-order.json` stores tray order. Home keeps shortcuts, pins and favorites in `launcher.json` and its launch list in `project-apps.json`. Named projects use the same filenames under `projects/<id>/`.
+`taskbar.json` in the [profile root](usage.md#files-and-limitations) stores layouts and shared preferences. `tray-order.json` stores tray order. `hidden-indicators.json` stores hidden app IDs. Settings backups include panel height, font size, weight and the built-in visibility choices. Installed font families and individual app IDs stay local. Home keeps shortcuts, pins and favorites in `launcher.json` and its launch list in `project-apps.json`. Named projects use the same filenames under `projects/<id>/`.
 
 The model and policy live in `src/panel/model.rs`. The event-driven timers are in `src/panel/visibility.rs`. The preferences UI is in `src/panel/preferences.rs`. `src/tasks/` maps application IDs to pins and live tasks. `src/windows/` owns the Wayland protocol connection. `src/nested.rs` assigns surface roles and `src/shell/layout.rs` coordinates input regions, geometry and focus.
 
