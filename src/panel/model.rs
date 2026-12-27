@@ -22,30 +22,58 @@ pub enum Align {
     Right,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weight {
+    #[default]
+    Default,
+    Regular,
+    Bold,
+}
+
+// A font family is a single quoted CSS value. Reject control characters,
+// delimiters and escaped quotes from hand-edited profiles or font metadata.
+pub(super) fn family_name(family: &str) -> bool {
+    !family.is_empty()
+        && family.len() <= 128
+        && family.trim() == family
+        && !family.contains(['"', '\\', ';', '{', '}'])
+        && !family.chars().any(char::is_control)
+}
+
 /// Remember a separate appearance for each preset. Switching to the Dock
 /// and back should restore the taskbar exactly as its owner left it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
     pub align: Align,
+    pub height: i32,
     pub size: i32,
     pub spacing: i32,
     pub opacity: i32,
     pub labels: bool,
     pub zoom: bool,
     pub gap: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub font_family: String,
+    pub font_size: i32,
+    pub font_weight: Weight,
 }
 
 impl Default for Look {
     fn default() -> Self {
         Self {
             align: Align::Left,
+            height: 57,
             size: 19,
             spacing: 3,
             opacity: 100,
             labels: true,
             zoom: false,
             gap: 0,
+            font_family: String::new(),
+            font_size: 13,
+            font_weight: Weight::Default,
         }
     }
 }
@@ -54,16 +82,38 @@ impl Look {
     fn dock() -> Self {
         Self {
             align: Align::Center,
+            height: 65,
             size: 31,
             spacing: 4,
             opacity: 92,
             labels: false,
             zoom: true,
             gap: 12,
+            ..Self::default()
         }
     }
 
+    // Old profiles lack the new size controls. A layout restore may also
+    // leave only the local font family. Fill both from Dock defaults.
+    fn read_dock<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut fields = serde_json::Map::deserialize(input)?;
+        if let serde_json::Value::Object(defaults) =
+            serde_json::to_value(Self::dock()).map_err(D::Error::custom)?
+        {
+            for (name, value) in defaults {
+                fields.entry(name).or_insert(value);
+            }
+        }
+        serde_json::from_value(serde_json::Value::Object(fields)).map_err(D::Error::custom)
+    }
+
     fn normalize(&mut self) {
+        self.height = self.height.clamp(40, 112);
+        self.font_size = self.font_size.clamp(11, 22);
+        if !family_name(&self.font_family) {
+            self.font_family.clear();
+        }
         self.size = self.size.clamp(16, 40);
         self.spacing = self.spacing.clamp(0, 12);
         self.opacity = self.opacity.clamp(35, 100);
@@ -71,11 +121,12 @@ impl Look {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub dock: bool,
     pub bar_style: Look,
+    #[serde(deserialize_with = "Look::read_dock")]
     pub dock_style: Look,
     pub top: bool,
     pub visibility: Visibility,
@@ -97,7 +148,11 @@ pub struct Settings {
     pub keyboard: bool,
     pub clipboard: bool,
     pub trash: bool,
+    pub tray_settings: bool,
+    pub indicators: bool,
+    pub system: bool,
     pub status: bool,
+    pub session: bool,
     pub clock: bool,
     pub date: bool,
     pub hours24: bool,
@@ -127,7 +182,11 @@ impl Default for Settings {
             keyboard: true,
             clipboard: true,
             trash: true,
+            tray_settings: true,
+            indicators: true,
+            system: true,
             status: true,
+            session: true,
             clock: true,
             date: true,
             hours24: false,
@@ -135,7 +194,27 @@ impl Default for Settings {
     }
 }
 
+// Older profiles used one button for both panels. Honor its visibility
+// until the user chooses two independent settings for the first time.
+#[derive(Default, Deserialize)]
+struct Profile {
+    system: Option<bool>,
+    #[serde(flatten)]
+    settings: Settings,
+}
+
+impl Profile {
+    fn preferences(mut self) -> Settings {
+        self.settings.system = self.system.unwrap_or(self.settings.status);
+        self.settings.normalized()
+    }
+}
+
 impl Settings {
+    pub(super) fn load() -> Self {
+        crate::config::load::<Profile>("taskbar").preferences()
+    }
+
     pub fn look(&mut self) -> &mut Look {
         if self.dock {
             &mut self.dock_style
@@ -144,11 +223,11 @@ impl Settings {
         }
     }
 
-    pub fn style(self) -> Look {
+    pub fn style(&self) -> &Look {
         if self.dock {
-            self.dock_style
+            &self.dock_style
         } else {
-            self.bar_style
+            &self.bar_style
         }
     }
 
@@ -273,5 +352,78 @@ mod tests {
         assert_eq!(saved.style().size, 40);
         let json = serde_json::to_vec(&saved).unwrap();
         assert_eq!(serde_json::from_slice::<Settings>(&json).unwrap(), saved);
+    }
+
+    #[test]
+    fn a_hidden_combined_button_stays_hidden_until_individually_changed() {
+        let load = |raw| serde_json::from_str::<Profile>(raw).unwrap().preferences();
+        assert_eq!(load("{}"), Settings::default());
+        let legacy = load(r#"{"status":false}"#);
+        assert!(!legacy.status && !legacy.system);
+        assert!(legacy.tray_settings && legacy.indicators && legacy.session);
+        let monitor = load(r#"{"status":false,"system":true}"#);
+        assert!(!monitor.status && monitor.system);
+        let inbox = load(r#"{"status":true,"system":false}"#);
+        assert!(inbox.status && !inbox.system);
+        assert_eq!(load(&serde_json::to_string(&inbox).unwrap()), inbox);
+    }
+
+    #[test]
+    fn separate_heights_and_fonts_normalize_and_round_trip() {
+        let dock = serde_json::from_str::<Profile>(
+            r#"{"dock":true,"dock_style":{"font_family":"Noto Sans"}}"#,
+        )
+        .unwrap()
+        .preferences();
+        assert_eq!(
+            dock.style(),
+            &Look {
+                font_family: "Noto Sans".to_owned(),
+                ..Look::dock()
+            }
+        );
+        let mut p = serde_json::from_str::<Profile>(
+            r#"{"bar_style":{"height":1,"font_family":"Noto Sans","font_size":8,"font_weight":"bold"},
+                "dock_style":{"height":300,"font_family":"Atkinson Hyperlegible","font_size":99,"font_weight":"regular"},
+                "indicators":false,"session":false,"tray_settings":false}"#,
+        ).unwrap().preferences();
+        assert_eq!((p.style().height, p.style().font_size), (40, 11));
+        assert_eq!(p.style().font_family, "Noto Sans");
+        assert_eq!(p.style().font_weight, Weight::Bold);
+        p.dock = true;
+        assert_eq!((p.style().height, p.style().font_size), (112, 22));
+        assert_eq!(p.style().font_family, "Atkinson Hyperlegible");
+        assert_eq!(p.style().font_weight, Weight::Regular);
+        p.look().height = 76;
+        assert_eq!(p.bar_style.height, 40);
+        assert!(!p.indicators && !p.tray_settings && !p.session);
+        let saved = serde_json::to_vec(&p).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Profile>(&saved)
+                .unwrap()
+                .preferences(),
+            p
+        );
+    }
+
+    #[test]
+    fn hand_edited_font_names_cannot_inject_panel_styles() {
+        assert!(family_name("游ゴシック"));
+        assert!(family_name("B612 Mono"));
+        for name in [
+            "",
+            " x",
+            "a\nb",
+            "bad\0font",
+            "a\\b",
+            "Name\"; color: red;",
+            "a}",
+            &"a".repeat(129),
+        ] {
+            assert!(!family_name(name));
+            let mut p = Settings::default();
+            p.look().font_family = name.to_owned();
+            assert!(p.normalized().style().font_family.is_empty());
+        }
     }
 }
