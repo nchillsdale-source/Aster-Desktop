@@ -17,6 +17,20 @@ Use a tool’s title bar or press **Alt+F9** to minimize, **Alt+F10** to maximiz
 
 Minimizing **Agent Center** keeps the draft but clears a pending [Project Actions review](usage.md#approvals-and-recovery). Review the change again before applying it or running a command. Actions already approved and started continue.
 
+## Remember window positions and sizes
+
+Under **Desktop → Windows**, **Remember Window Positions and Sizes** starts on. Move a window, resize it, close it and open the app again. Aster reuses the last position and size, including across Aster logins. A snapped or maximized window reopens in that state. Restoring a maximized window brings back its previous size.
+
+After snapping to one side, drag the inside edge to set the width. Minimize the window and bring it back, or maximize it and restore it. The outside edge stays in place and the window keeps your width. With position memory enabled, closing and reopening the app also keeps that width. Snap it again to use the preset size.
+
+- Each ordinary app window needs a stable application ID. Settings, Assistant and other Aster tools have separate histories. Short-lived dialogs stay with their parent.
+- Aster remembers up to eight recent placements per app and 128 in total. It uses the most recently closed available position first. A second window can use another position while the first is open.
+- If the previous display is still available, Aster can return the window there. An explicit workspace launch takes priority. If the display is gone, Aster fits the window on the current display. Positions scale with the usable area, including the space reserved for the panel. App size limits still apply.
+- An [App Rule](#remember-a-position-for-one-application) takes priority over automatic placement. Turn off remembering to stop saving and applying automatic placements. Existing positions remain available if you turn it back on. Apps can also choose their own startup size.
+- The windowed preview remembers its own tools. The nested desktop uses a separate profile. Only an Aster session manages the other applications in that session.
+
+Automatic placement stores app IDs, display connectors, geometry and window state locally. It does not save window titles, document names or contents, start apps at login or reopen files. The Aster login keeps its history in `$XDG_STATE_HOME/aster-desktop/window-positions.json` (normally `~/.local/state/aster-desktop/window-positions.json`). It stays out of portable backups.
+
 ## Desktop Effects
 
 Open **Aster Settings → Desktop → Desktop Effects**. The sidebar shortens the name to **Effects**. You can also search Settings for **wobble** or **opacity**. Try dragging the Settings title bar, then minimize, restore and maximize the window. Changes apply as you edit and are shared by all projects in this profile.
@@ -34,7 +48,7 @@ Open **Aster Settings → Desktop → Desktop Effects**. The sidebar shortens th
 | **Maximize** | Zoom | Choose **Off**, **Zoom**, **Fade** or **Spring** for a small bounce. |
 | **Duration** | 200 ms | Set 80–500 ms for both window transitions. Wobble uses its own spring settings. |
 
-Restoring a window uses the matching transition. Selecting **Off** on one row makes only that operation and its restore instant. With the keyboard, move focus to a style and press **Space** to choose it. **Use Defaults** resets the effects page.
+**Minimize** controls how a window disappears. **Maximize** also controls how it returns from the taskbar or Dock and how it leaves a maximized state. For example, choose **Fade** for Minimize and **Spring** for Maximize to fade out and bounce back at the previous size. Set either row to **Off** for an instant transition in that direction. With the keyboard, move focus to a style and press **Space** to choose it. **Use Defaults** resets the effects page.
 
 **Aster Settings → Input & Access → Accessibility → Reduce Motion** pauses wobble and both transitions. Your choices stay visible and resume when you turn Reduce Motion off. Drag opacity still applies. To keep windows fully visible as you move them, choose **100%** or disable Desktop Effects.
 
