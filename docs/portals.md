@@ -1,6 +1,6 @@
 # Screenshots and screen sharing
 
-Open **Aster Settings → Connections → Screen Sharing** or press **Ctrl+Alt+N** and choose **System → Sharing** in an independent Aster login. Both the Plasma window and the nested Aster preview leave capture to your existing desktop. They never request access to its screens.
+Open **Aster Settings → Connections → Screen Sharing** or select the monitor icon in the tray and choose **Sharing** in an independent Aster login. Both the Plasma window and the nested Aster preview leave capture to your existing desktop. They never request access to its screens.
 
 **Allow Aster capture tools this session** starts enabled at login. Turn it off to cancel a pending Aster request, end an active sharing test and disable Aster’s screenshot shortcut. This switch affects Aster only. Your browser, meeting app and recorder manage separate permissions.
 
