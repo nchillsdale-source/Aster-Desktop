@@ -40,7 +40,9 @@ pub(super) enum Request {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Update {
     pub layout: Layout,
-    pub confirming: bool,
+    /// GLib monotonic time is shared between processes on this machine.
+    /// The UI can show the actual time left after a slow monitor resync.
+    pub confirm_by_us: Option<i64>,
     pub message: String,
 }
 
@@ -204,10 +206,10 @@ impl Channel {
         serde_json::from_slice(&buf[..n as usize]).map_err(|_| CLOSED)
     }
 
-    fn update(&self, layout: &Layout, confirming: bool, message: &str) -> Result<()> {
+    fn update(&self, layout: &Layout, confirm_by_us: Option<i64>, message: &str) -> Result<()> {
         self.send(&Update {
             layout: layout.clone(),
-            confirming,
+            confirm_by_us,
             message: message.into(),
         })
     }
@@ -221,20 +223,29 @@ impl Channel {
 }
 
 fn keep(wire: &mut Wire, parent: &Channel, trial: &Layout) -> Result<bool> {
+    let confirm_by_us = glib::monotonic_time() + SECONDS as i64 * 1_000_000;
     let deadline = Instant::now() + Duration::from_secs(SECONDS);
-    parent.update(trial, true, "")?;
+    parent.update(trial, Some(confirm_by_us), "")?;
     while Instant::now() < deadline {
         let ready = wire.wait(parent.0.as_raw_fd(), Some(deadline))?;
-        // Changes from another display client or a hotplug invalidate
-        // the prompt. Never confirm an incomplete batch or an old serial.
-        if wire.snapshot().is_some_and(|now| now != *trial) {
+        // KMS can reannounce an identical layout after a mode switch (for
+        // example on a connector property change). A new serial alone is
+        // not a new layout. Compare every head, including its connection
+        // identity, modes and current settings, without resetting the timer.
+        let current = wire.snapshot();
+        if current
+            .as_ref()
+            .is_some_and(|now| now.outputs != trial.outputs)
+        {
             return Ok(false);
         }
         if ready {
+            // The UI replies to the original prompt. Keep sends no modeset.
+            // A rollback still uses the latest complete compositor serial.
             let request = parent.receive::<Request>()?;
             return Ok(matches!(request,Request::Keep(id) if id==trial.serial)
                 && Instant::now() < deadline
-                && wire.snapshot().as_ref() == Some(trial));
+                && current.is_some());
         }
     }
     Ok(false)
@@ -322,7 +333,7 @@ fn serve(parent: &Channel, scope: Scope, mut wire: Wire) -> Result<()> {
     loop {
         if let Some(current) = wire.snapshot() {
             if last.as_ref() != Some(&current) {
-                parent.update(&current, false, message)?;
+                parent.update(&current, None, message)?;
                 last = Some(current);
                 message = CHANGED;
             }
