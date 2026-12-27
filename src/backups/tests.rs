@@ -183,8 +183,7 @@ fn restoring_absent_styles_returns_the_dock_to_its_own_defaults() {
     write(root, "taskbar", customized.clone());
     Plan::queue(root, defaults).unwrap();
     recovery::start(root).unwrap();
-    // Settings::default() supplies a dedicated centered Dock. A lingering
-    // empty dock_style instead deserializes as the left-aligned taskbar.
+    // Preserve extension keys without leaving empty style objects behind.
     assert_eq!(
         read(root, "taskbar"),
         json!({"bar_style":{"private":"untouched"}})
@@ -195,6 +194,67 @@ fn restoring_absent_styles_returns_the_dock_to_its_own_defaults() {
 }
 
 #[test]
+fn portable_panel_appearance_and_tray_settings_upgrade_complete_v1_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "taskbar",
+        json!({
+            "bar_style": {"font_family":"private","font_size":18,"font_weight":"bold","height":82},
+            "dock_style": {"font_size":12,"height":45,"font_weight":"regular"},
+            "status":false,"system":true,"tray_settings":false,"session":false,"indicators":false
+        }),
+    );
+    let current = recovery::collect(root, &[Group::Taskbar]).unwrap();
+    assert!(!serde_json::to_string(&current).unwrap().contains("private"));
+    let fields = &current.settings["taskbar"];
+    assert_eq!(fields["dock_style.height"], 45);
+    assert_eq!(fields["bar_style.font_size"], 18);
+    assert_eq!(fields["bar_style.font_weight"], "bold");
+    assert_eq!(fields["system"], true);
+    assert_eq!(fields["status"], false);
+    let mut legacy = serde_json::to_value(&current).unwrap();
+    for key in [
+        "bar_style.height",
+        "bar_style.font_size",
+        "bar_style.font_weight",
+        "dock_style.height",
+        "dock_style.font_size",
+        "dock_style.font_weight",
+        "system",
+        "tray_settings",
+        "session",
+        "indicators",
+    ] {
+        legacy["settings"]["taskbar"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+    }
+    let upgraded = serde_json::from_value::<Snapshot>(legacy.clone()).unwrap();
+    upgraded.validate().unwrap();
+    assert!(upgraded.settings["taskbar"]["system"].is_null());
+    legacy["settings"]["taskbar"]["session"] = json!(true);
+    assert!(serde_json::from_value::<Snapshot>(legacy)
+        .unwrap()
+        .validate()
+        .is_err());
+    Plan::queue(root, upgraded).unwrap();
+    recovery::start(root).unwrap();
+    assert_eq!(
+        read(root, "taskbar"),
+        json!({"status":false,"bar_style":{"font_family":"private"}})
+    );
+    Plan::queue(root, Plan::load(root).unwrap().undo.unwrap()).unwrap();
+    recovery::start(root).unwrap();
+    assert_eq!(
+        recovery::collect(root, &[Group::Taskbar]).unwrap().settings,
+        current.settings
+    );
+}
+
+#[test]
 fn unknown_incomplete_malformed_or_executable_values_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let snapshot = recovery::collect(dir.path(), &GROUPS).unwrap();
@@ -202,6 +262,11 @@ fn unknown_incomplete_malformed_or_executable_values_are_rejected() {
     let file = dir.path().join("sample.json");
     for (section, property, invalid) in [
         ("taskbar", "bar_style.gap", json!(31)),
+        ("taskbar", "bar_style.height", json!(39)),
+        ("taskbar", "dock_style.font_weight", json!("heavy")),
+        ("taskbar", "dock_style.font_size", json!(23)),
+        ("taskbar", "dock_style.font_family", json!("private")),
+        ("taskbar", "indicators", json!(1)),
         ("taskbar", "top", json!(1)),
         ("terminal", "height", json!(19)),
         ("terminal", "width", json!(-20)),
@@ -528,4 +593,36 @@ fn file_view_profiles_require_all_five_views_and_nothing_private() {
             .insert(name.into(), value);
         assert!(bad.validate().is_err());
     }
+}
+
+#[test]
+fn mouse_backup_contains_only_the_six_portable_controls() {
+    let profile = tempfile::tempdir().unwrap();
+    fs::write(
+        profile.path().join("mouse.json"),
+        json!({"speed":-75,"acceleration":false,"smoothing":45,"swap_buttons":true,
+            "natural_scroll":true,"scroll_speed":175,"device":"private"})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        profile.path().join("window-positions.json"),
+        json!([{"app":"private-window"}]).to_string(),
+    )
+    .unwrap();
+    let all = recovery::collect(profile.path(), &GROUPS).unwrap();
+    let mut mouse = all.selected(&[Group::Mouse]).unwrap();
+    mouse.validate().unwrap();
+    assert_eq!(mouse.settings.len(), 1);
+    assert_eq!(mouse.settings["mouse"].len(), 6);
+    assert_eq!(mouse.settings["mouse"]["speed"], -75);
+    assert_eq!(mouse.settings["mouse"]["swap_buttons"], true);
+    assert!(!mouse.settings["mouse"].contains_key("device"));
+    assert!(!all.settings.contains_key("window-positions"));
+    mouse
+        .settings
+        .get_mut("mouse")
+        .unwrap()
+        .insert("scroll_speed".into(), json!(0));
+    assert!(mouse.validate().is_err());
 }
