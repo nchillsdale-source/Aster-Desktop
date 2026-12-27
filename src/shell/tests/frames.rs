@@ -634,6 +634,26 @@ fn tool_window_effects() {
     assert_eq!(position(&shell, &tool), moved);
     assert_eq!(tool.opacity(), 1.);
 
+    // The two Off choices have different jobs. Exercise the actual
+    // preview canvas, including a restore while a Fade is still active.
+    for (min, max) in [
+        (Minimize::Fade, Maximize::Off),
+        (Minimize::Off, Maximize::Spring),
+        (Minimize::Off, Maximize::Zoom),
+        (Minimize::Off, Maximize::Fade),
+    ] {
+        prefs.minimize = min;
+        prefs.maximize = max;
+        assert!(effects::save(prefs));
+        click(&shell, "frame-minimize");
+        assert_eq!(running(), min != Minimize::Off);
+        click(&shell, "panel-restore-windows");
+        assert_eq!(running(), max != Maximize::Off);
+        until("restore animation completes", || !running());
+        assert_eq!(tool.opacity(), 1.);
+        assert_eq!(position(&shell, &tool), moved);
+    }
+
     // No animation canvas, tick or screenshot should exist when disabled.
     prefs.enabled = false;
     assert!(effects::save(prefs));
