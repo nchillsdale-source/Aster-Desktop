@@ -92,7 +92,8 @@ Use the gear beside a workspace to rename it or change access, then choose **Sav
 | [Paste an error from any app](agents.md#troubleshoot-an-error) into a Debugger draft | **Ctrl+Alt+J**, then paste |
 | [Troubleshoot selected terminal output](terminal.md#troubleshoot-terminal) | **Ctrl+Shift+J** in the drawer |
 | Open Local MCP or review a request | **Ctrl+Alt+M** |
-| System and Notifications | **Ctrl+Alt+N** |
+| Notifications | **Ctrl+Alt+N** or the bell in the tray |
+| [System Monitor and Tasks](tray.md#system-monitor) | Monitor icon in the tray, or **Ctrl+Alt+S** and search for **system info** |
 | Window Overview and window switching | **Super+Tab**, **Alt+Tab** or **Alt+Shift+Tab** |
 | Move or maximize an app in Aster | **Super+Shift+Arrow** or **Super+M** |
 | Tile an Aster tool left or right, or restore its layout | **Super+Left**, **Super+Right** or **Super+Down** |
