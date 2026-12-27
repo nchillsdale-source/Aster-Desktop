@@ -5,7 +5,10 @@
 mod bus;
 mod data;
 mod menu;
+mod preferences;
 mod strip;
+
+pub(crate) use preferences::{preferences, set_enabled};
 
 use crate::ui;
 use data::Info;
@@ -25,11 +28,13 @@ glib::wrapper! {
         @implements gtk::Buildable, gtk::Orientable;
 }
 
-pub(crate) fn panel(nested: bool) -> gtk::Widget {
+pub(crate) fn panel(shell: &Rc<crate::shell::Shell>) -> gtk::Widget {
     let strip = glib::Object::new::<Strip>();
+    let _ = strip.imp().shell.set(Rc::downgrade(shell));
+    strip.imp().preferences.load();
     strip.set_widget_name("app-indicators");
     strip.set_no_show_all(true);
-    if let Some(address) = crate::tray::private_address(nested) {
+    if let Some(address) = crate::tray::private_address(shell.nested) {
         strip.start(address);
     }
     strip.upcast()
@@ -52,6 +57,9 @@ struct Item {
     service: String,
     path: String,
     owner: OnceCell<String>,
+    // An anonymous choice belongs only to this registration. A new
+    // process that reuses its bus service and path starts visible.
+    hide_for_session: Cell<bool>,
     busy: Cell<bool>,
     dirty: Cell<bool>,
     info: RefCell<Option<Info>>,
@@ -118,11 +126,15 @@ impl Strip {
     }
 
     fn visible_items(&self) -> Vec<Rc<Item>> {
+        let prefs = &self.imp().preferences;
+        if !prefs.enabled() {
+            return Vec::new();
+        }
         self.imp()
             .items
             .borrow()
             .iter()
-            .filter(|i| i.visible())
+            .filter(|i| i.visible() && prefs.shown(i))
             .cloned()
             .collect()
     }
@@ -177,6 +189,7 @@ impl Strip {
         if let Some(menu) = popup {
             menu.reconcile(&active);
         }
+        self.imp().preferences.editors.notify();
     }
 
     fn item_button(&self, item: &Rc<Item>, overflow: bool) -> gtk::Button {
@@ -227,6 +240,9 @@ impl Strip {
     }
 
     fn action(&self, item: &Rc<Item>, anchor: &gtk::Button, button: u32) {
+        if !self.imp().preferences.shown(item) || !self.imp().preferences.enabled() {
+            return;
+        }
         let (menu, menu_only) = {
             let info = item.info.borrow();
             let Some(info) = info.as_ref().filter(|info| info.visible) else {
