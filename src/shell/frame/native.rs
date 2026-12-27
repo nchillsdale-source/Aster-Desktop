@@ -29,15 +29,19 @@ impl Shell {
         window.set_title(tr(spec.title));
         // In GTK 3 the xdg_toplevel is created on map. Setting the ID
         // earlier is ignored, leaving every window under the process name.
-        window.connect_map(|window| {
+        // Keep tools distinct for placement, even in a translated session.
+        // Aster groups these under the shell's public ID everywhere else.
+        let tool_id = std::ffi::CString::new(format!("{}.{}", crate::SHELL_ID, spec.key))
+            .expect("Aster tool keys are static identifiers");
+        window.connect_map(move |window| {
             if let Some(native) = window.window() {
                 // SAFETY: native_tool is only constructed on a working
                 // Wayland layer-shell backend. The mapped GdkWindow
-                // and the static NUL-terminated ID live through this call.
+                // and the captured NUL-terminated ID live through this call.
                 unsafe {
                     gdk_wayland_window_set_application_id(
                         native.to_glib_none().0,
-                        c"io.asterdesktop.Shell".as_ptr(),
+                        tool_id.as_ptr(),
                     );
                 }
             }
@@ -51,7 +55,7 @@ impl Shell {
         window.set_titlebar(Some(&chrome));
         window.add(layer);
         surface.style_context().add_class("aster-window");
-        let placement: Placement = config::load(spec.key);
+        let placement = load_placement(spec);
         // The desktop layer is assigned to Aster's selected output.
         // Before the first configure, GTK may still report a placeholder
         // monitor. Once mapped, the real layer's logical allocation wins.
@@ -183,7 +187,7 @@ impl Shell {
                 expanded: win.is_maximized(),
                 ..placement
             };
-            if next != placement {
+            if next != placement && crate::shell::settings::windows::remember_enabled() {
                 if let Err(err) = config::save(spec.key, &next) {
                     eprintln!("Unable to save Aster window size ({err})");
                 }
