@@ -513,12 +513,17 @@ mod tests {
 
     #[test]
     fn gallery_art_keeps_its_cached_layers_at_native_size() {
-        use crate::svg::{Scene, AURORA, EMBERFALL, STARVEIL, TIDELIGHT};
+        use crate::svg::{
+            Scene, AURORA, CINDERGROVE, EMBERFALL, JELLYLIGHT, PRISMFLOW, STARVEIL, TIDELIGHT,
+        };
         for (name, xml) in [
             ("Northlight", AURORA),
             ("Emberfall", EMBERFALL),
             ("Tidelight", TIDELIGHT),
             ("Starveil", STARVEIL),
+            ("Jellylight", JELLYLIGHT),
+            ("Cindergrove", CINDERGROVE),
+            ("Prismflow", PRISMFLOW),
         ] {
             let start = std::time::Instant::now();
             let scene = Scene::load(xml).unwrap_or_else(|reason| panic!("{name}: {reason}"));
@@ -535,6 +540,16 @@ mod tests {
                 assert!(bytes <= MAX_BYTES);
                 assert!(batch.native.0 >= size.0 && batch.native.1 >= size.1);
                 assert!(batch.parts.iter().any(|part| part.motion.matrix.is_some()));
+                // File dimensions alone cannot detect a reduced texture.
+                // Check every sampled layer on the target ultrawide canvas.
+                if size == (3440, 1440)
+                    && matches!(name, "Jellylight" | "Cindergrove" | "Prismflow")
+                {
+                    assert_eq!(batch.native, size);
+                    for part in &batch.parts {
+                        assert_eq!(part.step, (1., 1.), "{name} lost detail at native size");
+                    }
+                }
                 let cache = batch.into_cache();
                 let base = &cache.images[0];
                 eprintln!(
