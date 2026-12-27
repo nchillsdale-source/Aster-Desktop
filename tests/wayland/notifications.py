@@ -162,14 +162,16 @@ def exercise(bus, pid):
     time.sleep(0.5)
     banner = capture("banner")
     top = (1130, 8, 1596, 154)
+    bottom = (1130, 778, 1596, 941)
     popup = (1110, 400, 1560, 912)
     assert unread(banner), "no unread badge"
-    assert changed(before, banner, top) > 12000, "banner did not reach the screen"
+    assert changed(before, banner, bottom) > 12000, "banner missing above bottom taskbar"
+    assert changed(before, banner, top) < 60, "banner on wrong panel edge"
     step("^", 0.6)  # Ctrl+Alt+N starts on Notifications for unread alerts.
     inbox = capture("open")
     assert changed(before, inbox, popup) > 95000, "inbox did not open"
     assert not unread(inbox), "opening the inbox did not clear the unread badge"
-    assert changed(before, inbox, top) < 60, "banner stayed over the inbox"
+    assert changed(before, inbox, top) < 60, "unexpected overlay above the inbox"
     click("~")  # Do Not Disturb
     quiet = capture("dnd")
     # The panel grows leftward as tray tools are added. Inspect the check
@@ -185,7 +187,8 @@ def exercise(bus, pid):
     silent = capture("silent")
     assert unread(silent), "DND suppressed the unread badge"
     assert changed(before, silent, popup) < 60, "inbox did not close"
-    assert changed(before, silent, top) < 60, "DND allowed a banner"
+    assert changed(before, silent, bottom) < 60, "DND allowed a bottom banner"
+    assert changed(before, silent, top) < 60, "DND allowed a top banner"
     step("^", 0.5)
     saved = capture("received")
     assert not unread(saved)
@@ -199,7 +202,7 @@ def exercise(bus, pid):
 def main():
     check_sandbox()
     # Remove the live system monitor only from the test profile so the
-    # upper-right wallpaper is a stable reference for the banner comparison.
+    # wallpaper at both edges is a stable reference for banner comparisons.
     profile = Path(os.environ["XDG_CONFIG_HOME"]) / "aster-desktop/nested/aster-desktop"
     profile.mkdir(parents=True, exist_ok=True)
     (profile / "desktop.json").write_text('{"widgets":[]}')
