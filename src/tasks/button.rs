@@ -512,14 +512,7 @@ impl Target {
                 list.add(&choose);
             }
         }
-        if self.windows.len() > 3 {
-            let scroll = crate::ui::scroller();
-            scroll.set_min_content_height(185);
-            scroll.add(&list);
-            body.add(&scroll);
-        } else {
-            body.add(&list);
-        }
+        body.add(&list);
         if self.installed {
             body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
