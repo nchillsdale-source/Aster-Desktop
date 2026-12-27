@@ -18,6 +18,7 @@ fn portable_preferences() {
     )
     .unwrap();
     config::save("terminal", &json!({"height":65})).unwrap();
+    config::save("mouse", &json!({"speed":-20,"smoothing":21})).unwrap();
     config::save("taskbar", &json!({"dock":true})).unwrap();
     let path = Path::new("/case/fixture/home/portable-preferences.json");
     let entry = || {
@@ -57,6 +58,7 @@ fn portable_preferences() {
         "taskbar",
         "agents-window",
         "desktop-effects",
+        "mouse",
         "lumen-views",
         "language",
         "accessibility",
@@ -64,7 +66,7 @@ fn portable_preferences() {
         choice(id).set_active(false);
     }
     assert!(!button(&shell, "backup-save").is_sensitive());
-    for id in ["launcher", "terminal", "taskbar", "agents-window"] {
+    for id in ["launcher", "terminal", "taskbar", "agents-window", "mouse"] {
         choice(id).set_active(true);
     }
     assert!(button(&shell, "backup-save").is_sensitive());
@@ -93,6 +95,7 @@ fn portable_preferences() {
     )
     .unwrap();
     config::save("terminal", &json!({"height":51})).unwrap();
+    config::save("mouse", &json!({"speed":15,"smoothing":21})).unwrap();
     review();
     assert!(named(&shell, "backup-check-wallpaper").is_none());
     let diff = |id: &str| {
@@ -104,6 +107,7 @@ fn portable_preferences() {
     };
     assert_eq!(diff("launcher"), "1 change");
     assert_eq!(diff("terminal"), "1 change");
+    assert_eq!(diff("mouse"), "1 change");
     assert_eq!(diff("taskbar"), "Matches");
     screenshot(&shell, "backup-review");
     click(&shell, "backup-confirm");
@@ -118,6 +122,7 @@ fn portable_preferences() {
     shell.close();
     assert!(crate::backups::startup().unwrap().contains("restored"));
     assert_eq!(menu()["accent"], "mint");
+    assert_eq!(config::load::<Value>("mouse")["speed"], -20);
     assert_eq!(menu()["pins"], json!(["fixture-private"]));
     assert_eq!(config::load::<Value>("terminal")["height"], 51);
     assert!(crate::backups::startup().is_none());
@@ -142,6 +147,7 @@ fn portable_preferences() {
     shell.close();
     assert!(crate::backups::startup().unwrap().contains("restored"));
     assert_eq!(menu()["accent"], "sky");
+    assert_eq!(config::load::<Value>("mouse")["speed"], 15);
     shell.show_setting("backups");
     pump(130);
     click(&shell, "backup-restore");
