@@ -1,6 +1,8 @@
 //! Run with a Wayland display and a session bus. The ignored test owns its
 //! private XDG directory and never maps a visible window. See docs/launcher.md.
 
+mod folders;
+
 use super::Launcher;
 use gdk::keys::constants as key;
 use gtk::prelude::*;
@@ -47,10 +49,11 @@ fn launcher_on_wayland() {
         }
     }
     for i in 0..24 {
+        let tags = folders::tags(i);
         let entry = format!(
             "[Desktop Entry]\nType=Application\nName=Fixture {i:02}\nPath={}\n\
              Icon=application-x-executable-symbolic\nKeywords=term-{i:02};\n\
-             Exec=/usr/bin/touch launched-{i:02}\n",
+             {tags}Exec=/usr/bin/touch launched-{i:02}\n",
             home.display()
         );
         fs::write(apps.join(format!("fixture-{i}.desktop")), entry).unwrap();
@@ -108,8 +111,9 @@ fn exercise(home: &Path) {
     // The names starting with "Fixture 1" come before the other matches
     // "Fixture 01" and "Fixture 21". Retain order within each rank even
     // when the caller restricts the list to favorites.
-    let matches =
-        super::catalog::search(&apps, "fixture 1", false, |id| id != "fixture-12.desktop");
+    let matches = super::catalog::search(&apps, "fixture 1", false, |app| {
+        app.id != "fixture-12.desktop"
+    });
     assert_eq!(
         matches,
         (10..20)
@@ -240,6 +244,7 @@ fn exercise(home: &Path) {
     settings_navigation(&launcher, &window);
     window.close();
     workspace_round_trip(&launcher);
+    folders::check(home);
 }
 
 fn retired_rows(launcher: &Launcher, window: &gtk::OffscreenWindow) {
