@@ -1,7 +1,22 @@
 //! Language and calendar preferences for this Aster profile. None of these
 //! settings change the process locale, system timezone or a child environment.
+mod adaptive_sync;
+mod appimage;
+mod calculator;
+mod capture;
 mod dates;
+pub(crate) mod devices;
+mod diagnostics;
+mod extract;
+mod gaming;
+mod history;
+mod launcher;
+mod settings_forms;
 mod spanish;
+mod startup_apps;
+mod tray;
+mod widgets;
+mod window_tools;
 
 use crate::{config, panel::Panel, ui, widgets::Board};
 use gtk::prelude::*;
@@ -10,6 +25,34 @@ use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
+
+// Look up the original key in each feature catalog once. A translated
+// phrase might itself be a valid key in another module.
+fn additional_spanish(text: &str) -> &str {
+    for lookup in [
+        adaptive_sync::tr,
+        appimage::tr,
+        calculator::tr,
+        capture::tr,
+        devices::tr,
+        diagnostics::tr,
+        extract::tr,
+        gaming::tr,
+        history::tr,
+        launcher::tr,
+        settings_forms::tr,
+        startup_apps::tr,
+        tray::tr,
+        widgets::tr,
+        window_tools::tr,
+    ] {
+        let translated = lookup(text);
+        if translated != text {
+            return translated;
+        }
+    }
+    text
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,6 +105,10 @@ thread_local! {
 /// Call after acquiring the profile lock, before constructing any shell UI.
 pub(crate) fn initialize() {
     PREFS.set(config::load("language"));
+}
+
+pub(crate) fn spanish() -> bool {
+    PREFS.get().language == Language::Spanish
 }
 
 pub(crate) fn bind_clock(panel: &Rc<Panel>) {
@@ -186,6 +233,9 @@ fn change(root: &gtk::Box, preview: &gtk::Label, update: impl FnOnce(&mut Prefer
     let failed = config::save("language", &next).is_err();
     if !failed {
         PREFS.set(next);
+        if next.language != saved.language {
+            crate::session::lock_screen::set_spanish(spanish());
+        }
         if let Some(panel) = clock() {
             panel.refresh_language(next.language != saved.language);
         }
