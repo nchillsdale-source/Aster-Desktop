@@ -3,7 +3,7 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-fn settle() {
+pub(super) fn settle() {
     let start = Instant::now();
     while start.elapsed() < Duration::from_millis(150) {
         while gtk::events_pending() {
@@ -80,7 +80,7 @@ fn widget_drag_and_layout() {
     window.hide();
 }
 
-fn descendants(root: &gtk::Widget) -> Vec<gtk::Widget> {
+pub(super) fn descendants(root: &gtk::Widget) -> Vec<gtk::Widget> {
     let mut all = vec![root.clone()];
     if let Some(container) = root.downcast_ref::<gtk::Container>() {
         for child in container.children() {
@@ -534,6 +534,16 @@ fn widget_workspace_round_trip() {
 #[test]
 #[ignore = "private virtual Wayland display via scripts/test-wayland"]
 fn live_development() {
+    development_widgets(false);
+}
+
+#[test]
+#[ignore = "private virtual Wayland display via scripts/test-wayland"]
+fn development_cards_large() {
+    development_widgets(true);
+}
+
+fn development_widgets(large_text: bool) {
     use crate::workspaces::{Access, Project};
     use std::{env, fs};
     assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
@@ -544,6 +554,15 @@ fn live_development() {
     let config = tempfile::tempdir().unwrap();
     env::set_var("XDG_CONFIG_HOME", config.path());
     gtk::init().unwrap();
+    if large_text {
+        config::save(
+            "accessibility",
+            &serde_json::json!({
+                "size":"larger","contrast":true,"reduce_motion":true
+            }),
+        )
+        .unwrap();
+    }
     crate::install_styles();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
@@ -605,8 +624,9 @@ fn live_development() {
         )
         .unwrap();
         board.canvas.draw(&cairo::Context::new(&image).unwrap());
+        let suffix = if large_text { "-125" } else { "" };
         let target = format!(
-            "/case/results/{}-{name}.png",
+            "/case/results/{}-{name}{suffix}.png",
             env::var("ASTER_TEST_COMPOSITOR").unwrap()
         );
         image
@@ -759,4 +779,349 @@ fn live_development() {
         }
     }
     window.hide();
+}
+
+#[test]
+#[ignore = "private virtual Wayland display via scripts/test-wayland"]
+fn widget_utilities() {
+    utility_board(false);
+}
+
+#[test]
+#[ignore = "private virtual Wayland display via scripts/test-wayland"]
+fn widget_utilities_spanish_large() {
+    utility_board(true);
+}
+
+// Build every tool through the real, embedded Settings gallery. Use a
+// separate, process-isolated case for Spanish + high contrast at 125%.
+// Assertions run after captures so allocation failures can be inspected.
+fn utility_board(spanish: bool) {
+    use crate::locale::tr;
+    use std::{env, fs};
+    assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+    assert_eq!(
+        env::var("ASTER_TEST_OUTPUT").as_deref(),
+        Ok("/case/results")
+    );
+    let home = tempfile::tempdir().unwrap();
+    env::set_var("XDG_CONFIG_HOME", home.path());
+    gtk::init().unwrap();
+    if spanish {
+        config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+        config::save(
+            "accessibility",
+            &serde_json::json!({
+                "size":"larger","contrast":true,"reduce_motion":true
+            }),
+        )
+        .unwrap();
+    }
+    crate::locale::initialize();
+    crate::install_styles();
+    assert_eq!(
+        tr("Checklist"),
+        if spanish {
+            "Lista de tareas"
+        } else {
+            "Checklist"
+        }
+    );
+
+    let empty = Desktop {
+        widgets: Vec::new(),
+        ..Default::default()
+    };
+    config::save("desktop", &empty).unwrap();
+    config::save_for(42, "desktop", &empty).unwrap();
+    let board = Board::new(|_| {}, |message| panic!("{message}"));
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_decorated(false);
+    window.set_default_size(1080, 630);
+    window.add(&board.canvas);
+    window.show_all();
+    settle();
+
+    let snapshot = |win: &gtk::Window, name: &str| {
+        settle();
+        win.check_resize();
+        let image = cairo::ImageSurface::create(
+            cairo::Format::ARgb32,
+            win.allocated_width(),
+            win.allocated_height(),
+        )
+        .unwrap();
+        win.draw(&cairo::Context::new(&image).unwrap());
+        let suffix = if spanish { "-es" } else { "" };
+        let path = format!("/case/results/widgets-{name}{suffix}.png");
+        image
+            .write_to_png(&mut fs::File::create(path).unwrap())
+            .unwrap();
+    };
+    let by_name = |root: &gtk::Widget, id: &str| {
+        descendants(root)
+            .into_iter()
+            .find(|widget| widget.widget_name() == id && widget.is_mapped())
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    let gallery = board.widget_preferences();
+    let settings = gtk::Window::new(gtk::WindowType::Toplevel);
+    settings.set_decorated(false);
+    settings.set_default_size(472, 520);
+    settings.add(&crate::ui::scroll(&gallery));
+    settings.show_all();
+    snapshot(&settings, "gallery");
+    assert!(
+        settings.allocated_width() <= 500,
+        "Widgets gallery too wide at {} px",
+        settings.allocated_width()
+    );
+    for (id, label) in [
+        ("add-checklist", "Checklist"),
+        ("add-focus-timer", "Focus Timer"),
+        ("add-unit-converter", "Unit Converter"),
+        ("add-calculator", "Calculator"),
+    ] {
+        let add = by_name(&gallery, id).downcast::<gtk::Button>().unwrap();
+        assert!(add.can_focus() && add.is_sensitive());
+        assert_eq!(
+            add.accessible().unwrap().name().as_deref(),
+            Some(tr("Add {widget}").replace("{widget}", tr(label)).as_str())
+        );
+        add.emit_clicked();
+        settle();
+    }
+    settings.close();
+    settle();
+    let active = board.active.borrow().clone();
+    assert_eq!(active.desktop.borrow().widgets.len(), 4);
+    let space = active.space();
+    let mut example = Recipe::new(Kind::Checklist);
+    if spanish {
+        example.size = model::Size::Small;
+    }
+    let (width, height) = (example.width(), example.height());
+    for (card, pos) in active.desktop.borrow_mut().widgets.iter_mut().zip([
+        (30, 30),
+        (30, height + 48),
+        (width + 48, 30),
+        (2 * width + 66, 30),
+    ]) {
+        if spanish {
+            card.recipe.size = model::Size::Small;
+        }
+        card.spot = model::Spot::at(pos, space, (card.recipe.width(), card.recipe.height()));
+    }
+    active.rebuild();
+    snapshot(&window, "empty");
+    let control = |id: &str| by_name(board.canvas.upcast_ref(), id);
+    let click = |id: &str| {
+        control(id)
+            .downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked()
+    };
+    let entry = |id: &str| control(id).downcast::<gtk::Entry>().unwrap();
+    let label = |id: &str| {
+        control(id)
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text()
+            .to_string()
+    };
+    let combo = |id: &str| control(id).downcast::<gtk::ComboBoxText>().unwrap();
+
+    // Keyboard entry and mouse addition, removal, undo and completion.
+    let new_task = entry("widget-new-task");
+    new_task.grab_focus();
+    new_task.set_text("  ");
+    assert!(!control("widget-add-task").is_sensitive());
+    new_task.set_text(if spanish {
+        "Preparar la lista"
+    } else {
+        "Prepare the checklist"
+    });
+    new_task.emit_activate();
+    new_task.set_text(if spanish {
+        "Revisar el diseño"
+    } else {
+        "Review the design"
+    });
+    click("widget-add-task");
+    let tick = control("widget-task")
+        .downcast::<gtk::CheckButton>()
+        .unwrap();
+    tick.set_active(true);
+    click("widget-remove-task");
+    assert!(control("widget-undo-task").is_sensitive());
+    click("widget-undo-task");
+    assert!(control("widget-task")
+        .downcast::<gtk::CheckButton>()
+        .unwrap()
+        .is_active());
+    assert_eq!(
+        label("widget-checklist-status"),
+        if spanish {
+            "1 de 2 hechas"
+        } else {
+            "1 of 2 done"
+        }
+    );
+
+    // A live conversion and its inverse. Invalid text never becomes a
+    // copyable number or replaces the last valid quantity on disk.
+    let category = combo("widget-conversion-type");
+    category.set_active_id(Some("temperature"));
+    let quantity = entry("widget-quantity");
+    quantity.set_text("32");
+    assert_eq!(label("widget-converted"), "0");
+    click("widget-swap-units");
+    quantity.set_text("21,5");
+    assert_eq!(label("widget-converted"), "70.7");
+    for value in ["-1.23456789012e285", "123456789.12345"] {
+        quantity.set_text(value);
+        settle();
+        let result = control("widget-converted")
+            .downcast::<gtk::Label>()
+            .unwrap();
+        assert!(
+            !result.layout().unwrap().is_ellipsized(),
+            "clipped converter result {}",
+            result.text()
+        );
+        assert!(control("widget-copy-result").is_sensitive());
+    }
+    quantity.set_text("bad input");
+    assert!(!control("widget-copy-result").is_sensitive());
+    quantity.set_text("25");
+    assert_eq!(label("widget-converted"), "77");
+    assert!(control("widget-copy-result").is_sensitive());
+    // Windowed gaming pauses wallpaper and metrics, but the timer is
+    // visible. Start, Reset, Next and the running clock must all repaint.
+    board.set_gaming(true);
+    assert!(active.wall.background_paused.get());
+    assert_eq!(label("widget-focus-time"), "25:00");
+    click("widget-focus-next");
+    assert_eq!(label("widget-focus-time"), "05:00");
+    click("widget-focus-toggle");
+    assert!(control("widget-focus-reset").is_sensitive());
+    click("widget-focus-reset");
+    assert!(!control("widget-focus-reset").is_sensitive());
+    assert!(active.countdown.take().is_none());
+    click("widget-focus-next");
+    click("widget-focus-toggle");
+    let source = active.countdown.take().expect("running timer has a wakeup");
+    active.countdown.set(Some(source));
+    active.set_coverage(true, true);
+    assert!(active.countdown.take().is_none());
+    active.set_coverage(false, true);
+    assert!(active.wall.background_paused.get());
+    let start = Instant::now();
+    while label("widget-focus-time") == "25:00" {
+        assert!(start.elapsed() < Duration::from_secs(4));
+        settle();
+    }
+    click("widget-focus-toggle");
+    assert!(active.countdown.take().is_none());
+    let paused = label("widget-focus-time");
+    board.set_gaming(false);
+    let calculation = entry("calc-input");
+    calculation.set_text("200+10%");
+    calculation.emit_activate();
+    assert_eq!(label("calc-result"), "220");
+    new_task.grab_focus();
+    snapshot(&window, "desktop");
+    let tasks = control("widget-task-list")
+        .downcast::<gtk::ScrolledWindow>()
+        .unwrap()
+        .vadjustment();
+    assert!(
+        tasks.upper() <= tasks.page_size(),
+        "Two short tasks need scrolling: {} / {}",
+        tasks.upper(),
+        tasks.page_size()
+    );
+    for title in descendants(board.canvas.upcast_ref())
+        .into_iter()
+        .filter(|w| w.is_mapped() && w.style_context().has_class("widget-title"))
+        .filter_map(|w| w.downcast::<gtk::Label>().ok())
+    {
+        assert!(
+            !title.layout().unwrap().is_ellipsized(),
+            "Clipped built-in title {}",
+            title.text()
+        );
+    }
+    active.refresh_for_test();
+    for (view, card) in active
+        .views
+        .borrow()
+        .iter()
+        .zip(&active.desktop.borrow().widgets)
+    {
+        assert_eq!(
+            (
+                view.widget.allocated_width(),
+                view.widget.allocated_height()
+            ),
+            (card.recipe.width(), card.recipe.height()),
+            "{:?} outgrew its recipe",
+            card.recipe.kind
+        );
+    }
+
+    // Change interval preferences in an open editor. A pending task and
+    // paused timer must survive the rebuild, even if an old entry fires.
+    let editor = board.panel(Some(1), Rc::new(|| {}));
+    let form = gtk::Window::new(gtk::WindowType::Toplevel);
+    form.set_default_size(510, 440);
+    form.add(&editor);
+    form.show_all();
+    settle();
+    for (id, value) in [("widget-focus-minutes", 35.), ("widget-break-minutes", 7.)] {
+        by_name(&editor, id)
+            .downcast::<gtk::SpinButton>()
+            .unwrap()
+            .set_value(value);
+    }
+    snapshot(&form, "timer-settings");
+    new_task.set_text("Project A draft");
+    descendants(&editor)
+        .into_iter()
+        .filter_map(|c| c.downcast::<gtk::Button>().ok())
+        .find(|button| button.label().as_deref() == Some(tr("Save Changes")))
+        .unwrap()
+        .emit_clicked();
+    form.close();
+    settle();
+    new_task.set_text("obsolete event");
+    assert_eq!(entry("widget-new-task").text(), "Project A draft");
+    assert_eq!(label("widget-focus-time"), paused);
+    click("widget-focus-reset");
+    assert_eq!(label("widget-focus-time"), "35:00");
+    click("widget-focus-next");
+    assert_eq!(label("widget-focus-time"), "07:00");
+    assert_eq!(label("widget-converted"), "77");
+    assert_eq!(
+        active.desktop.borrow().widgets[1].recipe.title,
+        "Focus Timer"
+    );
+    let stale = entry("widget-new-task");
+    let weak = Rc::downgrade(&active);
+    drop(active);
+    board.switch_workspace(42);
+    settle();
+    assert!(weak.upgrade().is_none());
+    assert!(board.active.borrow().desktop.borrow().widgets.is_empty());
+    stale.set_text("late paste");
+    board.switch_workspace(0);
+    settle();
+    assert_eq!(entry("widget-new-task").text(), "Project A draft");
+    assert_eq!(label("widget-converted"), "77");
+    assert_eq!(label("widget-focus-time"), "07:00");
+    assert!(control("widget-task")
+        .downcast::<gtk::CheckButton>()
+        .unwrap()
+        .is_active());
+    window.close();
 }
