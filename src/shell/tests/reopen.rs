@@ -264,7 +264,17 @@ fn resized_assistant_snap() {
     pump(420);
     for zone in [Zone::Right, Zone::Left] {
         let (x, y, w, h) = place(zone);
-        assert!((750..810).contains(&w));
+        let half = gdk::Display::default()
+            .unwrap()
+            .monitor(0)
+            .unwrap()
+            .geometry()
+            .width()
+            / 2;
+        assert!(
+            (half - 50..half + 10).contains(&w),
+            "expected a half-width snap, got {w} at {half}"
+        );
         // Grab GTK's exterior resize margin on the edge facing the center.
         let (grip, dx) = if zone == Zone::Right {
             (x - 2, 216)
@@ -299,5 +309,115 @@ fn resized_assistant_snap() {
         assert_eq!(place(zone), (x, y, w, h));
     }
     shell.close();
+    shell.window.close();
+}
+
+fn roster() -> Vec<WindowInfo> {
+    let Reply::Roster { windows, .. } = exchange(Request::Manage(Tool::List)) else {
+        panic!("Missing Window Tools roster");
+    };
+    windows
+}
+
+fn change(tool: Tool) {
+    let reply = exchange(Request::Manage(tool.clone()));
+    assert!(
+        matches!(reply, Reply::Moved(1..)),
+        "{tool:?} gave {reply:?}"
+    );
+    pump(350);
+}
+
+#[test]
+#[ignore = "scripts/test-wayland --nested reopen"]
+fn window_tool_lifetimes() {
+    let shell = private_shell("window-tool-lifetimes");
+    if !shell.nested {
+        return;
+    }
+    let first = client();
+    let second = client();
+    let initial = arrange(&[[680, 760, 3800, 5650], [5300, 3240, 4050, 6040]]);
+    let list = roster();
+    assert_eq!(list.len(), 2);
+    let (a, b) = (list[0].instance, list[1].instance);
+    change(Tool::Link(a, b));
+    let list = roster();
+    assert_ne!(list[0].group, 0);
+    assert_eq!(list[0].group, list[1].group);
+    change(Tool::Pin(a, 65));
+    first.fullscreen();
+    until("first window entered fullscreen", || roster().len() == 1);
+    let remaining = roster();
+    assert_eq!(remaining[0].instance, b);
+    assert_ne!(remaining[0].group, 0);
+    change(Tool::Unlink(b));
+    first.unfullscreen();
+    until("first window returned", || roster().len() == 2);
+    let list = roster();
+    assert!(list.iter().all(|w| w.group == 0), "{list:?}");
+    assert_eq!(list.iter().find(|w| w.instance == a).unwrap().pin, 65);
+    change(Tool::Pin(a, 0));
+    change(Tool::AddTab(a, b));
+    let tabs = roster();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].tabs, 2);
+    change(Tool::Snap(tabs[0].instance, [2500, 0, 5000, 10000]));
+    change(Tool::PreviousTab);
+    let list = roster();
+    assert_ne!(list[0].instance, tabs[0].instance);
+    change(Tool::Undo);
+    change(Tool::Separate(list[0].instance));
+    let returned = windows();
+    assert_eq!(returned.len(), 2);
+    for (slot, original) in returned.iter().zip(initial) {
+        similar(original, slot.slot.rect);
+    }
+    change(Tool::Link(a, b));
+    second.close();
+    until("remaining window ungrouped", || {
+        let list = roster();
+        list.len() == 1 && list[0].instance == a && list[0].group == 0
+    });
+    assert!(matches!(
+        exchange(Request::Manage(Tool::Link(a, b))),
+        Reply::Unavailable
+    ));
+    first.close();
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland --nested reopen"]
+fn custom_snap_preserves_the_zone_and_undo_target() {
+    let shell = private_shell("custom-snap-memory");
+    if !shell.nested {
+        return;
+    }
+    let window = client();
+    let normal = arrange(&[[850, 1400, 4400, 5400]])[0];
+    let id = roster()[0].instance;
+    let right = [7500, 0, 2500, 10000];
+    change(Tool::Snap(id, right));
+    similar(right, windows()[0].slot.rect);
+    change(Tool::Undo);
+    similar(normal, windows()[0].slot.rect);
+    change(Tool::Snap(id, right));
+    window.close();
+    pump(420);
+    let reopened = client();
+    let live = windows().pop().unwrap();
+    assert_ne!(live.instance, id);
+    similar(right, live.slot.rect);
+    assert!(matches!(
+        exchange(Request::Manage(Tool::Snap(id, [0, 0, 2500, 10000]))),
+        Reply::Unavailable
+    ));
+    assert!(matches!(
+        exchange(Request::Manage(Tool::Undo)),
+        Reply::Moved(0)
+    ));
+    similar(right, windows()[0].slot.rect);
+    reopened.close();
     shell.window.close();
 }
