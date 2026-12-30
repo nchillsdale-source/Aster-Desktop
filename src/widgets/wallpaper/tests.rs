@@ -67,18 +67,34 @@ fn fullscreen_background_widgets_skip_periodic_work_and_catch_up_once() {
     let board = Board::new(|_| {}, |message| panic!("{message}"));
     let current = board.active.borrow();
     let calls = Rc::new(Cell::new(0));
+    let clocks = Rc::new(Cell::new(0));
     current.views.borrow_mut()[0].refresh =
+        Box::new(glib::clone!(@strong clocks => move |_| clocks.set(clocks.get() + 1)));
+    current.views.borrow_mut()[1].refresh =
         Box::new(glib::clone!(@strong calls => move |_| calls.set(calls.get() + 1)));
-    current.set_covered(true);
+    current.set_coverage(true, false);
     for _ in 0..10 {
         current.refresh();
     }
     assert_eq!(calls.get(), 0);
-    current.set_covered(false);
-    current.set_covered(false);
+    assert_eq!(clocks.get(), 0);
+    current.set_coverage(false, true);
+    current.refresh();
+    assert_eq!(calls.get(), 0);
+    assert_eq!(clocks.get(), 1);
+    current.set_coverage(false, false);
+    current.set_coverage(false, false);
     assert_eq!(calls.get(), 1);
     current.refresh();
     assert_eq!(calls.get(), 2);
+    current.set_coverage(false, true);
+    current.rebuild();
+    assert!(
+        crate::widgets::tests::descendants(board.layout.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .any(|label| label.style_context().has_class("clock-time") && !label.text().is_empty())
+    );
 }
 
 #[test]
