@@ -3,8 +3,13 @@
 use super::*;
 use std::{fs, time::Instant};
 mod associations;
+mod drag_selection;
+mod drive_startup;
+mod menus;
+pub(super) mod pointer;
 mod tab_style;
 mod view_options;
+mod workbench;
 
 fn pump(ms: u64) {
     let deadline = Instant::now() + Duration::from_millis(ms);
@@ -177,7 +182,7 @@ fn sample_at(profile: &str, project: &str) -> PathBuf {
     path
 }
 
-fn select(browser: &Browser, name: &str) {
+pub(super) fn select(browser: &Browser, name: &str) {
     let id = browser
         .listing
         .borrow()
@@ -514,7 +519,7 @@ fn tab_history_is_bounded_and_keeps_each_place() {
     assert_eq!(tab.place.folder, Path::new("/elsewhere"));
 }
 
-fn named(parent: &impl IsA<gtk::Widget>, name: &str) -> Option<gtk::Widget> {
+pub(super) fn named(parent: &impl IsA<gtk::Widget>, name: &str) -> Option<gtk::Widget> {
     let widget = parent.as_ref();
     if widget.widget_name() == name {
         return Some(widget.clone());
@@ -1068,6 +1073,7 @@ fn lumen_accessibility() {
     };
     change(true);
     assert!(size() > base);
+    tab_style::pane_glyphs(&browser);
     capture(&browser, "high-contrast");
     change(false);
     assert_eq!(base, size());
