@@ -20,8 +20,7 @@ pub(super) struct Rect {
 }
 
 impl Rect {
-    fn at(recipe: &Recipe, spot: Spot, space: Point) -> Self {
-        let (w, h) = (recipe.width(), recipe.height());
+    fn at((w, h): Point, spot: Spot, space: Point) -> Self {
         let (x, y) = spot.pixels(space, (w, h));
         Self { x, y, w, h }
     }
@@ -55,7 +54,7 @@ impl Desktop {
         let preferences: Vec<_> = self
             .widgets
             .iter()
-            .map(|card| Rect::at(&card.recipe, card.spot, space))
+            .map(|card| Rect::at(card.size(), card.spot, space))
             .collect();
         reflow(preferences, space)
     }
@@ -66,7 +65,7 @@ impl Desktop {
         let occupied = self.layout(space);
         // Start aligned with the default clock, so the first additional
         // widget naturally forms a second row on the same left margin.
-        let start = Rect::at(recipe, Spot::Clock, space);
+        let start = Rect::at((recipe.width(), recipe.height()), Spot::Clock, space);
         nearest(start, &occupied, space)
             .unwrap_or_else(|| least_covered(start, &occupied, space))
             .spot(space)
@@ -76,7 +75,7 @@ impl Desktop {
         let mut others = self.layout(space);
         let old = others.swap_remove(index);
         let requested = Spot::at(target, space, (old.w, old.h));
-        let wanted = Rect::at(&self.widgets[index].recipe, requested, space);
+        let wanted = Rect::at((old.w, old.h), requested, space);
         // Honor close but nonoverlapping placements, including flush edges.
         // On an overfull desktop, respect the user's chosen overlap instead
         // of moving their card back to the corner on every release.
@@ -336,6 +335,23 @@ mod tests {
             assert!(r.x >= 0 && r.x + r.w <= space.0);
             assert!(r.y >= 0 && r.y + r.h <= space.1);
         }
+    }
+
+    #[test]
+    fn larger_text_reflows_cards_without_overwriting_the_user_layout() {
+        let mut desktop = Desktop::default();
+        let space = (1100, 740);
+        add(&mut desktop, space, Recipe::new(Kind::AgentQueue));
+        let original = desktop.layout(space);
+        let saved = serde_json::to_vec(&desktop).unwrap();
+        desktop.widgets[0].measured.set((320, 166));
+        let larger = desktop.layout(space);
+        assert_eq!((larger[0].w, larger[0].h), (320, 166));
+        assert_ne!(larger[3].y, original[3].y);
+        assert_clear(&desktop, space);
+        assert_eq!(serde_json::to_vec(&desktop).unwrap(), saved);
+        desktop.widgets[0].measured.set((0, 0));
+        assert_eq!(desktop.layout(space), original);
     }
 
     #[test]
