@@ -742,7 +742,7 @@ fn workspace_history_failure() {
     assert!(dir.starts_with("/case/fixture/"));
     let tasks = dir.join("agent-history.json");
     let chats = dir.join("assistant-history.json");
-    let blocked = |path: &Path| path.with_extension(format!("{}.tmp", std::process::id()));
+    let blocked = |path: &Path| path.with_added_extension(format!("{}.tmp", std::process::id()));
     let registry_block = blocked(&config::directory().join("workspaces.json"));
     let chat_block = blocked(&chats);
     let retain = || {
