@@ -34,6 +34,7 @@ pub fn page(shell: &Rc<Shell>, origin: GuideOrigin, search: &gtk::SearchEntry) -
     stack.set_homogeneous(false);
     let reference = ui::vbox(12);
     search.set_widget_name("guide-search");
+    search.style_context().add_class("aster-search");
     search.set_placeholder_text(Some(tr("Search the guide")));
     search.set_tooltip_text(Some(tr("Search the guide · Ctrl+F")));
     search.set_max_length(120);
