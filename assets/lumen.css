@@ -1,6 +1,6 @@
 /* Loaded only in Lumen. File and place icons come from the embedded SVG
  * collection. GTK still supplies theme-aware controls for the toolbar. */
-window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen iconview.view {
+.lumen treeview.view, .lumen iconview.view {
     background-color: #161922;
     color: #e8eaf1;
 }
@@ -41,19 +41,24 @@ window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen ico
 .lumen-crumbs { color: #737e94; padding: 2px 4px; }
 .lumen-crumbs button { padding: 6px 8px; color: #b2bace; font-size: 13px; }
 .lumen-crumbs button.leaf { color: #fff; font-weight: 600; }
-.lumen-sidebar { background-color: #1a1e28; padding: 4px 11px 10px; border-right: 1px solid #292e3b; }
+.lumen-sidebar { background-color: #1a1e28; padding: 4px 11px 10px; }
 .lumen-place-heading { color: #909aae; font-weight: 600; font-size: 11px; letter-spacing: 1px; margin: 17px 11px 6px; }
 .lumen-place { color: #cfd5e0; padding: 9px 11px; font-size: 13px; }
+.lumen-place.lumen-drive { padding-top: 7px; padding-bottom: 7px; }
+.lumen-drive-space { color: #adb7ca; font-size: 12px; }
 .lumen-sidebar .icon-button { color: #929bb0; padding: 4px; }
 /* Keep the entire gutter draggable, including the space beside the grip. */
-#lumen-divider > separator {
-    min-width: 7px;
+#lumen-places-divider > separator, #lumen-divider > separator {
+    min-width: 11px;
     padding: 0;
     border: none;
-    background: linear-gradient(to right, #191d26 3px, #414855 3px, #414855 4px, #191d26 4px);
+    background: linear-gradient(to right, #191d26 5px, #737d92 5px, #737d92 6px, #191d26 6px);
 }
-#lumen-divider > separator:hover, #lumen-divider > separator:active {
-    background: linear-gradient(to right, #252932 2px, #ffb38b 2px, #ffb38b 5px, #252932 5px);
+#lumen-divider > separator:hover, #lumen-divider > separator:active,
+#lumen-divider:focus > separator, #lumen-divider > separator:focus,
+#lumen-places-divider > separator:hover, #lumen-places-divider > separator:active,
+#lumen-places-divider:focus > separator, #lumen-places-divider > separator:focus {
+    background: linear-gradient(to right, #252932 4px, #ffb38b 4px, #ffb38b 7px, #252932 7px);
 }
 .lumen treeview.view { -GtkTreeView-horizontal-separator: 5; -GtkTreeView-vertical-separator: 2; font-size: 13px; }
 .lumen treeview.view header button {
@@ -74,6 +79,10 @@ window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen ico
     outline: 0;
 }
 .lumen iconview.view { font-size: 13px; }
+.lumen rubberband {
+    background-color: rgba(255, 189, 150, .16);
+    border: 1px solid #ffbd96;
+}
 .lumen iconview.view.cell { border-radius: 8px; }
 .lumen .lumen-footer { background-color: #1c202a; padding: 9px 17px; border-top: 1px solid #313644; }
 .lumen .lumen-footer button { padding: 1px 4px; }
@@ -110,7 +119,20 @@ window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen ico
 }
 .lumen .lumen-notice-text { color: #ffbf9e; background: transparent; }
 .lumen #lumen-operation-status { color: #dce1eb; }
-.lumen-menu button { padding: 8px 12px; font-size: 13px; }
+/* Every command keeps the same icon gutter and a visible keyboard stop.
+ * Give long translations room before the optional shortcut column. */
+popover.lumen-popover { background-color: #1d222e; border-color: #454e60; }
+.lumen-menu button.app-action {
+    padding: 7px 12px;
+    min-height: 20px;
+    border-radius: 7px;
+    font-size: 13px;
+}
+.lumen-menu .lumen-shortcut { color: #bdc6d6; font-size: 12px; margin-left: 10px; }
+.lumen-menu button.app-action:hover { background-color: #323c50; }
+.lumen-menu button.app-action:focus { outline: 2px solid #ffbf9e; outline-offset: -2px; }
+.lumen-menu button.lumen-destructive .app-action-label { color: #ffb5af; }
+.lumen-menu button.lumen-destructive:hover { background-color: #4d303a; }
 .lumen-menu #lumen-show-thumbnails {
     min-height: 33px;
     padding: 0 12px;
@@ -133,7 +155,7 @@ window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen ico
     background: #ffb38b;
     color: #281b17;
 }
-.lumen-menu separator { margin: 4px 8px; }
+.lumen-menu separator { margin: 4px 10px; background-color: #41495a; }
 .lumen #lumen-operations button { padding: 5px 8px; }
 .lumen-properties { font-size: 13px; }
 
@@ -146,3 +168,42 @@ window.lumen, dialog.lumen, .lumen .background, .lumen treeview.view, .lumen ico
 }
 .lumen iconview.gallery.cell { border-radius: 6px; }
 .lumen iconview.view.cell:focus:selected { box-shadow: inset 0 0 0 1px #ffbf9e; }
+
+/* The active folder owns keyboard commands and the title-bar tabs. */
+.lumen .lumen-bar.active-pane {
+  border-bottom-color: #ffbf9e;
+  box-shadow: inset 0 -2px #ffbf9e;
+}
+.lumen #lumen-panes > separator { background: #343b4d; min-width: 5px; }
+.lumen #lumen-panes > separator:hover,
+.lumen #lumen-panes > separator:focus { background: #ffbf9e; }
+.lumen .lumen-tools-heading, .lumen-tools-heading {
+  font-weight: bold; color: #ffbf9e; padding: 9px 0 4px;
+}
+.lumen #lumen-split-view.current { color: #ffbf9e; background: #433431; }
+
+/* Change both colors together when the action becomes available. */
+#lumen-archive button.primary,
+#lumen-extract button.primary,
+#lumen-appimage button.primary { transition: none; }
+/* A dark inset ring stays visible against the peach action button. */
+#lumen-extract button.primary:focus,
+#lumen-appimage button.primary:focus {
+  box-shadow: inset 0 0 0 2px #212431, inset 0 0 0 4px #fff0df;
+}
+#lumen-tags button.current { background: #3f3736; box-shadow: inset 0 0 0 1px #ffbf9e; }
+
+/* A review path is plain text. Preserve its full value even on a narrow
+ * window, and make keyboard selection and the permission control evident. */
+#lumen-appimage .lumen-appimage-path {
+  font-family: monospace;
+  color: #f0f2f7;
+  background-color: #141922;
+  padding: 8px;
+  border-radius: 5px;
+}
+#lumen-appimage .lumen-appimage-path:focus,
+#lumen-appimage checkbutton:focus {
+  box-shadow: inset 0 0 0 2px #ffbf9e;
+}
+#lumen-appimage checkbutton check { border-color: #8d9bb3; }
