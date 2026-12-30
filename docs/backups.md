@@ -11,7 +11,7 @@ Press **Ctrl+Alt+S**, open **System → Backup & Restore**. Use a portable JSON 
 | Group | Included settings |
 | --- | --- |
 | Taskbar & Dock | Layout, alignment, sizes, spacing, opacity, labels, visibility, built-in controls and clock format |
-| Home start menu | Accent, list or grid, density, search position and opening behavior |
+| Home Start Menu | Accent, list or grid, density, search position and opening view, including Categories and A–Z |
 | Terminal | Size and position percentages, font size and opacity |
 | Home wallpaper playback | Fit, smoothing, sampling rate and pause state |
 | Tool windows | Size, position, snapping and maximized state of Aster tools |
@@ -19,7 +19,10 @@ Press **Ctrl+Alt+S**, open **System → Backup & Restore**. Use a portable JSON 
 | Desktop Effects | Wobble, strength, damping, drag opacity, animation styles and duration |
 | Accessibility | Interface text size, high contrast and reduced motion |
 | Language and dates | English or Spanish, date order and the first day of the week |
-| Lumen File Views | Preferred layout and the icon size and spacing for each of the five views |
+| Lumen File Views | Default layout and the icon size and spacing for each of the five views |
+| Lock Screen Keyboard | Whether to show the keyboard layout while unlocking |
+
+Lumen’s per-folder choices, size cache, color tags, File Tools preferences and temporary file shelf entries are excluded. The shelf clears when the last Lumen window closes. Lock screen pictures, widget contents and calculator history stay local.
 
 All groups are independent. An older backup leaves any settings groups it does not contain alone, including Mouse. When transferring preferences to an older Aster version, omit groups that version does not recognize.
 
