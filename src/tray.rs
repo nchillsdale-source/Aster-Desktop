@@ -77,13 +77,14 @@ fn label(text: &str, class: &str) -> gtk::Label {
 
 /// The list has its own scrollbar, so the footer remains reachable for
 /// large histories. The shell reserves the rest of the window for widgets.
-fn list_in(root: &Row, height: i32) -> Row {
-    let scroll = crate::ui::scroller();
-    scroll.set_min_content_height(height);
+fn list_in(root: &Row, minimum: i32, maximum: i32) -> (Row, gtk::ScrolledWindow) {
     let rows = Row::new(Axis::Vertical, 3);
-    scroll.add(&rows);
+    let scroll = crate::ui::scroll(&rows);
+    scroll.set_min_content_height(minimum);
+    scroll.set_max_content_height(maximum);
+    scroll.set_propagate_natural_height(true);
     root.pack_start(&scroll, true, true, 0);
-    rows
+    (rows, scroll)
 }
 
 fn empty(rows: &Row, symbol: &str, title: &str, detail: &str) {
@@ -94,8 +95,10 @@ fn empty(rows: &Row, symbol: &str, title: &str, detail: &str) {
     box_.style_context().add_class("tray-empty");
     box_.add(&icon(symbol, 27));
     for (text, class) in [(title, "tray-row-title"), (detail, "tray-detail")] {
-        let line = label(text, class);
+        let line = crate::ui::paragraph(text, class);
+        line.set_max_width_chars(32);
         line.set_xalign(0.5);
+        line.set_justify(gtk::Justification::Center);
         box_.add(&line);
     }
     rows.pack_start(&box_, true, true, 0);
