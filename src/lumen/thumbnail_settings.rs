@@ -76,6 +76,8 @@ pub(crate) fn panel() -> gtk::Widget {
     icons.add(&error);
     page.add(&icons);
     page.add(&super::views::panel());
+    page.add(&super::dividers::panel());
+    page.add(&super::settings::panel());
 
     // GTK emits toggled for programmatic updates too. Reflecting F10 or
     // undoing a failed save must never trigger a second write.
