@@ -5,7 +5,7 @@ mod catalog;
 
 pub(crate) use catalog::Association;
 
-use crate::ui;
+use crate::{locale::tr, ui};
 use catalog::{Choices, Defaults, Outcome, Plan, Role};
 use glib::clone;
 use gtk::prelude::*;
@@ -46,9 +46,9 @@ pub(crate) fn panel() -> gtk::Widget {
     } else {
         "These defaults can affect Lumen and other apps in this account, including Plasma. Choose an app to review the exact changes."
     };
-    let help = ui::paragraph(scope, "pref-help");
+    let help = ui::paragraph(tr(scope), "pref-help");
     heading.pack_start(&help, true, true, 0);
-    let refresh = ui::button("Refresh", "secondary");
+    let refresh = ui::button(tr("Refresh"), "secondary");
     let icon = ui::icon("view-refresh-symbolic", 16);
     icon.set_margin_end(6);
     refresh.set_image(Some(&icon));
@@ -58,6 +58,9 @@ pub(crate) fn panel() -> gtk::Widget {
     heading.add(&refresh);
     root.add(&heading);
     let status = ui::paragraph("", "pref-help");
+    if let Some(info) = status.accessible() {
+        info.set_role(gtk::atk::Role::Statusbar);
+    }
     status.set_widget_name("default-apps-status");
     status.set_no_show_all(true);
     root.add(&status);
@@ -105,7 +108,7 @@ impl Page {
         let css = self.status.style_context();
         css.remove_class(if warning { "pref-help" } else { "warning" });
         css.add_class(if warning { "warning" } else { "pref-help" });
-        self.status.set_text(message);
+        self.status.set_text(tr(message));
         self.status.show();
     }
 
@@ -153,7 +156,7 @@ impl Page {
                     }
                     page.overview(roles);
                 }
-                Ok(Ok(Response::Choose(choices))) => page.choose(Rc::new(choices)),
+                Ok(Ok(Response::Choose(choices))) => page.choose(Rc::new(choices), None),
                 Ok(Err(message)) => page.notice(message, true),
                 Err(_) => page.notice(
                     "Could not read the desktop’s app preferences. Try Refresh.",
@@ -171,7 +174,7 @@ impl Page {
             let role = entry.role;
             if role.group != group {
                 group = role.group;
-                section = ui::preferences::group(group);
+                section = ui::preferences::group(tr(group));
                 self.content.add(&section);
             } else {
                 section.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -179,15 +182,15 @@ impl Page {
             let row = ui::hbox(10);
             row.add(&ui::icon(role.icon, 22));
             let caption = ui::vbox(2);
-            caption.add(&ui::label(role.name, "pref-title"));
+            caption.add(&ui::label(tr(role.name), "pref-title"));
             caption.add(&ui::label(&formats(role, 0..role.types.len()), "pref-help"));
             row.pack_start(&caption, true, true, 0);
             let current = ui::short(entry.summary(), "pref-value", 23);
             current.set_widget_name(&format!("default-current-{}", role.id));
             row.add(&current);
-            let choose = ui::button("Choose", "secondary");
+            let choose = ui::button(tr("Choose"), "secondary");
             choose.set_widget_name(&format!("default-choose-{}", role.id));
-            accessible(&choose, &format!("Choose {}", role.name));
+            accessible(&choose, &format!("{} {}", tr("Choose"), tr(role.name)));
             choose.connect_clicked(clone!(@weak self as page => move |button| {
                 if button.is_mapped() && button.is_sensitive() { page.start(Work::Choose(role)); }
             }));
@@ -196,31 +199,32 @@ impl Page {
         }
     }
 
-    fn choose(self: &Rc<Self>, choices: Rc<Choices>) {
+    fn choose(self: &Rc<Self>, choices: Rc<Choices>, return_to: Option<usize>) {
         self.clear();
         let role = choices.defaults.role;
         let head = ui::hbox(10);
         head.add(&ui::icon(role.icon, 22));
-        head.pack_start(&ui::label(role.name, "pref-title"), true, true, 0);
-        let back = ui::button("All Defaults", "secondary");
+        head.pack_start(&ui::label(tr(role.name), "pref-title"), true, true, 0);
+        let back = ui::button(tr("All Defaults"), "secondary");
+        let mut focus = back.clone();
         back.set_widget_name("default-apps-back");
         back.connect_clicked(clone!(@weak self as page => move |button| {
             if button.is_mapped() { page.start(Work::Overview); }
         }));
         head.add(&back);
         self.content.add(&head);
-        let current = ui::preferences::group("Current Defaults");
+        let current = ui::preferences::group(tr("Current Defaults"));
         for (i, &(label, _)) in role.types.iter().enumerate() {
             let row = ui::hbox(8);
-            row.pack_start(&ui::label(label, "pref-help"), true, true, 0);
+            row.pack_start(&ui::label(tr(label), "pref-help"), true, true, 0);
             row.add(&ui::short(choices.defaults.label(i), "pref-value", 38));
             current.add(&row);
         }
         self.content.add(&current);
 
-        let list = ui::preferences::group("Compatible Apps");
+        let list = ui::preferences::group(tr("Compatible Apps"));
         if choices.apps.is_empty() {
-            let missing = ui::paragraph("No compatible app is registered. Install an app that supports this type, then refresh.", "pref-help");
+            let missing = ui::paragraph(tr("No compatible app is registered. Install an app that supports this type, then refresh."), "pref-help");
             missing.set_widget_name("default-apps-empty");
             list.add(&missing);
         }
@@ -244,13 +248,22 @@ impl Page {
                 .supported
                 .iter()
                 .any(|&i| choices.defaults.changes(item, i));
-            let review = ui::button(if change { "Review" } else { "Current" }, "secondary");
+            let caption = tr(if change { "Review" } else { "Current" });
+            let review = ui::button(caption, "secondary");
+            if return_to == Some(index) && change {
+                focus = review.clone();
+            }
             review.set_sensitive(change);
             review.set_valign(gtk::Align::Center);
             review.set_widget_name(&format!("default-review-{}", item.app.id));
             accessible(
                 &review,
-                &format!("Review {} for {}", item.app.name, role.name),
+                &format!(
+                    "{caption} {} {} {}",
+                    item.app.name,
+                    tr("for"),
+                    tr(role.name)
+                ),
             );
             review.connect_clicked(clone!(@weak self as page, @strong choices => move |button| {
                 if button.is_mapped() && button.is_sensitive() { page.review(choices.clone(), index); }
@@ -260,6 +273,18 @@ impl Page {
         }
         self.content.add(&list);
         self.content.show_all();
+        // A slow catalog read may finish after focus has moved to Settings
+        // search. Cancel, in contrast, returns directly to the reviewed app.
+        if return_to.is_some()
+            || self
+                .content
+                .toplevel()
+                .and_then(|w| w.downcast::<gtk::Window>().ok())
+                .and_then(|w| w.focused_widget())
+                .is_none()
+        {
+            focus.grab_focus();
+        }
     }
 
     fn review(self: &Rc<Self>, choices: Rc<Choices>, index: usize) {
@@ -267,7 +292,7 @@ impl Page {
         let defaults = &choices.defaults;
         let role = defaults.role;
         let target = &choices.apps[index];
-        let plan = ui::preferences::group("Review Default App");
+        let plan = ui::preferences::group(tr("Review Default App"));
         let heading = ui::hbox(10);
         heading.add(&ui::icon(role.icon, 22));
         let identity = ui::vbox(3);
@@ -275,7 +300,7 @@ impl Page {
         identity.add(&ui::short(&target.app.id, "pref-help", 50));
         heading.pack_start(&identity, true, true, 0);
         plan.add(&heading);
-        plan.add(&ui::paragraph("Only the checked types will change. The app will receive these links or files when you open them.", "pref-help"));
+        plan.add(&ui::paragraph(tr("Only the checked types will change. The app will receive these links or files when you open them."), "pref-help"));
         let rows = ui::vbox(9);
         let mut checks = Vec::new();
         for &i in &target.supported {
@@ -283,13 +308,14 @@ impl Page {
                 continue;
             }
             let (label, mime) = role.types[i];
+            let label = tr(label);
             let row = ui::hbox(10);
             let check = gtk::CheckButton::with_label(label);
             check.set_widget_name(&format!("default-check-{i}"));
             // A browser normally handles both schemes together, but either
             // can be left alone. Media formats always require an opt-in.
             check.set_active(role.types.len() == 1 || role.id == "browser");
-            let from = format!("Currently {}", defaults.label(i));
+            let from = format!("{} {}", tr("Currently"), defaults.label(i));
             accessible(&check, &format!("{label} · {mime} · {from}"));
             row.add(&check);
             row.pack_start(&ui::label(mime, "pref-help"), true, true, 0);
@@ -301,14 +327,14 @@ impl Page {
         self.content.add(&plan);
         let buttons = ui::hbox(9);
         buttons.set_halign(gtk::Align::End);
-        let cancel = ui::button("Cancel", "secondary");
+        let cancel = ui::button(tr("Cancel"), "secondary");
         cancel.set_widget_name("default-apps-cancel");
         cancel.connect_clicked(
             clone!(@weak self as page, @strong choices => move |button| {
-                if button.is_mapped() { page.choose(choices.clone()); }
+                if button.is_mapped() { page.choose(choices.clone(), Some(index)); }
             }),
         );
-        let confirm = ui::button("Set Default", "primary");
+        let confirm = ui::button(tr("Set Default"), "primary");
         confirm.set_widget_name("default-apps-confirm");
         let checks = Rc::new(checks);
         confirm.set_sensitive(checks.iter().any(|(_, b)| b.is_active()));
@@ -317,7 +343,7 @@ impl Page {
                 confirm.set_sensitive(checks.iter().any(|(_,b)| b.is_active()));
             }));
         }
-        confirm.connect_clicked(clone!(@weak self as page => move |button| {
+        confirm.connect_clicked(clone!(@weak self as page, @strong checks => move |button| {
             if !button.is_mapped() || !button.is_sensitive() { return; }
             let checked = checks.iter().filter_map(|(i,b)| b.is_active().then_some(*i)).collect();
             page.start(Work::Apply(Box::new(choices.plan(&choices.apps[index], checked))));
@@ -326,12 +352,15 @@ impl Page {
         buttons.add(&confirm);
         self.content.add(&buttons);
         self.content.show_all();
+        if let Some((_, check)) = checks.first() {
+            check.grab_focus();
+        }
     }
 }
 
 fn formats(role: Role, indices: impl Iterator<Item = usize>) -> String {
     indices
-        .map(|i| role.types[i].0)
+        .map(|i| tr(role.types[i].0))
         .collect::<Vec<_>>()
         .join(", ")
 }
