@@ -1,0 +1,147 @@
+#!/usr/bin/bash
+# Build only the Aster-specific swaylock. No system files or PAM policies
+# are installed. The headless tests require neither PAM nor a display.
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+unset CDPATH CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+cd -P -- "$(dirname -- "$0")/.."
+usage() {
+    printf '%s\n' 'Usage: scripts/build-locker [--offline | --fetch-only | --archive]' \
+        'Build dist/aster-swaylock on Fedora 45 x86_64.' \
+        '--offline     Require the signed header RPMs in build/locker-inputs.' \
+        '--fetch-only  Download and verify inputs without compiling.' \
+        '--archive     Bundle source and cached header RPMs for an offline build.'
+}
+fail() { printf 'build-locker: %s\n' "$*" >&2; exit 1; }
+(( $# <= 1 )) || { usage >&2; exit 2; }
+mode=${1:-}
+case $mode in
+    --help|-h) usage; exit 0 ;;
+    --offline|--fetch-only|--archive|'') ;;
+    *) usage >&2; exit 2 ;;
+esac
+[[ $(uname -m) == x86_64 && $(env -i PATH="$PATH" HOME=/ LC_ALL=C rpm --eval '%{fedora}') == 45 ]] ||
+    fail 'This snapshot requires Fedora 45 x86_64.'
+cache=$PWD/build/locker-inputs
+[[ ! -L build && ! -L $cache ]] || fail 'Refusing a linked build directory.'
+mkdir -p -- "$cache"
+exec {lock}<"$cache"
+flock -n "$lock" || fail 'Another locker build is running.'
+stage=$(mktemp -d "$PWD/build/aster-locker.XXXXXXXX")
+pending=
+cleanup() {
+    [[ -z $pending ]] || rm -f -- "$pending"
+    rm -rf --one-file-system -- "$stage"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$stage"/{home,rpms}
+clean=(env -i PATH="$PATH" HOME="$stage/home" LC_ALL=C TMPDIR="$stage")
+cp -R locker "$stage/"
+(
+    cd "$stage"
+    sha256sum --check --strict --quiet locker/upstream.sha256
+)
+# Only the two pinned Fedora headers are needed in addition to the normal
+# Wayland development tools. Do not run package scriptlets or alter the host.
+packages=()
+mirror=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/Packages
+while read -r digest file; do
+    [[ $digest =~ ^[a-f0-9]{64}$ && $file =~ ^(cairo|pam)-devel-[a-z0-9.-]+\.fc45\.x86_64\.rpm$ ]] ||
+        fail 'Invalid locker input manifest.'
+    packages+=("$file")
+    if [[ -e $cache/$file || -L $cache/$file ]]; then
+        [[ -f $cache/$file && ! -L $cache/$file ]] || fail "Expected a regular file for $file."
+        cp --reflink=auto -- "$cache/$file" "$stage/rpms/"
+    elif [[ $mode == --offline || $mode == --archive ]]; then
+        fail "Missing $file in build/locker-inputs. Restore the cache or run --fetch-only."
+    else
+        "${clean[@]}" curl --disable --proto '=https' --proto-redir '=https' --fail --location \
+            --retry 2 --output "$stage/rpms/$file" "$mirror/${file:0:1}/$file"
+    fi
+done < "$stage/locker/headers.sha256"
+(( ${#packages[@]} == 2 )) || fail 'Expected two header packages.'
+(
+    cd "$stage/rpms"
+    sha256sum --check --strict --quiet ../locker/headers.sha256
+    "${clean[@]}" rpmkeys --define '_pkgverify_level all' --checksig "${packages[@]}"
+)
+for file in "${packages[@]}"; do
+    if [[ ! -e $cache/$file ]]; then
+        cp --reflink=auto -- "$stage/rpms/$file" "$stage/new-input"
+        mv -T --no-copy --update=none-fail -- "$stage/new-input" "$cache/$file"
+    fi
+done
+if [[ $mode == --fetch-only ]]; then
+    echo 'Verified the locker inputs in build/locker-inputs.'
+    exit
+fi
+
+if [[ $mode == --archive ]]; then
+    # An explicit list keeps local artwork, logs and unrelated source files
+    # out of the reproducible helper-only supplement.
+    output=$PWD/build/aster-locker-source.tar.gz
+    [[ ! -e $output && ! -L $output ]] || fail "Refusing to replace $output."
+    mkdir -p "$stage"/{scripts,build/locker-inputs}
+    cp scripts/build-locker "$stage/scripts/"
+    for file in "${packages[@]}"; do
+        cp "$stage/rpms/$file" "$stage/build/locker-inputs/"
+    done
+    (
+        cd "$stage"
+        files=(scripts/build-locker locker/{README.md,LICENSE.wayland,aster-prompt.patch,headers.sha256,upstream.sha256}
+            locker/{prompt.c,prompt.h,prompt-test.c,indicator.c,indicator-test.c})
+        while read -r _ name; do
+            [[ $name =~ ^locker/(swaylock-1\.8\.6/(include/)?[a-zA-Z.-]+|ext-session-lock-v1\.xml)$ ]] ||
+                fail 'Unexpected upstream file.'
+            files+=("$name")
+        done <locker/upstream.sha256
+        for file in "${packages[@]}"; do files+=("build/locker-inputs/$file"); done
+        for file in "${files[@]}"; do
+            [[ -f $file && ! -L $file ]] || fail "Expected a regular file for $file."
+        done
+        tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --format=ustar \
+            -cf - -- "${files[@]}" | gzip -n >archive.tar.gz
+        mv -T --no-copy --update=none-fail archive.tar.gz "$output"
+    )
+    echo "Created $output."
+    exit
+fi
+
+(
+    cd "$stage"
+    for file in "${packages[@]}"; do
+        "${clean[@]}" rpm2cpio "rpms/$file" | "${clean[@]}" cpio -id --quiet --no-absolute-filenames './usr/include/*'
+    done
+    mv locker/swaylock-1.8.6 src
+    cp locker/prompt.{c,h} locker/indicator.c src/
+    cd src
+    "${clean[@]}" patch --batch --forward --fuzz=0 -p1 <../locker/aster-prompt.patch
+    "${clean[@]}" wayland-scanner client-header ../locker/ext-session-lock-v1.xml include/ext-session-lock-v1-client-protocol.h
+    "${clean[@]}" wayland-scanner private-code ../locker/ext-session-lock-v1.xml ext-session-lock-v1-protocol.c
+    cat >include/config.h <<'CONFIG'
+#define HAVE_GDK_PIXBUF 0
+#define SYSCONFDIR "/etc"
+#define SWAYLOCK_VERSION "1.8.6 Aster"
+CONFIG
+    flags=(-std=c11 -D_POSIX_C_SOURCE=200809L -O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong
+        -fstack-clash-protection -fcf-protection -fPIE -pie -Wl,-z,relro,-z,now,-z,noexecstack
+        -Wall -Wextra -Wformat=2 -Werror=format-security -Wno-unused-parameter -Wvla -Wundef
+        -I. -Iinclude -I../usr/include)
+    "${clean[@]}" cc "${flags[@]}" -Werror prompt.c ../locker/prompt-test.c -l:libcairo.so.2 -lm -o ../prompt-test
+    "${clean[@]}" ../prompt-test
+    "${clean[@]}" cc "${flags[@]}" -Werror indicator.c password.c unicode.c \
+        ../locker/indicator-test.c -l:libcairo.so.2 -lm -o ../indicator-test
+    "${clean[@]}" ../indicator-test
+    "${clean[@]}" cc "${flags[@]}" -Wno-unused-result background-image.c cairo.c comm.c log.c loop.c main.c \
+        pam.c password.c password-buffer.c pool-buffer.c render.c seat.c unicode.c \
+        ext-session-lock-v1-protocol.c prompt.c indicator.c -lwayland-client -lxkbcommon \
+        -l:libcairo.so.2 -l:libpam.so.0 -lm -lrt -o ../aster-swaylock
+)
+[[ ! -L dist ]] || fail 'Refusing a linked dist directory.'
+mkdir -p dist
+pending=$(mktemp dist/.aster-swaylock.XXXXXXXX)
+install -m0755 -- "$stage/aster-swaylock" "$pending"
+mv -fT -- "$pending" dist/aster-swaylock
+pending=
+echo 'Built dist/aster-swaylock.'
