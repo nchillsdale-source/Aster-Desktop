@@ -350,17 +350,35 @@
  pub mod element;
  pub mod focus;
  pub mod grabs;
-@@ -312,6 +314,9 @@
+@@ -312,6 +314,10 @@
      zoom_state: Option<ZoomState>,
      appearance_conf: AppearanceConfig,
      tiling_exceptions: TilingExceptions,
 +    aster: aster::Options,
 +    aster_recall: aster::Recall,
++    aster_tools: aster::WindowTools,
 +    drag_animating: bool,
      pending_focus_overrides: Vec<PendingFocusOverride>,
  
      #[cfg(feature = "debug")]
-@@ -1756,6 +1761,14 @@
+@@ -1421,6 +1427,16 @@
+         self.spaces().find(|w| &w.handle == handle)
+     }
+ 
++    // A disconnected final output leaves its workspaces parked until
++    // another monitor appears. Their old capture grants expire too.
++    pub(crate) fn revoke_workspace_captures(&mut self) {
++        for set in self.sets.values_mut().chain(self.backup_set.iter_mut()) {
++            for workspace in &mut set.workspaces {
++                workspace.image_copy = Default::default();
++            }
++        }
++    }
++
+     pub fn space_for_handle_mut(&mut self, handle: &WorkspaceHandle) -> Option<&mut Workspace> {
+         self.spaces_mut().find(|w| &w.handle == handle)
+     }
+@@ -1756,6 +1772,15 @@
              appearance_conf: config.cosmic_conf.appearance_settings,
              zoom_state: None,
              tiling_exceptions,
@@ -371,11 +389,12 @@
 +                ..Default::default()
 +            },
 +            aster_recall: aster::Recall::default(),
++            aster_tools: aster::WindowTools::default(),
 +            drag_animating: false,
              pending_focus_overrides: Vec::new(),
  
              #[cfg(feature = "debug")]
-@@ -2422,6 +2435,9 @@
+@@ -2422,6 +2447,9 @@
      }
  
      pub fn animations_going(&self) -> bool {
@@ -385,7 +404,7 @@
          self.workspaces.sets.values().any(|set| {
              set.previously_active
                  .as_ref()
-@@ -2452,6 +2468,16 @@
+@@ -2452,6 +2480,16 @@
      }
  
      pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {
@@ -402,7 +421,40 @@
          let mut clients = HashMap::new();
          for set in self.workspaces.sets.values_mut() {
              set.sticky_layer.update_animation_state();
-@@ -2922,7 +2948,7 @@
+@@ -2804,8 +2842,24 @@
+     ) -> CosmicMapped {
+         if let Some(FullscreenRestoreState::Stack { state: stack_state }) = &state {
+             if let Some(mapped) = self.mapped().find(|m| **m == stack_state.stack)
++                && !mapped.is_minimized()
+                 && let Some(stack) = mapped.stack_ref()
++                && stack.len() < aster::MAX_WINDOWS
++                && let Some((output, handle)) = self
++                    .space_for(mapped)
++                    .map(|ws| (&ws.output, Some(ws.handle)))
++                    .or_else(|| {
++                        self.workspaces
++                            .sets
++                            .iter()
++                            .find(|(_, set)| set.sticky_layer.mapped().any(|m| m == mapped))
++                            .map(|(output, _)| (output, None))
++                    })
+             {
++                toplevel_enter_output(&surface, output);
++                if let Some(handle) = handle {
++                    toplevel_enter_workspace(&surface, &handle);
++                }
+                 let idx = stack_state.idx.min(stack.len());
+                 stack.add_window(surface, Some(idx), None);
+                 return mapped.clone();
+@@ -2830,6 +2884,7 @@
+             ))
+         };
+ 
++        window.aster.resume(&window.active_window());
+         if let Some(FullscreenRestoreState::Sticky { output, state, .. }) = &state {
+             let output = output
+                 .upgrade()
+@@ -2922,7 +2977,7 @@
                          true,
                      );
                  } else if let Some(corners) = was_snapped {
@@ -411,7 +463,7 @@
                  }
              }
              Some(FullscreenRestoreState::Tiling {
-@@ -3024,6 +3050,15 @@
+@@ -3024,6 +3079,15 @@
                  .any(|set| set.sticky_layer.mapped().any(|m| m == elem));
          };
  
@@ -427,7 +479,7 @@
          let pending_activation = self.pending_activations.remove(&(&window).into());
          let should_be_fullscreen = output.is_some();
          let parent_placement = (!should_be_fullscreen)
-@@ -3053,6 +3088,14 @@
+@@ -3053,6 +3117,14 @@
              }
          };
  
@@ -442,7 +494,26 @@
          // this is beyond stupid, just to make the borrow checker happy
          let workspace = if let Some(handle) = workspace_handle.filter(|handle| {
              self.workspaces
-@@ -3136,11 +3179,24 @@
+@@ -3108,13 +3180,17 @@
+                 .then_some(KeyboardFocusTarget::Fullscreen(window));
+         }
+ 
++        // Opening an app (including Window Tools itself) must not
++        // implicitly add it to a focused floating frame.
+         let maybe_focused = workspace.focus_stack.get(&seat).iter().next().cloned();
+         if let Some(FocusTarget::Window(focused)) = maybe_focused
++            && workspace.is_tiled(&focused.active_window())
++            && !floating_exception
+             && let Some(stack) = focused.stack_ref()
++            && stack.len() < aster::MAX_WINDOWS
+             && !is_dialog
+             && !should_be_minimized
+             && !should_be_maximized
+-            && !(workspace.is_tiled(&focused.active_window()) && floating_exception)
+         {
+             stack.add_window(window, None, None);
+             if was_activated {
+@@ -3136,11 +3212,24 @@
          }
  
          let workspace_empty = workspace.mapped().next().is_none();
@@ -467,7 +538,7 @@
              } else {
                  workspace.floating_layer.map(mapped.clone(), None);
              }
-@@ -3166,6 +3222,13 @@
+@@ -3166,6 +3255,13 @@
  
          if should_be_maximized {
              self.maximize_request(&mapped, &seat, false, loop_handle, ModalBehavior::Ignore);
@@ -481,7 +552,7 @@
          }
  
          if should_be_minimized {
-@@ -3298,17 +3361,22 @@
+@@ -3298,17 +3394,22 @@
                              .active_window(),
                      )
                  }
@@ -506,7 +577,7 @@
                  toplevel_info.remove_toplevel(&surface);
                  return Some(PendingWindow {
                      surface,
-@@ -3745,7 +3813,7 @@
+@@ -3745,7 +3846,7 @@
                      .floating_layer
                      .map_maximized(mapped.clone(), geometry, false);
              } else if let Some(corners) = was_snapped {
@@ -515,7 +586,90 @@
              }
          } else {
              for mapped in to_workspace
-@@ -4556,6 +4624,7 @@
+@@ -3960,7 +4061,12 @@
+ 
+         let mut start_data =
+             check_grab_preconditions(seat, serial, client_initiated.then_some(surface))?;
+-        if self.block_by_modal_child(surface, modal) {
++        if self.block_by_modal_child(surface, modal)
++            || self
++                .aster_peers(surface, false)
++                .iter()
++                .any(|other| self.block_by_modal_child::<CosmicSurface>(other, modal))
++        {
+             return None;
+         }
+ 
+@@ -3996,9 +4102,12 @@
+         };
+ 
+         let old_mapped = self.element_for_surface(surface).cloned()?;
+-        if old_mapped.is_minimized() {
++        if old_mapped.is_minimized() || (move_out_of_stack && !old_mapped.is_stack()) {
+             return None;
+         }
++        if !move_out_of_stack {
++            self.aster_remember(&old_mapped, true);
++        }
+ 
+         let (window, _) = old_mapped
+             .windows()
+@@ -4165,8 +4274,12 @@
+                 )
+             };
+ 
+-        toplevel_leave_workspace(&window, &workspace_handle);
+-        toplevel_leave_output(&window, &cursor_output);
++        // Drop enters all frame members. Leave each one once here too,
++        // including inactive tabs when the whole frame moves.
++        for (surface, _) in mapped.windows() {
++            toplevel_leave_workspace(&surface, &workspace_handle);
++            toplevel_leave_output(&surface, &cursor_output);
++        }
+ 
+         if move_out_of_stack {
+             old_mapped.stack_ref().unwrap().remove_window(&window);
+@@ -4388,6 +4501,7 @@
+                 MoveResult::MoveFurther(KeyboardFocusTarget::Fullscreen(surface))
+             }
+             Some(FocusTarget::Window(mapped)) => {
++                self.aster_remember(&mapped, false);
+                 if let Some(set) = self
+                     .workspaces
+                     .sets
+@@ -4446,6 +4560,7 @@
+             return None;
+         }
+ 
++        self.aster_remember(mapped, false);
+         let (floating_layer, geometry) = if let Some(set) = self
+             .workspaces
+             .sets
+@@ -4547,6 +4662,23 @@
+         if self.block_by_modal_child(surface, modal) {
+             return;
+         }
++        let peers = self.aster_peers(surface, false);
++        if peers
++            .iter()
++            .any(|other| self.block_by_modal_child::<CosmicSurface>(other, modal))
++        {
++            return;
++        }
++        for other in peers {
++            self.minimize_one::<CosmicSurface>(&other);
++        }
++        self.minimize_one(surface);
++    }
++
++    fn minimize_one<S>(&mut self, surface: &S)
++    where
++        CosmicSurface: PartialEq<S>,
++    {
+         if let Some((set, mapped)) = self.workspaces.sets.values_mut().find_map(|set| {
+             let mapped = set
+                 .sticky_layer
+@@ -4556,6 +4688,7 @@
              mapped.map(|m| (set, m))
          }) {
              let to = minimize_rectangle(&set.output, &mapped.active_window());
@@ -523,7 +677,7 @@
              let geo = set.sticky_layer.unmap(&mapped, Some(to)).unwrap();
              set.minimized_windows.push(MinimizedWindow::Floating {
                  window: mapped.clone(),
-@@ -4563,7 +4632,7 @@
+@@ -4563,7 +4696,7 @@
                      geometry: geo,
                      output_size: set.output.geometry().size.as_logical(),
                      was_maximized: false,
@@ -532,7 +686,29 @@
                  },
              });
          } else if let Some((workspace, window)) =
-@@ -4611,7 +4680,7 @@
+@@ -4593,6 +4726,21 @@
+     ) where
+         CosmicSurface: PartialEq<S>,
+     {
++        // Bring back the selected member last so it keeps focus.
++        for other in self.aster_peers(surface, true) {
++            self.unminimize_one::<CosmicSurface>(&other, seat, loop_handle);
++        }
++        self.unminimize_one(surface, seat, loop_handle);
++    }
++
++    fn unminimize_one<S>(
++        &mut self,
++        surface: &S,
++        seat: &Seat<State>,
++        loop_handle: &LoopHandle<'static, State>,
++    ) where
++        CosmicSurface: PartialEq<S>,
++    {
+         if let Some((set, window)) = self.workspaces.sets.values_mut().find_map(|set| {
+             set.minimized_windows
+                 .iter()
+@@ -4611,7 +4759,7 @@
                  window.set_active(surface);
              }
              set.sticky_layer
@@ -541,7 +717,7 @@
          } else {
              let Some((workspace, window)) = self.workspaces.spaces_mut().find_map(|w| {
                  w.minimized_windows
-@@ -4706,17 +4775,11 @@
+@@ -4706,17 +4854,11 @@
                  {
                      minimized.unmaximize(state.original_geometry, state.original_snapped);
                  } else {
@@ -563,9 +739,90 @@
                  }
                  Some(state.original_geometry.size.as_logical())
              } else {
+@@ -4766,6 +4908,7 @@
+             return None;
+         }
+ 
++        self.aster_remember(&mapped, false);
+         let floating_layer = if let Some(set) = self
+             .workspaces
+             .sets
+@@ -4815,6 +4958,11 @@
+         let Some(focused) = seat.get_keyboard().unwrap().current_focus() else {
+             return;
+         };
++        if self.resize_state.is_none()
++            && let KeyboardFocusTarget::Element(mapped) = &focused
++        {
++            self.aster_remember(mapped, false);
++        }
+         let amount = (self
+             .resize_state
+             .take()
+@@ -4859,7 +5007,7 @@
+                 })
+                 .cloned()
+                 .or_else(|| {
+-                    let workspace = self.workspaces.get(idx, &output).unwrap();
++                    let workspace = self.workspaces.get(idx, &output)?;
+                     workspace
+                         .mapped()
+                         .find(|m| m.has_surface(&toplevel, WindowSurfaceType::TOPLEVEL))
+@@ -4883,7 +5031,10 @@
+         seat: &Seat<State>,
+         window: &CosmicMapped,
+     ) -> Option<KeyboardFocusTarget> {
+-        if let Some(set) = self
++        // Both Window Tools and the tab strip offer Separate Tabs.
++        // Capture members before converting the first tab into a window.
++        let tabs = window.stack_ref().map(|stack| stack.surfaces().collect::<Vec<_>>());
++        let result = if let Some(set) = self
+             .workspaces
+             .sets
+             .values_mut()
+@@ -4906,7 +5057,13 @@
+             }
+         } else {
+             None
++        };
++        if result.is_some() && let Some(tabs) = tabs {
++            for surface in tabs {
++                self.aster_restore_tab_origin(&surface);
++            }
+         }
++        result
+     }
+ 
+     #[must_use]
+@@ -5172,7 +5329,13 @@
+             // Must be set before `unmap_surface()`.
+             // `Workspace::unmap_surface` may call intermediate `configure()` internally, which would send
+             // a configure event without the fullscreen state, causing clients like Chromium to cancel the transition.
+-            mapped.set_fullscreen(true);
++            // A tab can go fullscreen independently of its siblings.
++            // Preserve the original arrangement only for whole windows.
++            let (requested, _) = mapped.windows().find(|(win, _)| win == surface)?;
++            if mapped.windows().count() == 1 {
++                mapped.aster.suspend(&requested);
++            }
++            requested.set_fullscreen(true);
+ 
+             let from = workspace.element_geometry(&mapped).unwrap();
+             let (surface, state) = workspace.unmap_surface(surface).unwrap();
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
-@@ -621,7 +621,9 @@
+@@ -185,6 +185,10 @@
+         appearance: AppearanceConfig,
+     ) -> CosmicWindow {
+         let window = window.into();
++        // An inactive tab can become a standalone window through unstack,
++        // drag-out or a fullscreen fallback. Its old frame will no longer
++        // refresh it, so clear suspension before the first configure.
++        window.set_suspended(false);
+         let width = window.geometry().size.w;
+         let last_title = window.title();
+         theme.transparent = theme.cosmic().frosted_windows;
+@@ -621,7 +625,9 @@
          self.0
              .with_program(|p| p.window.max_size_without_ssd())
              .map(|size| {
@@ -1050,7 +1307,7 @@
          }
  
          let position = position
-@@ -660,8 +735,13 @@
+@@ -660,9 +735,15 @@
                  Animation::Tiled {
                      start: Instant::now(),
                      previous_geometry,
@@ -1062,9 +1319,11 @@
 +            // finishes must not leave a second copy in the detached pass.
 +            self.animations.remove(&mapped);
          }
++        self.aster_inherit_pin(&mapped);
          self.space.map_element(mapped, position.as_logical(), false);
          self.space.refresh();
-@@ -672,10 +752,16 @@
+     }
+@@ -672,10 +753,16 @@
          mapped: CosmicMapped,
          from: Rectangle<i32, Local>,
          position: Point<i32, Local>,
@@ -1081,7 +1340,7 @@
  
          let output = self.space.outputs().next().unwrap().clone();
          let layers = layer_map_for_output(&output);
-@@ -698,12 +784,44 @@
+@@ -698,12 +785,44 @@
          self.space.refresh();
          let target_geometry = self.space.element_geometry(&mapped).unwrap().as_local();
  
@@ -1131,7 +1390,7 @@
              },
          );
      }
-@@ -714,27 +832,32 @@
+@@ -714,27 +833,32 @@
          to: Option<Rectangle<i32, Local>>,
      ) -> Option<Rectangle<i32, Local>> {
          let mut mapped_geometry = self.space.element_geometry(window).map(RectExt::as_local)?;
@@ -1181,20 +1440,107 @@
                  let geometry = Rectangle::new(mapped_geometry.loc, last_size);
                  window.set_tiled(false);
                  window.set_geometry(geometry.to_global(self.space.outputs().next().unwrap()));
-@@ -760,10 +883,11 @@
+@@ -760,16 +884,89 @@
          Some(mapped_geometry)
      }
  
 -    pub fn drop_window(
++    pub(in crate::shell) fn aster_inherit_pin(&self, window: &CosmicMapped) {
++        let surface = window.active_window();
++        let parent = self.mapped().find(|p| {
++            *p != window && p.aster.level() != 0 && p.active_window().is_parent_of(&surface)
++        });
++        window
++            .aster
++            .above_parent(parent.map_or(0, |p| p.aster.level()));
++    }
++
++    // Group motion is a relocation, not a new map or tile animation.
++    pub(in crate::shell) fn aster_relocate(
++        &mut self,
++        peer: &CosmicMapped,
++        next: Rectangle<i32, Local>,
++        output: &Output,
++    ) {
++        self.animations.remove(peer);
++        let tiled = peer.floating_tiled.lock().unwrap().take().is_some();
++        *peer.last_geometry.lock().unwrap() = None;
++        peer.moved_since_mapped.store(true, Ordering::Relaxed);
++        if tiled {
++            peer.set_tiled(false);
++        }
++        peer.set_geometry(next.to_global(output));
++        if tiled || peer.active_window().x11_surface().is_some() {
++            peer.configure();
++        }
++        self.space.relocate_element(peer, next.loc.as_logical());
++        self.dirty.store(true, Ordering::SeqCst);
++    }
++
++    pub(in crate::shell) fn aster_fit_stack(&mut self, stack: &CosmicMapped) {
++        let Some(geo) = self.space.element_geometry(stack) else {
++            return;
++        };
++        let current = stack.pending_size().unwrap_or(geo.size);
++        let min = stack.min_size().unwrap_or_default();
++        let max = stack.max_size().unwrap_or_default();
++        let constrained = |size: i32, lower: i32, upper: i32| {
++            size.clamp(
++                lower.max(1),
++                if upper == 0 {
++                    i32::MAX
++                } else {
++                    upper.max(lower).max(1)
++                },
++            )
++        };
++        let size = Size::from((
++            constrained(current.w, min.w, max.w),
++            constrained(current.h, min.h, max.h),
++        ));
++        if size != current {
++            let mut position = geo.loc.as_local();
++            if let Some(output) = self.space.outputs().next() {
++                let area = layer_map_for_output(output).non_exclusive_zone();
++                position.x = position
++                    .x
++                    .clamp(area.loc.x, area.loc.x + (area.size.w - size.w).max(0));
++                position.y = position
++                    .y
++                    .clamp(area.loc.y, area.loc.y + (area.size.h - size.h).max(0));
++            }
++            self.map_internal(stack.clone(), Some(position), Some(size), None);
++        }
++    }
++
++    pub(in crate::shell) fn aster_stack_target(&self) -> Option<&CosmicMapped> {
++        self.hovered_stack.as_ref().map(|(w, _)| w)
++    }
++
 +    pub(in crate::shell) fn drop_window(
          &mut self,
          window: CosmicMapped,
          position: Point<i32, Local>,
 +        spring: Option<Box<DropSpring>>,
      ) -> (CosmicMapped, Point<i32, Local>) {
-         if self
-             .hovered_stack
-@@ -781,6 +905,9 @@
+-        if self
+-            .hovered_stack
+-            .as_ref()
+-            .is_some_and(|(stack, _)| stack == &window || !stack.alive())
+-        {
++        if self.hovered_stack.as_ref().is_some_and(|(stack, _)| {
++            !stack.alive()
++                || !stack.aster_can_stack(&window)
++                || self.space.element_geometry(stack).is_none()
++        }) {
+             let _ = self.hovered_stack.take();
+         }
+ 
+@@ -778,9 +975,13 @@
+             for surface in window.windows().map(|s| s.0) {
+                 stack.add_window(surface, None, None);
+             }
++            self.aster_fit_stack(&mapped);
              (mapped, geo.loc)
          } else {
              self.map_internal(window.clone(), Some(position), None, None);
@@ -1204,7 +1550,7 @@
              (window, position)
          }
      }
-@@ -1045,14 +1172,18 @@
+@@ -1045,14 +1246,18 @@
              .output_geometry(self.space.outputs().next().unwrap())
              .unwrap();
          let (min_size, max_size) = (mapped.min_size(), mapped.max_size());
@@ -1228,7 +1574,23 @@
  
          *mapped.resize_state.lock().unwrap() = Some(ResizeState::Resizing(ResizeData {
              edges: edge,
-@@ -1211,23 +1342,13 @@
+@@ -1176,7 +1381,14 @@
+         theme: &cosmic::Theme,
+         element: &CosmicMapped,
+     ) -> MoveResult {
+-        match element.handle_move(direction) {
++        // A floating snap always acts on the visible frame. Passing it
++        // to the tab navigator can reorder or detach the active surface.
++        let movement = if layer == ManagedLayer::Floating && element.is_stack() {
++            StackMoveResult::Default
++        } else {
++            element.handle_move(direction)
++        };
++        match movement {
+             StackMoveResult::Handled => MoveResult::Done,
+             StackMoveResult::MoveOut(surface, loop_handle) => {
+                 let mapped: CosmicMapped =
+@@ -1211,23 +1423,13 @@
                  let output_geometry = layers.non_exclusive_zone();
                  std::mem::drop(layers);
  
@@ -1251,11 +1613,11 @@
                  };
  
 -                let new_state = match (direction, &*tiled_state) {
-+                let new_state = match (direction, &tiled_state.as_ref().map(|snap| snap.corner)) {
++                let new_state = match (direction, &tiled_state.as_ref().and_then(|snap| snap.corner())) {
                      // figure out if we are moving between workspaces/outputs
                      (
                          Direction::Up,
-@@ -1302,7 +1423,8 @@
+@@ -1302,7 +1504,8 @@
                      (Direction::Left, _) => TiledCorners::Left,
                  };
  
@@ -1265,7 +1627,7 @@
                  let (new_pos, new_size) = (new_geo.loc, new_geo.size);
                  element.set_tiled(true); // TODO: More fine grained?
                  element.set_maximized(false);
-@@ -1319,7 +1441,7 @@
+@@ -1319,7 +1522,7 @@
                      *element.last_geometry.lock().unwrap() = last_geometry;
                  }
  
@@ -1274,7 +1636,7 @@
                  std::mem::drop(tiled_state);
  
                  element.moved_since_mapped.store(true, Ordering::SeqCst);
-@@ -1455,19 +1577,46 @@
+@@ -1455,19 +1658,46 @@
      }
  
      pub fn animations_going(&self) -> bool {
@@ -1330,7 +1692,7 @@
          if self.animations.is_empty() != was_empty {
              self.dirty.store(true, Ordering::SeqCst);
          }
-@@ -1504,6 +1653,21 @@
+@@ -1504,6 +1734,21 @@
          }
          self.refresh(); //fixup any out of bounds elements
      }
@@ -1352,7 +1714,7 @@
      #[profiling::function]
      pub fn render_popups<R>(
          &self,
-@@ -1524,17 +1688,16 @@
+@@ -1524,17 +1769,16 @@
          for elem in self
              .animations
              .iter()
@@ -1376,7 +1738,7 @@
              elem.push_popup_render_elements(
                  renderer,
                  render_location
-@@ -1543,7 +1706,7 @@
+@@ -1543,7 +1787,7 @@
                  output_scale.into(),
                  alpha,
                  scanout_node,
@@ -1385,7 +1747,7 @@
              );
          }
      }
-@@ -1567,40 +1730,30 @@
+@@ -1567,40 +1811,30 @@
          CosmicStackRenderElement<R>: RenderElement<R>,
      {
          let output = self.space.outputs().next().unwrap();
@@ -1411,7 +1773,7 @@
 -                .unwrap_or_else(|| (self.space.element_geometry(elem).unwrap().as_local(), alpha));
 -            let render_location = geometry.loc - elem.geometry().loc.as_local();
 +            let animation = self.animations.get(elem);
-+            let (geometry, alpha) = self.frame(elem, animation, alpha);
++            let (geometry, alpha) = self.frame(elem, animation, alpha * elem.aster.alpha());
 +            let buffer = elem.geometry();
 +            if alpha <= 0. || buffer.size.is_empty() {
 +                continue;
@@ -1439,7 +1801,7 @@
                  let scale = Scale {
                      x: geometry.size.w as f64 / buffer_size.w as f64,
                      y: geometry.size.h as f64 / buffer_size.h as f64,
-@@ -1653,6 +1806,7 @@
+@@ -1653,6 +1887,7 @@
                  None
              };
  
@@ -1447,7 +1809,7 @@
              if focused == Some(elem) && !elem.is_maximized(false) {
                  let active_window_hint = crate::theme::active_window_hint(theme);
                  let radius = elem.corner_radius(geometry.size.as_logical(), indicator_thickness);
-@@ -1692,7 +1846,7 @@
+@@ -1692,7 +1927,7 @@
                              active_window_hint.blue,
                          ],
                      );
@@ -1456,7 +1818,7 @@
                  }
              }
  
-@@ -1700,7 +1854,7 @@
+@@ -1700,7 +1935,7 @@
                  if let Some(map) = maybe_map {
                      map(elem)
                  } else {
@@ -1465,7 +1827,7 @@
                  }
              };
  
-@@ -1735,21 +1889,25 @@
+@@ -1735,21 +1970,25 @@
          }
      }
  
@@ -1508,7 +1870,77 @@
      fn gaps(&self) -> (i32, i32) {
 --- a/src/shell/layout/floating/grabs/resize.rs
 +++ b/src/shell/layout/floating/grabs/resize.rs
-@@ -159,10 +159,12 @@
+@@ -91,7 +91,12 @@
+             return true;
+         }
+ 
+-        let (mut dx, mut dy) = (location - self.start_data.location().as_global()).into();
++        // Round each pointer delta once. Truncating the requested size
++        // while rounding its origin shifts a left/top grab by one pixel
++        // on fractional pointer coordinates, especially on wide outputs.
++        let (mut dx, mut dy): (i32, i32) = (location - self.start_data.location().as_global())
++            .to_i32_round()
++            .into();
+ 
+         let mut new_window_width = self.initial_window_size.w;
+         let mut new_window_height = self.initial_window_size.h;
+@@ -99,26 +104,23 @@
+         let left_right = ResizeEdge::LEFT | ResizeEdge::RIGHT;
+         let top_bottom = ResizeEdge::TOP | ResizeEdge::BOTTOM;
+ 
+-        let mut location_diff = Point::default();
+-
+         if self.edges.intersects(left_right) {
+             if self.edges.intersects(ResizeEdge::LEFT) {
+-                location_diff.x += dx;
+                 dx = -dx;
+             }
+ 
+-            new_window_width = (self.initial_window_size.w as f64 + dx) as i32;
++            new_window_width = self.initial_window_size.w.saturating_add(dx);
+ 
+             // If the resizing vertical edge is close to our output's edge in the same direction, snap to it.
+             let output_geom = self.output.geometry().to_local(&self.output);
+             if self.edges.intersects(ResizeEdge::LEFT) {
+-                if (self.initial_window_location.x - dx as i32 - output_geom.loc.x).unsigned_abs()
++                if (self.initial_window_location.x - dx - output_geom.loc.x).unsigned_abs()
+                     < self.edge_snap_threshold
+                 {
+                     new_window_width = self.initial_window_size.w - output_geom.loc.x
+                         + self.initial_window_location.x;
+                 }
+-            } else if (self.initial_window_location.x + self.initial_window_size.w + dx as i32
++            } else if (self.initial_window_location.x + self.initial_window_size.w + dx
+                 - output_geom.loc.x
+                 - output_geom.size.w)
+                 .unsigned_abs()
+@@ -131,22 +133,21 @@
+ 
+         if self.edges.intersects(top_bottom) {
+             if self.edges.intersects(ResizeEdge::TOP) {
+-                location_diff.y += dy;
+                 dy = -dy;
+             }
+ 
+-            new_window_height = (self.initial_window_size.h as f64 + dy) as i32;
++            new_window_height = self.initial_window_size.h.saturating_add(dy);
+ 
+             // If the resizing horizontal edge is close to our output's edge in the same direction, snap to it.
+             let output_geom = self.output.geometry().to_local(&self.output);
+             if self.edges.intersects(ResizeEdge::TOP) {
+-                if (self.initial_window_location.y - dy as i32 - output_geom.loc.y).unsigned_abs()
++                if (self.initial_window_location.y - dy - output_geom.loc.y).unsigned_abs()
+                     < self.edge_snap_threshold
+                 {
+                     new_window_height = self.initial_window_size.h - output_geom.loc.y
+                         + self.initial_window_location.y;
+                 }
+-            } else if (self.initial_window_location.y + self.initial_window_size.h + dy as i32
++            } else if (self.initial_window_location.y + self.initial_window_size.h + dy
+                 - output_geom.loc.y
+                 - output_geom.size.h)
+                 .unsigned_abs()
+@@ -159,18 +160,27 @@
  
          let (min_size, max_size) = (self.window.min_size(), self.window.max_size());
  
@@ -1525,7 +1957,24 @@
  
          new_window_width = new_window_width.max(min_width).min(max_width);
          new_window_height = new_window_height.max(min_height).min(max_height);
-@@ -603,6 +605,7 @@
+ 
+         self.last_window_size = (new_window_width, new_window_height).into();
+ 
+-        let win_loc =
+-            (self.initial_window_location + location_diff.to_i32_round()).to_global(&self.output);
++        // Keep the opposite edge fixed even when snap or window limits
++        // clamp the size. Publish the same origin used on commit.
++        let mut win_loc = self.initial_window_location.to_global(&self.output);
++        if self.edges.intersects(ResizeEdge::LEFT) {
++            win_loc.x += self.initial_window_size.w - new_window_width;
++        }
++        if self.edges.intersects(ResizeEdge::TOP) {
++            win_loc.y += self.initial_window_size.h - new_window_height;
++        }
+         self.window.set_resizing(true);
+         self.window
+             .set_geometry(Rectangle::new(win_loc, self.last_window_size.as_global()));
+@@ -603,6 +613,7 @@
              .map(|p| p.to_global(output))
          {
              let mut new_location = None;
@@ -1533,7 +1982,7 @@
  
              // If the window is being resized by top or left, its location must be adjusted
              // accordingly.
-@@ -617,7 +620,6 @@
+@@ -617,7 +628,6 @@
                      let initial_window_location = initial_window_location.to_global(output);
  
                      if edges.intersects(ResizeEdge::TOP_LEFT) {
@@ -1541,7 +1990,7 @@
                          let mut new = location;
                          if edges.intersects(ResizeEdge::LEFT) {
                              new.x = initial_window_location.x + (initial_window_size.w - size.w);
-@@ -640,6 +642,15 @@
+@@ -640,6 +650,15 @@
              }
              std::mem::drop(resize_state);
  
@@ -1698,20 +2147,106 @@
          }
  
          let non_exclusive_geometry = {
-@@ -482,7 +525,11 @@
+@@ -291,6 +334,7 @@
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum SnappingZone {
++    Custom([i32; 4], Rectangle<i32, Local>),
+     Maximize,
+     Top,
+     TopLeft,
+@@ -325,6 +369,7 @@
+         let top_4th = point.y < output_geometry.loc.y + (output_geometry.size.h / 4);
+         let bottom_4th = point.y > output_geometry.loc.y + (output_geometry.size.h * 3 / 4);
+         match self {
++            SnappingZone::Custom(_, rect) => rect.contains(point),
+             SnappingZone::Maximize => top_zone_32 && !left_6th && !right_6th,
+             SnappingZone::Top => top_zone_56 && !top_zone_32 && !left_6th && !right_6th,
+             SnappingZone::TopLeft => (top_zone_56 && left_6th) || (left_zone && top_4th),
+@@ -342,6 +387,7 @@
+         gaps: (i32, i32),
+     ) -> Rectangle<i32, Local> {
+         match self {
++            SnappingZone::Custom(_, rect) => *rect,
+             SnappingZone::Maximize => non_exclusive_geometry.as_local(),
+             SnappingZone::Top => TiledCorners::Top.relative_geometry(non_exclusive_geometry, gaps),
+             SnappingZone::TopLeft => {
+@@ -385,6 +431,9 @@
+ impl MoveGrab {
+     fn update_location(&mut self, state: &mut State, location: Point<f64, Logical>) {
+         let mut shell = state.common.shell.write();
++        if shell.session_lock.is_some() {
++            return;
++        }
+ 
+         let Some(current_output) = shell
+             .outputs()
+@@ -399,12 +448,10 @@
+             return;
+         };
+         if self.cursor_output != current_output {
+-            shell
+-                .workspaces
+-                .active_mut(&self.cursor_output)
+-                .unwrap()
+-                .tiling_layer
+-                .cleanup_drag();
++            if let Some(previous) = shell.workspaces.active_mut(&self.cursor_output) {
++                previous.tiling_layer.cleanup_drag();
++                previous.floating_layer.update_pointer_position(None);
++            }
+             self.cursor_output = current_output.clone();
+         }
+ 
+@@ -465,7 +512,12 @@
+                 }
+             }
+ 
+-            let indicator_location = shell.stacking_indicator(&current_output, self.previous);
++            let indicator_location = shell
++                .stacking_indicator(&current_output, self.previous)
++                .filter(|_| {
++                    self.previous != ManagedLayer::Floating
++                        || shell.aster_drop_allowed(&current_output, &self.window)
++                });
+             if indicator_location.is_some() != grab_state.stacking_indicator.is_some() {
+                 grab_state.stacking_indicator = indicator_location.map(|geo| {
+                     let size = geo.size.as_logical();
+@@ -482,7 +534,33 @@
              }
  
              // Check for overlapping with zones
--            if grab_state.previous == ManagedLayer::Floating {
 +            // Aster Desktop, 2026-12-26. Clear an existing preview too
 +            // if the user changes the preference during the gesture.
-+            if !shell.aster.snap {
+             if grab_state.previous == ManagedLayer::Floating {
++                let origin = (grab_state.location.to_i32_round() + grab_state.window_offset)
++                    .as_global()
++                    .to_local(&current_output);
++                shell.aster_follow(&self.window, &current_output, origin);
++            }
++            if grab_state.previous == ManagedLayer::Floating
++                && self
++                    .seat
++                    .get_keyboard()
++                    .is_some_and(|k| k.modifier_state().shift)
++                && let Some((region, rect)) = shell.aster_tools.target(
++                    location
++                        .as_global()
++                        .to_local(&current_output)
++                        .to_i32_floor(),
++                    &current_output,
++                    &self.window,
++                )
++            {
++                grab_state.stacking_indicator = None;
++                grab_state.snapping_zone = Some(SnappingZone::Custom(region, rect));
++            } else if !shell.aster.snap {
 +                grab_state.snapping_zone = None;
 +            } else if grab_state.previous == ManagedLayer::Floating {
                  let output_geometry = current_output.geometry().to_local(&current_output);
                  grab_state.snapping_zone = [
                      SnappingZone::Maximize,
-@@ -842,7 +889,14 @@
+@@ -842,7 +920,14 @@
          window.output_enter(&cursor_output, window.geometry()); // not accurate but...
          window.moved_since_mapped.store(true, Ordering::SeqCst);
  
@@ -1726,13 +2261,81 @@
              window: window.clone(),
              window_offset: (initial_window_location
                  - start_data.location().as_global().to_i32_round())
-@@ -934,6 +988,20 @@
+@@ -912,7 +997,7 @@
+         let cursor_output = self.cursor_output.clone();
+ 
+         let _ = self.evlh.0.insert_idle(move |state| {
+-            let position: Option<(CosmicMapped, Point<i32, Global>)> = if let Some(grab_state) =
++            let position: Option<(CosmicMapped, Point<i32, Global>)> = if let Some(mut grab_state) =
+                 seat.user_data()
+                     .get::<SeatMoveGrabState>()
+                     .and_then(|s| s.lock().unwrap().take())
+@@ -922,7 +1007,56 @@
+                         (grab_state.location.to_i32_round() + grab_state.window_offset).as_global();
+                     let mut shell = state.common.shell.write();
+ 
+-                    let workspace_handle = shell.active_space(&output).unwrap().handle;
++                    // The monitor may disappear between the last pointer
++                    // event and this deferred release. Fall back to a live
++                    // output, or to the workspace manager's parked set.
++                    let connected = shell.workspaces.sets.contains_key(&output);
++                    let output = if connected {
++                        output
++                    } else {
++                        let active = seat.active_output();
++                        if shell.active_space(&active).is_some() {
++                            active
++                        } else {
++                            shell.outputs().next().cloned().unwrap_or(output)
++                        }
++                    };
++                    let Some(workspace_handle) = shell.active_space(&output).map(|ws| ws.handle)
++                    else {
++                        return;
++                    };
++                    let interactive = connected && shell.session_lock.is_none();
++                    let had_custom_preview =
++                        matches!(grab_state.snapping_zone, Some(SnappingZone::Custom(..)));
++                    // Never apply a stale region or convert a Shift-drop
++                    // into a tab when the profile or modifier changed.
++                    if let Some(SnappingZone::Custom(region, _)) = &grab_state.snapping_zone {
++                        if !interactive
++                            || !seat
++                                .get_keyboard()
++                                .is_some_and(|k| k.modifier_state().shift)
++                            || !shell
++                                .aster_tools
++                                .target(
++                                    grab_state
++                                        .location
++                                        .as_global()
++                                        .to_local(&output)
++                                        .to_i32_floor(),
++                                    &output,
++                                    &grab_state.window,
++                                )
++                                .is_some_and(|(r, _)| r == *region)
++                        {
++                            grab_state.snapping_zone = None;
++                        }
++                    } else if !interactive || !shell.aster.snap {
++                        grab_state.snapping_zone = None;
++                    }
++                    let accept_tab = interactive
++                        && !had_custom_preview
++                        && grab_state.snapping_zone.is_none()
++                        && shell.aster_drop_allowed(&output, &grab_state.window);
+                     for old_output in window_outputs.iter().filter(|o| *o != &output) {
+                         grab_state.window.output_leave(old_output);
+                     }
+@@ -934,16 +1068,43 @@
                          }
                      }
  
 +                    // Restore opacity and input immediately. Only unsnapped
 +                    // floating windows carry their spring through release.
-+                    let spring = (grab_state.spring.active()
++                    let spring = (interactive
++                        && grab_state.spring.active()
 +                        && grab_state.snapping_zone.is_none()
 +                        && matches!(previous, ManagedLayer::Floating | ManagedLayer::Sticky))
 +                    .then(|| {
@@ -1747,13 +2350,24 @@
                      match previous {
                          ManagedLayer::Sticky => {
                              grab_state.window.set_geometry(Rectangle::new(
-@@ -941,9 +1009,11 @@
+                                 window_location,
                                  grab_state.window.geometry().size.as_global(),
                              ));
-                             let set = shell.workspaces.sets.get_mut(&output).unwrap();
+-                            let set = shell.workspaces.sets.get_mut(&output).unwrap();
 -                            let (window, location) = set
 -                                .sticky_layer
 -                                .drop_window(grab_state.window, window_location.to_local(&output));
++                            let workspaces = &mut shell.workspaces;
++                            let Some(set) = workspaces
++                                .sets
++                                .get_mut(&output)
++                                .or(workspaces.backup_set.as_mut())
++                            else {
++                                return;
++                            };
++                            if !interactive {
++                                set.sticky_layer.update_pointer_position(None);
++                            }
 +                            let (window, location) = set.sticky_layer.drop_window(
 +                                grab_state.window,
 +                                window_location.to_local(&output),
@@ -1762,7 +2376,13 @@
  
                              Some((window, location.to_global(&output)))
                          }
-@@ -967,6 +1037,7 @@
+@@ -964,9 +1125,13 @@
+                             ));
+                             let theme = shell.theme.clone();
+                             let workspace = shell.active_space_mut(&output).unwrap();
++                            if !accept_tab {
++                                workspace.floating_layer.update_pointer_position(None);
++                            }
                              let (window, location) = workspace.floating_layer.drop_window(
                                  grab_state.window,
                                  window_location.to_local(&workspace.output),
@@ -1770,6 +2390,71 @@
                              );
  
                              if matches!(previous, ManagedLayer::Floating)
+@@ -976,7 +1141,12 @@
+                                 // Snapshot it here and restore it after so "restore-to-floating" goes back to where the user had the window.
+                                 let pre_drag_geometry = *window.last_geometry.lock().unwrap();
+ 
+-                                if sz == SnappingZone::Maximize {
++                                if let SnappingZone::Custom(region, _) = sz {
++                                    workspace.aster_custom(&window, region);
++                                    if let Some(geo) = pre_drag_geometry {
++                                        *window.last_geometry.lock().unwrap() = Some(geo);
++                                    }
++                                } else if sz == SnappingZone::Maximize {
+                                     shell.maximize_toggle(
+                                         &window,
+                                         &seat,
+@@ -991,7 +1161,7 @@
+                                     }
+                                 } else {
+                                     let directions = match sz {
+-                                        SnappingZone::Maximize => vec![],
++                                        SnappingZone::Custom(..) | SnappingZone::Maximize => vec![],
+                                         SnappingZone::Top => vec![Direction::Up],
+                                         SnappingZone::TopLeft => {
+                                             vec![Direction::Up, Direction::Left]
+@@ -1023,6 +1193,13 @@
+                                     }
+                                 }
+                             }
++                            if interactive
++                                && let Some(final_rect) = shell
++                                    .active_space(&output)
++                                    .and_then(|ws| ws.floating_layer.element_geometry(&window))
++                            {
++                                shell.aster_follow(&window, &output, final_rect.loc);
++                            }
+                             Some((window, location.to_global(&output)))
+                         }
+                     }
+@@ -1034,13 +1211,12 @@
+             };
+ 
+             let mut shell = state.common.shell.write();
+-            shell
+-                .workspaces
+-                .active_mut(&cursor_output)
+-                .unwrap()
+-                .tiling_layer
+-                .cleanup_drag();
++            if let Some(previous) = shell.workspaces.active_mut(&cursor_output) {
++                previous.tiling_layer.cleanup_drag();
++            }
+             shell.set_overview_mode(None, state.common.event_loop_handle.clone());
++            let interactive =
++                shell.session_lock.is_none() && shell.workspaces.sets.contains_key(&cursor_output);
+             drop(shell);
+ 
+             {
+@@ -1048,7 +1224,7 @@
+                 cursor_state.lock().unwrap().unset_shape();
+             }
+ 
+-            if let Some((mapped, position)) = position {
++            if interactive && let Some((mapped, position)) = position {
+                 let serial = SERIAL_COUNTER.next_serial();
+                 if !is_touch_grab {
+                     let pointer = seat.get_pointer().unwrap();
 --- a/src/wayland/handlers/layer_shell.rs
 +++ b/src/wayland/handlers/layer_shell.rs
 @@ -1,6 +1,9 @@
@@ -1805,6 +2490,15 @@
              .find(|o| {
 --- a/src/xwayland.rs
 +++ b/src/xwayland.rs
+@@ -55,7 +55,7 @@
+     },
+     xwayland::{
+         X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
+-        xwm::{Reorder, XwmId},
++        xwm::{Reorder, WmWindowProperty, XwmId},
+     },
+ };
+ use tracing::{error, trace, warn};
 @@ -135,6 +135,10 @@
              }
          };
@@ -1863,6 +2557,140 @@
              Err(err) => {
                  error!(?err, "Failed to listen for Xwayland");
                  self.notify_ready();
+@@ -792,6 +827,29 @@
+             warn!(?window, ?err, "Failed to send Xwayland Mapped-Event",);
+         }
+ 
++        // KDE exposes a transparent, non-interactive XComposite capture target.
++        // Keep it mapped in X11 for recorders, but never put it on a workspace:
++        // rendering it would feed the captured desktop back into itself.
++        if window.opacity() == Some(0)
++            && window.class().eq_ignore_ascii_case("xwaylandvideobridge")
++            && window.hints().and_then(|h| h.input) == Some(false)
++            && window.is_skip_taskbar()
++            && !window.is_modal()
++            && window.is_transient_for().is_none()
++        {
++            // Withdrawing a normal window can leave its XID pending for
++            // remap. A later MapNotify must not revive that placement or
++            // transfer its activation to a transparent capture target.
++            let mut shell = self.common.shell.write();
++            shell
++                .pending_windows
++                .retain(|pending| pending.surface.x11_surface() != Some(&window));
++            shell
++                .pending_activations
++                .remove(&crate::shell::ActivationKey::X11(window.window_id()));
++            return;
++        }
++
+         let mut shell = self.common.shell.write();
+         let startup_id = window.startup_id();
+         if shell.is_surface_mapped(&window) {
+@@ -919,6 +977,47 @@
+         }
+     }
+ 
++    fn property_notify(&mut self, _xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
++        if property != WmWindowProperty::FrameExtents || window.is_override_redirect() {
++            return;
++        }
++        // GTK can remove its shadows *after* a fullscreen configure and
++        // restore them after leaving fullscreen. Keep the requested visible
++        // rectangle stable across both changes, even for a tab in a stack.
++        // The committed X buffer can still be from the previous state.
++        let shell = self.common.shell.read();
++        let target = shell
++            .element_for_surface(&window)
++            .filter(|mapped| !mapped.is_minimized())
++            .and_then(|mapped| mapped.windows().find(|(surface, _)| surface == &window))
++            .or_else(|| {
++                shell
++                    .workspaces
++                    .spaces()
++                    .flat_map(|ws| ws.get_fullscreen_surfaces())
++                    .find(|fs| fs.surface == window)
++                    .map(|fs| (fs.surface.clone(), Point::default()))
++            });
++        drop(shell);
++        let Some((surface, offset)) = target else {
++            return;
++        };
++        let Some(global) = surface.global_geometry() else {
++            return;
++        };
++        let mut visible = global.as_logical();
++        visible.loc += offset;
++        visible.size.h = (visible.size.h - offset.y).max(1);
++        let frame = visible + window.frame_extents();
++        let latest = window
++            .buffered_configure()
++            .or_else(|| window.pending_configure())
++            .unwrap_or_else(|| window.last_configure());
++        if latest != frame {
++            let _ = window.configure_with_sync(frame, None);
++        }
++    }
++
+     fn configure_request(
+         &mut self,
+         _xwm: XwmId,
+@@ -941,6 +1040,15 @@
+             .element_for_surface(&window)
+             .filter(|mapped| !mapped.is_minimized())
+         {
++            // A background tab's request cannot resize its siblings or
++            // replace a frame geometry chosen by the compositor.
++            if mapped.is_stack()
++                || mapped.is_maximized(true)
++                || mapped.floating_tiled.lock().unwrap().is_some()
++            {
++                let _ = window.configure(None);
++                return;
++            }
+             let current_geo = if let Some(workspace) = shell.space_for(mapped) {
+                 workspace
+                     .element_geometry(mapped)
+@@ -964,12 +1072,27 @@
+ 
+             if let Some(current_geo) = current_geo {
+                 let ssd_height = mapped.ssd_height(false).unwrap_or(0);
++                let frame = window.frame_extents();
++                // X11 requests include shadows. set_geometry() adds them
++                // back exactly once when translating to an X configure.
+                 mapped.set_geometry(Rectangle::new(
+                     current_geo.loc,
+                     (
+-                        w.map(|w| w as i32).unwrap_or(current_geo.size.w),
+-                        h.map(|h| h as i32 + ssd_height)
+-                            .unwrap_or(current_geo.size.h),
++                        w.map(|w| {
++                            (w as i32)
++                                .saturating_sub(frame.left)
++                                .saturating_sub(frame.right)
++                                .max(1)
++                        })
++                        .unwrap_or(current_geo.size.w),
++                        h.map(|h| {
++                            (h as i32)
++                                .saturating_sub(frame.top)
++                                .saturating_sub(frame.bottom)
++                                .max(1)
++                                .saturating_add(ssd_height)
++                        })
++                        .unwrap_or(current_geo.size.h),
+                     )
+                         .into(),
+                 ))
+@@ -977,7 +1100,7 @@
+                 let _ = window.configure(None); // ack and force old state
+             }
+         } else {
+-            let mut current_geo = window.geometry();
++            let mut current_geo = window.last_configure();
+             if let Some(x) = x {
+                 current_geo.loc.x = x;
+             }
 --- a/src/shell/element/mod.rs
 +++ b/src/shell/element/mod.rs
 @@ -54,6 +54,7 @@
@@ -1891,7 +2719,7 @@
  }
  
  #[derive(Clone)]
-@@ -105,7 +106,7 @@
+@@ -105,9 +106,10 @@
      pub(super) resize_state: Arc<Mutex<Option<ResizeState>>>,
      pub last_geometry: Arc<Mutex<Option<Rectangle<i32, Local>>>>,
      pub moved_since_mapped: Arc<AtomicBool>,
@@ -1899,8 +2727,40 @@
 +    pub floating_tiled: Arc<Mutex<Option<Snap>>>,
      //sticky
      pub previous_layer: Arc<Mutex<Option<ManagedLayer>>>,
++    pub(in crate::shell) aster: Arc<super::aster::Arrangement>,
  
-@@ -1129,6 +1130,8 @@
+     #[cfg(feature = "debug")]
+     debug: Arc<Mutex<Option<smithay_egui::EguiState>>>,
+@@ -974,6 +976,12 @@
+         SpaceElement::geometry(&self.element)
+     }
+     fn z_index(&self) -> u8 {
++        // Smithay sorts both paint and input order. The floating layer
++        // remains beneath full-screen and lock surfaces.
++        let level = self.aster.level();
++        if level != 0 {
++            return level;
++        }
+         SpaceElement::z_index(&self.element)
+     }
+     #[profiling::function]
+@@ -1080,6 +1088,7 @@
+             moved_since_mapped: Arc::new(AtomicBool::new(false)),
+             floating_tiled: Arc::new(Mutex::new(None)),
+             previous_layer: Arc::new(Mutex::new(None)),
++            aster: Arc::default(),
+             #[cfg(feature = "debug")]
+             debug: Arc::new(Mutex::new(None)),
+         }
+@@ -1097,6 +1106,7 @@
+             moved_since_mapped: Arc::new(AtomicBool::new(false)),
+             floating_tiled: Arc::new(Mutex::new(None)),
+             previous_layer: Arc::new(Mutex::new(None)),
++            aster: Arc::default(),
+             #[cfg(feature = "debug")]
+             debug: Arc::new(Mutex::new(None)),
+         }
+@@ -1129,6 +1139,8 @@
      MovingWindow(
          RelocateRenderElement<RescaleRenderElement<self::window::CosmicWindowRenderElement<R>>>,
      ),
@@ -1909,7 +2769,7 @@
      GrabbedStack(RescaleRenderElement<self::stack::CosmicStackRenderElement<R>>),
      GrabbedWindow(RescaleRenderElement<self::window::CosmicWindowRenderElement<R>>),
      FocusIndicator(PixelShaderElement),
-@@ -1154,6 +1157,7 @@
+@@ -1154,6 +1166,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.id(),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.id(),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.id(),
@@ -1917,7 +2777,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.id(),
              CosmicMappedRenderElement::Overlay(elem) => elem.id(),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.id(),
-@@ -1173,6 +1177,7 @@
+@@ -1173,6 +1186,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.current_commit(),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.current_commit(),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.current_commit(),
@@ -1925,7 +2785,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.current_commit(),
              CosmicMappedRenderElement::Overlay(elem) => elem.current_commit(),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.current_commit(),
-@@ -1192,6 +1197,7 @@
+@@ -1192,6 +1206,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.src(),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.src(),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.src(),
@@ -1933,7 +2793,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.src(),
              CosmicMappedRenderElement::Overlay(elem) => elem.src(),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.src(),
-@@ -1211,6 +1217,7 @@
+@@ -1211,6 +1226,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.geometry(scale),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.geometry(scale),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.geometry(scale),
@@ -1941,7 +2801,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.geometry(scale),
              CosmicMappedRenderElement::Overlay(elem) => elem.geometry(scale),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.geometry(scale),
-@@ -1230,6 +1237,7 @@
+@@ -1230,6 +1246,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.location(scale),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.location(scale),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.location(scale),
@@ -1949,7 +2809,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.location(scale),
              CosmicMappedRenderElement::Overlay(elem) => elem.location(scale),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.location(scale),
-@@ -1249,6 +1257,7 @@
+@@ -1249,6 +1266,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.transform(),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.transform(),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.transform(),
@@ -1957,7 +2817,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.transform(),
              CosmicMappedRenderElement::Overlay(elem) => elem.transform(),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.transform(),
-@@ -1272,6 +1281,7 @@
+@@ -1272,6 +1290,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.damage_since(scale, commit),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.damage_since(scale, commit),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.damage_since(scale, commit),
@@ -1965,7 +2825,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.damage_since(scale, commit),
              CosmicMappedRenderElement::Overlay(elem) => elem.damage_since(scale, commit),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => {
-@@ -1293,6 +1303,7 @@
+@@ -1293,6 +1312,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.opaque_regions(scale),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.opaque_regions(scale),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.opaque_regions(scale),
@@ -1973,7 +2833,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.opaque_regions(scale),
              CosmicMappedRenderElement::Overlay(elem) => elem.opaque_regions(scale),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.opaque_regions(scale),
-@@ -1312,6 +1323,7 @@
+@@ -1312,6 +1332,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.alpha(),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.alpha(),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.alpha(),
@@ -1981,7 +2841,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.alpha(),
              CosmicMappedRenderElement::Overlay(elem) => elem.alpha(),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.alpha(),
-@@ -1331,6 +1343,7 @@
+@@ -1331,6 +1352,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.kind(),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.kind(),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.kind(),
@@ -1989,7 +2849,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.kind(),
              CosmicMappedRenderElement::Overlay(elem) => elem.kind(),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.kind(),
-@@ -1350,6 +1363,7 @@
+@@ -1350,6 +1372,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.is_framebuffer_effect(),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.is_framebuffer_effect(),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.is_framebuffer_effect(),
@@ -1997,7 +2857,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => elem.is_framebuffer_effect(),
              CosmicMappedRenderElement::Overlay(elem) => elem.is_framebuffer_effect(),
              CosmicMappedRenderElement::StackHoverIndicator(elem) => elem.is_framebuffer_effect(),
-@@ -1408,6 +1422,9 @@
+@@ -1408,6 +1431,9 @@
              CosmicMappedRenderElement::GrabbedWindow(elem) => {
                  elem.draw(frame, src, dst, damage, opaque_regions, cache)
              }
@@ -2007,7 +2867,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => RenderElement::<GlowRenderer>::draw(
                  elem,
                  R::glow_frame_mut(frame),
-@@ -1461,6 +1478,7 @@
+@@ -1461,6 +1487,7 @@
              CosmicMappedRenderElement::MovingWindow(elem) => elem.underlying_storage(renderer),
              CosmicMappedRenderElement::GrabbedStack(elem) => elem.underlying_storage(renderer),
              CosmicMappedRenderElement::GrabbedWindow(elem) => elem.underlying_storage(renderer),
@@ -2015,7 +2875,7 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => {
                  elem.underlying_storage(renderer.glow_renderer_mut())
              }
-@@ -1520,6 +1538,7 @@
+@@ -1520,6 +1547,7 @@
              CosmicMappedRenderElement::GrabbedWindow(elem) => {
                  elem.capture_framebuffer(frame, src, dst, cache)
              }
@@ -2843,6 +3703,16 @@
          match self.0.underlying_surface() {
              WindowSurface::Wayland(toplevel) => with_states(toplevel.wl_surface(), |states| {
                  states
+@@ -479,6 +489,9 @@
+         match self.0.underlying_surface() {
+             WindowSurface::Wayland(toplevel) => toplevel.with_pending_state(|state| {
+                 if fullscreen {
++                    // A fullscreen request can detach a background tab
++                    // without constructing an intervening CosmicWindow.
++                    state.states.unset(ToplevelState::Suspended);
+                     state.states.set(ToplevelState::Fullscreen);
+                 } else {
+                     state.states.unset(ToplevelState::Fullscreen);
 --- a/src/backend/kms/mod.rs
 +++ b/src/backend/kms/mod.rs
 @@ -269,9 +269,10 @@
@@ -2858,6 +3728,177 @@
          }
  
          state.process_input_event(event, crate::input::InputBackendId::Normal);
+@@ -885,6 +886,32 @@
+     }
+ }
+ 
++fn supports_policy(support: Option<VrrSupport>, policy: AdaptiveSync) -> bool {
++    matches!(
++        (support, policy),
++        (_, AdaptiveSync::Disabled)
++            | (Some(VrrSupport::Supported), _)
++            | (Some(VrrSupport::RequiresModeset), AdaptiveSync::Force)
++    )
++}
++
++// Use the already locked DRM manager. Waiting on the surface thread here
++// would deadlock if it was trying to render. Smithay validates the pending
++// state with the driver before we report the policy back to clients.
++fn set_pending_vrr(
++    drm: &mut LockedGbmDrmOutputManager<'_>,
++    surface: &Surface,
++    enabled: bool,
++) -> Result<()> {
++    drm.compositors()
++        .get(&surface.crtc)
++        .context("Missing DRM compositor for adaptive sync")?
++        .lock()
++        .map_err(|_| anyhow::anyhow!("DRM compositor is unavailable"))?
++        .use_vrr(enabled)
++        .map_err(|err| anyhow::anyhow!("Cannot apply adaptive sync: {err}"))
++}
++
+ impl KmsGuard<'_> {
+     pub fn schedule_render(&mut self, output: &Output) {
+         for surface in self
+@@ -1213,16 +1240,13 @@
+                         let vrr = output_config.0.vrr;
+                         std::mem::drop(output_config);
+ 
+-                        let compositor_ref = drm.compositors().get(crtc).unwrap().lock().unwrap();
+-                        let vrr_support = compositor_ref
+-                            .vrr_supported(
+-                                compositor_ref
+-                                    .pending_connectors()
+-                                    .into_iter()
+-                                    .next()
+-                                    .unwrap(),
+-                            )
+-                            .ok();
++                        let mut compositor_ref = drm
++                            .compositors()
++                            .get(crtc)
++                            .context("Missing DRM compositor on resume")?
++                            .lock()
++                            .map_err(|_| anyhow::anyhow!("DRM compositor is unavailable"))?;
++                        let vrr_support = compositor_ref.vrr_supported(conn).ok();
+ 
+                         let primary_formats = compositor_ref.surface().plane_info().formats.clone();
+                         let overlay_formats = planes
+@@ -1237,38 +1261,68 @@
+                         );
+ 
+                         surface.output.set_adaptive_sync_support(vrr_support);
+-                        if match vrr_support {
+-                            Some(VrrSupport::RequiresModeset) if vrr == AdaptiveSync::Enabled => {
+-                                false
+-                            }
+-                            Some(VrrSupport::NotSupported) => false,
+-                            _ => true,
+-                        } {
+-                            surface.use_adaptive_sync(vrr);
+-                            surface.output.set_adaptive_sync(vrr);
++                        // A saved forced policy can outlive a cable, driver
++                        // or monitor change. Check this mode under the lock
++                        // we already hold, before publishing it on resume.
++                        let mut supported = supports_policy(vrr_support, vrr);
++                        if supported
++                            && vrr == AdaptiveSync::Force
++                            && let Err(err) = compositor_ref.use_vrr(true)
++                        {
++                            warn!(
++                                ?err,
++                                output = %surface.output.name(),
++                                "Falling back to fixed refresh for this mode"
++                            );
++                            supported = false;
++                        }
++                        if supported {
++                            surface.use_adaptive_sync(vrr)?;
+                         } else {
+-                            surface.use_adaptive_sync(AdaptiveSync::Disabled);
++                            surface.use_adaptive_sync(AdaptiveSync::Disabled)?;
+                             surface.output.config_mut().vrr = AdaptiveSync::Disabled;
+-                            surface.output.set_adaptive_sync(AdaptiveSync::Disabled);
+                         }
+                     } else {
+                         let vrr = output_config.0.vrr;
+                         std::mem::drop(output_config);
+-                        if vrr != surface.output.adaptive_sync() {
+-                            if match surface.output.adaptive_sync_support() {
+-                                Some(VrrSupport::RequiresModeset)
+-                                    if vrr == AdaptiveSync::Enabled =>
+-                                {
+-                                    true
++                        // A new sink can reuse the same connector and CRTC.
++                        // Refresh the capability on configuration changes only.
++                        let support = drm
++                            .compositors()
++                            .get(crtc)
++                            .context("Missing DRM compositor")?
++                            .lock()
++                            .map_err(|_| anyhow::anyhow!("DRM compositor is unavailable"))?
++                            .vrr_supported(conn);
++                        let previous = surface.output.adaptive_sync();
++                        let vrr = match support {
++                            Ok(reported) => {
++                                surface.output.set_adaptive_sync_support(Some(reported));
++                                if supports_policy(Some(reported), vrr) {
++                                    vrr
++                                } else if previous == vrr {
++                                    // A saved policy is no longer valid for this sink.
++                                    surface.output.config_mut().vrr = AdaptiveSync::Disabled;
++                                    AdaptiveSync::Disabled
++                                } else {
++                                    anyhow::bail!("Requested VRR mode unsupported");
+                                 }
+-                                Some(VrrSupport::NotSupported) => true,
+-                                _ => false,
+-                            } {
+-                                anyhow::bail!("Requested VRR mode unsupported");
+                             }
+-
+-                            surface.use_adaptive_sync(vrr);
+-                            surface.output.set_adaptive_sync(vrr);
++                            // A failed property query is not a capability change.
++                            // Still permit a fixed-rate rollback. Never enable a
++                            // new policy on the strength of cached support alone.
++                            Err(_) if previous == vrr || vrr == AdaptiveSync::Disabled => vrr,
++                            Err(_) => anyhow::bail!("Cannot verify adaptive sync support"),
++                        };
++                        let change_vrr = vrr != previous;
++                        if change_vrr {
++                            // Clear VRR before restoring a mode that may
++                            // require fixed refresh. Automatic will decide
++                            // again on the first frame in the new mode.
++                            if vrr != AdaptiveSync::Force {
++                                set_pending_vrr(drm, surface, false)?;
++                                surface.use_adaptive_sync(vrr)?;
++                            }
+                         }
+ 
+                         let mut renderer = self
+@@ -1295,6 +1349,20 @@
+ 
+                         drm.use_mode(&surface.crtc, *mode, &mut renderer, &elements)
+                             .context("Failed to apply new mode")?;
++                        if change_vrr && vrr == AdaptiveSync::Force {
++                            // Validate forced VRR against the requested mode.
++                            set_pending_vrr(drm, surface, true)?;
++                            surface.use_adaptive_sync(vrr)?;
++                        }
++                        // A live modeset or a rollback does not resume the
++                        // surface. Update its own pacing without waiting on
++                        // the render thread while the DRM manager is locked.
++                        surface.update_pacing(
++                            drm_helpers::calculate_refresh_rate(*mode),
++                            drm_helpers::get_minimum_refresh_rate(drm.device(), conn)
++                                .ok()
++                                .flatten(),
++                        )?;
+                     }
+                 }
+             }
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
 @@ -459,13 +459,22 @@
@@ -2884,3 +3925,1387 @@
                      let shell = self.common.shell.read();
                      let output = shell
                          .outputs()
+--- a/src/state.rs
++++ b/src/state.rs
+@@ -551,7 +551,11 @@
+             .filter(|x| *x != output.current_location());
+             output.change_current_state(mode, transform, scale.map(Scale::Fractional), location);
+ 
+-            output.set_adaptive_sync(final_config.0.vrr);
++            // KMS compares this cached policy to the request before
++            // sending it to the render thread. Let KMS publish the change.
++            if !matches!(self, LockedBackend::Kms(_)) {
++                output.set_adaptive_sync(final_config.0.vrr);
++            }
+         }
+ 
+         match self {
+--- a/src/backend/kms/surface/mod.rs
++++ b/src/backend/kms/surface/mod.rs
+@@ -8,12 +8,20 @@
+         init_shaders, output_elements,
+     },
+     config::ScreenFilter,
+-    shell::Shell,
++    shell::{
++        Shell,
++        aster::{
++            frame_reads,
++            performance::{VrrRetry, frame_intervals},
++        },
++    },
+     state::SurfaceDmabufFeedback,
+     utils::prelude::*,
+     wayland::handlers::{
+         compositor::recursive_frame_time_estimation,
+-        image_copy_capture::{FrameHolder, PendingImageCopyData, SessionData, submit_buffer},
++        image_copy_capture::{
++            FrameHolder, PendingImageCopyData, SessionData, render_element_buffers, submit_buffer,
++        },
+     },
+ };
+ 
+@@ -41,7 +49,7 @@
+         renderer::{
+             Bind, Blit, BufferType, Frame, ImportDma, Offscreen, Renderer, RendererSuper, Texture,
+             TextureFilter, buffer_dimensions, buffer_type,
+-            damage::Error as RenderError,
++            damage::{Error as RenderError, OutputDamageTracker},
+             element::{
+                 Element, Kind, RenderElementStates,
+                 texture::TextureRenderElement,
+@@ -74,7 +82,7 @@
+         },
+         wayland_server::protocol::wl_surface::WlSurface,
+     },
+-    utils::{Clock, Monotonic, Physical, Point, Rectangle, Transform},
++    utils::{Clock, IsAlive, Monotonic, Physical, Point, Rectangle, Transform},
+     wayland::{
+         dmabuf::{DmabufFeedbackBuilder, get_dmabuf},
+         image_copy_capture::{
+@@ -135,6 +143,7 @@
+     target_node: DrmNode,
+     active: Arc<AtomicBool>,
+     vrr_mode: AdaptiveSync,
++    vrr_retry: VrrRetry,
+     frame_flags: FrameFlags,
+     compositor: Option<GbmDrmOutput>,
+ 
+@@ -218,6 +227,7 @@
+     ScheduleRender,
+     AdaptiveSyncAvailable(SyncSender<Result<VrrSupport>>),
+     UseAdaptiveSync(AdaptiveSync),
++    UpdatePacing(u32, Option<u32>),
+     AllowFrameFlags(bool, FrameFlags),
+     End,
+     DpmsOff,
+@@ -412,10 +422,18 @@
+         rx.recv().context("Surface thread died")?
+     }
+ 
+-    pub fn use_adaptive_sync(&mut self, vrr: AdaptiveSync) {
+-        let _ = self
+-            .thread_command
+-            .send(ThreadCommand::UseAdaptiveSync(vrr));
++    pub fn use_adaptive_sync(&mut self, vrr: AdaptiveSync) -> Result<()> {
++        self.thread_command
++            .send(ThreadCommand::UseAdaptiveSync(vrr))
++            .map_err(|_| anyhow::anyhow!("Adaptive sync render thread is unavailable"))?;
++        self.output.set_adaptive_sync(vrr);
++        Ok(())
++    }
++
++    pub(super) fn update_pacing(&self, rate_mhz: u32, min_hz: Option<u32>) -> Result<()> {
++        self.thread_command
++            .send(ThreadCommand::UpdatePacing(rate_mhz, min_hz))
++            .map_err(|_| anyhow::anyhow!("Display render thread is unavailable"))
+     }
+ 
+     pub fn allow_frame_flags(&mut self, flag: bool, flags: FrameFlags) {
+@@ -536,6 +554,7 @@
+         compositor: None,
+         frame_flags: FrameFlags::DEFAULT,
+         vrr_mode: AdaptiveSync::Disabled,
++        vrr_retry: VrrRetry::default(),
+ 
+         state: QueueState::Idle,
+         timings: Timings::new(None, None, false, target_node),
+@@ -615,6 +634,10 @@
+             }
+             Event::Msg(ThreadCommand::UseAdaptiveSync(vrr)) => {
+                 state.vrr_mode = vrr;
++                state.vrr_retry = VrrRetry::default();
++            }
++            Event::Msg(ThreadCommand::UpdatePacing(rate_mhz, min_hz)) => {
++                state.update_pacing(rate_mhz, min_hz);
+             }
+             Event::Msg(ThreadCommand::DpmsOff) => {
+                 if let Some(compositor) = state.compositor.as_mut() {
+@@ -688,30 +711,28 @@
+         let _ = tx.send(());
+     }
+ 
++    fn update_pacing(&mut self, rate_mhz: u32, min_hz: Option<u32>) {
++        let (period, cursor_gap) = frame_intervals(rate_mhz, min_hz);
++        // set_refresh_interval clears frame history. Preserve it across
++        // unchanged output announcements and unrelated layout edits.
++        if period != self.timings.refresh_interval() {
++            self.timings.set_refresh_interval(Some(period));
++        }
++        self.timings.set_min_refresh_interval(cursor_gap);
++        self.vrr_retry = VrrRetry::default();
++    }
++
+     fn resume(&mut self, compositor: GbmDrmOutput) {
+         let (mode, min_hz) = compositor.with_compositor(|c| {
+-            (
+-                c.surface().pending_mode(),
+-                drm_helpers::get_minimum_refresh_rate(
+-                    c.surface(),
+-                    c.pending_connectors().into_iter().next().unwrap(),
+-                )
+-                .ok()
+-                .flatten(),
+-            )
++            let min_hz = c.pending_connectors().into_iter().next().and_then(|conn| {
++                drm_helpers::get_minimum_refresh_rate(c.surface(), conn)
++                    .ok()
++                    .flatten()
++            });
++            (c.surface().pending_mode(), min_hz)
+         });
+-        let interval =
+-            Duration::from_secs_f64(1_000. / drm_helpers::calculate_refresh_rate(mode) as f64);
+-        self.timings.set_refresh_interval(Some(interval));
+-
+-        const SAFETY_MARGIN: u32 = 2; // Magic two frames margin taken from kwin to not trigger low-framerate-compensation
+-        let min_min_refresh_interval = Duration::from_secs_f64(1. / 30.); // 30Hz
+-        self.timings.set_min_refresh_interval(Some(
+-            min_hz
+-                .map(|min| Duration::from_secs_f64(1. / (min + SAFETY_MARGIN) as f64))
+-                .unwrap_or(min_min_refresh_interval) // alternatively use 30Hz
+-                .max(min_min_refresh_interval),
+-        ));
++        self.timings.previous_frames.clear();
++        self.update_pacing(drm_helpers::calculate_refresh_rate(mode), min_hz);
+ 
+         if crate::utils::env::bool_var("COSMIC_DISABLE_DIRECT_SCANOUT").unwrap_or(false) {
+             self.frame_flags.remove(FrameFlags::ALLOW_SCANOUT);
+@@ -859,9 +880,12 @@
+             }
+             self.last_sequence = Some(sequence);
+ 
++            let adaptive = matches!(refresh, Refresh::Variable(_));
+             feedback.presented(clock, refresh, sequence as u64, flags);
++            crate::shell::aster::performance::display_presented(&name, clock.into());
+ 
+-            self.timings.presented(clock);
++            self.timings
++                .presented(clock, rate.unwrap_or_default(), adaptive);
+ 
+             while let Ok(pending_image_copy_data) = frames.recv() {
+                 pending_image_copy_data.send_success_when_ready(
+@@ -1030,7 +1054,6 @@
+             if let Some((_, workspace)) = shell.workspaces.active(output) {
+                 let seat = shell.seats.last_active();
+                 if let Some(fullscreen_surface) = workspace.get_fullscreen(seat) {
+-                    const _30_FPS: Duration = Duration::from_nanos(1_000_000_000 / 30);
+                     (
+                         true,
+                         fullscreen_surface
+@@ -1038,7 +1061,7 @@
+                             .wl_surface()
+                             .is_some_and(|surface| {
+                                 recursive_frame_time_estimation(&self.clock, &surface)
+-                                    .is_some_and(|dur| dur <= _30_FPS)
++                                    .is_some_and(|dur| self.timings.in_refresh_range(dur))
+                             }),
+                         animations_going,
+                     )
+@@ -1055,29 +1078,46 @@
+             remove_frame_flags |= FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT;
+         }
+ 
+-        let mut vrr = matches!(self.vrr_mode, AdaptiveSync::Force);
+-
+-        if self.vrr_mode == AdaptiveSync::Enabled {
+-            vrr = has_active_fullscreen;
+-        }
+-
+-        let mut elements = output_elements(
+-            Some(&render_node),
+-            &mut renderer,
+-            &self.shell,
+-            self.clock.now(),
+-            self.mirroring.as_ref().unwrap_or(&self.output),
+-            CursorMode::All,
+-            #[cfg(not(feature = "debug"))]
+-            None,
+-            #[cfg(feature = "debug")]
+-            Some((&self.egui, &self.timings)),
+-            Some(self.target_node),
+-        )
+-        .map_err(|err| {
++        // Snapshot requests before building the scene. A request arriving
++        // after unlock must never be paired with a pre-unlock lock frame.
++        let pending = if self.mirroring.is_none() {
++            self.output.take_pending_frames()
++        } else {
++            Vec::new()
++        };
++        let (scene, inputs) = frame_reads::collect(|| {
++            output_elements(
++                Some(&render_node),
++                &mut renderer,
++                &self.shell,
++                self.clock.now(),
++                self.mirroring.as_ref().unwrap_or(&self.output),
++                CursorMode::All,
++                #[cfg(not(feature = "debug"))]
++                None,
++                #[cfg(feature = "debug")]
++                Some((&self.egui, &self.timings)),
++                Some(self.target_node),
++            )
++        });
++        let mut elements = scene.map_err(|err| {
+             anyhow::format_err!("Failed to accumulate elements for rendering: {:?}", err)
+         })?;
+ 
++        // Use the pending KMS result for both the regular render path
++        // and the screen-filter path. A rejected request is not active.
++        let automatic = self.vrr_mode == AdaptiveSync::Enabled;
++        let requested =
++            self.vrr_mode == AdaptiveSync::Force || (automatic && has_active_fullscreen);
++        let vrr = compositor.with_compositor(|c| {
++            self.vrr_retry.apply(automatic, requested, c.vrr_enabled(), |enable| {
++                if let Err(err) = c.use_vrr(enable) {
++                    warn!(?err, enable, output = %self.output.name(), "Unable to set adaptive VRR state");
++                    return false;
++                }
++                true
++            })
++        });
+         if vrr && fullscreen_drives_refresh_rate && !self.timings.past_min_render_time(&self.clock)
+         {
+             additional_frame_flags |= FrameFlags::SKIP_CURSOR_ONLY_UPDATES;
+@@ -1088,11 +1128,8 @@
+         // we can't use the elements after `compositor.render_frame`,
+         // so let's collect everything we need for screencopy now
+         let mut has_cursor_mode_none = false;
+-        let frames = if self.mirroring.is_none() {
+-            take_screencopy_frames(&self.output, &elements, &mut has_cursor_mode_none)
+-        } else {
+-            Default::default()
+-        };
++        let frames =
++            take_screencopy_frames(&self.output, pending, &elements, &mut has_cursor_mode_none);
+ 
+         // actual rendering
+         let source_output = self
+@@ -1202,6 +1239,7 @@
+                                 pre_postprocess_data.states = Some(res.states);
+                             }
+ 
++                            inputs.protect(&res.sync, &self.loop_handle);
+                             renderer.wait(&res.sync)?;
+                             std::mem::drop(fb);
+ 
+@@ -1253,6 +1291,7 @@
+                         }
+                     }
+ 
++                    inputs.protect(&res.sync, &self.loop_handle);
+                     renderer.wait(&res.sync)?;
+                     std::mem::drop(fb);
+ 
+@@ -1284,9 +1323,6 @@
+                 &self.screen_filter,
+             );
+ 
+-            if let Err(err) = compositor.with_compositor(|c| c.use_vrr(vrr)) {
+-                warn!("Unable to set adaptive VRR state: {}", err);
+-            }
+             compositor.render_frame(
+                 &mut renderer,
+                 &elements,
+@@ -1296,9 +1332,6 @@
+                     .difference(remove_frame_flags),
+             )
+         } else {
+-            if let Err(err) = compositor.with_compositor(|c| c.use_vrr(vrr)) {
+-                warn!("Unable to set adaptive VRR state: {}", err);
+-            }
+             compositor.render_frame(
+                 &mut renderer,
+                 &elements,
+@@ -1326,10 +1359,15 @@
+                     None
+                 };
+ 
+-                if frame_result.needs_sync()
+-                    && let PrimaryPlaneElement::Swapchain(elem) = &frame_result.primary_element
+-                {
+-                    elem.sync.wait()?;
++                if let PrimaryPlaneElement::Swapchain(elem) = &frame_result.primary_element {
++                    if frame_result.needs_sync() {
++                        elem.sync.wait()?;
++                    } else if source_output.is_none() {
++                        // The KMS plane will wait for its own buffer. Defer
++                        // the client releases separately, just as the offscreen
++                        // passes above do for the source and cursor textures.
++                        inputs.protect(&elem.sync, &self.loop_handle);
++                    }
+                 }
+ 
+                 match compositor.queue_frame(feedback) {
+@@ -1364,7 +1402,9 @@
+                                 &tx,
+                                 &frame_result,
+                                 &elements,
++                                &inputs,
+                                 (&session, frame, res),
++                                &self.loop_handle,
+                                 now.into(),
+                             ) {
+                                 tracing::warn!(?err, "Failed to screencopy");
+@@ -1591,6 +1631,7 @@
+ 
+ fn take_screencopy_frames(
+     output: &Output,
++    pending: Vec<(ScreencopySessionRef, ScreencopyFrame)>,
+     elements: &[CosmicElement<GlMultiRenderer>],
+     has_cursor_mode_none: &mut bool,
+ ) -> Vec<(
+@@ -1598,9 +1639,11 @@
+     ScreencopyFrame,
+     Result<(Option<Vec<Rectangle<i32, Physical>>>, RenderElementStates), OutputNoMode>,
+ )> {
+-    output
+-        .take_pending_frames()
++    pending
+         .into_iter()
++        // If a lock completed during scene collection the session owner
++        // has already failed this frame. Leave the client's buffer alone.
++        .filter(|(session, _)| session.alive())
+         .map(|(session, frame)| {
+             let additional_damage = frame.damage();
+             let session_data = session.user_data().get::<SessionData>().unwrap();
+@@ -1662,14 +1705,17 @@
+     tx: &std::sync::mpsc::Sender<PendingImageCopyData>,
+     frame_result: &RenderFrameResult<GbmBuffer, GbmFramebuffer, CosmicElement<GlMultiRenderer<'a>>>,
+     elements: &[CosmicElement<GlMultiRenderer<'a>>],
++    inputs: &frame_reads::Reads<smithay::backend::renderer::utils::Buffer>,
+     (session, frame, res): (
+         &ScreencopySessionRef,
+         ScreencopyFrame,
+         Result<(Option<Vec<Rectangle<i32, Physical>>>, RenderElementStates), OutputNoMode>,
+     ),
++    loop_handle: &LoopHandle<'static, SurfaceThreadState>,
+     presentation_time: Duration,
+ ) -> Result<()> {
+     let (damage, _) = res?;
++    let mut buffers = Vec::new();
+ 
+     let mut sync = SyncPoint::default();
+     let mut dmabuf_clone;
+@@ -1799,7 +1845,8 @@
+                         .map_err(
+                             RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
+                         )?;
+-                    let sync = frame.finish().map_err(
++                    // Report completion of the cursor pass, not the earlier background blit.
++                    sync = frame.finish().map_err(
+                         RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
+                     )?;
+                     renderer.wait(&sync).map_err(
+@@ -1809,6 +1856,35 @@
+             } else {
+                 fb = Some(tex_fb);
+             }
++        } else if !session.draw_cursor()
++            && elements.iter().any(|elem| {
++                matches!(elem, CosmicElement::Cursor(_))
++                    && !frame_result
++                        .cursor_element
++                        .into_iter()
++                        .chain(frame_result.overlay_elements.iter().copied())
++                        .any(|plane| plane.id() == elem.id())
++            })
++        {
++            // The primary swapchain already contains a software pointer.
++            // Blitting can omit separate planes, but cannot recover pixels
++            // underneath it. Draw only this capture without cursor elements,
++            // leaving the user's actual display and the fast plane path alone.
++            let scene = elements
++                .iter()
++                .filter(|elem| !matches!(elem, CosmicElement::Cursor(_)))
++                .collect::<Vec<_>>();
++            sync = OutputDamageTracker::from_output(output)
++                .render_output(renderer, fb.as_mut().unwrap(), 0, &scene, CLEAR_COLOR)?
++                .sync;
++            // DMA-BUF reads are asynchronous. Keep source windows alive
++            // until the capture fence signals, as in the offscreen backend.
++            if !shm_buffer {
++                // The capture is a separate GPU read. Include clipped
++                // windows even when no scanout storage is exposed.
++                inputs.protect(&sync, loop_handle);
++                buffers = render_element_buffers(renderer, &scene);
++            }
+         } else {
+             sync = frame_result
+                 .blit_frame_result(
+@@ -1842,12 +1918,10 @@
+         transform,
+         damage.as_deref(),
+         sync,
+-        // Don't reference `Buffer`s since we blit from framebuffer/postprocess buffer
+-        vec![],
++        buffers,
+     )? {
+         if frame_result.is_empty {
+-            data.frame
+-                .success(transform, data.damage, presentation_time);
++            data.send_success_when_ready(transform, loop_handle, presentation_time);
+         } else {
+             let _ = tx.send(data);
+         }
+--- a/src/backend/kms/surface/timings.rs
++++ b/src/backend/kms/surface/timings.rs
+@@ -114,6 +114,11 @@
+             .and_then(NonZeroU64::new);
+     }
+ 
++    pub fn in_refresh_range(&self, frame: Duration) -> bool {
++        self.min_refresh_interval_ns
++            .is_some_and(|gap| frame <= Duration::from_nanos(gap.get()))
++    }
++
+     pub fn set_vrr(&mut self, vrr: bool) {
+         self.vrr = vrr;
+     }
+@@ -152,7 +157,7 @@
+         }
+     }
+ 
+-    pub fn presented(&mut self, value: Time<Monotonic>) {
++    pub fn presented(&mut self, value: Time<Monotonic>, interval: Duration, adaptive: bool) {
+         if let Some(frame) = self.pending_frame.take() {
+             let new_frame = Frame {
+                 render_start: frame.render_start,
+@@ -167,6 +172,11 @@
+                     new_frame.frame_time().as_millis()
+                 );
+             }
++            crate::shell::aster::performance::presented(
++                new_frame.render_time(),
++                interval,
++                adaptive,
++            );
+             self.previous_frames.push_back(new_frame);
+ 
+             if let Some(overflow) = self.previous_frames.len().checked_sub(Self::CLEANUP * 2) {
+--- a/src/wayland/handlers/image_copy_capture/render.rs
++++ b/src/wayland/handlers/image_copy_capture/render.rs
+@@ -613,12 +613,14 @@
+         let pointer = seat.get_pointer().unwrap();
+         let pointer_loc = pointer.current_location().to_i32_round().as_global();
+         let mut location = None;
+-        if let Some(element) = shell.element_for_surface(toplevel)
++        let focused = draw_cursor
+             && pointer
+                 .current_focus()
+                 .and_then(|f| f.toplevel(&shell))
+                 .as_ref()
+-                == Some(toplevel)
++                == Some(toplevel);
++        if focused
++            && let Some(element) = shell.element_for_surface(toplevel)
+             && element.has_active_window(toplevel)
+             && let Some(workspace) = shell.space_for(element)
+             && let Some(geometry) = workspace.element_geometry(element)
+@@ -629,7 +631,22 @@
+             if global_geo.contains(pointer_loc) {
+                 location = Some((pointer_loc - global_geo.loc).as_logical().to_f64());
+             }
+-        };
++        } else if focused
++            && let Some(workspace) = shell.workspaces.spaces().find(|workspace| {
++                workspace
++                    .get_fullscreen_surfaces()
++                    .any(|fullscreen| &fullscreen.surface == toplevel)
++            })
++        {
++            // A fullscreen surface is outside the mapped window layouts.
++            // Never include a cursor focused on another window or overlay.
++            let rect = workspace
++                .fullscreen_geometry_for_surface(toplevel)
++                .to_global(workspace.output());
++            if rect.contains(pointer_loc) {
++                location = Some((pointer_loc - rect.loc).as_logical().to_f64());
++            }
++        }
+         std::mem::drop(shell);
+ 
+         if let Some(location) = location {
+--- a/src/backend/kms/device.rs
++++ b/src/backend/kms/device.rs
+@@ -22,7 +22,7 @@
+         },
+         drm::{
+             CreateDrmNodeError, DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmNode, NodeType,
+-            compositor::{FrameError, FrameFlags},
++            compositor::{FrameError, FrameFlags, PrimaryPlaneElement},
+             exporter::gbm::GbmFramebufferExporter,
+             output::{DrmOutputManager, LockedDrmOutputManager},
+         },
+@@ -924,7 +924,20 @@
+                 };
+ 
+                 let mut compositor = compositor.lock().unwrap();
+-                compositor.render_frame(renderer, &elements, CLEAR_COLOR, FrameFlags::empty())?;
++                let frame = compositor.render_frame(
++                    renderer,
++                    &elements,
++                    CLEAR_COLOR,
++                    FrameFlags::empty(),
++                )?;
++                // This synchronous reconfiguration bypasses the normal
++                // output loop. A plane without a usable input fence must
++                // not scan out the new swapchain before rendering finishes.
++                if frame.needs_sync()
++                    && let PrimaryPlaneElement::Swapchain(elem) = &frame.primary_element
++                {
++                    elem.sync.wait()?;
++                }
+                 if let Err(err) = compositor.commit_frame()
+                     && !matches!(err, FrameError::EmptyFrame)
+                 {
+--- a/src/backend/render/wayland/mod.rs
++++ b/src/backend/render/wayland/mod.rs
+@@ -89,6 +89,7 @@
+                         renderer, surface, states, location, alpha, kind,
+                     ) {
+                         Ok(Some(surface)) => {
++                            crate::shell::aster::frame_reads::record(surface.buffer());
+                             let blur_geo = blur_geometry.unwrap_or(geometry);
+                             blur = BlurElement::from_surface(
+                                 renderer,
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -763,6 +763,11 @@
+     );
+ 
+     let shell = shell.read();
++    if shell.session_lock.is_some() {
++        // cursor_elements also draws grabs, menus and dragged windows.
++        // Discard those before both the lock frame and any capture pass.
++        elements.retain(|elem| matches!(elem, CosmicElement::Cursor(_)));
++    }
+     let overview = shell.overview_mode();
+     let (resize_mode, resize_indicator) = shell.resize_mode();
+     let resize_indicator = resize_indicator.map(|indicator| (resize_mode, indicator));
+--- a/src/shell/element/stack/tab.rs
++++ b/src/shell/element/stack/tab.rs
+@@ -4,7 +4,7 @@
+     iced::{
+         Background,
+         core::{
+-            Border, Clipboard, Color, Length, Rectangle, Shell, Size, alignment, event,
++            Clipboard, Length, Rectangle, Shell, Size, alignment, event,
+             layout::{Layout, Limits, Node},
+             mouse, overlay, renderer,
+             text::{Ellipsize, EllipsizeHeightLimit, Shaping, Wrapping},
+@@ -28,19 +28,24 @@
+     fn from(theme: TabRuleTheme) -> Self {
+         match theme {
+             TabRuleTheme::ActiveActivated => Self::custom(|theme| rule::Style {
+-                color: theme.cosmic().accent_color().into(),
++                color: theme.cosmic().background(false).component.focus.into(),
+                 snap: true,
+                 radius: 0.0.into(),
+                 fill_mode: rule::FillMode::Full,
+             }),
+             TabRuleTheme::ActiveDeactivated => Self::custom(|theme| rule::Style {
+-                color: theme.cosmic().palette.neutral_5.into(),
++                color: theme
++                    .cosmic()
++                    .background(false)
++                    .component
++                    .on_disabled
++                    .into(),
+                 snap: true,
+                 radius: 0.0.into(),
+                 fill_mode: rule::FillMode::Full,
+             }),
+             TabRuleTheme::Default => Self::custom(|theme| rule::Style {
+-                color: theme.cosmic().palette.neutral_5.into(),
++                color: theme.cosmic().background(false).divider.into(),
+                 snap: true,
+                 radius: 8.0.into(),
+                 fill_mode: rule::FillMode::Padded(4),
+@@ -58,59 +63,30 @@
+ 
+ impl From<TabBackgroundTheme> for theme::Container<'_> {
+     fn from(background_theme: TabBackgroundTheme) -> Self {
+-        match background_theme {
+-            TabBackgroundTheme::ActiveActivated => Self::custom(move |theme| container::Style {
++        let focused = match background_theme {
++            TabBackgroundTheme::ActiveActivated => true,
++            TabBackgroundTheme::ActiveDeactivated => false,
++            TabBackgroundTheme::Default => return Self::Transparent,
++        };
++        Self::custom(move |theme| {
++            let theme = theme.cosmic();
++            let tab = &theme.background(false).component;
++            let (mut background, foreground) = if focused {
++                (tab.selected, tab.selected_text)
++            } else {
++                (tab.base, tab.on)
++            };
++            if theme.frosted_windows {
++                background.alpha = theme.alpha_map.blurred_alpha(theme.frosted);
++            }
++            container::Style {
+                 snap: true,
+-                icon_color: Some(Color::from(theme.cosmic().accent_text_color())),
+-                text_color: Some(Color::from(theme.cosmic().accent_text_color())),
+-                background: Some(Background::Color({
+-                    let mut color = theme
+-                        .cosmic()
+-                        .primary(theme.cosmic().frosted_windows)
+-                        .component
+-                        .selected;
+-                    if theme.cosmic().frosted_windows {
+-                        color.alpha = theme
+-                            .cosmic()
+-                            .alpha_map
+-                            .blurred_alpha(theme.cosmic().frosted);
+-                    }
+-                    color.into()
+-                })),
+-                border: Border {
+-                    radius: 0.0.into(),
+-                    width: 0.0,
+-                    color: Color::TRANSPARENT,
+-                },
+-                shadow: Default::default(),
+-            }),
+-            TabBackgroundTheme::ActiveDeactivated => Self::custom(move |theme| container::Style {
+-                snap: true,
+-                icon_color: None,
+-                text_color: None,
+-                background: Some(Background::Color({
+-                    let mut color = theme
+-                        .cosmic()
+-                        .primary(theme.cosmic().frosted_windows)
+-                        .component
+-                        .base;
+-                    if theme.cosmic().frosted_windows {
+-                        color.alpha = theme
+-                            .cosmic()
+-                            .alpha_map
+-                            .blurred_alpha(theme.cosmic().frosted);
+-                    }
+-                    color.into()
+-                })),
+-                border: Border {
+-                    radius: 0.0.into(),
+-                    width: 0.0,
+-                    color: Color::TRANSPARENT,
+-                },
+-                shadow: Default::default(),
+-            }),
+-            TabBackgroundTheme::Default => Self::Transparent,
+-        }
++                icon_color: Some(foreground.into()),
++                text_color: Some(foreground.into()),
++                background: Some(Background::Color(background.into())),
++                ..Default::default()
++            }
++        })
+     }
+ }
+ 
+--- a/src/shell/element/stack.rs
++++ b/src/shell/element/stack.rs
+@@ -133,6 +133,20 @@
+ }
+ 
+ impl CosmicStackInternal {
++    // Keep the active surface and keyboard history stable when an earlier
++    // tab disappears. A pending pointer index no longer identifies a tab.
++    fn removed(&mut self, index: usize) {
++        if index < self.active {
++            self.active -= 1;
++        }
++        self.active = self.active.min(self.windows.len() - 1);
++        self.previous_index = self.previous_index.and_then(|(serial, old)| {
++            (old != index).then(|| (serial, if old > index { old - 1 } else { old }))
++        });
++        self.potential_drag = None;
++        self.scroll_to_focus = true;
++    }
++
+     pub fn swap_focus(&mut self, focus: Option<Focus>) -> Option<Focus> {
+         mem::replace(&mut self.pointer_entered, focus)
+     }
+@@ -237,13 +251,21 @@
+                 p.previous_index = last_mod_serial.map(|s| (s, p.active));
+             }
+ 
+-            if let Some(geo) = &mut p.geometry {
++            // Each tab gets the same content area. Preserve the original
++            // frame bounds when adding several tabs in succession.
++            if let Some(mut geo) = p.geometry {
+                 geo.loc.y += TAB_HEIGHT;
+-                geo.size.h -= TAB_HEIGHT;
+-                window.set_geometry(*geo, TAB_HEIGHT as u32);
++                geo.size.h = (geo.size.h - TAB_HEIGHT).max(1);
++                window.set_geometry(geo, TAB_HEIGHT as u32);
+             }
+             window.send_configure();
+             if let Some(idx) = idx {
++                let idx = idx.min(p.windows.len());
++                if let Some((_, old)) = &mut p.previous_index
++                    && *old >= idx
++                {
++                    *old += 1;
++                }
+                 p.windows.insert(idx, window);
+                 p.active = idx;
+             } else {
+@@ -259,6 +281,11 @@
+ 
+     pub fn remove_window(&self, window: &CosmicSurface) {
+         self.0.with_program(|p| {
++            // Tab actions may run after the requested surface is gone.
++            // Never retire the remaining tab for a stale request.
++            let Some(idx) = p.windows.iter().position(|w| w == window) else {
++                return;
++            };
+             if p.windows.len() == 1 {
+                 p.override_alive = false;
+                 let window = p.windows.first().unwrap();
+@@ -267,16 +294,12 @@
+                 return;
+             }
+ 
+-            let Some(idx) = p.windows.iter().position(|w| w == window) else {
+-                return;
+-            };
+             let window = p.windows.remove(idx);
+             // TODO Send `leave` if window matches `p.previous_keyboard`?
+             window.try_force_undecorated(false);
+             window.set_tiled(false);
+ 
+-            p.active = p.active.min(p.windows.len() - 1);
+-            p.previous_index.take_if(|(_, idx)| *idx >= p.windows.len());
++            p.removed(idx);
+         });
+         self.0
+             .resize(Size::from((self.active().geometry().size.w, TAB_HEIGHT)));
+@@ -285,6 +308,9 @@
+ 
+     pub fn remove_idx(&self, idx: usize) -> Option<CosmicSurface> {
+         let window = self.0.with_program(|p| {
++            if idx >= p.windows.len() {
++                return None;
++            }
+             if p.windows.len() == 1 {
+                 p.override_alive = false;
+                 let window = p.windows.first().unwrap();
+@@ -292,16 +318,12 @@
+                 window.set_tiled(false);
+                 return Some(window.clone());
+             }
+-            if p.windows.len() <= idx {
+-                return None;
+-            }
+             let window = p.windows.remove(idx);
+             // TODO Send `leave` if window matches `p.previous_keyboard`?
+             window.try_force_undecorated(false);
+             window.set_tiled(false);
+ 
+-            p.active = p.active.min(p.windows.len() - 1);
+-            p.previous_index.take_if(|(_, idx)| *idx >= p.windows.len());
++            p.removed(idx);
+ 
+             Some(window)
+         });
+@@ -339,7 +361,9 @@
+                             (true, true)
+                         } else {
+                             let old = p.active;
+-                            p.active = p.previous_index.unwrap().1;
++                            p.active = p
++                                .previous_index
++                                .map_or(old, |(_, i)| i.min(p.windows.len() - 1));
+                             if p.active != old {
+                                 p.scroll_to_focus = true;
+                                 (false, true)
+@@ -360,7 +384,9 @@
+                             (true, true)
+                         } else {
+                             let old = p.active;
+-                            p.active = p.previous_index.unwrap().1;
++                            p.active = p
++                                .previous_index
++                                .map_or(old, |(_, i)| i.min(p.windows.len() - 1));
+                             if old != p.active {
+                                 p.scroll_to_focus = true;
+                                 (false, true)
+@@ -398,7 +424,9 @@
+                 FocusDirection::Up | FocusDirection::Down => {
+                     if !p.group_focused {
+                         let old = p.active;
+-                        p.active = p.previous_index.unwrap().1;
++                        p.active = p
++                            .previous_index
++                            .map_or(old, |(_, i)| i.min(p.windows.len() - 1));
+                         if old != p.active {
+                             p.scroll_to_focus = true;
+                         }
+@@ -489,6 +517,7 @@
+         self.0.with_program(|p| {
+             if let Some(val) = p.windows.iter().position(|w| w == window) {
+                 p.active = val;
++                p.scroll_to_focus = true;
+             }
+         });
+         self.0
+@@ -573,7 +602,7 @@
+     pub fn set_geometry(&self, geo: Rectangle<i32, Global>) {
+         self.0.with_program(|p| {
+             let loc = (geo.loc.x, geo.loc.y + TAB_HEIGHT);
+-            let size = (geo.size.w, geo.size.h - TAB_HEIGHT);
++            let size = (geo.size.w.max(1), (geo.size.h - TAB_HEIGHT).max(1));
+ 
+             let win_geo = Rectangle::new(loc.into(), size.into());
+             for window in p.windows.iter() {
+@@ -863,7 +892,8 @@
+     }
+ 
+     pub fn min_size(&self) -> Option<Size<i32, Logical>> {
+-        self.surfaces()
++        let size = self
++            .surfaces()
+             .fold(None, |min_size, window| {
+                 let win_min_size = window.min_size_without_ssd();
+                 match (min_size, win_min_size) {
+@@ -874,7 +904,8 @@
+                     }
+                 }
+             })
+-            .map(|size| size + (0, TAB_HEIGHT).into())
++            .unwrap_or_default();
++        Some((size.w.max(1), size.h.max(1).saturating_add(TAB_HEIGHT)).into())
+     }
+     pub fn max_size(&self) -> Option<Size<i32, Logical>> {
+         let theoretical_max = self
+@@ -905,13 +936,25 @@
+                     ),
+                 }
+             })
+-            .map(|size| size + (0, TAB_HEIGHT).into());
++            .map(|mut size| {
++                // A zero constraint is unbounded on that axis.
++                if size.h > 0 {
++                    size.h = size.h.saturating_add(TAB_HEIGHT);
++                }
++                size
++            });
+         // The problem is, with accumulated sizes, the minimum size could be larger than our maximum...
+         let min_size = self.min_size();
+         match (theoretical_max, min_size) {
+             (None, _) => None,
+             (Some(max), None) => Some(max),
+-            (Some(max), Some(min)) => Some((max.w.max(min.w), max.h.max(min.h)).into()),
++            (Some(max), Some(min)) => Some(
++                (
++                    if max.w == 0 { 0 } else { max.w.max(min.w) },
++                    if max.h == 0 { 0 } else { max.h.max(min.h) },
++                )
++                    .into(),
++            ),
+         }
+     }
+ 
+@@ -1051,8 +1094,9 @@
+                     loop_handle.insert_idle(move |state| {
+                         if let Some(mapped) =
+                             state.common.shell.read().element_for_surface(&surface)
++                            && let Some(stack) = mapped.stack_ref()
+                         {
+-                            mapped.stack_ref().unwrap().set_active(&surface);
++                            stack.set_active(&surface);
+                         }
+                     });
+                     self.scroll_to_focus = true;
+@@ -1121,7 +1165,8 @@
+             }
+             Message::TabMenu(idx) => {
+                 if let Some((seat, serial)) = last_seat.cloned()
+-                    && let Some(surface) = self.windows[idx].wl_surface().map(Cow::into_owned)
++                    && let Some(window) = self.windows.get(idx)
++                    && let Some(surface) = window.wl_surface().map(Cow::into_owned)
+                 {
+                     loop_handle.insert_idle(move |state| {
+                         let shell = state.common.shell.read();
+@@ -1183,7 +1228,12 @@
+             );
+ 
+             let mut paint = tiny_skia::Paint::default();
+-            let (b, g, r, a) = theme.cosmic().accent_color().into_components();
++            let (b, g, r, a) = theme
++                .cosmic()
++                .background(false)
++                .component
++                .focus
++                .into_components();
+             paint.set_color(tiny_skia::Color::from_rgba(r, g, b, a).unwrap());
+ 
+             for rect in damage {
+@@ -1222,11 +1272,7 @@
+                 .icon()
+                 .class(if stack.group_focused {
+                     theme::Svg::custom(|theme| widget::svg::Style {
+-                        color: Some(if theme.cosmic().is_dark {
+-                            Color::BLACK
+-                        } else {
+-                            Color::WHITE
+-                        }),
++                        color: Some(theme.cosmic().background(false).component.focus.into()),
+                     })
+                 } else {
+                     theme::Svg::Default
+@@ -1291,11 +1337,13 @@
+             .align_y(Alignment::Center)
+             .class(theme::Container::custom(move |theme| {
+                 let cosmic_theme = theme.cosmic();
+-
++                // Reuse the Aster title bar palette, including its focus
++                // color. Keep text on a dark background in group focus.
++                let header = cosmic_theme.background(false);
+                 let mut background = if group_focused {
+-                    cosmic_theme.accent_color()
++                    header.component.base
+                 } else {
+-                    cosmic_theme.primary_container_color()
++                    header.base
+                 };
+                 if cosmic_theme.frosted_windows {
+                     background.alpha = cosmic_theme.alpha_map.blurred_alpha(cosmic_theme.frosted);
+@@ -1303,18 +1351,8 @@
+ 
+                 widget::container::Style {
+                     snap: true,
+-                    icon_color: Some(
+-                        cosmic_theme
+-                            .background(cosmic_theme.frosted_windows)
+-                            .on
+-                            .into(),
+-                    ),
+-                    text_color: Some(
+-                        cosmic_theme
+-                            .background(cosmic_theme.frosted_windows)
+-                            .on
+-                            .into(),
+-                    ),
++                    icon_color: Some(header.on.into()),
++                    text_color: Some(header.on.into()),
+                     background: Some(Background::Color(background.into())),
+                     border: Border {
+                         radius,
+@@ -1392,21 +1430,26 @@
+             .with_program(|p| SpaceElement::z_index(&p.windows[p.active]))
+     }
+     fn refresh(&self) {
+-        self.0.with_program(|p| {
+-            // don't let the stack become empty
+-            let old_active = p.active;
+-            let active = p.windows[old_active].clone();
++        let redraw_width = self.0.with_program(|p| {
++            let old_len = p.windows.len();
++            let active = p.windows[p.active].clone();
+             p.windows.retain(IsAlive::alive);
++            let changed = old_len != p.windows.len();
+             if p.windows.is_empty() {
++                // Keep a sentinel until the containing space unmaps us.
+                 p.windows.push(active);
+-            }
+-
+-            p.active = p.active.min(p.windows.len() - 1);
+-
+-            if old_active != p.active {
+-                self.0
+-                    .resize(Size::from((self.active().geometry().size.w, TAB_HEIGHT)));
+-                self.0.force_redraw();
++                p.active = 0;
++            } else if changed {
++                p.active = p
++                    .windows
++                    .iter()
++                    .position(|w| *w == active)
++                    .unwrap_or_else(|| p.active.min(p.windows.len() - 1));
++            }
++            if changed {
++                p.previous_index = None;
++                p.potential_drag = None;
++                p.scroll_to_focus = true;
+             }
+ 
+             p.windows.iter().enumerate().for_each(|(i, w)| {
+@@ -1419,7 +1462,13 @@
+ 
+                 SpaceElement::refresh(w)
+             });
++            changed.then(|| p.windows[p.active].geometry().size.w)
+         });
++        // Iced resize and redraw take the same lock as with_program.
++        if let Some(width) = redraw_width {
++            self.0.resize(Size::from((width, TAB_HEIGHT)));
++            self.0.force_redraw();
++        }
+         SpaceElement::refresh(&self.0);
+     }
+ }
+--- a/src/shell/focus/mod.rs
++++ b/src/shell/focus/mod.rs
+@@ -544,7 +544,7 @@
+     }
+ }
+ 
+-fn raise_with_children(
++pub(in crate::shell) fn raise_with_children(
+     floating_layer: &mut FloatingLayout,
+     focused: &CosmicMapped,
+     activate: bool,
+@@ -560,6 +560,7 @@
+     raised: &mut SmallVec<[CosmicMapped; 4]>,
+ ) {
+     if !raised.contains(focused) && floating_layer.mapped().any(|m| m == focused) {
++        floating_layer.aster_inherit_pin(focused);
+         floating_layer.space.raise_element(focused, activate);
+         raised.push(focused.clone());
+         let window = focused.active_window();
+--- a/src/shell/grabs/menu/default.rs
++++ b/src/shell/grabs/menu/default.rs
+@@ -3,7 +3,7 @@
+     backend::input::InputTime,
+     input::{pointer::MotionEvent, tablet::TabletSeatTrait},
+     reexports::wayland_server::protocol::wl_surface::WlSurface,
+-    utils::SERIAL_COUNTER,
++    utils::{IsAlive, SERIAL_COUNTER},
+     wayland::seat::WaylandFocus,
+ };
+ 
+@@ -24,6 +24,9 @@
+ 
+ fn toggle_stacking(state: &mut State, mapped: &CosmicMapped) {
+     let mut shell = state.common.shell.write();
++    if shell.session_lock.is_some() || mapped.aster.group() != 0 {
++        return;
++    }
+     let seat = shell.seats.last_active().clone();
+     if let Some(new_focus) = shell.toggle_stacking(&seat, mapped) {
+         std::mem::drop(shell);
+@@ -163,6 +166,16 @@
+     }
+ }
+ 
++// A menu may outlive the selected tab, its original frame, or the
++// unlocked session. Check both identities when the action actually runs.
++fn current_tab(shell: &Shell, stack: &CosmicMapped, tab: &CosmicSurface) -> bool {
++    shell.session_lock.is_none()
++        && tab.alive()
++        && stack.alive()
++        && !stack.is_minimized()
++        && shell.element_for_surface(tab) == Some(stack)
++}
++
+ pub fn tab_items(
+     stack: &CosmicMapped,
+     tab: &CosmicSurface,
+@@ -171,7 +184,9 @@
+ ) -> impl Iterator<Item = Item> {
+     let unstack_clone_stack = stack.clone();
+     let unstack_clone_tab = tab.clone();
++    let screenshot_stack = stack.clone();
+     let screenshot_clone = tab.clone();
++    let close_stack = stack.clone();
+     let close_clone = tab.clone();
+ 
+     [
+@@ -179,7 +194,31 @@
+             let mapped = unstack_clone_stack.clone();
+             let surface = unstack_clone_tab.clone();
+             let _ = handle.insert_idle(move |state| {
+-                mapped.stack_ref().unwrap().remove_window(&surface);
++                let mut shell = state.common.shell.write();
++                if !current_tab(&shell, &mapped, &surface)
++                    || shell.deepest_modal_child_for(&surface).is_some()
++                    || shell
++                        .deepest_modal_child_for(&mapped.active_window())
++                        .is_some()
++                {
++                    return;
++                }
++                let seat = shell.seats.last_active().clone();
++                let output = seat.active_output();
++                let Some(workspace) = shell.active_space_mut(&output) else {
++                    return;
++                };
++                let Some(stack) = mapped.stack_ref() else {
++                    return;
++                };
++                if workspace.element_for_surface(&surface) != Some(&mapped)
++                    || workspace.is_tiled(&mapped.active_window()) != is_tiled
++                {
++                    return;
++                }
++                stack.remove_window(&surface);
++                surface.set_maximized(false);
++                let detached = surface.clone();
+                 let mapped: CosmicMapped = CosmicWindow::new(
+                     surface,
+                     state.common.event_loop_handle.clone(),
+@@ -188,10 +227,6 @@
+                 )
+                 .into();
+ 
+-                let mut shell = state.common.shell.write();
+-                let seat = shell.seats.last_active().clone();
+-                let output = seat.active_output();
+-                let workspace = shell.workspaces.active_mut(&output).unwrap();
+                 if is_tiled {
+                     for mapped in workspace
+                         .mapped()
+@@ -207,18 +242,30 @@
+                         .tiling_layer
+                         .map(mapped, Some(focus_stack.iter()), None);
+                 } else {
+-                    workspace.floating_layer.map(mapped, None)
++                    workspace.floating_layer.map(mapped, None);
++                    shell.aster_restore_tab_origin(&detached);
+                 }
+             });
+         }),
+         Item::Separator,
+         Item::new(fl!("window-menu-screenshot"), move |handle| {
++            let stack = screenshot_stack.clone();
+             let tab = screenshot_clone.clone();
+-            let _ = handle.insert_idle(move |state| screenshot_window(state, &tab));
++            let _ = handle.insert_idle(move |state| {
++                if current_tab(&state.common.shell.read(), &stack, &tab) {
++                    screenshot_window(state, &tab);
++                }
++            });
+         }),
+         Item::Separator,
+-        Item::new(fl!("window-menu-close"), move |_handle| {
+-            close_clone.close();
++        Item::new(fl!("window-menu-close"), move |handle| {
++            let stack = close_stack.clone();
++            let tab = close_clone.clone();
++            let _ = handle.insert_idle(move |state| {
++                if current_tab(&state.common.shell.read(), &stack, &tab) {
++                    tab.close();
++                }
++            });
+         })
+         .shortcut(config.shortcut_for_action(&Action::Close)),
+     ]
+@@ -257,6 +304,7 @@
+                 let mapped = stack_clone.clone();
+                 let _ = handle.insert_idle(move |state| toggle_stacking(state, &mapped));
+             })
++            .disabled(window.aster.group() != 0)
+             .shortcut(config.shortcut_for_action(&Action::ToggleStacking)),
+         ),
+         is_stacked.then_some(
+--- a/src/wayland/handlers/image_copy_capture/mod.rs
++++ b/src/wayland/handlers/image_copy_capture/mod.rs
+@@ -47,6 +47,39 @@
+ use self::user_data::*;
+ pub use self::user_data::{FrameHolder, ImageCopySessions, SessionData, SessionHolder};
+ 
++/// Revoke under the shell write lock, before the first lock frame. Do
++/// not depend on delivery of the shell's separate stop-capture action.
++pub(super) fn revoke_for_lock(shell: &mut Shell, captures: &ImageCopyCaptureState) {
++    for output in shell.outputs() {
++        for (_, frame) in output.take_pending_frames() {
++            frame.fail(CaptureFailureReason::Stopped);
++        }
++    }
++    shell.workspaces.revoke_workspace_captures();
++    // Use the protocol index, not the visible window list. It includes
++    // minimized, inactive, fullscreen and temporarily detached sources.
++    for source in captures.sessions().iter().map(SessionRef::source).chain(
++        captures
++            .cursor_sessions()
++            .iter()
++            .map(CursorSessionRef::source),
++    ) {
++        match ImageCaptureSourceKind::from_source(&source) {
++            ImageCaptureSourceKind::Output(weak) => {
++                if let Some(output) = weak.upgrade() {
++                    revoke_holder(output.user_data());
++                }
++            }
++            ImageCaptureSourceKind::Toplevel(weak) => {
++                if let Some(window) = weak.upgrade() {
++                    revoke_holder(window.user_data());
++                }
++            }
++            ImageCaptureSourceKind::Workspace(_) | ImageCaptureSourceKind::Destroyed => {}
++        }
++    }
++}
++
+ fn default_cursor_size() -> Size<i32, BufferCoords> {
+     Size::new(64, 64)
+ }
+@@ -83,6 +116,9 @@
+     }
+ 
+     fn capture_constraints(&mut self, source: &ImageCaptureSource) -> Option<BufferConstraints> {
++        if self.common.shell.read().session_lock.is_some() {
++            return None;
++        }
+         match ImageCaptureSourceKind::from_source(source) {
+             ImageCaptureSourceKind::Output(weak) => weak
+                 .upgrade()
+@@ -109,6 +145,9 @@
+         pointer: &WlPointer,
+     ) -> Option<BufferConstraints> {
+         let shell = self.common.shell.read();
++        if shell.session_lock.is_some() {
++            return None;
++        }
+         let seat = seat_for_wl_pointer(&shell, pointer)?;
+         let cursor_geometry = seat.cursor_geometry((0.0, 0.0), self.common.clock.now());
+         Some(cursor_capture_constraints(cursor_geometry))
+@@ -290,6 +329,10 @@
+     }
+ 
+     fn frame(&mut self, session: &SessionRef, frame: Frame) {
++        if self.common.shell.read().session_lock.is_some() {
++            frame.fail(CaptureFailureReason::Stopped);
++            return;
++        }
+         match ImageCaptureSourceKind::from_source(&session.source()) {
+             ImageCaptureSourceKind::Output(weak) => {
+                 let Some(mut output) = weak.upgrade() else {
+@@ -316,6 +359,10 @@
+     }
+ 
+     fn cursor_frame(&mut self, session: &CursorSessionRef, frame: Frame) {
++        if self.common.shell.read().session_lock.is_some() {
++            frame.fail(CaptureFailureReason::Stopped);
++            return;
++        }
+         if !session.has_cursor() {
+             frame.success(Transform::Normal, Vec::new(), self.common.clock.now());
+             return;
+--- a/src/wayland/handlers/image_copy_capture/user_data.rs
++++ b/src/wayland/handlers/image_copy_capture/user_data.rs
+@@ -41,6 +41,14 @@
+     cursor_sessions: Vec<CursorSession>,
+ }
+ 
++/// Dropping the owned Smithay sessions sends stopped and fails in-flight
++/// frames. A source can have both image and separate cursor sessions.
++pub(super) fn revoke_holder(data: &smithay::utils::user_data::UserDataMap) {
++    if let Some(holder) = data.get::<ImageCopySessionsData>() {
++        drop(holder.take());
++    }
++}
++
+ pub trait SessionHolder {
+     fn add_session(&mut self, session: Session);
+     fn remove_session(&mut self, session: &SessionRef);
+@@ -70,12 +78,10 @@
+     }
+ 
+     fn remove_session(&mut self, session: &SessionRef) {
+-        self.user_data()
+-            .get::<ImageCopySessionsData>()
+-            .unwrap()
+-            .borrow_mut()
+-            .sessions
+-            .retain(|s| s != session);
++        // Rejected sessions still receive their destruction callback.
++        if let Some(holder) = self.user_data().get::<ImageCopySessionsData>() {
++            holder.borrow_mut().sessions.retain(|s| s != session);
++        }
+     }
+ 
+     fn sessions(&self) -> Vec<SessionRef> {
+@@ -103,12 +109,10 @@
+     }
+ 
+     fn remove_cursor_session(&mut self, session: &CursorSessionRef) {
+-        self.user_data()
+-            .get::<ImageCopySessionsData>()
+-            .unwrap()
+-            .borrow_mut()
+-            .cursor_sessions
+-            .retain(|s| s != session);
++        // Rejected sessions still receive their destruction callback.
++        if let Some(holder) = self.user_data().get::<ImageCopySessionsData>() {
++            holder.borrow_mut().cursor_sessions.retain(|s| s != session);
++        }
+     }
+ 
+     fn cursor_sessions(&self) -> Vec<CursorSessionRef> {
+@@ -194,12 +198,10 @@
+     }
+ 
+     fn remove_session(&mut self, session: &SessionRef) {
+-        self.user_data()
+-            .get::<ImageCopySessionsData>()
+-            .unwrap()
+-            .borrow_mut()
+-            .sessions
+-            .retain(|s| s != session);
++        // Rejected sessions still receive their destruction callback.
++        if let Some(holder) = self.user_data().get::<ImageCopySessionsData>() {
++            holder.borrow_mut().sessions.retain(|s| s != session);
++        }
+     }
+     fn sessions(&self) -> Vec<SessionRef> {
+         self.user_data()
+@@ -226,12 +228,10 @@
+     }
+ 
+     fn remove_cursor_session(&mut self, session: &CursorSessionRef) {
+-        self.user_data()
+-            .get::<ImageCopySessionsData>()
+-            .unwrap()
+-            .borrow_mut()
+-            .cursor_sessions
+-            .retain(|s| s != session);
++        // Rejected sessions still receive their destruction callback.
++        if let Some(holder) = self.user_data().get::<ImageCopySessionsData>() {
++            holder.borrow_mut().cursor_sessions.retain(|s| s != session);
++        }
+     }
+ 
+     fn cursor_sessions(&self) -> Vec<CursorSessionRef> {
+--- a/src/wayland/handlers/session_lock.rs
++++ b/src/wayland/handlers/session_lock.rs
+@@ -31,6 +31,13 @@
+         }
+ 
+         let ext_session_lock = locker.ext_session_lock().clone();
++        // End the HUD lease before acknowledging the lock. A delayed
++        // shell or a quick unlock must not expose lock-screen timings.
++        let _ = crate::shell::aster::performance::sample_display(None);
++        super::image_copy_capture::revoke_for_lock(
++            &mut shell,
++            &self.common.image_copy_capture_state,
++        );
+         locker.lock();
+         shell.session_lock = Some(SessionLock {
+             ext_session_lock,
