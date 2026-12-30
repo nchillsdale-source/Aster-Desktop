@@ -1,8 +1,8 @@
 //! COSMIC's configuration protocol extends WLR output management. Use
-//! WLR's atomic done serial and real mode objects, COSMIC's precise scale
-//! and mirror state. Keep handles here, away from the GTK process.
+//! WLR's atomic done serial and real mode objects, COSMIC's precise scale,
+//! mirror state and three-way VRR policy. Keep handles away from GTK.
 use super::{
-    layout::{Choice, Layout, Mode, Output},
+    layout::{AdaptiveSync, Choice, Layout, Mode, Output, SyncSupport},
     protocols::{
         zcosmic_output_configuration_head_v1::ZcosmicOutputConfigurationHeadV1 as PreciseConfig,
         zcosmic_output_head_v1::{self as ext, ZcosmicOutputHeadV1 as Extension},
@@ -25,8 +25,56 @@ use wayland_client::{
     delegate_noop, event_created_child,
     globals::{registry_queue_init, GlobalListContents},
     protocol::wl_registry,
-    Connection, Dispatch, EventQueue, QueueHandle,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
 };
+
+#[cfg(test)]
+mod tests;
+
+// The WLR boolean collapses Automatic and Always into the same value.
+// Listen only to the COSMIC extension for this property. Missing and
+// future enum values leave this control read-only, without affecting Hz.
+fn sync_policy(raw: WEnum<ext::AdaptiveSyncStateExt>) -> Option<AdaptiveSync> {
+    use ext::AdaptiveSyncStateExt::*;
+    match raw {
+        WEnum::Value(Disabled) => Some(AdaptiveSync::Off),
+        WEnum::Value(Automatic) => Some(AdaptiveSync::Automatic),
+        WEnum::Value(Always) => Some(AdaptiveSync::On),
+        _ => None,
+    }
+}
+
+fn sync_support(raw: WEnum<ext::AdaptiveSyncAvailability>) -> SyncSupport {
+    use ext::AdaptiveSyncAvailability::*;
+    match raw {
+        WEnum::Value(Unsupported) => SyncSupport::Unsupported,
+        WEnum::Value(RequiresModeset) => SyncSupport::RequiresModeset,
+        WEnum::Value(Supported) => SyncSupport::Supported,
+        _ => SyncSupport::Unknown,
+    }
+}
+
+fn sync_request(
+    output: &Output,
+    next: Choice,
+    version: u32,
+) -> Result<Option<ext::AdaptiveSyncStateExt>> {
+    // A rollback can re-enable a connector whose policy was last known
+    // before it went dark. Let KMS recover its own retained policy.
+    if !next.on || !output.current.on || next.sync == output.current.sync {
+        return Ok(None);
+    }
+    if version < 2 {
+        return Err(STALE);
+    }
+    output.validate_sync(next)?;
+    use ext::AdaptiveSyncStateExt::*;
+    Ok(Some(match next.sync.ok_or(STALE)? {
+        AdaptiveSync::Off => Disabled,
+        AdaptiveSync::Automatic => Automatic,
+        AdaptiveSync::On => Always,
+    }))
+}
 
 struct Rate {
     object: Timing,
@@ -107,6 +155,7 @@ impl Dispatch<Manager, ()> for Model {
                         model: String::new(),
                         current: Choice::default(),
                         mirrored: false,
+                        sync_support: SyncSupport::Unknown,
                         modes: Vec::new(),
                         preferred: None,
                     },
@@ -145,6 +194,8 @@ impl Dispatch<Head, ()> for Model {
                 h.output.current.on = enabled != 0;
                 if !h.output.current.on {
                     h.precise = false;
+                    h.output.current.sync = None;
+                    h.output.sync_support = SyncSupport::Unknown;
                 }
             }
             head::Event::CurrentMode { mode } => h.active = Some(mode),
@@ -184,6 +235,12 @@ impl Dispatch<Extension, ()> for Model {
                 h.precise = true;
             }
             ext::Event::Mirroring { name } => h.output.mirrored = name.is_some(),
+            ext::Event::AdaptiveSyncAvailable { available } => {
+                h.output.sync_support = sync_support(available);
+            }
+            ext::Event::AdaptiveSyncExt { state } => {
+                h.output.current.sync = sync_policy(state);
+            }
             _ => {}
         }
     }
@@ -428,13 +485,26 @@ impl Wire {
                 };
                 h.set_transform(transform);
             }
-            if !current.on || value.scale != current.scale {
+            let sync = match sync_request(&screen.output, *value, model.cosmic.version()) {
+                Ok(policy) => policy,
+                Err(message) => {
+                    config.destroy();
+                    return Err(message);
+                }
+            };
+            let set_scale = !current.on || value.scale != current.scale;
+            if set_scale || sync.is_some() {
+                // COSMIC permits exactly one extension object per config
+                // head, even when scale and VRR change in the same Apply.
                 let precise = model.cosmic.get_configuration_head(&h, &q, ());
-                precise.set_scale_1000(value.scale);
+                if set_scale {
+                    precise.set_scale_1000(value.scale);
+                }
+                if let Some(policy) = sync {
+                    precise.set_adaptive_sync_ext(policy);
+                }
                 precise.release();
             }
-            // Never change adaptive sync. Keep any existing reflection,
-            // including the internal winit transform.
         }
         model.result = None;
         config.apply();
