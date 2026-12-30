@@ -1,5 +1,6 @@
 //! The Displays page exists only while visible. A regular Plasma window
 //! never opens the configuration protocol, even on a supporting compositor.
+mod adaptive_sync;
 mod confirm;
 mod diagram;
 mod guard;
@@ -13,7 +14,7 @@ mod tests;
 pub(crate) use tests::{announce_virtual_layout, sample_panel};
 mod wire;
 
-use crate::ui;
+use crate::{locale::tr, ui};
 use glib::clone;
 use gtk::prelude::*;
 use guard::{Client, Request, Update};
@@ -56,6 +57,19 @@ struct Draft {
 }
 
 impl Draft {
+    /// A user can edit one monitor, then inspect another before Apply.
+    /// Show an affected active monitor in the compact confirmation.
+    fn confirmation_head(&self) -> Option<u64> {
+        let changed = |i: usize| {
+            let value = self.choices[i];
+            value.on && !self.layout.outputs[i].current.matches(value)
+        };
+        std::iter::once(self.selected)
+            .chain(0..self.layout.outputs.len())
+            .find(|&i| i < self.choices.len() && changed(i))
+            .map(|i| self.layout.outputs[i].id)
+    }
+
     /// Summarize the entire draft, including neighbours moved automatically
     /// when the changed resolution or scale altered an adjoining edge.
     /// Derive this from the original snapshot so Reset is exact.
@@ -68,34 +82,43 @@ impl Draft {
             }
             let mut edits = Vec::new();
             if !next.on {
-                edits.push("Disable Display".into());
+                edits.push(tr("Disable Display").into());
             } else {
                 if !old.on {
-                    edits.push("Enable Display".into());
+                    edits.push(tr("Enable Display").into());
                 }
                 if !old.on || old.mode != next.mode {
                     edits.push(format!(
-                        "{} at {}",
+                        "{}  ·  {}",
                         next.mode.resolution(),
                         next.mode.rate()
+                    ));
+                }
+                if let Some((before, after)) = old.sync.zip(next.sync).filter(|(a, b)| a != b) {
+                    edits.push(format!(
+                        "{}   {} → {}",
+                        tr("Adaptive Sync (VRR)"),
+                        before.label(),
+                        after.label()
                     ));
                 }
                 if !old.on || old.scale != next.scale {
                     let new_scale = f64::from(next.scale) / 10.;
                     if old.on {
                         edits.push(format!(
-                            "Scale {}% → {new_scale}%",
+                            "{} {}% → {new_scale}%",
+                            tr("Scale"),
                             f64::from(old.scale) / 10.
                         ));
                     } else {
-                        edits.push(format!("Scale {new_scale}%"));
+                        edits.push(format!("{} {new_scale}%", tr("Scale")));
                     }
                 }
                 if old.transform != next.transform {
                     edits.push(rotation(next.transform).into());
                 }
                 if !old.on || (old.x, old.y) != (next.x, next.y) {
-                    edits.push(format!("Position {}, {}", next.x, next.y));
+                    edits.push(format!("{} {}, {}", tr("Position"), next.x, next.y));
                 }
             }
             lines.push(format!("{}   ·   {}", o.name, edits.join("   ·   ")));
@@ -105,7 +128,7 @@ impl Draft {
 }
 
 fn rotation(value: u32) -> &'static str {
-    ["Normal", "90° Left", "180°", "90° Right"][(value % 4) as usize]
+    tr(["Normal", "90° Left", "180°", "90° Right"][(value % 4) as usize])
 }
 
 struct Page {
@@ -234,7 +257,7 @@ impl Page {
         } else {
             "Aster Login"
         };
-        header.pack_start(&ui::label(tag, "pref-title"), true, true, 0);
+        header.pack_start(&ui::label(tr(tag), "pref-title"), true, true, 0);
         if refresh {
             if let Some(d) = self.draft.borrow().as_ref() {
                 let changed = !d.layout.matches(&d.choices);
@@ -243,14 +266,14 @@ impl Page {
                 } else {
                     "Current Layout"
                 };
-                let state = ui::label(text, if changed { "pref-value" } else { "pref-help" });
+                let state = ui::label(tr(text), if changed { "pref-value" } else { "pref-help" });
                 state.set_widget_name("display-state");
                 header.add(&state);
             }
         }
         if refresh {
-            let button = ui::button("Refresh", "secondary");
-            button.set_tooltip_text(Some("Refresh displays and discard unsaved changes"));
+            let button = ui::button(tr("Refresh"), "secondary");
+            button.set_tooltip_text(Some(tr("Refresh displays and discard unsaved changes")));
             button.set_widget_name("display-refresh");
             button.connect_clicked(clone!(@weak self as page=>move |b|{
                 if !b.is_mapped(){return}
@@ -273,9 +296,15 @@ impl Page {
         } else {
             "This session cannot configure displays. Resize the outer window to change the virtual display."
         };
-        let info = ui::paragraph(hint, "pref-help");
+        let info = ui::paragraph(tr(hint), "pref-help");
         info.set_widget_name("display-readonly");
         root.add(&info);
+        let sync_info = ui::paragraph(
+            tr("Variable refresh rate is available on supported displays in an Aster login."),
+            "pref-help",
+        );
+        sync_info.set_widget_name("display-adaptive-sync-info");
+        root.add(&sync_info);
         let display = root.display();
         for i in 0..display.n_monitors() {
             let Some(m) = display.monitor(i) else {
@@ -288,8 +317,15 @@ impl Page {
             let labels = ui::vbox(5);
             let name = m
                 .model()
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| format!("Display {}", i + 1), |s| s.to_string());
+                // Several virtual connectors expose "none" instead of a
+                // missing value. Keep the live connector beside the fallback.
+                .filter(|s| {
+                    !s.trim().is_empty()
+                        && !["none", "unknown", "(null)"]
+                            .iter()
+                            .any(|key| s.trim().eq_ignore_ascii_case(key))
+                })
+                .map_or_else(|| format!("{} {}", tr("Display"), i + 1), |s| s.to_string());
             let title = if let Some(port) = connector(i).filter(|p| p != &name) {
                 format!("{name}  ·  {port}")
             } else {
@@ -303,13 +339,15 @@ impl Page {
             let refresh = if rate.mhz > 0 {
                 rate.rate()
             } else {
-                "Refresh unavailable".into()
+                tr("Refresh unavailable").into()
             };
             let geometry = ui::paragraph(
                 &format!(
-                    "{} × {} logical pixels   ·   {refresh}   ·   GTK scale {}×",
+                    "{} × {} {}   ·   {refresh}   ·   {} {}×",
                     area.width(),
                     area.height(),
+                    tr("logical pixels"),
+                    tr("GTK scale"),
                     m.scale_factor()
                 ),
                 "pref-help",
@@ -317,14 +355,14 @@ impl Page {
             geometry.set_widget_name("display-geometry");
             labels.add(&geometry);
             labels.add(&ui::label(
-                &format!("Position   {}, {}", area.x(), area.y()),
+                &format!("{}   {}, {}", tr("Position"), area.x(), area.y()),
                 "pref-help",
             ));
             row.pack_start(&labels, true, true, 0);
             root.add(&row);
         }
         if display.n_monitors() == 0 {
-            root.add(&ui::label("Waiting for a display…", "pref-help"));
+            root.add(&ui::label(tr("Waiting for a display…"), "pref-help"));
         }
         root.show_all();
     }
@@ -354,14 +392,28 @@ impl Page {
     }
 
     fn updated(self: &Rc<Self>, update: Update) {
+        // An unchanged output announcement advances the serial without
+        // invalidating a draft. Leave its controls and keyboard focus alone.
+        // Explicit Refresh and commit responses must still reset the page.
+        if self.root.upgrade().is_some_and(|root| root.is_sensitive()) {
+            if let Some(d) = self
+                .draft
+                .borrow_mut()
+                .as_mut()
+                .filter(|d| update.repeats(&d.layout))
+            {
+                d.layout.serial = update.layout.serial;
+                return;
+            }
+        }
         self.dismiss_prompt();
         self.pending(update.confirm_by_us.is_some());
-        let selected = self
-            .draft
-            .borrow()
-            .as_ref()
-            .and_then(|d| d.layout.outputs.get(d.selected))
-            .map(|o| o.id);
+        let selected = self.draft.borrow().as_ref().and_then(|d| {
+            update
+                .confirm_by_us
+                .and_then(|_| d.confirmation_head())
+                .or_else(|| d.layout.outputs.get(d.selected).map(|o| o.id))
+        });
         let layout = update.layout;
         let choices = layout.choices();
         let selected = layout
@@ -414,22 +466,22 @@ impl Page {
         let row = ui::hbox(12);
         row.style_context().add_class("pref-group");
         let labels = ui::vbox(3);
-        labels.add(&ui::label("Primary Desktop", "pref-title"));
+        labels.add(&ui::label(tr("Primary Desktop"), "pref-title"));
         labels.add(&ui::paragraph(
-            if dirty {
+            tr(if dirty {
                 "Apply or reset your layout first."
             } else {
                 "Move the Aster desktop and panel immediately."
-            },
+            }),
             "pref-help",
         ));
         row.pack_start(&labels, true, true, 0);
         let combo = gtk::ComboBoxText::new();
         combo.set_widget_name("display-primary");
         if let Some(a) = combo.accessible() {
-            a.set_name("Primary Desktop");
+            a.set_name(tr("Primary Desktop"));
         }
-        combo.append(Some(""), "Automatic");
+        combo.append(Some(""), tr("Automatic"));
         let current = crate::nested::primary().unwrap_or_default();
         for o in layout
             .outputs
@@ -471,11 +523,11 @@ impl Page {
         change: impl Fn(&mut Draft, usize) + 'static,
     ) -> gtk::Box {
         let field = ui::vbox(5);
-        field.add(&ui::label(label, "pref-title"));
+        field.add(&ui::label(tr(label), "pref-title"));
         let combo = gtk::ComboBoxText::new();
         combo.set_widget_name(name);
         if let Some(a) = combo.accessible() {
-            a.set_name(label);
+            a.set_name(tr(label));
         }
         for item in items {
             combo.append_text(item);
@@ -510,7 +562,7 @@ impl Page {
         let draft = self.draft.borrow();
         let Some(d) = draft.as_ref() else { return };
         if let Err(reason) = d.layout.editable(scope) {
-            root.add(&ui::paragraph(reason, "warning"));
+            root.add(&ui::paragraph(tr(reason), "warning"));
             for o in &d.layout.outputs {
                 root.add(&ui::short(
                     &format!(
@@ -530,7 +582,7 @@ impl Page {
             return;
         }
         if !message.is_empty() {
-            let notice = ui::paragraph(message, "accent");
+            let notice = ui::paragraph(tr(message), "accent");
             notice.set_widget_name("display-status");
             root.add(&notice);
         }
@@ -541,13 +593,13 @@ impl Page {
         if multiple {
             let tools = ui::hbox(10);
             tools.pack_start(
-                &ui::paragraph("Drag screens to join their edges.", "pref-help"),
+                &ui::paragraph(tr("Drag screens to join their edges."), "pref-help"),
                 true,
                 true,
                 0,
             );
             for (name, vertical) in [("Row", false), ("Column", true)] {
-                let align = ui::button(name, "secondary");
+                let align = ui::button(tr(name), "secondary");
                 align.connect_clicked(clone!(@weak self as page=>move |b|{
                     if b.is_mapped(){page.change(|d|d.layout.arrange(&mut d.choices,vertical));}
                 }));
@@ -569,7 +621,7 @@ impl Page {
                         "{}   {}{}",
                         i + 1,
                         o.name,
-                        if d.choices[i].on { "" } else { " · Off" }
+                        if d.choices[i].on { "" } else { tr(" · Off") }
                     )
                 })
                 .collect::<Vec<_>>();
@@ -577,7 +629,7 @@ impl Page {
                 d.selected = i
             });
             line.pack_start(&list, true, true, 0);
-            let enable = gtk::CheckButton::with_label("Enabled");
+            let enable = gtk::CheckButton::with_label(tr("Enabled"));
             enable.set_widget_name("display-enabled");
             enable.set_active(current.on);
             enable.set_sensitive(
@@ -593,7 +645,7 @@ impl Page {
         } else {
             line.add(&ui::icon("aster-displays", 18));
             let title = if scope == Scope::Virtual {
-                "Virtual Display"
+                tr("Virtual Display")
             } else if o.model.is_empty() {
                 &o.name
             } else {
@@ -654,7 +706,15 @@ impl Page {
                 row.pack_start(&rate, true, true, 0);
                 card.add(&row);
             } else {
-                card.add(&ui::paragraph(&format!("{}   ·   {} virtual refresh. Resize the outer window to change resolution.",current.mode.resolution(),current.mode.rate()),"pref-help"));
+                card.add(&ui::paragraph(
+                    &format!(
+                        "{}   ·   {} {}",
+                        current.mode.resolution(),
+                        current.mode.rate(),
+                        tr("virtual refresh. Resize the outer window to change resolution.")
+                    ),
+                    "pref-help",
+                ));
             }
             let mut scales = vec![
                 1000, 1100, 1200, 1250, 1333, 1400, 1500, 1600, 1750, 2000, 2250, 2500, 2750, 3000,
@@ -691,18 +751,19 @@ impl Page {
             let dimensions = ui::vbox(3);
             dimensions.set_valign(gtk::Align::End);
             dimensions.add(&ui::paragraph(
-                &format!("{w} × {h} logical pixels"),
+                &format!("{w} × {h} {}", tr("logical pixels")),
                 "pref-title",
             ));
             dimensions.add(&ui::label(
-                &format!("Position   {}, {}", current.x, current.y),
+                &format!("{}   {}, {}", tr("Position"), current.x, current.y),
                 "pref-help",
             ));
             row.pack_start(&dimensions, true, true, 0);
             card.add(&row);
+            card.add(&self.sync_row(o, current));
         } else {
             card.add(&ui::label(
-                "Enable this display to choose a mode.",
+                tr("Enable this display to choose a mode."),
                 "pref-help",
             ));
         }
@@ -724,7 +785,7 @@ impl Page {
         });
         buttons.pack_start(
             &ui::paragraph(
-                hint,
+                tr(hint),
                 if result.is_ok() {
                     "pref-help"
                 } else {
@@ -735,12 +796,12 @@ impl Page {
             true,
             0,
         );
-        let reset = ui::button("Reset", "secondary");
+        let reset = ui::button(tr("Reset"), "secondary");
         reset.set_widget_name("display-reset");
         reset.set_sensitive(changed);
         reset.connect_clicked(clone!(@weak self as page=>move |b|if b.is_mapped(){page.change(|d|d.choices=d.layout.choices());}));
         buttons.add(&reset);
-        let apply = ui::button("Apply", "primary");
+        let apply = ui::button(tr("Apply"), "primary");
         apply.set_widget_name("display-apply");
         apply.set_sensitive(changed && result.is_ok());
         apply.connect_clicked(clone!(@weak self as page=>move |b|{
