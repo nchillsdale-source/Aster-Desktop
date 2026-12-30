@@ -6,7 +6,7 @@ use super::{
     model::{Kind, Recipe, Size, Tint},
     Workspace,
 };
-use crate::{config, ui};
+use crate::{config, locale::tr, ui};
 use gtk::prelude::*;
 use std::{cell::Cell, rc::Rc};
 
@@ -40,7 +40,7 @@ impl Origin {
     pub(super) fn frame(&self, page: &gtk::Box, title: &str, icon: &str) -> (gtk::Box, gtk::Box) {
         clear(page);
         if self.standalone() {
-            let head = ui::window::header(title, icon, "Close Widgets");
+            let head = ui::window::header(tr(title), icon, tr("Close Widgets"));
             let body = ui::window::body(page, &head, 12);
             (head, body)
         } else {
@@ -51,7 +51,7 @@ impl Origin {
                 } else {
                     title
                 };
-                head.pack_start(&ui::label(label, "pref-title"), true, true, 0);
+                head.pack_start(&ui::label(tr(label), "pref-title"), true, true, 0);
                 page.add(&head);
             }
             (head, page.clone())
@@ -78,7 +78,12 @@ impl super::Board {
     /// Git. The separate Git plan pins the folder and reads it once.
     pub(crate) fn can_add_builtin(&self, id: u64, kind: Kind) -> bool {
         let board = self.active.borrow();
-        board.id == id && !matches!(kind, Kind::Custom | Kind::GitOverview) && board.available(kind)
+        board.id == id
+            && matches!(
+                kind,
+                Kind::Clock | Kind::Monitor | Kind::Note | Kind::AgentQueue | Kind::FileChanges
+            )
+            && board.available(kind)
     }
 
     pub(crate) fn add_builtin(&self, id: u64, kind: Kind) -> Result<(), String> {
@@ -145,7 +150,9 @@ impl Workspace {
         let index = self.desktop.borrow().locate(version);
         if index.is_none() {
             self.library(page, origin.clone());
-            (self.report)("This widget changed or was removed. Select a widget to edit.");
+            (self.report)(tr(
+                "This widget changed or was removed. Select a widget to edit.",
+            ));
         }
         index
     }
@@ -173,31 +180,40 @@ impl Workspace {
         if !origin.standalone() {
             available.style_context().add_class("pref-group");
             available.add(&ui::paragraph(
-                "Choose a preset, or create a widget with your own text and live values.",
+                tr("Choose a preset, or create a widget with your own text and live values."),
                 "pref-help",
             ));
         }
         fields.add(&available);
-        let create = ui::button("Create Widget", "primary");
+        let create = ui::button(tr("Create Widget"), "primary");
         create.set_valign(gtk::Align::Center);
         create.connect_clicked(
             glib::clone!(@weak page, @weak self as board, @strong origin => move |button| {
-                if button.is_mapped() { board.edit(&page,None,Recipe::default(),origin.clone()); }
+                if button.is_mapped() {
+                    let draft = Recipe { text: tr("Today is {day}\n{date}").into(), ..Recipe::default() };
+                    board.edit(&page,None,draft,origin.clone());
+                }
             }),
         );
         head.add(&create);
         for kinds in [
-            [Kind::Clock, Kind::Monitor, Kind::Note],
-            [Kind::AgentQueue, Kind::FileChanges, Kind::GitOverview],
+            &[Kind::Clock, Kind::Monitor, Kind::Note][..],
+            &[Kind::Checklist, Kind::FocusTimer],
+            &[Kind::Calculator, Kind::Converter],
+            &[Kind::AgentQueue, Kind::FileChanges, Kind::GitOverview],
         ] {
             let presets = ui::hbox(7);
             presets.set_homogeneous(true);
-            for kind in kinds {
+            for &kind in kinds {
                 if !self.available(kind) {
                     continue;
                 }
                 let add = gtk::Button::new();
                 let (id, label, hint) = match kind {
+                    Kind::Checklist => ("add-checklist", kind.name(), "Tasks and progress"),
+                    Kind::FocusTimer => ("add-focus-timer", kind.name(), "Focus and break intervals"),
+                    Kind::Converter => ("add-unit-converter", kind.name(), "Length, mass and more"),
+                    Kind::Calculator => ("add-calculator", kind.name(), "Standard and scientific"),
                     Kind::AgentQueue => ("add-agent-queue", kind.name(), "Show running and queued tasks in this workspace"),
                     Kind::FileChanges => ("add-file-changes", kind.name(), "Watch direct file changes in the project root, src, app, lib and tests. Filenames only."),
                     Kind::GitOverview => ("add-git-overview", "Live Git", "Show Git overview and watch local branch, commit and operation metadata. Turn off Live for manual refresh."),
@@ -206,22 +222,48 @@ impl Workspace {
                 if !id.is_empty() {
                     add.set_widget_name(id);
                 }
-                if hint.is_empty() {
-                    add.set_tooltip_text(Some(&format!("Add {label}")));
-                } else {
-                    add.set_tooltip_text(Some(hint));
+                let label = tr(label);
+                let action = tr("Add {widget}").replace("{widget}", label);
+                ui::accessible_name(&add, &action);
+                let help = if hint.is_empty() { &action } else { tr(hint) };
+                add.set_tooltip_text(Some(help));
+                if let Some(accessible) = add.accessible() {
+                    accessible.set_description(tr(hint));
                 }
                 add.style_context().add_class("preset");
-                let content = if kind.unique() {
-                    ui::hbox(7)
+                let utility = !hint.is_empty() && !kind.unique();
+                let content = if utility {
+                    ui::hbox(10)
+                } else if kind.unique() {
+                    add.style_context().add_class("widget-development-preset");
+                    let line = ui::hbox(7);
+                    line.set_halign(gtk::Align::Center);
+                    line
                 } else {
-                    ui::vbox(7)
+                    ui::vbox(6)
                 };
-                content.set_halign(gtk::Align::Center);
-                let icon = ui::icon(kind.icon(), if kind.unique() { 16 } else { 20 });
-                icon.style_context().add_class("accent");
-                content.add(&icon);
-                content.add(&gtk::Label::new(Some(label)));
+                let icon = ui::icon(kind.icon(), if utility { 23 } else { 19 });
+                let title = ui::paragraph(label, "widget-preset-name");
+                title.set_max_width_chars(if kind.unique() { 24 } else { 10 });
+                if utility {
+                    let caption = ui::paragraph(tr(hint), "widget-preset-hint");
+                    caption.set_max_width_chars(14);
+                    icon.style_context().add_class("tint");
+                    icon.style_context()
+                        .add_class(Recipe::new(kind).tint.class());
+                    add.style_context().add_class("widget-utility-preset");
+                    content.add(&icon);
+                    let text = ui::vbox(2);
+                    text.add(&title);
+                    text.add(&caption);
+                    content.pack_start(&text, true, true, 0);
+                } else {
+                    icon.style_context().add_class("accent");
+                    title.set_xalign(0.5);
+                    title.set_justify(gtk::Justification::Center);
+                    content.add(&icon);
+                    content.add(&title);
+                }
                 add.add(&content);
                 add.connect_clicked(glib::clone!(@weak self as board, @strong origin => move |button| {
                     // A previously visible control cannot add a second
@@ -240,8 +282,14 @@ impl Workspace {
         }
         let deck = self.desktop.borrow();
         let status = ui::hbox(6);
-        status.pack_start(&ui::label("On This Desktop", "widget-title"), true, true, 0);
-        let lock = gtk::CheckButton::with_label("Lock Positions");
+        status.pack_start(
+            &ui::label(tr("On This Desktop"), "widget-title"),
+            true,
+            true,
+            0,
+        );
+        let lock = gtk::CheckButton::with_label(tr("Lock Positions"));
+        lock.set_widget_name("widget-lock");
         lock.set_active(deck.locked);
         lock.connect_toggled(glib::clone!(@weak self as board => move |item| {
             if !item.is_mapped() { return; }
@@ -271,7 +319,10 @@ impl Workspace {
 
         let list = ui::vbox(3);
         if deck.widgets.is_empty() {
-            list.add(&ui::label("Choose a widget above to get started.", "muted"));
+            list.add(&ui::paragraph(
+                tr("Choose a widget above to get started."),
+                "muted",
+            ));
         }
         for card in &deck.widgets {
             let item = row(&card.recipe, "Edit");
@@ -292,7 +343,7 @@ impl Workspace {
         // A hand-edited template file cannot bypass the native project
         // control above or add a second copy of a single-project card.
         if templates.iter().any(|recipe| !recipe.kind.unique()) {
-            list.add(&ui::label("Saved Templates", "widget-title"));
+            list.add(&ui::label(tr("Saved Templates"), "widget-title"));
         }
         for (index, recipe) in templates.into_iter().enumerate() {
             if recipe.kind.unique() {
@@ -309,7 +360,7 @@ impl Workspace {
                 }),
             );
             controls.pack_start(&add, true, true, 0);
-            let forget = ui::icon_button("edit-delete-symbolic", "Remove Template");
+            let forget = ui::icon_button("edit-delete-symbolic", tr("Remove Template"));
             forget.connect_clicked(glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
                 if !button.is_mapped() { return; }
                 confirm(&page,&origin,"Remove this saved template?", "Existing widgets on the desktop will stay in place.",
@@ -318,7 +369,7 @@ impl Workspace {
                     if saved.get(index) == Some(&*recipe) {
                         saved.remove(index);
                         if let Err(err)=config::save("templates",&saved) {
-                            (board.report)(&format!("Could not remove template. {err}"));
+                            (board.report)(&format!("{} {err}",tr("Could not remove template.")));
                         } else {
                             board.library_changed();
                         }
@@ -332,8 +383,8 @@ impl Workspace {
         installed.pack_start(&list, true, true, 0);
         body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         body.add(&self.wallpaper_row(page, origin));
-        body.add(&ui::label(
-            "Drag a title to move a widget. Right-click it to edit.",
+        body.add(&ui::paragraph(
+            tr("Drag a title to move a widget. Right-click it to edit."),
             "caption",
         ));
         page.show_all();
@@ -353,7 +404,7 @@ impl Workspace {
         };
         let (head, controls) = origin.frame(page, name, super::ICON);
         let fields = origin.fields(&controls);
-        let back = ui::icon_button("go-previous-symbolic", "Back to Widgets");
+        let back = ui::icon_button("go-previous-symbolic", tr("Back to Widgets"));
         back.set_valign(gtk::Align::Center);
         back.connect_clicked(
             glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
@@ -367,16 +418,19 @@ impl Workspace {
         let custom = recipe.kind == Kind::Custom;
         let clock = recipe.kind == Kind::Clock;
         let title = gtk::Entry::new();
-        title.set_placeholder_text(Some("Widget name"));
+        title.style_context().add_class("aster-search");
+        title.set_placeholder_text(Some(tr("Widget name")));
+        ui::accessible_name(&title, tr("Widget name"));
         title.set_max_length(52);
         title.set_text(recipe.display_title());
         if !clock {
             fields.add(&title);
         }
         let body = gtk::TextBuffer::new(gtk::TextTagTable::NONE);
-        let reusable = gtk::CheckButton::with_label("Save a Reusable Template");
+        let reusable = gtk::CheckButton::with_label(tr("Save a Reusable Template"));
         if custom {
             let editor = gtk::TextView::with_buffer(&body);
+            ui::accessible_name(&editor, tr("Widget text"));
             editor.set_wrap_mode(gtk::WrapMode::WordChar);
             body.set_text(&recipe.text);
             let scroller = crate::ui::scroller();
@@ -387,8 +441,10 @@ impl Workspace {
             let tokens = ui::hbox(5);
             tokens.set_homogeneous(true);
             for (label, token) in data::FIELDS {
-                let insert = ui::button(label, "token");
-                insert.set_tooltip_text(Some(&format!("Insert Live {label}")));
+                let insert = ui::button(tr(label), "token");
+                insert.set_tooltip_text(Some(
+                    &tr("Insert Live {field}").replace("{field}", tr(label)),
+                ));
                 insert.connect_clicked(glib::clone!(@weak editor,@strong body => move |_| {
                     body.delete_selection(true,true);
                     body.insert_at_cursor(token);
@@ -402,20 +458,39 @@ impl Workspace {
             preview.set_ellipsize(pango::EllipsizeMode::End);
             let display = glib::clone!(@weak preview, @weak self as board => move |body:&gtk::TextBuffer| {
                 let expanded=data::expand(&contents(body),&board.metrics.borrow());
-                preview.set_text(&format!("Preview  ·  {}",expanded.replace('\n',"   ")));
+                preview.set_text(&format!("{}  ·  {}",tr("Preview"),expanded.replace('\n',"   ")));
             });
             display(&body);
             body.connect_changed(display);
             fields.add(&preview);
         }
 
+        // Keep per-card data out of this draft. The controls on the
+        // desktop remain usable while this form is open.
+        let durations = (recipe.kind == Kind::FocusTimer)
+            .then(|| super::focus::fields(&fields, recipe.durations));
+        let help = match recipe.kind {
+            Kind::Checklist => Some(
+                "Enter adds a task. Check it off or use Undo to restore the last task you removed.",
+            ),
+            Kind::Converter => Some(
+                "Choose the units on the widget. It remembers your last pair in this workspace.",
+            ),
+            Kind::Calculator => {
+                Some("Switch between standard and scientific controls on the widget.")
+            }
+            _ => None,
+        };
+        if let Some(help) = help {
+            fields.add(&ui::paragraph(tr(help), "pref-help"));
+        }
         let size = Rc::new(Cell::new(recipe.size));
         fields.add(&choices(
-            "Size",
+            tr("Size"),
             &[
-                ("Small", Size::Small),
-                ("Medium", Size::Medium),
-                ("Large", Size::Large),
+                (tr("Small"), Size::Small),
+                (tr("Medium"), Size::Medium),
+                (tr("Large"), Size::Large),
             ],
             recipe.size,
             glib::clone!(@strong size => move |v| size.set(v)),
@@ -424,7 +499,7 @@ impl Workspace {
         let format = Rc::new(Cell::new(recipe.twenty_four_hour));
         if clock {
             fields.add(&choices(
-                "Time Format",
+                tr("Time Format"),
                 &[
                     (crate::locale::tr("12-Hour"), false),
                     (crate::locale::tr("24-Hour"), true),
@@ -434,12 +509,12 @@ impl Workspace {
             ));
         } else {
             fields.add(&choices(
-                "Accent",
+                tr("Accent"),
                 &[
-                    ("Peach", Tint::Peach),
-                    ("Sky", Tint::Sky),
-                    ("Mint", Tint::Mint),
-                    ("Lilac", Tint::Lilac),
+                    (tr("Peach"), Tint::Peach),
+                    (tr("Sky"), Tint::Sky),
+                    (tr("Mint"), Tint::Mint),
+                    (tr("Lilac"), Tint::Lilac),
                 ],
                 tint.get(),
                 glib::clone!(@strong tint => move |v|tint.set(v)),
@@ -450,10 +525,10 @@ impl Workspace {
         }
         let foot = ui::hbox(9);
         if let Some(version) = version.clone() {
-            let remove = ui::button("Remove", "danger");
+            let remove = ui::button(tr("Remove"), "danger");
             remove.connect_clicked(glib::clone!(@weak self as board,@weak page,@strong origin => move |button| {
                 if !button.is_mapped() || board.target(&version, &page, &origin).is_none() { return; }
-                confirm(&page,&origin,"Remove this widget?", "This also removes any text stored in this widget.",
+                confirm(&page,&origin,"Remove this widget?", "This also removes any data saved in this widget.",
                   glib::clone!(@weak board, @weak page, @strong origin, @strong version => move || {
                       let Some(i) = board.target(&version, &page, &origin) else { return };
                       board.desktop.borrow_mut().widgets.remove(i);
@@ -469,14 +544,14 @@ impl Workspace {
             foot.add(&remove);
         }
         let save = ui::button(
-            if version.is_none() {
+            tr(if version.is_none() {
                 "Add Widget"
             } else {
                 "Save Changes"
-            },
+            }),
             "primary",
         );
-        let cancel = ui::button("Cancel", "secondary");
+        let cancel = ui::button(tr("Cancel"), "secondary");
         cancel.connect_clicked(glib::clone!(@strong origin => move |button| {
             if button.is_mapped() { origin.done(); }
         }));
@@ -491,7 +566,13 @@ impl Workspace {
             };
             let mut draft=recipe.clone();
             let name=title.text();
-            draft.title=if name.trim().is_empty() {recipe.kind.name().into()} else {name.trim().into()};
+            // A translated default stays a default across language changes.
+            if name.trim() != recipe.display_title() {
+                draft.title=if name.trim().is_empty() {recipe.kind.name().into()} else {name.trim().into()};
+            }
+            if let Some(fields) = &durations {
+                draft.durations=fields.read();
+            }
             draft.size=size.get();
             draft.tint=tint.get();
             draft.twenty_four_hour=format.get();
@@ -502,7 +583,7 @@ impl Workspace {
                     if !saved.contains(&draft) {
                         saved.push(draft.clone());
                         if let Err(err)=config::save("templates",&saved) {
-                            (board.report)(&format!("Could not save template. {err}"));
+                            (board.report)(&format!("{} {err}",tr("Could not save template.")));
                             return;
                         }
                     }
@@ -534,6 +615,10 @@ fn contents(text: &gtk::TextBuffer) -> String {
 
 fn row(recipe: &Recipe, action: &str) -> gtk::Button {
     let item = gtk::Button::new();
+    ui::accessible_name(
+        &item,
+        &format!("{} · {}", tr(action), recipe.display_title()),
+    );
     let row = ui::hbox(10);
     let icon = ui::icon(recipe.kind.icon(), 17);
     icon.style_context().add_class("tint");
@@ -543,7 +628,7 @@ fn row(recipe: &Recipe, action: &str) -> gtk::Button {
     label.set_max_width_chars(27);
     label.set_ellipsize(pango::EllipsizeMode::End);
     row.pack_start(&label, true, true, 0);
-    row.add(&ui::label(action, "caption"));
+    row.add(&ui::label(tr(action), "caption"));
     item.add(&row);
     item
 }
@@ -563,15 +648,15 @@ fn confirm(
     cancel: impl Fn() + 'static,
 ) {
     let (_, body) = origin.frame(page, title, "edit-delete-symbolic");
-    body.add(&ui::paragraph(detail, "muted"));
+    body.add(&ui::paragraph(tr(detail), "muted"));
     let actions = ui::hbox(7);
-    let yes = ui::button("Remove", "danger");
+    let yes = ui::button(tr("Remove"), "danger");
     yes.connect_clicked(move |button| {
         if button.is_mapped() {
             accept();
         }
     });
-    let no = ui::button("Keep", "secondary");
+    let no = ui::button(tr("Keep"), "secondary");
     no.connect_clicked(move |button| {
         if button.is_mapped() {
             cancel();
