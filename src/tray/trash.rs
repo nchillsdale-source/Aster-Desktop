@@ -148,7 +148,8 @@ impl Bin {
         head.add(&refresh);
         let summary = label(tr("Home Volume"), "tray-detail");
         root.add(&summary);
-        let rows = list_in(&root, 216);
+        // Retain enough room for the in-place confirmation page.
+        let (rows, _) = list_in(&root, 216, 216);
         let status = ui::paragraph("", "tray-detail");
         status.set_max_width_chars(32);
         status.set_no_show_all(true);
