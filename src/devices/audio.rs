@@ -1,7 +1,8 @@
-//! The PulseAudio-compatible API (including pipewire-pulse) enumerates only
-//! sinks and sources. Prefer its JSON and numeric targets over parsing a tree
-//! of untrusted stream names. Native WirePlumber can control the defaults
+//! The PulseAudio-compatible API (including pipewire-pulse) provides device
+//! and playback controls. Prefer JSON and numeric targets over parsing
+//! untrusted display names. Native WirePlumber can control the defaults
 //! even when a Pulse server is absent. Neither provider captures any audio.
+pub(super) mod mixer;
 pub(crate) mod quick;
 
 use super::model::{clean, Action, Card, Job, Result, Row, STALE, TIMEOUT};
@@ -163,6 +164,24 @@ fn run(job: &Job, tool: Tool, args: &[&str]) -> Result<String> {
     collect(job, Running(child))
 }
 
+fn levels(info: &Value) -> Option<Vec<u16>> {
+    let channels = info.get("volume")?.as_object()?;
+    if channels.is_empty() || channels.len() > 64 {
+        return None;
+    }
+    channels
+        .values()
+        .map(|channel| {
+            channel
+                .get("value_percent")?
+                .as_str()?
+                .strip_suffix('%')?
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
 fn pulse_node(kind: Kind, default: &str, info: &Value) -> Option<Node> {
     let name = info.get("name")?.as_str()?;
     if name.is_empty() || name.len() > 512 {
@@ -179,15 +198,9 @@ fn pulse_node(kind: Kind, default: &str, info: &Value) -> Option<Node> {
     {
         return None;
     }
-    let channels = info.get("volume")?.as_object()?;
-    if channels.is_empty() || channels.len() > 64 {
-        return None;
-    }
-    let sum = channels.values().try_fold(0u32, |sum, channel| {
-        let field = channel.get("value_percent")?.as_str()?.strip_suffix('%')?;
-        sum.checked_add(field.parse::<u32>().ok()?)
-    })?;
-    let level = u16::try_from(sum / channels.len() as u32).ok()?;
+    let channels = levels(info)?;
+    let sum = channels.iter().copied().map(u32::from).sum::<u32>();
+    let level = (sum / channels.len() as u32) as u16;
     let index = u32::try_from(info["index"].as_u64()?).ok()?;
     let label = clean(info["description"].as_str().unwrap_or(""));
     Some(Node {
@@ -332,10 +345,22 @@ fn endpoints(job: &Job, kind: Kind) -> Card {
         } else {
             "Available"
         };
-        let muted = if node.muted { " · Muted" } else { "" };
+        let status = job.label(status);
+        let muted = if node.muted {
+            job.label(" · Muted")
+        } else {
+            ""
+        };
         let act = |change| Action::Audio(Command(node.clone(), change));
-        let mut row = Row::new(&node.label, format!("{status} · {}%{muted}", node.level))
-            .active(node.selected);
+        let label = match node.target {
+            Target::Wire { .. } => job.label(match kind {
+                Kind::Mic => "Default Input",
+                Kind::Output => "Default Output",
+            }),
+            Target::Pulse(_) => &node.label,
+        };
+        let mut row =
+            Row::new(label, format!("{status} · {}%{muted}", node.level)).active(node.selected);
         if node.selected {
             let warn = if node.kind == Kind::Mic && node.muted {
                 card.icon = "aster-microphone-muted";
