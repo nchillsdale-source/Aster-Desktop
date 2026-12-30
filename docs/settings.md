@@ -1,6 +1,6 @@
 # Aster Settings
 
-Press **Ctrl+Alt+S**, choose the sliders on the panel or right-click empty wallpaper and select **Aster Settings**. Aster organizes 32 pages into seven groups. Alpha 2 adds **Help & Setup**, **AI Tools** and expanded Lumen controls.
+Press **Ctrl+Alt+S**, choose the sliders on the panel or right-click empty wallpaper and select **Aster Settings**. Aster organizes settings into seven groups. Search by the name of a page or what you want to do, including **calculator**, **app folders** and **lock wallpaper**.
 
 [![Aster Settings home with grouped links and search](media/aster-settings.png)](media/aster-settings.png)
 
@@ -21,15 +21,36 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 
 | Group | Open this page to… |
 | --- | --- |
-| **Desktop** | Configure [Taskbar & Dock](taskbar.md), customize the [Start Menu](launcher.md), change [Wallpaper](wallpapers.md), arrange [Widgets](widgets.md), configure [Window Management](windows.md) or adjust [Desktop Effects](windows.md#desktop-effects). |
-| **Devices** | Set up [Displays](displays.md), change [Sound](devices.md#sound), adjust [Power & Battery](devices.md#power--battery) or inspect [Graphics](wallpapers.md). |
-| **Connections** | Join a network in [Network & Wi-Fi](devices.md#network--wi-fi), pair [Bluetooth](devices.md#bluetooth) devices or review [Screen Sharing](portals.md). |
+| **Desktop** | Configure [Taskbar & Dock](taskbar.md), customize the [Start Menu](launcher.md), choose separate [desktop](wallpapers.md) and [lock screen](lock-screen.md) wallpapers, arrange [Widgets](widgets.md), configure [Window Management](windows.md), draw [Snap Zones](windows.md#snap-zones), open [Window Tools](windows.md#window-tools) for groups, tabs, Always on Top and Desktop Undo, or adjust [Desktop Effects](windows.md#desktop-effects). |
+| **Devices** | Set up [Displays](displays.md) and [Adaptive Sync (VRR)](displays.md#variable-refresh-rate-and-adaptive-sync), change [Sound](devices.md#sound) or route playback in [App Mixer](devices.md#app-mixer), adjust [Power & Battery](devices.md#power--battery) or inspect [Graphics](wallpapers.md). |
+| **Connections** | Join a network in [Network & Wi-Fi](devices.md#network--wi-fi), pair [Bluetooth](devices.md#bluetooth) devices or open [Screen Sharing](portals.md#settings-and-privacy) for [Picture-in-Picture](portals.md#picture-in-picture), screenshots, recording, pointer visibility, capture delay, frame rate and sharing tests. |
 | **Input & Access** | Adjust the [Mouse](devices.md#mouse), add [Keyboard Layouts](layouts.md), look up [Keyboard Shortcuts](usage.md#shortcuts), adjust Accessibility or change [Language & Time](language.md). |
-| **Apps & Tools** | Set [Default Apps](default-apps.md), choose file views and thumbnails in [Lumen](lumen.md#choose-a-file-view), configure the [Terminal](terminal.md), manage [Clipboard & Trash](tray.md) or enable XWayland in [App Compatibility](windows.md#older-x11-applications). |
+| **Apps & Tools** | Set [Default Apps](default-apps.md), choose login apps in [Startup Manager](startup.md), change file views and [File Tools](lumen.md#file-tools) preferences in Lumen, configure the [Terminal](terminal.md), manage [Clipboard & Trash](tray.md) or enable XWayland in [App Compatibility](windows.md#older-x11-applications). |
 | **Projects & AI** | Choose [Project Apps](workspaces.md#project-apps), review [Workspace & AI](workspaces.md#access-and-history) permissions and [Ollama Context](usage.md#local-model-context), open [AI Tools](#find-ai-tools), enable [Local MCP](mcp-clients.md) or manage [Agent Activity](agents.md#activity-and-undo). |
-| **System** | Open [Help & Setup](#help-and-quick-setup), read the System Monitor, adjust [Lock & Sleep](packaging.md#first-login-and-recovery), use [Backup & Restore](backups.md) or verify packages in [Updates & Recovery](updates.md). |
+| **System** | Open [Help & Setup](#help-and-quick-setup), inspect [History](system-history.md) or run [Diagnostics](system-diagnostics.md) in System Monitor, configure [Gaming Mode and the Performance Overlay](gaming.md), adjust [Lock & Sleep](packaging.md#first-login-and-recovery), use [Backup & Restore](backups.md) or verify packages in [Updates & Recovery](updates.md). |
 
 ## Everyday changes
+
+### Personalize the desktop
+
+- Open **Desktop → Widgets** and choose **Calculator**, **Checklist**, **Focus Timer** or **Unit Converter**. Each [widget](widgets.md#desktop-tools) keeps its own data in the current workspace.
+- Open **Desktop → Start Menu → Open To** to pick a [starting view](launcher.md). Try **Categories** for app folders or **A–Z** to browse by first letter.
+- Open **Desktop → Lock Screen** to choose a background for the next lock. The [unlock guide](lock-screen.md#unlocking) explains when the fingerprint prompt appears. Open **Lock & Sleep Settings** to change the idle timeout.
+
+### Open an app at sign-in
+
+Search for **startup** and open **Apps & Tools → Startup Manager → Add App**. Check the name and desktop ID, then select **Add**. Uncheck the app to pause it. The [startup list](startup.md) applies across workspaces at your next Aster sign-in. To launch a group of apps manually for a project, use [Project Apps](workspaces.md#project-apps).
+
+### Investigate a slowdown
+
+Open **System → System Monitor** from Settings or click the monitor icon in the tray. **Overview** shows a snapshot. Choose **Refresh** for a new reading. **Tasks** lets you sort running processes by CPU or memory use.
+
+- Open [History](system-history.md) to see resource graphs. Choose a range from one minute to one hour. To capture an intermittent problem, enable **Keep recording when History is closed** before switching away. Turn it off when you finish. The readings stay in memory for this shell session.
+- Open [Diagnostics](system-diagnostics.md), choose **Start check** and repeat the action that stutters within 10 seconds. Return to compare delays in Aster’s shell with peak CPU and memory use by process. In a dedicated login with kernel mode setting (KMS) timing support, the report counts frames that took longer to draw than one refresh cycle. A simultaneous CPU spike is a clue. It cannot establish the cause by itself.
+
+### Enable variable refresh
+
+In an Aster login, search for **VRR** and select your display. Choose an [Adaptive Sync](displays.md#variable-refresh-rate-and-adaptive-sync) setting. **Automatic** requests variable refresh for full-screen apps where supported. **On** requests it across the desktop. **Off** uses fixed refresh. Choose **Apply** and select **Keep Changes** only if the picture is stable. The change reverts after 15 seconds without confirmation.
 
 ### Reopen a window where you left it
 
@@ -65,9 +86,26 @@ Search for “terminal opacity” and open **Terminal**. Check the text sample w
 
 ### Choose whether Lumen shows thumbnails
 
-Open **Apps & Tools → Lumen → File Views** to choose a layout, icon size and spacing. [Each layout](lumen.md#choose-a-file-view) remembers its own settings. **Reset View** restores size and spacing for the current layout.
+Open **Apps & Tools → Lumen → File Views** to choose a default layout, icon size and spacing. **Remember Each Folder’s View** is on by default. [Choices inside Lumen](lumen.md#choose-a-file-view) apply to the current folder. **Use Default View** clears that folder’s override. In Settings, **Reset View** restores default size and spacing for the selected layout.
+
+In **Places Sidebar Width**, enter the width in logical pixels or select **Reset Width** for 188. You can also [drag the sidebar divider](lumen.md#resize-the-places-sidebar) in Lumen. The same width applies to open windows and future launches.
 
 On the same page, use **Show File Thumbnails** under **File Icons**. This is on by default for visible local images, video frames, first PDF pages and embedded album covers. The same switch appears in Lumen’s **F10** menu. Turning it off restores file-type icons across the current profile and leaves the **F4** preview pane available. See [supported files and limits](lumen.md#show-file-thumbnails).
+
+### Set Lumen defaults
+
+Search Settings for **file shelf** or open **Apps & Tools → Lumen → File Tools**. Use **Open File Tools**, **File Shelf…**, **Tagged Items…** or **Connect to Server…** to open the corresponding tool in a new Lumen window at Home. To work with an existing selection, press **F8** in [Lumen](lumen.md#file-tools).
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| **Start in Split View** | Off | Open new windows with two folder panes. **F3** toggles the current window. |
+| **Show Drive Space** | On | Show free space and total capacity for mounted local drives in [Devices](lumen.md#removable-devices). |
+| **Show Folder Sizes** | On | Reuse [recursive totals](lumen.md#folder-sizes) until contents change. Turning it off clears cached totals. |
+| **Drag to Select Files** | On | [Drag from empty space](lumen.md#select-multiple-files) to select a group in any layout. |
+| **Enable Image Editing** | On | [Draw, crop, rotate, flip and save](lumen.md#edit-an-image) supported PNG and JPEG images from the enlarged preview. Export the still from a recognized Motion Photo or Ultra HDR JPEG as a copy. |
+| **Browse Archives on Open** | Off | Open supported ZIP and TAR files in Lumen. **Browse Archive…** is available either way. |
+| **Review AppImages on Open** | On | Review the full path before [running an AppImage](lumen.md#run-an-appimage). Turning this off sends **Open** to **Open With**. **Run AppImage…** always asks for confirmation. |
+| **Show Color Tags** | On | Show tag symbols beside names. Hiding them keeps the saved tags available in **F8 → Tagged Items…**. |
 
 ### Find the Recycle Bin while the tray icon is hidden
 
@@ -91,5 +129,5 @@ Open **Projects & AI → AI Tools** or search Settings for “debug”, “model
 - **Displays, lock and capture** depend on the [type of session](usage.md). The Plasma preview leaves these to Plasma. A nested session has a virtual output.
 - **Network, Bluetooth and audio** depend on Linux services and devices. A page reads current state on opening. Select **Scan** for nearby devices, or **Refresh** for an updated reading. Agent prompts belong to the system. Verify their identity before entering credentials.
 - **Accessibility** changes text scale and contrast for Aster and Lumen. **Reduce Motion** pauses animated wallpapers, Dock magnification, wobble and transitions while preserving their settings. To keep dragged windows solid, choose **Desktop → Desktop Effects → Drag Opacity → 100%**.
-- **System Monitor** shows a snapshot. Use **Refresh** before comparing readings. Resident memory includes shared pages, so adding all rows can overestimate overall use.
+- **System Monitor** can show gaps when sensors are unavailable or sampling was paused. Resident memory includes shared pages, so adding process rows can overestimate overall use.
 - **Direct launch** from the source folder opens Settings with `./run --settings`, Quick Setup with `./run --setup` or the [offline guide](aster-guide.md) with `./run --guide`.
