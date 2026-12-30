@@ -23,6 +23,15 @@ fn title_glyph(button: &gtk::Button, name: &str) -> Vec<bool> {
     mask
 }
 
+pub(super) fn pane_glyphs(browser: &Browser) {
+    let split = title_glyph(&browser.frame.dual, "Split View");
+    let preview = title_glyph(&browser.view.preview, "Preview");
+    // Tinting the same symbol can change a few antialiased edge pixels.
+    // Require a different silhouette even when only Preview is selected.
+    let different = split.iter().zip(&preview).filter(|(a, b)| a != b).count();
+    assert!(different > 24, "Split View and Preview need distinct icons");
+}
+
 #[test]
 #[ignore = "scripts/test-wayland lumen_title_controls"]
 fn lumen_title_controls() {
@@ -42,6 +51,7 @@ fn lumen_title_controls() {
     styles();
     let browser = Browser::open(None, folder);
     ready(&browser);
+    pane_glyphs(&browser);
     let window = browser.window.upgrade().unwrap();
     let buttons = || {
         ["minimize", "maximize", "close"]
@@ -50,6 +60,15 @@ fn lumen_title_controls() {
     ui::capture_widget(&window.titlebar().unwrap(), "lumen-title");
     let [minimize, maximize, close] = buttons();
     assert!(minimize != maximize && maximize != close && minimize != close);
+    for button in [&browser.view.preview, &browser.frame.dual] {
+        button.grab_focus();
+        button.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+        pump(160);
+        assert!(button.is_focus());
+        pane_glyphs(&browser);
+        button.unset_state_flags(gtk::StateFlags::PRELIGHT);
+    }
+    browser.focus_files();
     view::title_button(&window, "maximize").emit_clicked();
     pump(450);
     assert!(window.is_maximized());
