@@ -9,6 +9,7 @@ impl Shell {
         let panel = Panel::new(self, &self.launcher);
         let _ = self.panel.set(panel.clone());
         self.watch_hints(&panel.root);
+        self.watch_preview_windows();
         self.stage.add_overlay(&self.terminal.widget());
         if let Some(layers) = &self.layers {
             self.window.add(&self.board.canvas);
@@ -23,8 +24,15 @@ impl Shell {
             let holder = ui::vbox(0);
             holder.pack_start(&panel.root, true, true, 0);
             layers.panel.add(&holder);
-            layers.watch_outputs(&self.window, &self.board);
+            if crate::session::standalone() {
+                layers.watch_outputs(&self.window, &self.board);
+            }
             layers.panel.show_all();
+            // A monitor rebind can replace the Wayland surface without a
+            // size change. The replacement starts accepting clicks everywhere.
+            layers
+                .controls
+                .connect_map(glib::clone!(@weak self as shell => move |_| shell.input_regions()));
             layers.controls.connect_size_allocate(
                 glib::clone!(@weak self as shell => move |_,_|shell.input_regions()),
             );
@@ -209,7 +217,7 @@ impl Shell {
             if let Some((x, y)) = w.translate_coordinates(&layers.panel, 0, 0) {
                 Layers::input(
                     &layers.panel,
-                    (x, y, w.allocated_width(), w.allocated_height()),
+                    Some((x, y, w.allocated_width(), w.allocated_height())),
                 );
             }
             self.input_regions();
@@ -241,15 +249,17 @@ impl Shell {
         if !layers.controls.is_mapped() {
             return;
         }
-        if self.menu_open() {
-            let width = self.window.allocated_width();
-            let height = self.window.allocated_height();
+        let rect = if self.menu_open() {
+            let width = layers.controls.allocated_width();
+            let height = layers.controls.allocated_height();
             let reserve = panel.height();
             let y = if panel.top() { reserve } else { 0 };
-            Layers::input(&layers.controls, (0, y, width, height - reserve));
-        } else if let Some(rect) = self.terminal_rect() {
-            Layers::input(&layers.controls, rect);
-        }
+            Some((0, y, width, height - reserve))
+        } else {
+            self.terminal_rect()
+        };
+        // An idle layer, hint or notification must let every click through.
+        Layers::input(&layers.controls, rect);
     }
 
     pub(super) fn update_overlays(&self) {
