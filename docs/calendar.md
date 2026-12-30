@@ -52,7 +52,7 @@ When the system time zone changes, Aster recalculates future reminder times at t
 
 ## Navigation and data
 
-With a day focused, use the arrow keys to move by day or week, **Page Up** and **Page Down** to change months, or hold **Ctrl** to change years. **Home** returns to today. **Esc** returns from a date picker to the draft, then from the draft to the month without saving.
+**Tab** stops once on the selected day. Press it again to leave the month grid. Use the arrow keys to move by day or week, **Page Up** and **Page Down** to change months, or hold **Ctrl** with those keys to change years. **Home** returns to today. In a date picker, press **Enter** to choose the selected day. **Esc** returns from the picker to the draft, then from the draft to the month without saving.
 
 The calendar is shared by all project workspaces in the same Aster profile. It uses local dates and the system time zone. It supports up to 4,096 saved entries in `$XDG_CONFIG_HOME/aster-desktop/calendar.json`, normally `~/.config/aster-desktop/calendar.json`. The file is private to the user and unencrypted. Close Aster before restoring a backup. If the file cannot be read, Aster protects it from replacement. A failed save leaves the draft open for a retry.
 
