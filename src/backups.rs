@@ -7,7 +7,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-use crate::{config, ui};
+use crate::{config, locale::tr, ui};
 use glib::clone;
 use gtk::prelude::*;
 use recovery::Plan;
@@ -40,13 +40,13 @@ fn form(root: &gtk::Box) -> gtk::Box {
 }
 
 fn action(label: &str, id: &str, primary: bool) -> gtk::Button {
-    let b = ui::button(label, if primary { "primary" } else { "secondary" });
+    let b = ui::button(tr(label), if primary { "primary" } else { "secondary" });
     b.set_widget_name(&format!("backup-{id}"));
     b
 }
 
 fn notice(content: &gtk::Box, message: &str) -> gtk::Label {
-    let status = ui::paragraph(message, "accent");
+    let status = ui::paragraph(tr(message), "accent");
     status.set_widget_name("backup-notice");
     status.set_no_show_all(true);
     status.set_visible(!message.is_empty());
@@ -64,7 +64,7 @@ fn error(status: &gtk::Label, message: &str) {
 fn stamp(snapshot: &Snapshot) -> String {
     glib::DateTime::from_unix_local(snapshot.exported_at)
         .and_then(|date| date.format("%d %b %Y · %H:%M:%S %Z"))
-        .map_or_else(|_| "Date unavailable".into(), |s| s.to_string())
+        .map_or_else(|_| tr("Date unavailable").into(), |s| s.to_string())
 }
 
 /// Both export and restore use identical groups. On review, each row
@@ -81,9 +81,9 @@ fn choices(
     top.pack_start(
         &ui::label(
             if comparisons.is_some() {
-                "Groups to Restore"
+                tr("Groups to Restore")
             } else {
-                "Groups to Export"
+                tr("Groups to Export")
             },
             "pref-title",
         ),
@@ -98,12 +98,13 @@ fn choices(
     let count = Rc::new(Cell::new(0usize));
     let total = groups.len();
     let update = Rc::new(clone!(@weak button, @weak amount => move |n| {
-        amount.set_text(&format!("{n} of {total} selected"));
+        amount.set_text(&format!("{n} {} {total} {}", tr("of"), tr("selected")));
         button.set_sensitive(n > 0);
     }));
     let mut rows = Vec::new();
     for (index, &group) in groups.iter().enumerate() {
         let (title, subtitle) = group.label();
+        let (title, subtitle) = (tr(title), tr(subtitle));
         let check = gtk::CheckButton::new();
         check.set_widget_name(&format!("backup-check-{}", group.files()[0]));
         if let Some(a) = check.accessible() {
@@ -117,9 +118,9 @@ fn choices(
         let comparison = comparisons.map(|rows| &rows[index]);
         if let Some(Ok(changes)) = comparison {
             let summary = match changes.len() {
-                0 => ui::label("Matches", "pref-help"),
-                1 => ui::label("1 change", "pref-value"),
-                n => ui::label(&format!("{n} changes"), "pref-value"),
+                0 => ui::label(tr("Matches"), "pref-help"),
+                1 => ui::label(tr("1 change"), "pref-value"),
+                n => ui::label(&format!("{n} {}", tr("changes")), "pref-value"),
             };
             summary.set_widget_name(&format!("backup-diff-{}", group.files()[0]));
             heading.add(&summary);
@@ -177,7 +178,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
     }
     content.add(&nav);
     if !message.is_empty() {
-        let text = ui::paragraph(message, "accent");
+        let text = ui::paragraph(tr(message), "accent");
         text.set_widget_name("backup-success");
         content.add(&text);
     }
@@ -187,7 +188,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
             true
         }
         Ok(plan) if plan.recovery.is_some() => {
-            content.add(&ui::paragraph("Recovery is incomplete. Check your profile permissions and free space, then restart Aster.","warning"));
+            content.add(&ui::paragraph(tr("Recovery is incomplete. Check your profile permissions and free space, then restart Aster."),"warning"));
             true
         }
         Ok(plan) if plan.pending.is_some() => {
@@ -197,13 +198,15 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
             let groups = pending
                 .groups()
                 .into_iter()
-                .map(|g| g.label().0)
+                .map(|g| tr(g.label().0))
                 .collect::<Vec<_>>()
                 .join(", ");
             let text = ui::paragraph(
                 &format!(
-                    "Restore scheduled · {}\n{groups}\nReopen this profile to apply these groups.",
-                    stamp(&pending)
+                    "{} · {}\n{groups}\n{}",
+                    tr("Restore scheduled"),
+                    stamp(&pending),
+                    tr("Reopen this profile to apply these groups.")
                 ),
                 "pref-value",
             );
@@ -225,7 +228,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
         Ok(_) => false,
     };
     content.add(&ui::paragraph(
-        "Only saved preferences transfer. Projects, paths, pins, notes, clipboard history, credentials, commands and AI data stay out.",
+        tr("Only saved preferences transfer. Projects, paths, pins, notes, clipboard history, credentials, commands and AI data stay out."),
         "pref-help",
     ));
     if !exporting && blocked {
@@ -243,9 +246,9 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
     row.pack_start(
         &ui::paragraph(
             if exporting {
-                "A new JSON file. Existing files stay untouched."
+                tr("A new JSON file. Existing files stay untouched.")
             } else {
-                "Review the groups before scheduling a restore."
+                tr("Review the groups before scheduling a restore.")
             },
             "pref-help",
         ),
@@ -263,7 +266,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
         let file=picker::path(&path);
         let profile=config::directory();
         content.set_sensitive(false);
-        status.set_text(if exporting{"Saving backup…"}else{"Reading backup…"});
+        status.set_text(tr(if exporting { "Saving backup…" } else { "Reading backup…" }));
         status.show();
         // A user-selected local path may be on a slow removable volume.
         // Keep filesystem work off GTK and don't revisit a closed page.
@@ -281,7 +284,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
                 Ok(snapshot) if exporting=>{
                     status.style_context().remove_class("warning");
                     status.style_context().add_class("accent");
-                    status.set_text(&format!("Backup saved · {}",stamp(&snapshot)));
+                    status.set_text(&format!("{} · {}", tr("Backup saved"), stamp(&snapshot)));
                 }
                 Ok(snapshot)=>review(&root,snapshot,false),
                 Err(e)=>error(&status,&e),
@@ -346,7 +349,7 @@ fn compare(root: &std::path::Path, next: &Snapshot, group: Group) -> Result<Vec<
 
 fn review(root: &gtk::Box, snapshot: Snapshot, undo: bool) {
     let content = form(root);
-    let loading = ui::label("Comparing saved preferences…", "pref-help");
+    let loading = ui::label(tr("Comparing saved preferences…"), "pref-help");
     content.add(&loading);
     root.show_all();
     let profile = config::directory();
@@ -368,7 +371,7 @@ fn review(root: &gtk::Box, snapshot: Snapshot, undo: bool) {
 }
 
 fn inspect(content: &gtk::Box, title: &str, hint: &str, raw: &str) {
-    let details = gtk::Expander::new(Some(title));
+    let details = gtk::Expander::new(Some(tr(title)));
     let text = gtk::TextView::new();
     text.set_editable(false);
     text.set_monospace(true);
@@ -378,7 +381,7 @@ fn inspect(content: &gtk::Box, title: &str, hint: &str, raw: &str) {
     view.set_height_request(174);
     text.buffer().unwrap().set_text(raw);
     let values = ui::vbox(6);
-    values.add(&ui::paragraph(hint, "pref-help"));
+    values.add(&ui::paragraph(tr(hint), "pref-help"));
     values.add(&view);
     details.add(&values);
     content.add(&details);
@@ -395,11 +398,11 @@ fn review_ready(
     heading.add(&ui::icon("aster-restore", 19));
     heading.pack_start(
         &ui::label(
-            if undo {
+            tr(if undo {
                 "Undo Last Restore"
             } else {
                 "Review Backup"
-            },
+            }),
             "pref-title",
         ),
         true,
@@ -409,7 +412,7 @@ fn review_ready(
     heading.add(&ui::short(&stamp(&snapshot), "pref-value", 32));
     content.add(&heading);
     content.add(&ui::paragraph(
-        "Selected groups replace their saved settings on the next start. Unset options return to defaults. Aster keeps one undo point.",
+        tr("Selected groups replace their saved settings on the next start. Unset options return to defaults. Aster keeps one undo point."),
         "pref-help",
     ));
     let confirm = action(
@@ -428,7 +431,7 @@ fn review_ready(
         .zip(&comparisons)
         .filter_map(|(group, differences)| {
             let values = differences.as_ref().ok()?;
-            (!values.is_empty()).then(|| format!("{}\n{}", group.label().0, values.join("\n")))
+            (!values.is_empty()).then(|| format!("{}\n{}", tr(group.label().0), values.join("\n")))
         })
         .collect::<Vec<_>>()
         .join("\n\n");
