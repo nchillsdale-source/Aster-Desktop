@@ -8,7 +8,26 @@ Click the **Aster** button at the left of the panel to open Start and browse ins
 
 Beside Start’s search field, **Aster User Guide** opens [offline help](aster-guide.md), **Window Overview** opens the [window switcher](overview.md) and **Command Palette** searches more than installed apps. Choose **Aster Settings** for all desktop preferences or the sliders at the far right to customize Start.
 
-In Quick Launcher or **Start → All Apps**, type `guide` or `help` to open the **Aster User Guide**, `setup` or `welcome` for [Quick Setup](settings.md#help-and-quick-setup), or `files` for [Lumen](lumen.md) in the current workspace. Switch out of **Favorites** to see these results.
+### Browse apps
+
+Choose a view in Start or use its shortcut. This choice lasts until you close Start. To choose the view that opens every time, go to **Aster Settings → Desktop → Start Menu → Open To** in the current workspace.
+
+| View | Shortcut | What you see |
+| --- | --- | --- |
+| **All Apps** | **Ctrl+1** | All visible applications in alphabetical order. |
+| **Favorites** | **Ctrl+2** | Apps you starred in this workspace. |
+| **Categories** | **Ctrl+3** | Folders by app type. The number on each folder counts its apps. **Other** includes apps without a recognized type. |
+| **A–Z** | **Ctrl+4** | Initial letters from the names on this system. **#** includes names starting with numbers or symbols. |
+
+| Categories | A–Z |
+| --- | --- |
+| [![Start with app folders including Development, Games and Office](media/start-categories.png)](media/start-categories.png) | [![Start with app initials including É and Ñ and an arrow to the next page](media/start-initials.png)](media/start-initials.png) |
+
+Open a folder or letter by clicking it or using the arrows and **Enter**. The selected List or Grid layout applies inside. **Back**, **Alt+↑** or **Backspace** with an empty search returns to the same folder or letter, even on a later page. Opening a folder leaves installed launchers, stars and pins untouched.
+
+At the top level of **Categories** and **A–Z**, typing searches all apps. Inside a folder, a letter or **Favorites**, search stays within that selection. Clear the text to browse again. To look for an app outside the current selection while keeping your query, press **Ctrl+1**.
+
+In Quick Launcher or a global Start search, type `guide` or `help` to open the **Aster User Guide**, `setup` or `welcome` for [Quick Setup](settings.md#help-and-quick-setup), or `files` for [Lumen](lumen.md) in the current workspace.
 
 ## Command Palette
 
@@ -43,13 +62,13 @@ Right-click **Aster**, click **Customize Start Menu** or choose **Aster Settings
 | Layout | A single list or a grid of tiles |
 | Spacing | Roomy gives six rows or twelve tiles per page. Compact gives eight rows or twenty tiles. |
 | Search Field | Place it at the top or near the panel at the bottom. |
-| Open To | Start in All Apps or Favorites. |
+| Open To | All Apps, Favorites, Categories or A–Z. |
 | After Launch | Dismiss Start or keep it open to choose more applications. |
 | Accent | Apricot, Sky, Mint or Lilac. The accent also applies to Quick Launcher. |
 
 For a compact favorites menu, star a few apps, then choose **Grid**, **Compact**, and **Favorites**. **Reset Defaults** keeps your stars and pins. Settings save as you change them, including when you leave with Escape. If a write fails, Aster shows an error and retries on the next edit or project switch.
 
-Quick Launcher always searches all apps, shows up to five results per page, and closes after a successful launch. In Start, the search follows your selected tab. Switch to **All Apps** to broaden a search from Favorites.
+Quick Launcher always searches all apps, shows up to five results per page, and closes after a successful launch. In Start, the search follows your selected tab. Switch to **All Apps** to broaden a search from Favorites, a category or a letter.
 
 ## Taskbar and Dock
 
@@ -76,7 +95,9 @@ With the search field focused, use the following controls.
 | **←** or **→** | Move between grid tiles when the field is empty |
 | **Alt+←** or **Alt+→** | Move between grid tiles while editing a query |
 | **Page Up** or **Page Down** | Move to the previous or next page |
-| **Ctrl+1** or **Ctrl+2** | Switch between All Apps and Favorites in Start |
+| **Ctrl+1** through **Ctrl+4** | Choose All Apps, Favorites, Categories or A–Z in Start |
+| **Enter** | Open the highlighted app, folder or initial |
+| **Alt+↑** or **Backspace** with an empty search | Return to folders or letters |
 | **Ctrl+D** | Add or remove the highlighted app from Favorites in Start |
 | **Ctrl+P** | Pin or unpin the highlighted app in Start |
 | **Shift+F10** or **Menu** | Open actions for the highlighted app in Start |
@@ -103,6 +124,8 @@ Home uses `launcher.json` in the [Aster configuration directory](widgets.md#reus
 
 - `src/launcher.rs` owns the shared settings and switches between Start and its preferences. Stable desktop IDs identify favorites across locale changes and reinstalls.
 - `src/launcher/catalog.rs` asks GIO for applications visible in the current session. It caches one sorted index on first use. A change notification invalidates that index for the next opening, leaving any open menu stable under the pointer. The selected app launches through GIO with a display context. Search input never runs as a shell command.
+- `src/launcher/folders.rs` groups each visible app once according to the first recognized [freedesktop main category](https://specifications.freedesktop.org/menu/latest/category-registry.html) in its desktop entry. Science and Education share Learning. Audio and Video share Media. Unknown categories go to Other. A–Z uses the first letter of the normalized display name and keeps non-Latin scripts. Only populated groups appear.
+- The optional `group_by` field stores `category` or `initial`. Older profiles retain their `open_favorites` choice. A menu backup includes the opening view and omits app names, stars and pins.
 - `src/launcher/browser.rs` renders just one page of buttons and icons. Its cursor indexes the filtered results. The page stays the same height while typing so the centered search field stays still.
 - `src/launcher/pins.rs` stores the order of desktop IDs and sends changes to open views. Weak subscriptions allow closed menus to be freed. `src/launcher/actions.rs` provides contextual menus for Start and running tasks.
 - `src/tasks/model.rs` matches compositor app IDs against desktop entries and groups windows. Only an unambiguous match permits launching or pinning an installed app. `src/tasks.rs` manages sizing, scroll controls, and menu visibility. It preserves buttons across focus, title and minimize updates, including changes while the pointer is down. `src/tasks/button.rs` owns window actions. `src/tasks/order.rs` binds the local drag gesture in both compositor modes. The shared hit test in `src/ui/reorder.rs` excludes offscreen buttons.
@@ -129,7 +152,7 @@ scripts/test-wayland tasks::tests::launches
 scripts/test-wayland task_overflow
 ```
 
-The launcher test uses an offscreen GTK window, a private XDG app database and harmless marker files to verify GIO launches. It checks pin notifications, favorites and settings across project switches, including failed writes and late button presses from old menus. The other checks cover keyboard focus, menu actions, live previews and compact window sizing. Check the **Super+A** binding separately in the full shell.
+The launcher test uses an offscreen GTK window, a private XDG app database and harmless marker files to verify GIO launches. It checks category membership, uncategorized apps, Unicode letter pages, search scope, keyboard and pointer navigation, pin notifications, favorites and settings across project switches, including failed writes and late button presses from old menus. The other checks cover keyboard focus, menu actions, live previews and compact window sizing. Check the **Super+A** binding separately in the full shell.
 
 The launcher also checks that **Ctrl+Shift+P** and **Ctrl+Alt+P** leave pins unchanged. A delayed press on an old search result cannot launch that app, change its favorite status or change its pin.
 
