@@ -100,6 +100,8 @@ fn display_controls_layout() {
     shell.show_setting("displays");
     pump(400);
     screenshot(&shell, "displays");
+    assert!(named(&shell, "display-adaptive-sync").is_none());
+    assert!(named(&shell, "display-adaptive-sync-info").is_some());
     if !cosmic {
         assert!(named(&shell, "display-readonly").is_some());
         assert!(named(&shell, "display-geometry").is_some());
@@ -240,6 +242,9 @@ fn display_controls_multiple() {
         combo("display-refresh-rate").active_text().as_deref(),
         Some("60 Hz")
     );
+    assert_eq!(combo("display-adaptive-sync").active(), Some(0));
+    combo("display-adaptive-sync").set_active(Some(1));
+    pump(60);
     assert!(!combo("display-primary").is_sensitive());
     assert!(button(&shell, "display-apply").is_sensitive());
     combo("display-rotation").set_active(Some(1));
@@ -249,11 +254,13 @@ fn display_controls_multiple() {
         .downcast::<gtk::Label>()
         .unwrap();
     assert!(changes.text().contains("60 Hz") && changes.text().contains("90° Left"));
+    assert!(changes.text().contains("Off → Automatic"));
     assert!(changes.text().contains("DP-2") && changes.text().contains("Position 1080, 0"));
     assert!(button(&shell, "display-apply").is_sensitive());
     screenshot(&shell, "display-multiple-fixture");
     click(&shell, "display-reset");
     assert!(named(&shell, "display-changes").is_none());
+    assert_eq!(combo("display-adaptive-sync").active(), Some(0));
     assert!(!button(&shell, "display-apply").is_sensitive());
     assert_eq!(
         combo("display-rotation").active_text().as_deref(),
@@ -267,6 +274,10 @@ fn display_controls_multiple() {
     );
     combo("display-select").set_active(Some(1));
     pump(60);
+    assert_eq!(
+        combo("display-adaptive-sync").active_text().as_deref(),
+        Some("On")
+    );
     let enable = || {
         named(&shell, "display-enabled")
             .unwrap()
@@ -276,6 +287,7 @@ fn display_controls_multiple() {
     enable().set_active(false);
     pump(60);
     assert!(named(&shell, "display-scale").is_none());
+    assert!(named(&shell, "display-adaptive-sync").is_none());
     enable().set_active(true);
     pump(60);
     assert!(named(&shell, "display-scale").is_some());
