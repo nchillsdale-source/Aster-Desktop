@@ -198,6 +198,7 @@ login_checks() {
         /usr/share/applications/{io.asterdesktop.Shell.desktop,io.asterdesktop.Lumen.desktop,aster-mimeapps.list}
     group note trusted_file 'Shell and Lumen icons' \
         /usr/share/icons/hicolor/scalable/apps/io.asterdesktop.{Shell,Lumen}.svg
+    trusted_program "$app/dist/aster-swaylock" || note 'Fingerprint prompts unavailable. Aster uses the system swaylock fallback.'
     trusted_file "$app/assets/lock-screen.png" || note 'Lock illustration unavailable. Aster supports a solid background.'
 }
 
