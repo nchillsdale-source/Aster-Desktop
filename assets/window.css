@@ -1,5 +1,11 @@
 /* One title bar for native GTK windows and Aster's in-desktop tools.
  * Keep native decoration and overlay metrics synchronized at any scale. */
+/* Lumen and the shell's screenshot reviewer both own image dialogs. Keep
+ * the dark surface with the shared title bar, even on light GTK themes. */
+window.lumen, dialog.lumen, .lumen .background {
+    background-color: #161922;
+    color: #e8eaf1;
+}
 headerbar.window-header, .window-header {
     background: #1d212b;
     color: #f4f5fb;
