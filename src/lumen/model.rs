@@ -233,6 +233,7 @@ pub(super) struct Entry {
     pub folder: bool,
     pub link: bool,
     pub size: u64,
+    pub folder_size: Option<super::folder_sizes::Total>,
     pub modified: i64,
     pub kind: String,
     pub icon: Icon,
@@ -276,6 +277,7 @@ impl Entry {
             folder,
             link,
             size: meta.len(),
+            folder_size: None,
             modified: meta.mtime(),
             kind,
             icon,
@@ -294,6 +296,9 @@ impl Entry {
 
 #[derive(Debug, Default)]
 pub(super) struct Listing {
+    // Captured on the scan worker so a replacement folder at the same
+    // address cannot silently become a shelf or split-pane destination.
+    pub folder_stamp: Option<operations::Stamp>,
     pub resolved: Option<PathBuf>,
     pub entries: Vec<Entry>,
     /// A search may hide every result while the home bin still has files.
@@ -301,7 +306,6 @@ pub(super) struct Listing {
     pub bin_has_items: bool,
     pub skipped: usize,
     pub limited: bool,
-    pub available: Option<u64>,
 }
 
 pub(super) struct Scan {
@@ -333,6 +337,11 @@ impl Scan {
         // Keep the configured address for the browser's read-only checks
         // and KIO restore IDs, including visits from a second alias.
         let root = resolved.as_path();
+        let root_meta = fs::symlink_metadata(root)?;
+        if !root_meta.is_dir() {
+            return Err(io::Error::from(io::ErrorKind::NotADirectory));
+        }
+        result.folder_stamp = Some(operations::Stamp::new(&root_meta));
         let address = if trash {
             bin.to_owned()
         } else if let Ok(relative) = root.strip_prefix(&bins.physical) {
@@ -360,7 +369,7 @@ impl Scan {
             }
             if descend {
                 let meta = if folder == root {
-                    fs::metadata(&folder)?
+                    root_meta.clone()
                 } else if let Ok(meta) = fs::symlink_metadata(&folder) {
                     meta
                 } else {
@@ -463,6 +472,9 @@ impl Scan {
         result.entries.sort_unstable_by(|a, b| {
             let order = match self.order {
                 Order::Name => a.sort_key.cmp(&b.sort_key),
+                // st_size for a directory describes its directory table.
+                // Keep the initial folder order stable until totals arrive.
+                Order::Size if a.folder && b.folder => std::cmp::Ordering::Equal,
                 Order::Size => a.size.cmp(&b.size),
                 Order::Modified => a.modified.cmp(&b.modified),
                 Order::Kind => a.kind.cmp(&b.kind),
@@ -477,13 +489,8 @@ impl Scan {
                 .then_with(|| a.sort_key.cmp(&b.sort_key))
                 .then_with(|| a.path.cmp(&b.path))
         });
-        use gio::prelude::*;
-        let file = gio::File::for_path(root);
-        result.available = file
-            .query_filesystem_info("filesystem::free", gio::Cancellable::NONE)
-            .ok()
-            .filter(|info| info.has_attribute("filesystem::free"))
-            .map(|info| info.attribute_uint64("filesystem::free"));
+        // The file list is complete. Capacity can require another round trip
+        // to a slow filesystem, so the status bar requests it after rendering.
         Ok(result)
     }
 }
