@@ -347,7 +347,12 @@ fn portal_controls() {
     assert!(named(&shell, "portal-refresh").is_none());
     assert!(named(&shell, "portal-allow").is_none());
     screenshot(&shell, "screen-sharing-preview");
-    assert!(crate::portals::screenshot(|_| panic!("preview attempted capture")).is_err());
+    use crate::portals::Mode;
+    for mode in [Mode::Photo, Mode::Video, Mode::Picture] {
+        assert!(
+            crate::portals::open_capture(mode, |_| panic!("preview attempted capture")).is_err()
+        );
+    }
     let mut bus = Bus::start();
     let scroll = bus.mount(&shell);
     click(&shell, "portal-refresh");
