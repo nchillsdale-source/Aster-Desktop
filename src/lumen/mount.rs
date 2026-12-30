@@ -30,7 +30,7 @@ impl Boundary {
     }
 }
 
-fn mount_id(path: &Path, flags: i32) -> io::Result<Option<u64>> {
+pub(super) fn mount_id(path: &Path, flags: i32) -> io::Result<Option<u64>> {
     let name = CString::new(path.as_os_str().as_bytes())?;
     let mut stat = std::mem::MaybeUninit::<libc::statx>::zeroed();
     // SAFETY: statx receives one live NUL-terminated path and writable
