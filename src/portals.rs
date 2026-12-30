@@ -2,7 +2,12 @@
 //! default D-Bus connection. Neither preview mode inherits this authority.
 //! The shell owns Print and calls stop() on lock and logout. Only Settings
 //! can initiate a sharing test, so leaving that page always revokes it.
+mod capture;
+mod frames;
+mod live;
+pub(crate) mod previews;
 mod protocol;
+mod recording;
 mod view;
 
 use std::{
@@ -20,20 +25,59 @@ const TEST_SECONDS: u64 = 30;
 const CHOOSER_SECONDS: u64 = 90;
 
 thread_local! {
+    #[cfg(not(test))]
     static HUB: Rc<Hub> = Hub::new(crate::session::bus().map(str::to_owned));
+    #[cfg(test)]
+    static GUEST_CAPTURE: Cell<bool> = const { Cell::new(false) };
+    #[cfg(test)]
+    static HUB: Rc<Hub> = Hub::new(GUEST_CAPTURE.get().then(||"private capture fixture".into()));
 }
 
-pub(crate) fn panel() -> gtk::Widget {
-    HUB.with(|hub| view::page(hub.clone()))
+#[cfg(test)]
+pub(crate) fn enable_guest_capture() {
+    assert!(frames::test_guest());
+    GUEST_CAPTURE.set(true);
 }
 
-/// A synchronous error means no request was started. Otherwise the
-/// callback runs once, including on denial, cancellation and disconnect.
-pub(crate) fn screenshot(done: impl FnOnce(Result<(), String>) + 'static) -> Result<(), String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Photo,
+    Video,
+    Picture,
+}
+
+pub(crate) fn panel(open: impl Fn(Mode) + 'static) -> gtk::Widget {
+    HUB.with(|hub| view::page(hub.clone(), Some(Box::new(open))))
+}
+
+pub(crate) fn indicator() -> gtk::Button {
+    HUB.with(capture::indicator)
+}
+
+/// Keep passive overlays off Aster's own captures, including a countdown
+/// or portal sharing test. This subscription never requests a capture.
+pub(crate) fn observe_capture(
+    owner: &impl glib::prelude::IsA<gtk::Widget>,
+    update: impl Fn(bool) + 'static,
+) {
     HUB.with(|hub| {
-        hub.begin(Kind::Screenshot, Some(Box::new(done)))
-            .map_err(str::to_owned)
-    })
+        let weak = Rc::downgrade(hub);
+        hub.observers.observe(owner, move || {
+            if let Some(hub) = weak.upgrade() {
+                let active = hub.current.borrow().is_some() || hub.tool.borrow().is_some();
+                update(active);
+            }
+        });
+    });
+}
+
+/// Only brings up controls. Even a programmatic activation of Print cannot
+/// start reading pixels. A person must choose a target and confirm first.
+pub(crate) fn open_capture(
+    mode: Mode,
+    notify: impl FnOnce(String) + 'static,
+) -> Result<(), &'static str> {
+    HUB.with(|hub| capture::open(hub, mode, Box::new(notify)))
 }
 
 pub(crate) fn stop() {
@@ -64,7 +108,11 @@ struct Hub {
     address: Option<String>,
     allowed: Cell<bool>,
     serial: Cell<u64>,
+    previews: previews::State,
     current: RefCell<Option<Job>>,
+    tool: RefCell<Option<Rc<capture::Tool>>>,
+    indicator: glib::WeakRef<gtk::Button>,
+    observers: crate::ui::preferences::Observers,
     notice: Cell<Option<&'static str>>,
     page: RefCell<Weak<view::Page>>,
 }
@@ -75,7 +123,11 @@ impl Hub {
             allowed: Cell::new(address.is_some()),
             address,
             serial: Cell::default(),
+            previews: previews::State::default(),
             current: RefCell::default(),
+            tool: RefCell::default(),
+            indicator: glib::WeakRef::new(),
+            observers: Default::default(),
             notice: Cell::default(),
             page: RefCell::default(),
         })
@@ -86,9 +138,10 @@ impl Hub {
         if !self.allowed.get() {
             return Err("Allow capture in Settings → Screen sharing to use this shortcut.");
         }
-        if self.current.borrow().is_some() {
+        if self.current.borrow().is_some() || self.tool.borrow().is_some() {
             return Err("An Aster capture request is already in progress.");
         }
+        self.previews.revoke();
         // Every async exit, even an old Session.Closed posted after a
         // user clicked Stop and started again, must present its own id.
         let id = self.serial.get().wrapping_add(1);
@@ -146,6 +199,8 @@ impl Hub {
     }
 
     fn update(&self) {
+        self.observers.notify();
+        capture::update_indicator(self);
         if let Some(page) = self.page.borrow().upgrade() {
             page.update();
         }
@@ -177,6 +232,11 @@ impl Hub {
     }
 
     fn stop(&self) {
+        self.previews.revoke();
+        let tool = self.tool.borrow().clone();
+        if let Some(tool) = tool {
+            tool.stop();
+        }
         let id = self
             .current
             .borrow()
@@ -230,7 +290,7 @@ impl TestSession {
     }
 
     pub(crate) fn panel(&self) -> gtk::Widget {
-        view::page(self.0.clone())
+        view::page(self.0.clone(), None)
     }
 
     pub(crate) fn print(
