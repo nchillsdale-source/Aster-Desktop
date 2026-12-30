@@ -13,6 +13,8 @@ shell=${2:-"$base/dist/aster-desktop"}
 [[ -x $shell && -f $shell ]] || { echo 'Run scripts/build first.' >&2; exit 1; }
 comp="$base/dist/aster-comp"
 [[ -x $comp && -f $comp && ! -L $comp ]] || { echo 'Run scripts/build-compositor first.' >&2; exit 1; }
+locker="$base/dist/aster-swaylock"
+[[ -x $locker && -f $locker && ! -L $locker ]] || { echo 'Run scripts/build-locker first.' >&2; exit 1; }
 [[ ! -L $1 ]] || { echo 'Choose a staging directory without a final symlink.' >&2; exit 1; }
 mkdir -p -- "$1"
 dest=$(cd -- "$1" && pwd -P)
@@ -26,6 +28,9 @@ app=$dest/usr/libexec/aster-desktop
 share=$dest/usr/share
 install -Dm755 -- "$shell" "$app/dist/aster-desktop"
 install -Dm755 -- "$comp" "$dest/usr/bin/aster-comp"
+install -Dm755 -- "$locker" "$app/dist/aster-swaylock"
+install -Dm644 "$base/locker/swaylock-1.8.6/LICENSE" "$share/licenses/aster-desktop/aster-swaylock/LICENSE"
+install -Dm644 "$base/locker/LICENSE.wayland" "$share/licenses/aster-desktop/aster-swaylock/LICENSE.wayland"
 for file in LICENSE LICENSE.dependencies cargo-vendor.txt; do
     install -Dm644 "$base/compositor/licenses/$file" "$share/licenses/aster-desktop/aster-comp/$file"
 done
@@ -59,4 +64,6 @@ install -Dm644 aster-mimeapps.list "$share/applications/aster-mimeapps.list"
 for unit in aster-session.target aster-{authentication,idle,lock}.service; do
     install -Dm644 "$unit" "$dest/usr/lib/systemd/user/$unit"
 done
+install -Dm644 50-aster-xwayland.conf \
+    "$dest/usr/lib/systemd/user/app-org.kde.xwaylandvideobridge@autostart.service.d/50-aster-xwayland.conf"
 printf 'Staged Aster login files under %s\n' "$dest"
