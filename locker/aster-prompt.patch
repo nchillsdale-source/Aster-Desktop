@@ -1,0 +1,187 @@
+--- a/comm.c
++++ b/comm.c
+@@ -7,6 +7,7 @@
+ #include "comm.h"
+ #include "log.h"
+ #include "swaylock.h"
++#include "prompt.h"
+ #include "password-buffer.h"
+ 
+ static int comm[2][2] = {{-1, -1}, {-1, -1}};
+@@ -92,6 +93,7 @@
+ 		swaylock_log_errno(LOG_ERROR, "failed to create pipe");
+ 		return false;
+ 	}
++	prompt_open();
+ 	pid_t child = fork();
+ 	if (child < 0) {
+ 		swaylock_log_errno(LOG_ERROR, "failed to fork");
+@@ -103,8 +105,10 @@
+ 		sigaction(SIGUSR1, &sa, NULL);
+ 		close(comm[0][1]);
+ 		close(comm[1][0]);
++		prompt_child();
+ 		run_pw_backend_child();
+ 	}
++	prompt_parent();
+ 	close(comm[0][0]);
+ 	close(comm[1][1]);
+ 	return true;
+--- a/pam.c
++++ b/pam.c
+@@ -9,6 +9,7 @@
+ #include "log.h"
+ #include "password-buffer.h"
+ #include "swaylock.h"
++#include "prompt.h"
+ 
+ void initialize_pw_backend(int argc, char **argv) {
+ 	if (getuid() != geteuid() || getgid() != getegid()) {
+@@ -42,6 +43,7 @@
+ 		switch (msg[i]->msg_style) {
+ 		case PAM_PROMPT_ECHO_OFF:
+ 		case PAM_PROMPT_ECHO_ON:
++			prompt_send(PROMPT_NONE);
+ 			/* workaround pam_systemd_home internal retries:
+ 			 * https://github.com/systemd/systemd/blob/main/src/home/pam_systemd_home.c#L594-L599
+ 			 * if the password has already been rejected once, abort the conversation */
+@@ -56,7 +58,10 @@
+ 			state->password = NULL;
+ 			break;
+ 		case PAM_ERROR_MSG:
++			prompt_error(msg[i]->msg);
++			break;
+ 		case PAM_TEXT_INFO:
++			prompt_send(prompt_match(msg[i]->msg));
+ 			break;
+ 		}
+ 	}
+@@ -116,6 +121,7 @@
+ 
+ 		state.password = pw_buf;
+ 		int pam_status = pam_authenticate(auth_handle, 0);
++		prompt_send(PROMPT_NONE);
+ 		password_buffer_destroy(pw_buf, size);
+ 		pw_buf = NULL;
+ 		state.password = NULL;
+--- a/main.c
++++ b/main.c
+@@ -24,6 +24,7 @@
+ #include "pool-buffer.h"
+ #include "seat.h"
+ #include "swaylock.h"
++#include "prompt.h"
+ #include "ext-session-lock-v1-client-protocol.h"
+ 
+ static uint32_t parse_color(const char *color) {
+@@ -1248,6 +1249,7 @@
+ 			display_in, NULL);
+ 
+ 	loop_add_fd(state.eventloop, get_comm_reply_fd(), POLLIN, comm_in, NULL);
++	indicator_watch_prompts(&state);
+ 
+ 	loop_add_fd(state.eventloop, sigusr_fds[0], POLLIN, term_in, NULL);
+ 
+@@ -1264,6 +1266,7 @@
+ 			break;
+ 		}
+ 		loop_poll(state.eventloop);
++		indicator_after_poll(&state);
+ 	}
+ 
+ 	ext_session_lock_v1_unlock_and_destroy(state.ext_session_lock_v1);
+--- a/password.c
++++ b/password.c
+@@ -115,6 +115,11 @@
+ 		return;
+ 	}
+ 
++	// A previous failure's display timeout must not end a new verification.
++	if (state->auth_idle_timer) {
++		loop_remove_timer(state->eventloop, state->auth_idle_timer);
++		state->auth_idle_timer = NULL;
++	}
+ 	state->input_state = INPUT_STATE_IDLE;
+ 	state->auth_state = AUTH_STATE_VALIDATING;
+ 	cancel_password_clear(state);
+--- a/render.c
++++ b/render.c
+@@ -5,6 +5,7 @@
+ #include "cairo.h"
+ #include "background-image.h"
+ #include "swaylock.h"
++#include "prompt.h"
+ #include "log.h"
+ 
+ #define M_PI 3.14159265358979323846
+@@ -113,21 +114,17 @@
+ 	}
+ }
+ 
+-static void configure_font_drawing(cairo_t *cairo, struct swaylock_state *state,
+-		enum wl_output_subpixel subpixel, int arc_radius) {
++static void configure_font_drawing(cairo_t *cairo, struct swaylock_surface *surface,
++		const char *text) {
+ 	cairo_font_options_t *fo = cairo_font_options_create();
+ 	cairo_font_options_set_hint_style(fo, CAIRO_HINT_STYLE_FULL);
+ 	cairo_font_options_set_antialias(fo, CAIRO_ANTIALIAS_SUBPIXEL);
+-	cairo_font_options_set_subpixel_order(fo, to_cairo_subpixel_order(subpixel));
++	cairo_font_options_set_subpixel_order(fo, to_cairo_subpixel_order(surface->subpixel));
+ 
+ 	cairo_set_font_options(cairo, fo);
+-	cairo_select_font_face(cairo, state->args.font,
++	cairo_select_font_face(cairo, surface->state->args.font,
+ 		CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+-	if (state->args.font_size > 0) {
+-		cairo_set_font_size(cairo, state->args.font_size);
+-	} else {
+-		cairo_set_font_size(cairo, arc_radius / 3.0f);
+-	}
++	indicator_set_font_size(cairo, surface, text);
+ 	cairo_font_options_destroy(fo);
+ }
+ 
+@@ -149,15 +146,15 @@
+ 	if (draw_indicator) {
+ 		if (state->input_state == INPUT_STATE_CLEAR) {
+ 			// This message has highest priority
+-			text = "Cleared";
++			text = prompt_spanish() ? "Borrado" : "Cleared";
+ 		} else if (state->auth_state == AUTH_STATE_VALIDATING) {
+-			text = "Verifying";
++			text = prompt_spanish() ? "Verificando" : "Verifying";
+ 		} else if (state->auth_state == AUTH_STATE_INVALID) {
+-			text = "Wrong";
++			text = prompt_spanish() ? "Incorrecto" : "Wrong";
+ 		} else {
+ 			// Caps Lock has higher priority
+ 			if (state->xkb.caps_lock && state->args.show_caps_lock_text) {
+-				text = "Caps Lock";
++				text = prompt_spanish() ? "Bloq Mayús" : "Caps Lock";
+ 			} else if (state->args.show_failed_attempts &&
+ 					state->failed_attempts > 0) {
+ 				if (state->failed_attempts > 999) {
+@@ -196,7 +193,7 @@
+ 
+ 	if (text || layout_text) {
+ 		cairo_set_antialias(state->test_cairo, CAIRO_ANTIALIAS_BEST);
+-		configure_font_drawing(state->test_cairo, state, surface->subpixel, arc_radius);
++		configure_font_drawing(state->test_cairo, surface, text);
+ 
+ 		if (text) {
+ 			cairo_text_extents_t extents;
+@@ -278,10 +275,12 @@
+ 		cairo_stroke(cairo);
+ 
+ 		// Draw a message
+-		configure_font_drawing(cairo, state, surface->subpixel, arc_radius);
++		configure_font_drawing(cairo, surface, text);
+ 		set_color_for_state(cairo, state, &state->args.colors.text);
+ 
+-		if (text) {
++		if (state->auth_state == AUTH_STATE_VALIDATING && prompt_visible()) {
++			prompt_draw(cairo, buffer_width / 2, buffer_diameter / 2, arc_radius);
++		} else if (text) {
+ 			cairo_text_extents_t extents;
+ 			cairo_font_extents_t fe;
+ 			double x, y;
