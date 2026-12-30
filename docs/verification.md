@@ -2,7 +2,69 @@
 
 [Try the preview](../README.md#try-it-on-plasma) · [See the demo](preview.md) · [Reproduce the checks](development.md#verification) · [Report a problem](#report-a-problem)
 
-## Current source
+## Alpha 3
+
+The [Alpha 3 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.3) targets Fedora 45 x86-64. Match the [package and source supplements](packaging.md#release-files) by release tag and checksum. The signed-update verifier rejects the unsigned trial RPM.
+
+### Release checks
+
+| Area | Alpha 3 result |
+| --- | --- |
+| Shell | Formatting, Clippy with warnings treated as errors, 623 regular shell tests and five integration tests passed. |
+| Desktop interface | All 246 selected cases passed in isolated Fedora virtual machines. The runs captured 487 screenshots and logged no GTK, GDK or Pango warnings. The suite includes 62 Lumen cases and 15 widget cases. |
+| Packaged session | The guest verified all 40 installed files at 3440 × 1440. Calculator history and memory survived a shell restart. Mouse clicks reached a test window after locking, disconnecting and reconnecting the virtual display, then unlocking. |
+| Lock helper | Simulated touch, swipe, timeout and rejection messages left the guest locked. This tests the [prompt](lock-screen.md) and failure path. A successful scan still needs a physical fingerprint reader and an appropriate system authentication policy. |
+| Installation | An offline Fedora guest upgraded the Alpha 2 package to Alpha 3 and rolled back. The package count stayed constant and RPM verification passed after each transaction. |
+| Offline sources | All 103 Rust dependency archives matched the lockfile. A clean offline rebuild of the shell and locker with the tested compositor reproduced all 40 package files. The 11 Fedora compositor inputs passed digest and signature checks. Applying the patch without offsets or fuzz reproduced the tested compositor sources. |
+
+These checks exclude external Gemini, installed-client discovery and live Ollama. The virtual displays also leave [hardware-specific checks](#what-still-needs-hardware-testing) open.
+
+The unsigned Fedora 45 x86-64 RPM has SHA-256 `00b22f0d66002e64cd10b796735e1975f3c696af25dc3fc0573bb2d9f0fd367d`.
+
+## Development checks for Alpha 3
+
+These measurements come from earlier builds of the features in Alpha 3. They describe specific workloads on the listed systems. See [hardware testing](#what-still-needs-hardware-testing) for the remaining limits.
+
+### Widgets, Start, Lock Screen and Lumen
+
+In the December 27 development build, 623 regular shell tests and five integration tests passed. The interface review covered 246 graphical cases in disposable Fedora guests. These checks used separate profiles and virtual displays. The optional installed-client, external Gemini and live Ollama checks were outside this run.
+
+| Area | Observed result |
+| --- | --- |
+| [Calculator](widgets.md#calculator) | Both keypads worked with keyboard entry, memory, history and copying. Chaining one third times three returned one. Recalling the sine of 30 degrees returned 0.5. Repeated cube presses showed `(2³)³` and returned 512. An extra-long expression left its answer visible on the narrow card with Spanish labels and 125% text. Memory and history survived restarting the test shell. |
+| [Widget layout](media/widget-tools.png) | The calculator, checklist, focus timer and unit converter fit beside the existing widgets on a 3440 × 1440 display. Separate tests covered workspace changes, editing, high contrast, reduced motion and a 443-pixel usable height. |
+| [Start](launcher.md#browse-apps) | Tested List and Grid, searching within an app folder, returning to the same page, keyboard shortcuts, saving the opening view and indexing accented initials. |
+| [Lock Screen](lock-screen.md) | The test desktop applied a separate still image and accepted a password after a virtual monitor reconnect. [Simulated fingerprint messages](media/lock-prompts.png) switched between touch and swipe. The icon cleared on timeout, and a rejected attempt left the session locked. Physical fingerprint authentication remains untested. |
+| [Lumen](lumen.md#folder-sizes) | With a simulated 31-second drive-service delay, the location field was editable in 0.22 seconds and a second folder opened in 0.23 seconds. Independent watches saw two folder trees open initially, zero on relaunch and one after a nested edit. F5 refreshed both. Layout choices survived a new process. These are guest measurements and will vary on physical storage. |
+| [Font selection](media/panel-font-picker.png) | The panel and terminal pickers constrain the list height, filter while typing and support keyboard selection. Tested taskbar and Dock layouts, clock spacing, tray content, popup edges and keyboard focus. |
+
+An offline Fedora transaction test installed the previous local package into a disposable root, upgraded it and rolled it back. RPM checks passed after each step. The updated payload matched all 40 expected files. The test used unsigned local packages and did not exercise release signing.
+
+### Screen Capture, Lumen and display controls
+
+On December 27, 2026 the development build passed 558 shell tests, five integration tests and 31 compositor tests. Formatting, shell Clippy with warnings denied and the offline build checks also passed. The desktop and capture update passed 77 graphical scenarios. The follow-up covering Lumen, capture, Settings and Displays passed 67 scenarios in disposable Fedora guests with separate files, session buses and virtual displays. Both packaged executables matched the tested builds by digest.
+
+| Area | Observed result |
+| --- | --- |
+| [Screen Capture](media/screen-capture.png) | A 3440 × 1440 [annotated screenshot](media/screenshot-markup.png) appeared on disk only after Save. The clipboard stayed empty. Separate tests checked Copy, undo, cancellation, area selection, pointer visibility and all eight output transforms. |
+| [Recording](media/lumen-screen-capture.webm) | The packaged desktop produced silent VP8 WebM clips for a 3440 × 1440 display, a 1440 × 900 area and a 1240 × 794 window. Locking the test session finalized the window clip. Unlocking left recording stopped. |
+| [Places and Devices](media/lumen-sidebar.png) | A dragged width of 354 logical pixels survived closing the entire app and reopening it. Drive space changed after a write. Unmounted drives had no stale free-space figure. |
+| [Selecting files](media/lumen-multiselect.png) | A drag from empty space selected several files in each of the five layouts. Dragging selected files still transferred the group. |
+| [Image editor](media/lumen-drawing.png) | Save As wrote a 688 × 288 PNG with a freehand annotation, preserving the original file byte for byte. Tests also combined zoom, pan, crop, rotation, shapes and undo. |
+| [Motion Photos and Ultra HDR](lumen.md#edit-an-image) | The editor opened a 2256 × 4000 still with an auxiliary JPEG, refused the original filename and exported a rotated 4000 × 2256 PNG. The original stayed byte-for-byte identical. Separate untagged JPEGs joined together were rejected. |
+| Hidden panel | Both positions of the Taskbar and Dock left a transparent edge when hidden. Moving the pointer there still revealed the panel. |
+| [Lumen menus](lumen.md#using-menus) | In a floating window on a 3440 × 1440 desktop, [a bottom-edge click](media/lumen-menu-bottom.png) opened the whole menu above the pointer without scrolling. Tests covered both views after scrolling, the second page of a folder, keyboard focus, large text, high contrast and Spanish. |
+| File actions | [Extract](media/lumen-menu-extract.png) unpacked a ZIP into a new folder and kept the original. A test Type 2 AppImage ran with FUSE after confirmation. Cancelling left permissions unchanged. Granting permission added only the owner's execute bit. The next launch required another confirmation. |
+| [Startup Manager](startup.md) | The enabled test app launched once. Disabled and unavailable entries stayed closed. Restarting the shell left the launch count unchanged. Safe Mode skipped the list. |
+| [History](media/monitor-history.png) and [Diagnostics](media/monitor-diagnostics.png) | A controlled workload raised the guest CPU reading to 75% and memory usage from 17% to 24%. A separate 263 ms shell pause registered as 264 ms. The busiest overlapping process appeared in the report. AT-SPI exposed keyboard focus, the selected graph reading and its time. |
+| [Displays](displays.md) | The guest changed from 3440 × 1440 to 1920 × 1080 at 60 Hz and automatically restored the original mode after 15 seconds. Pointer clicks still worked after a disconnect, reconnect and unlock. Policy selection and rollback used simulated VRR capabilities. A physical variable-refresh signal still needs a hardware check. |
+| [Adaptive Sync](displays.md#variable-refresh-rate-and-adaptive-sync) | Tests checked cursor timing against a 40 Hz minimum at 240 Hz and 144 Hz, missing ranges, rejected Automatic requests, leaving fullscreen and rollback. The cause of continuous static with **On** remains unconfirmed. |
+| [Frame synchronization](compositor.md) | An offscreen RTX 4090 check used native EGL fences with the compositor’s buffer guard. All 240 test frames released after completion. A separate 3440 × 1440 guest at 75 Hz checked scrolling and video in Brave before, during and after fullscreen. Each build passed 72 samples. The guest did not reproduce the reported flicker and could not test physical 240 Hz output. |
+| Tray | Test indicators for Bluetooth, ChatGPT and Steam displayed the new artwork and retained their activation behavior. These tests used fixture applications. |
+
+The tests used virtual displays. Hardware planes and physical GPU synchronization still need testing on a physical monitor.
+
+## Published 1.0 Alpha 2
 
 **Aster Desktop 1.0 Alpha 2** was tested on Fedora 45 x86-64 on December 26, 2026. The [release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.2) pairs `aster-desktop 1.0.0-alpha.2` with `aster-comp 1.12.0-aster.1`. The [first Alpha](#published-10-alpha) uses the same compositor version string with an older patch. Check the RPM digest to distinguish the builds.
 
@@ -18,7 +80,7 @@
 
 The generic `desktop-file-validate` utility flags the session-specific `DesktopNames` field on both Aster session files and Fedora’s Plasma entry. The SDDM test listed and started both Aster choices. The [screenshot](media/login-choices.png) shows that virtual login screen.
 
-The trial RPM is unsigned. Its SHA-256 is `eb35c711887b83724cb934166e632ab2b32414ed574108daa24a570808241606`. Use the [install and removal guide](packaging.md) and retain a working login. The tests below also cover work completed during development of this build.
+The unsigned Alpha 2 RPM had SHA-256 `eb35c711887b83724cb934166e632ab2b32414ed574108daa24a570808241606`. The tests below also cover work completed during development of this build.
 
 ### Window effects
 
@@ -45,7 +107,7 @@ The [desktop tour](preview.md#desktop-walkthrough) includes 17 chapters and 134 
 
 ## Published 1.0 Alpha
 
-This section records Alpha 1 for comparison. The Alpha 2 results are [above](#current-source).
+This section records Alpha 1 for comparison. The [Alpha 2](#published-10-alpha-2) and [Alpha 3](#alpha-3) results are above.
 
 **Tested on December 26, 2026** with `aster-desktop 1.0.0-alpha.1` and `aster-comp 1.12.0-aster.1` on Fedora 45 x86-64. Use a windowed preview first. Keep another working login on a test machine.
 
