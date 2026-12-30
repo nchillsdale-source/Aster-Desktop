@@ -400,6 +400,7 @@ impl Grid {
         let entry = gtk::Entry::new();
         entry.set_widget_name("overview-search");
         let prompt = tr("Search windows, apps or workspaces");
+        entry.style_context().add_class("aster-search");
         entry.set_placeholder_text(Some(prompt));
         if let Some(accessible) = entry.accessible() {
             accessible.set_name(prompt);
