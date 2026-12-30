@@ -2,12 +2,12 @@
 //! dictionary may contain arbitrary extra properties, nested values and
 //! many resolutions of an icon. Keep only the chosen, panel-sized image.
 
-use super::ui;
+use super::{artwork::Mark, ui};
 use gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 use glib::{Variant, VariantDict};
 use gtk::prelude::*;
 
-const SIZE: i32 = 18;
+pub(super) const SIZE: i32 = 18;
 const MAX_PROPERTIES: usize = 64;
 const MAX_REPLY: usize = 4 * 1024 * 1024;
 
@@ -128,6 +128,7 @@ fn pixmap(value: &Variant, target: i32) -> Option<Pixels> {
 enum Icon {
     Name(String),
     Surface(cairo::Surface),
+    Mark(Mark),
 }
 
 impl Icon {
@@ -199,11 +200,24 @@ impl Info {
                 tooltip.push_str(&line);
             }
         }
+        let id = dict
+            .lookup::<String>("Id")
+            .ok()
+            .flatten()
+            .filter(|id| valid_id(id));
         let icon = if attention {
             Icon::read(&dict, true, scale)
         } else {
             None
         }
+        .or_else(|| {
+            let name = text(&dict, "IconName");
+            let mark = Mark::identify(id.as_deref(), &title, name.as_deref())?;
+            // Check that the built-in image decoded before replacing the
+            // sender's fallback. Keep the mark for later display changes.
+            mark.icon(scale)?;
+            Some(Icon::Mark(mark))
+        })
         .or_else(|| Icon::read(&dict, false, scale))
         .unwrap_or_else(|| Icon::Name("application-x-executable-symbolic".into()));
         let menu = dict.lookup_value("Menu", None).and_then(|v| {
@@ -215,11 +229,7 @@ impl Info {
             .then(|| path.to_owned())
         });
         Some(Self {
-            id: dict
-                .lookup::<String>("Id")
-                .ok()
-                .flatten()
-                .filter(|id| valid_id(id)),
+            id,
             title,
             tooltip,
             attention,
@@ -238,6 +248,7 @@ impl Info {
         match &self.icon {
             Icon::Name(name) => ui::icon(name, SIZE),
             Icon::Surface(surface) => gtk::Image::from_surface(Some(surface)),
+            Icon::Mark(mark) => mark.image(),
         }
     }
 }
@@ -246,6 +257,68 @@ impl Info {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn application_marks_preserve_wire_identity_and_menu() {
+        for (id, title, tip, name, expected) in [
+            ("chrome_status_icon_1", "", "ChatGPT", "", Mark::ChatGpt),
+            ("steam", "Steam", "", "steam_tray", Mark::Steam),
+            (
+                "blueman",
+                "Bluetooth",
+                "",
+                "blueman-disabled",
+                Mark::Disabled,
+            ),
+            (
+                "blueman",
+                "Bluetooth",
+                "",
+                "blueman-active",
+                Mark::Connected,
+            ),
+            ("blueman", "Bluetooth", "", "blueman-tray", Mark::Bluetooth),
+        ] {
+            let empty: Vec<(i32, i32, Vec<u8>)> = vec![];
+            let dict = HashMap::from([
+                ("Id", id.to_variant()),
+                ("Title", title.to_variant()),
+                ("Status", "Active".to_variant()),
+                ("ToolTip", ("", empty, tip, "").to_variant()),
+                ("IconName", name.to_variant()),
+                ("Menu", "/app/menu".to_variant()),
+                ("ItemIsMenu", true.to_variant()),
+            ]);
+            let info = Info::read(&(dict,).to_variant(), 2).unwrap();
+            assert!(matches!(info.icon, Icon::Mark(mark) if mark == expected));
+            assert_eq!(info.id.as_deref(), Some(id));
+            assert_eq!(info.title, if title.is_empty() { tip } else { title });
+            assert_eq!(info.menu.as_deref(), Some("/app/menu"));
+            assert!(info.visible && info.menu_only && !info.attention);
+        }
+    }
+
+    #[test]
+    fn attention_precedes_app_art_and_unrelated_items_keep_their_icon() {
+        let mut dict = HashMap::from([
+            ("Id", "steam".to_variant()),
+            ("Title", "Steam".to_variant()),
+            ("Status", "NeedsAttention".to_variant()),
+            ("IconName", "aster-computer".to_variant()),
+            ("AttentionIconName", "aster-battery-low".to_variant()),
+        ]);
+        let alert = Info::read(&(dict.clone(),).to_variant(), 1).unwrap();
+        assert!(alert.attention);
+        assert!(matches!(alert.icon, Icon::Name(name) if name == "aster-battery-low"));
+        dict.remove("AttentionIconName");
+        let plain = Info::read(&(dict.clone(),).to_variant(), 1).unwrap();
+        assert!(plain.attention && matches!(plain.icon, Icon::Mark(Mark::Steam)));
+        dict.insert("Status", "Active".to_variant());
+        dict.insert("Id", "chrome_status_icon_1".to_variant());
+        dict.insert("Title", "Other".to_variant());
+        let other = Info::read(&(dict,).to_variant(), 1).unwrap();
+        assert!(matches!(other.icon, Icon::Name(name) if name == "aster-computer"));
+    }
 
     #[test]
     fn indicator_keys_are_exact_or_ephemeral() {
