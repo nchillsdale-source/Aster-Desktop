@@ -23,7 +23,7 @@ The two layouts remember separate alignment, height, fonts, icon size, spacing, 
 
 Under **Appearance → Size and Appearance**, set **Bar Height** from 40 to 112 logical pixels. Large icons, magnification and larger text can raise the minimum height to keep everything visible. To make the bar slimmer, you can also reduce **Icon Size** or turn off **Magnify on Hover**.
 
-Under **Appearance → Labels and Clock**, choose an installed **Font Family**, adjust **Font Size** from 11 to 22 px and choose a **Weight**. The clock follows these settings even when **Show Labels** is off. Accessibility text scaling still applies. Select **Aster Default** to return to the built-in font family.
+Under **Appearance → Labels and Clock**, choose an installed [**Font Family**](media/panel-font-picker.png), adjust **Font Size** from 11 to 22 px and choose a **Weight**. The clock follows these settings even when **Show Labels** is off. Accessibility text scaling still applies. Type to filter the font list. Use **↓** to browse, **Enter** to choose and **Escape** to cancel. Select **Aster Default** to return to the built-in font family.
 
 Icons can range from 16 to 40 logical pixels. Spacing ranges from 0 to 12 px, opacity from 35% to 100%, and the Dock gap from 0 to 30 px. Hover magnification reserves its enlarged space so neighboring controls stay under the pointer. The tray uses smaller icons. Compact windows can temporarily suppress labels and magnification and limit icon size or spacing to keep controls reachable. Your full-size preferences remain saved.
 
@@ -37,7 +37,7 @@ Icons can range from 16 to 40 logical pixels. Spacing ranges from 0 to 12 px, op
 | **Hide for the Active Window** | Only the focused window can trigger hiding by overlap. |
 | **Hide When Maximized** | A maximized or fullscreen app on the active compositor workspace or the full-size Aster terminal hides the panel. |
 
-An open menu, keyboard navigation on the panel or a pointer over the panel keeps it visible. To reveal a hidden panel, touch the narrow highlighted strip at the selected edge. A Dock's reveal target stays aligned with its footprint. **Reveal Edge** adjusts target thickness from 2 to 14 px. **Hide Delay** allows 0–2,000 ms. **Reveal Delay** allows 0–600 ms.
+An open menu, keyboard navigation on the panel or a pointer over the panel keeps it visible. When the panel hides, the screen edge stays clear. Move the pointer to the selected edge to reveal the taskbar. For a Dock, use the part of the edge where the Dock normally sits. **Reveal Edge** adjusts the depth of this invisible target from 2 to 14 px. **Hide Delay** allows 0–2,000 ms. **Reveal Delay** allows 0–600 ms.
 
 For a floating layout that makes room for your editor, select **Dock → Center**, enable **Magnify on Hover** and choose **Hide When Covered**. The default delays are 450 ms to hide and 70 ms to reveal.
 
@@ -70,9 +70,17 @@ In the Aster login or nested desktop, each application window and each Aster too
 
 **Behavior → Group App Windows** combines windows of the same application and shows a count. Settings, Assistant and other Aster tools can share an **Aster Desktop** button. Select the group and choose the window by title, or use [Window Overview](overview.md) to search for it.
 
+**Behavior → Live Window Previews** is off by default. In an Aster login, turn it on to see a thumbnail when you pause over a running task or focus it with the keyboard. Grouped apps show up to three windows, with a count for any others. The preview leaves focus and clicks on the task itself. Minimized windows, Aster shell tools and unavailable sources show an icon and title. **Reduce Motion** shows one still image per hover or focus.
+
+Aster holds the thumbnails locally in memory while the preview is visible. Moving away, locking, opening Print Screen or disabling [Aster capture tools](portals.md#settings-and-privacy) clears them. Other screen-sharing software can see whatever appears on your desktop.
+
 When a tool, menu or terminal covers an app, the first click on the app’s task brings it forward with keyboard focus. The tool stays open behind it with its form intact. Temporary menus close and the drop-down terminal hides. Press **F12** to return to the same terminal tabs.
 
 ### Choosing tray icons
+
+Aster has built-in tray artwork for Blueman, ChatGPT and Steam. A dot on the Bluetooth symbol indicates a connection. A dash indicates Bluetooth is off. Apps still provide their own menus, actions and alerts. Icons appear when the app registers a tray item.
+
+![Enlarged tray icons for Bluetooth, ChatGPT and Steam, from left to right](media/tray-indicators.png)
 
 Open **Taskbar & Dock → Items**. These choices apply to both layouts.
 
