@@ -19,6 +19,87 @@ fn scale(page: &gtk::Widget, name: &str) -> gtk::Scale {
     control(page, name).downcast().unwrap()
 }
 
+fn open_fonts(button: &gtk::MenuButton) -> (gtk::Popover, gtk::Entry, gtk::TreeView) {
+    let popover = button.popover().unwrap();
+    let search = control(popover.upcast_ref(), "terminal-font-search")
+        .downcast::<gtk::Entry>()
+        .unwrap();
+    let list = control(popover.upcast_ref(), "terminal-font-list")
+        .downcast::<gtk::TreeView>()
+        .unwrap();
+    wait_until(|| button.is_mapped() && button.allocated_width() > 1);
+    button.clicked();
+    wait_until(|| {
+        popover.is_mapped() && search.allocated_height() > 1 && list.visible_range().is_some()
+    });
+    assert!(search.text().is_empty());
+    assert!(list.selection().selected().is_some());
+    (popover, search, list)
+}
+
+/// Exercise the same explicit selection in the drawer and Settings.
+pub(super) fn choose_font(button: &gtk::MenuButton) -> String {
+    let original = button.tooltip_text();
+    let (popover, search, list) = open_fonts(button);
+    let model = list.model().unwrap();
+    let next = model
+        .iter_nth_child(None, 1)
+        .expect("one installed fixed-width font");
+    let family = model.value(&next, 1).get::<String>().unwrap();
+    search.set_text(&family);
+    assert_eq!(
+        button.tooltip_text(),
+        original,
+        "filtering is not a font change"
+    );
+    search.emit_activate();
+    wait_until(|| !popover.is_mapped());
+    assert_eq!(button.tooltip_text().as_deref(), Some(family.as_str()));
+    family
+}
+
+fn cancel_fonts(popup: &gtk::Popover) {
+    let button = control(popup.upcast_ref(), "terminal-font-family")
+        .downcast::<gtk::MenuButton>()
+        .unwrap();
+    let original = button.tooltip_text();
+    let (popover, search, list) = open_fonts(&button);
+    let start = Instant::now();
+    wait_until(|| start.elapsed() > Duration::from_millis(190));
+    let (width, height) = (popover.allocated_width(), popover.allocated_height());
+    assert!(
+        (235..430).contains(&width) && (95..410).contains(&height),
+        "{width}×{height}"
+    );
+    let (_, y) = search.translate_coordinates(&popover, 0, 0).unwrap();
+    assert!(
+        (0..48).contains(&y),
+        "unexpected space above font search {y}"
+    );
+    assert!(search.is_focus());
+    if std::env::var("ASTER_TEST_OUTPUT").as_deref() == Ok("/case/results") {
+        let image = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).unwrap();
+        popover.draw(&cairo::Context::new(&image).unwrap());
+        let mut file = std::fs::File::create("/case/results/terminal-font-picker.png").unwrap();
+        image.write_to_png(&mut file).unwrap();
+    }
+    search.set_text("no such font in aster");
+    assert!(list.selection().selected().is_none());
+    search.emit_activate();
+    assert!(popover.is_mapped());
+    let mut event = gdk::Event::new(gdk::EventType::KeyPress);
+    event
+        .downcast_mut::<gdk::EventKey>()
+        .unwrap()
+        .as_mut()
+        .keyval = *key::Escape;
+    assert!(search.emit_by_name::<bool>("key-press-event", &[&event]));
+    wait_until(|| !popover.is_mapped());
+    assert!(popup.is_mapped(), "dismiss only the font list");
+    assert_eq!(button.tooltip_text(), original);
+    assert!(button.is_focus());
+}
+
 #[test]
 #[ignore = "Needs a private GTK display and disposable settings"]
 fn compact_drawer_settings() {
@@ -51,6 +132,7 @@ fn compact_drawer_settings() {
     wait_until(|| gear.is_mapped() && gear.allocated_width() > 1);
     gear.emit_clicked();
     let popup = terminal.test_popover().unwrap();
+    cancel_fonts(&popup);
     let attached = control(popup.upcast_ref(), "terminal-attached")
         .downcast::<gtk::CheckButton>()
         .unwrap();
@@ -119,6 +201,7 @@ fn embedded_preferences() {
         gtk::OffscreenWindow::new().upcast()
     };
     window.set_default_size(520, 460);
+    window.set_size_request(520, 460);
     let stack = gtk::Stack::new();
     stack.set_transition_type(gtk::StackTransitionType::None);
     let terminal = Terminal::new();
@@ -131,13 +214,14 @@ fn embedded_preferences() {
     let appearance_file = config::directory().join("terminal-appearance.json");
     let layout_file = config::directory().join("terminal.json");
     let picker = control(&page, "terminal-font-family")
-        .downcast::<gtk::ComboBoxText>()
+        .downcast::<gtk::MenuButton>()
         .unwrap();
-    picker.set_active(Some(1));
+    assert_eq!(picker.tooltip_text().as_deref(), Some("Monospace"));
+    let selected = choose_font(&picker);
     scale(&page, "terminal-font-size").set_value(17.);
     scale(&page, "terminal-opacity").set_value(60.);
     let expected = Appearance {
-        font_family: picker.active_id().unwrap().to_string(),
+        font_family: selected,
         font_size: 17,
         opacity: 60,
     };
@@ -201,6 +285,7 @@ fn embedded_preferences() {
         .downcast::<gtk::Button>()
         .unwrap()
         .emit_clicked();
+    assert_eq!(picker.tooltip_text().as_deref(), Some("Monospace"));
     stack.remove(&page);
     assert_eq!(config::load::<Geometry>("terminal"), Geometry::default());
     assert!(attached.is_active());
