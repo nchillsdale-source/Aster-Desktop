@@ -199,6 +199,10 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
         }
         ("open" | "show", "language & time" | "language settings" | "date settings") => "language",
         ("open" | "show", "default apps" | "default applications") => "default-apps",
+        (
+            "open" | "show",
+            "gaming settings" | "gaming mode settings" | "performance overlay settings",
+        ) => "gaming",
         ("open" | "show", "lumen settings" | "file thumbnail settings" | "thumbnail settings") => {
             "lumen-settings"
         }
@@ -209,8 +213,14 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
             "app compatibility"
             | "application compatibility"
             | "xwayland settings"
+            | "xwayland video bridge settings"
             | "x11 settings",
         ) => "compatibility",
+        ("open" | "show", "snap zones" | "custom snap zones" | "zone editor") => "snap-zones",
+        (
+            "open" | "show",
+            "window tools" | "window groups" | "window tabs" | "always on top" | "desktop undo",
+        ) => "window-tools",
         ("open" | "show", "project apps" | "project applications") => "project-apps",
         (
             "open" | "show",
@@ -221,6 +231,13 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
         // page edits how long to keep approvals and undo copies.
         ("open" | "show", "activity settings" | "agent activity settings") => "activity-settings",
         ("open" | "show", "system monitor" | "resource monitor" | "memory usage") => "monitor",
+        (
+            "open" | "show",
+            "lock screen settings"
+            | "lock wallpaper"
+            | "lock screen wallpaper"
+            | "fingerprint prompts",
+        ) => "lock-screen",
         ("open" | "show", "lock & sleep" | "lock settings" | "sleep settings") => "session",
         ("open" | "show", "backup & restore" | "backups" | "backup settings") => "backups",
         (
@@ -428,6 +445,11 @@ mod tests {
             ("Open the window overview", "overview"),
             ("Show window snapping", "windows"),
             ("Open XWayland settings", "compatibility"),
+            ("Open XWayland Video Bridge settings", "compatibility"),
+            ("Open custom snap zones", "snap-zones"),
+            ("Show window tools", "window-tools"),
+            ("Open Gaming settings", "gaming"),
+            ("Show performance overlay settings", "gaming"),
             ("Show my local MCP settings", "mcp"),
             ("Show agent activity settings", "activity-settings"),
             ("Open updates and recovery", "updates"),
