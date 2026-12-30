@@ -3,6 +3,7 @@
 pub(crate) mod actions;
 mod desktop;
 mod frame;
+mod gaming;
 mod handoff;
 mod hints;
 mod keyboard;
@@ -12,7 +13,7 @@ mod palette;
 mod projects;
 mod session;
 mod settings;
-pub(crate) use settings::windows::{remember_app_windows, send_effects};
+pub(crate) use settings::windows::{frame_probe, remember_app_windows, send_effects, FrameStats};
 mod stack;
 mod status;
 mod welcome;
@@ -108,6 +109,7 @@ pub struct Shell {
     handoff_heading: glib::WeakRef<gtk::Label>,
     pub tray: Tray,
     notifications: Rc<crate::tray::notifications::Notifications>,
+    gaming: gaming::State,
     calendar: Rc<crate::calendar::Calendar>,
     unread: Cell<usize>,
     banner: glib::WeakRef<gtk::Box>,
@@ -170,6 +172,7 @@ impl Shell {
                 handoff_heading: glib::WeakRef::new(),
                 tray: Tray::new(),
                 notifications: crate::tray::notifications::Notifications::new(nested),
+                gaming: gaming::State::default(),
                 calendar: crate::calendar::Calendar::new(),
                 unread: Cell::new(0),
                 banner: glib::WeakRef::new(),
@@ -236,6 +239,7 @@ impl Shell {
         shell.bind_overview();
         shell.attach();
         shell.setup_status();
+        shell.bind_gaming();
         if let Ok(now) = glib::DateTime::now_local() {
             shell.calendar_tick(&now);
         }
@@ -269,6 +273,7 @@ impl Shell {
         // Only final destruction ends profile services.
         self.window
             .connect_destroy(glib::clone!(@weak self as shell => move |_| {
+                shell.hide_performance_overlay();
                 crate::portals::stop();
                 shell.bridge.disable();
                 shell.dismiss_all_tools();
@@ -348,6 +353,14 @@ impl Shell {
         }
         if shift && !alt && (ctrl != meta) && k == key::p {
             self.toggle(Page::Palette);
+            return true;
+        }
+        if meta && shift && !alt && !ctrl && (k == key::g || k == key::o) {
+            if k == key::g {
+                self.toggle_gaming_mode();
+            } else {
+                self.toggle_performance_overlay();
+            }
             return true;
         }
         if alt
@@ -821,24 +834,23 @@ impl Shell {
         Ok(())
     }
 
-    /// Print comes from Aster's own compositor binding. A desktop portal
-    /// presents the actual picker and handles the result. No image or URI
-    /// is sent to a shell command, a chat or an MCP method.
+    /// The compositor's Print binding opens capture controls or stops an
+    /// active recording. Images stay inside the local review window.
     pub(crate) fn capture_screen(self: &Rc<Self>) {
+        self.open_capture(crate::portals::Mode::Photo);
+    }
+
+    fn open_capture(self: &Rc<Self>, mode: crate::portals::Mode) {
         if !crate::session::standalone() {
             self.message("Use your host desktop’s screenshot shortcut in a preview.");
             return;
         }
         self.close();
-        let done = glib::clone!(@weak self as shell => move |result: Result<(),String>| {
-            match result {
-                Ok(()) => shell.message("Screenshot request completed."),
-                Err(message) if !message.is_empty() => shell.message(&message),
-                Err(_) => {}
-            }
+        let done = glib::clone!(@weak self as shell => move |message: String| {
+            if !message.is_empty() { shell.message(&message); }
         });
-        if let Err(message) = crate::portals::screenshot(done) {
-            self.message(&message);
+        if let Err(message) = crate::portals::open_capture(mode, done) {
+            self.message(crate::locale::tr(message));
         }
     }
 
@@ -865,9 +877,7 @@ impl Shell {
         stage.add_overlay(&toast);
         stage.set_overlay_pass_through(&toast, true);
         // A late save notification may appear during an ongoing hover.
-        if let Some(hint) = self.hints.bubble.upgrade() {
-            self.stage.reorder_overlay(&hint, -1);
-        }
+        self.raise_hint();
         self.toast.set(Some(&toast));
         toast.show();
         glib::timeout_add_local_once(
