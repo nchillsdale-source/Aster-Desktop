@@ -46,6 +46,14 @@ pub(super) struct Update {
     pub message: String,
 }
 
+impl Update {
+    pub fn repeats(&self, layout: &Layout) -> bool {
+        self.confirm_by_us.is_none()
+            && self.message == CHANGED
+            && self.layout.outputs == layout.outputs
+    }
+}
+
 fn private(path: &Path) -> bool {
     path.is_absolute()
         && path.canonicalize().as_deref().ok() == Some(path)
@@ -251,6 +259,13 @@ fn keep(wire: &mut Wire, parent: &Channel, trial: &Layout) -> Result<bool> {
     Ok(false)
 }
 
+fn apply_recovery(wire: &mut Wire, serial: u32, values: &[Choice]) -> Result<Layout> {
+    match wire.apply(serial, values)? {
+        Commit::Confirmed(layout) => Ok(layout),
+        Commit::Late => wire.snapshot().ok_or(CHANGED),
+    }
+}
+
 /// A timeout, malformed message, EOF, canceled UI or changed topology all
 /// reach the same rollback path. Remap only still-live head objects and
 /// retry one racing serial. Never turn off the final remaining display.
@@ -268,11 +283,26 @@ fn restore(wire: &mut Wire, scope: Scope, old: &Layout, trial: &Layout) -> Resul
         let Some(values) = now.rollback(scope, old, trial) else {
             return Ok("Displays changed. The previous layout could not be restored safely.");
         };
-        if let Ok(commit) = wire.apply(now.serial, &values) {
-            let actual = match commit {
-                Commit::Confirmed(layout) => layout,
-                Commit::Late => wire.snapshot().ok_or(CHANGED)?,
-            };
+        let first = now.with_available_sync(&values);
+        if now.matches(&first) {
+            break;
+        }
+        if let Ok(mut actual) = apply_recovery(wire, now.serial, &first) {
+            // Only finish a deferred policy change against the exact
+            // result of our own rollback, on the same physical heads.
+            if first != values
+                && actual.same_heads(&now)
+                && actual.matches(&first)
+                && !actual.matches(&values)
+            {
+                actual.editable(scope)?;
+                if actual.with_available_sync(&values) != values {
+                    return Err(
+                        "The previous display mode was restored. Adaptive Sync is unavailable.",
+                    );
+                }
+                actual = apply_recovery(wire, actual.serial, &values)?;
+            }
             if actual.same_heads(&now) && actual.matches(&values) {
                 return Ok("Previous settings restored on connected displays.");
             }
@@ -291,7 +321,15 @@ pub(super) fn confirmation(
     commit: Result<Commit>,
 ) -> Result<Option<Layout>> {
     match commit? {
-        Commit::Confirmed(trial) if trial.same_heads(old) && trial.matches(values) => {
+        Commit::Confirmed(trial)
+            if trial.same_heads(old)
+                && trial.matches(values)
+                // A modeset can change capability. Offer Keep only if the
+                // previous policy is still available for rollback.
+                && trial.outputs.iter().zip(&old.outputs).all(|(now, before)| {
+                    now.can_restore_sync(before.current)
+                }) =>
+        {
             Ok(Some(trial))
         }
         Commit::Confirmed(_) | Commit::Late => Ok(None),
@@ -313,9 +351,13 @@ fn preview(
     if old.matches(values) {
         return Ok("");
     }
-    let trial = confirmation(&old, values, wire.apply(serial, values))?;
-    if trial.is_some_and(|layout| keep(wire, parent, &layout).unwrap_or(false)) {
-        return Ok("Display settings kept.");
+    if let Some(trial) = confirmation(&old, values, wire.apply(serial, values))? {
+        if keep(wire, parent, &trial).unwrap_or(false) {
+            return Ok("Display settings kept.");
+        }
+        // A newly enabled connector reported its policy only after Apply.
+        // Compare against that snapshot so a later policy edit wins.
+        return restore(wire, scope, &old, &trial);
     }
     // A replacement monitor, a concurrent external edit or a reordered
     // list must never become the baseline for overwriting another user's
