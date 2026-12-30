@@ -63,6 +63,7 @@ pub struct Tasks {
     // can replace the entire strip before GTK allocates the new tile.
     reveal: RefCell<Option<button::Focus>>,
     reveal_queued: Cell<bool>,
+    fit_queued: Cell<bool>,
     root: gtk::Box,
     start: gtk::Box,
     content: gtk::Box,
@@ -93,6 +94,7 @@ impl Tasks {
         // would increase the panel height when another app starts.
         scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
         scroll.set_kinetic_scrolling(false);
+        scroll.set_widget_name("panel-task-scroll");
         scroll.add(&content);
 
         let arrow = |name| {
@@ -127,6 +129,7 @@ impl Tasks {
             })),
             preview: RefCell::default(),
             reveal_queued: Cell::new(false),
+            fit_queued: Cell::new(false),
             reveal: RefCell::new(
                 live.iter()
                     .find(|w| w.active)
@@ -194,6 +197,15 @@ impl Tasks {
 
     pub fn widget(&self) -> gtk::Widget {
         self.root.clone().upcast()
+    }
+
+    pub(crate) fn preview_members(&self, button: &gtk::Button) -> Vec<u32> {
+        self.tiles
+            .borrow()
+            .iter()
+            .find(|tile| &tile.button == button)
+            .map(|tile| tile.members().to_vec())
+            .unwrap_or_default()
     }
 
     pub fn style(&self, icon_size: i32, labels: bool, group: bool, zoom: bool, max_width: i32) {
@@ -444,12 +456,35 @@ impl Tasks {
         // If only one slot fits, retain wheel and touchpad scrolling without
         // clipping the icon to make room for the optional arrow controls.
         let controls =
-            self.back.preferred_width().1.max(18) + self.next.preferred_width().1.max(18);
+            self.back.preferred_width().1.max(24) + self.next.preferred_width().1.max(24);
         let arrows = minimum > width && width >= controls + self.style.get().slot() + 12;
         self.back.set_visible(arrows);
         self.next.set_visible(arrows);
         let available = if arrows { width - controls } else { width };
-        self.scroll.set_width_request(natural.min(available));
+        let mut requested = natural.min(available);
+        if arrows && !self.style.get().labels {
+            // A sliver of the next icon looks like part of the arrow.
+            // Finish the initial viewport at a whole button. Use the
+            // actual requests, including the optional Search separator,
+            // because built-ins and pinned apps can use different widths.
+            let mut used = 0;
+            for item in self
+                .content
+                .children()
+                .into_iter()
+                .filter(|c| c.get_visible())
+            {
+                used += item.preferred_width().1;
+                if used > available {
+                    break;
+                }
+                if !item.is::<gtk::Separator>() {
+                    requested = used;
+                }
+                used += self.content.spacing();
+            }
+        }
+        self.scroll.set_width_request(requested);
         self.root.show();
     }
 
@@ -464,6 +499,20 @@ impl Tasks {
             }));
         self.content
             .connect_size_allocate(clone!(@weak self as tasks => move |row, _| {
+                // A new font or accessibility provider can take effect one
+                // frame after style(). GTK has remeasured the labels, but
+                // the viewport may still be using the old, smaller width.
+                // Refit outside allocation, without rebuilding any targets.
+                if row.is_mapped() && tasks.style.get().labels && !tasks.next.get_visible() {
+                    let room = tasks.max_width.get() - tasks.start.preferred_width().1;
+                    if room > 0 && row.preferred_width().1.min(room) != tasks.scroll.width_request()
+                        && !tasks.fit_queued.replace(true) {
+                        glib::idle_add_local_once(clone!(@weak tasks => move || {
+                            tasks.fit_queued.set(false);
+                            if tasks.content.is_mapped() { tasks.fit(); }
+                        }));
+                    }
+                }
                 if row.is_mapped() && tasks.reveal.borrow().is_some() && !tasks.reveal_queued.replace(true) {
                     // GtkViewport finishes adjusting its range and default
                     // focus after allocating the row. Move just once, after
