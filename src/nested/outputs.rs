@@ -28,6 +28,12 @@ pub(crate) fn current_connector() -> Option<String> {
     value
 }
 
+pub(crate) fn panel_monitor() -> Option<gdk::Monitor> {
+    let outputs = CURRENT.with_borrow(Weak::upgrade)?;
+    let monitor = outputs.primary.borrow().clone();
+    monitor
+}
+
 /// Changing fit updates the player in place, so the canvas's child-added
 /// signal cannot refresh the other displays. Share its coalesced redraw.
 pub(crate) fn refresh_backgrounds() {
