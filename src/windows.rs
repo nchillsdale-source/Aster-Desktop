@@ -183,6 +183,10 @@ impl Windows {
             .unwrap_or_default()
     }
 
+    pub(crate) fn preview_source(&self, id: u32) -> Option<String> {
+        self.client.borrow().as_ref()?.model.preview_source(id)
+    }
+
     /// GTK 3's Wayland backend need not emit an iconified state on a
     /// mapped toplevel. The compositor reports taskbar minimizes here.
     /// This hint is only used to *discard* a pending review. A client-
