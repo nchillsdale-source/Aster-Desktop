@@ -1,5 +1,6 @@
 //! Compositor-free fixtures. These are always safe to run on Plasma.
 use super::layout::*;
+mod adaptive_sync;
 
 /// Publish an identical announcement or an independent scale change
 /// while the preview helper is waiting. Only the test harness's private
@@ -28,7 +29,7 @@ pub(crate) fn announce_virtual_layout(scale: Option<i32>) {
     }
 }
 
-fn sample(count: u64) -> Layout {
+pub(super) fn sample(count: u64) -> Layout {
     let mode = Mode {
         w: 1920,
         h: 1080,
@@ -55,6 +56,7 @@ fn sample(count: u64) -> Layout {
                 ],
                 preferred: Some(mode),
                 mirrored: false,
+                sync_support: SyncSupport::Unknown,
                 current: Choice {
                     mode,
                     x: 1920 * index as i32,
@@ -62,6 +64,7 @@ fn sample(count: u64) -> Layout {
                     on: true,
                     scale: 1000,
                     transform: 0,
+                    sync: None,
                 },
             })
             .collect(),
@@ -288,7 +291,7 @@ pub(crate) fn sample_panel() -> gtk::Box {
     let (root, page) = super::view(true, Some(Scope::Login));
     root.connect_map(move |_| {
         page.updated(super::Update {
-            layout: sample(2),
+            layout: adaptive_sync::two_monitors(),
             confirm_by_us: None,
             message: "Two-screen layout test".into(),
         })
@@ -329,6 +332,8 @@ fn display_controls_confirmation() {
     let mut layout = sample(1);
     let output = &mut layout.outputs[0];
     output.name = "DP-3".into();
+    output.current.sync = Some(AdaptiveSync::Automatic);
+    output.sync_support = SyncSupport::Supported;
     output.current.mode = Mode {
         w: 3440,
         h: 1440,
@@ -355,6 +360,11 @@ fn display_controls_confirmation() {
     let info = dialog.accessible().unwrap();
     let description = info.description().unwrap();
     assert!(description.contains("3440 × 1440") && description.contains("240 Hz"));
+    assert!(description.contains(if large {
+        "VRR Automática"
+    } else {
+        "VRR Automatic"
+    }));
     if large {
         assert_eq!(
             info.name().as_deref(),
