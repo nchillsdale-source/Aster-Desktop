@@ -7,11 +7,8 @@ use super::{Preferences, CURRENT};
 use gtk::prelude::*;
 use std::{borrow::Cow, cell::OnceCell};
 
-const LUMEN: &str = concat!(
-    include_str!("../../assets/lumen.css"),
-    "\n",
-    include_str!("../../assets/lumen-preview.css")
-);
+// The shell also uses the image preview for reviewing a screenshot.
+const LUMEN: &str = include_str!("../../assets/lumen.css");
 const CONTRAST: &str = include_str!("../../assets/contrast.css");
 
 struct Style {
