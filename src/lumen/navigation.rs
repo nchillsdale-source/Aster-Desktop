@@ -53,7 +53,7 @@ impl Browser {
         // The shell and the window switcher use the toplevel title. Give
         // them the active tab's label, including the special Recycle bin
         // name, instead of exposing the storage directory named "files".
-        if let Some(window) = self.window.upgrade() {
+        if let Some(window) = self.window.upgrade().filter(|_| self.is_current()) {
             window.set_title(&format!("{} — Lumen", names[self.active.get()]));
         }
         let total = names.len().to_string();
@@ -166,6 +166,7 @@ impl Browser {
         self.notice("");
         self.clear();
         self.stop_monitor();
+        self.restore_view();
         let index = self.active.get();
         let tabs = self.tabs.borrow();
         let tab = &tabs[index];
@@ -186,7 +187,9 @@ impl Browser {
         // Committing an address or switching tabs hides the old control.
         // Give the new folder a keyboard target now. The scan will carry
         // that focus into the file view only if the user leaves it there.
-        self.focus_files();
+        if self.is_current() {
+            self.focus_files();
+        }
         self.watch();
         self.scan();
     }
@@ -269,6 +272,10 @@ impl Browser {
             return;
         }
         if count == 1 {
+            if let Some(peer) = self.peer().filter(|_| self.is_split()) {
+                peer.toggle_split();
+                return;
+            }
             if let Some(window) = self.window.upgrade() {
                 window.close();
             }
@@ -298,8 +305,11 @@ impl Browser {
         if self.physical(&current) == bin {
             current = bin.clone();
         }
+        let remote = network::breadcrumb(&current);
         let root = if current.starts_with(&bin) {
             &bin
+        } else if let Some((root, _)) = &remote {
+            root
         } else if current.starts_with(&home) {
             &home
         } else {
@@ -321,6 +331,8 @@ impl Browser {
                 tr("Home").into()
             } else if path == bin {
                 tr("Recycle Bin").into()
+            } else if let Some((_, label)) = remote.as_ref().filter(|(root, _)| root == path) {
+                (*label).into()
             } else {
                 basename(path)
             };
@@ -371,6 +383,15 @@ impl Browser {
     pub(super) fn enter_location(self: &Rc<Self>) {
         let text = self.view.location.text();
         if text.is_empty() {
+            return;
+        }
+        if !text.starts_with("file://")
+            && text
+                .split_once("://")
+                .is_some_and(|(scheme, _)| !scheme.contains('/'))
+        {
+            self.view.location.set_text(&display(&self.folder()));
+            network::show(self, &text);
             return;
         }
         let path = if text.starts_with("file://") {
