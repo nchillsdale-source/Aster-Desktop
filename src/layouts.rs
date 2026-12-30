@@ -5,7 +5,7 @@ mod config;
 mod editor;
 mod xkb;
 
-use crate::ui;
+use crate::{locale::tr, ui};
 use gtk::prelude::*;
 use std::path::PathBuf;
 
@@ -60,7 +60,7 @@ fn load(root: &gtk::Box, scope: Scope) {
     for old in root.children() {
         root.remove(&old);
     }
-    let pending = ui::label("Reading installed keyboard layouts…", "pref-help");
+    let pending = ui::label(tr("Reading installed keyboard layouts…"), "pref-help");
     root.add(&pending);
     pending.show();
     let weak = root.downgrade();
@@ -85,7 +85,7 @@ fn load(root: &gtk::Box, scope: Scope) {
         root.remove(&pending);
         let content = ui::vbox(14);
         root.add(&content);
-        let refresh = ui::button("Refresh", "secondary");
+        let refresh = ui::button(tr("Refresh"), "secondary");
         refresh.set_widget_name("layout-refresh");
         let icon = ui::icon("view-refresh-symbolic", 16);
         icon.set_margin_end(6);
@@ -100,7 +100,7 @@ fn load(root: &gtk::Box, scope: Scope) {
         match loaded {
             Ok((catalog, saved)) => editor::build(&content, scope, catalog, saved, refresh),
             Err(message) => {
-                content.add(&ui::paragraph(message, "warning"));
+                content.add(&ui::paragraph(tr(message), "warning"));
                 refresh.set_halign(gtk::Align::Start);
                 content.add(&refresh);
                 content.show_all();
