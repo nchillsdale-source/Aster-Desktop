@@ -18,7 +18,7 @@ mod tests;
 use crate::{locale::tr, tray::trash::BinLock, ui};
 pub(super) use clipboard::{drop_paths, Cut};
 use dialogs::Choice;
-pub(super) use engine::Stamp;
+pub(super) use engine::{name_error, rename_exclusive, Stamp};
 use engine::{Action, Error, Item, Output, Result};
 use gtk::prelude::*;
 use std::{
@@ -40,8 +40,27 @@ pub struct Report {
     pub changed: bool,
 }
 
+struct Transfer {
+    sources: Cut,
+    directory: PathBuf,
+    folder_stamp: Stamp,
+}
+
 pub fn trash_root() -> PathBuf {
     glib::user_data_dir().join("Trash/files")
+}
+
+/// Include the metadata next to Trash/files and both volume Trash layouts.
+/// This part of the check needs no filesystem access on the GTK thread.
+pub(super) fn in_bin(path: &Path, files: &Path) -> bool {
+    files.parent().is_some_and(|root| path.starts_with(root))
+        || path.iter().any(|part| {
+            part == ".Trash"
+                || part
+                    .as_encoded_bytes()
+                    .strip_prefix(b".Trash-")
+                    .is_some_and(|uid| !uid.is_empty() && uid.iter().all(u8::is_ascii_digit))
+        })
 }
 
 /// Physical scans and transfers resolve the parent folder before acting on
@@ -64,6 +83,14 @@ impl TrashPaths {
 
     pub fn contains(&self, path: &Path) -> bool {
         path.starts_with(&self.configured) || path.starts_with(&self.physical)
+    }
+
+    pub fn reserved(&self, path: &Path) -> bool {
+        in_bin(path, &self.configured)
+            || self
+                .physical
+                .parent()
+                .is_some_and(|root| path.starts_with(root))
     }
 }
 
@@ -183,6 +210,12 @@ impl Operations {
 
     pub fn connect_completed(&self, f: impl Fn(Report) + 'static) {
         self.completed.replace(Some(Box::new(f)));
+    }
+
+    pub(super) fn report(&self, report: Report) {
+        if let Some(callback) = self.completed.borrow().as_ref() {
+            callback(report);
+        }
     }
 
     /// The spinner starts after begin installs the token and stops after
@@ -345,7 +378,7 @@ impl Operations {
                         let action = if selection.cut { Action::Move } else { Action::Copy };
                         let owner = selection.cut.then_some(selection.owner);
                         glib::spawn_future_local(async move {
-                            actions.run(token, action, selection.paths, Some(dir), owner).await;
+                            actions.run(token, action, selection.paths, Some(dir), owner, None).await;
                         });
                     }
                     Err(message) => actions.finish(message, String::new()),
@@ -389,7 +422,38 @@ impl Operations {
             Action::Copy
         };
         glib::spawn_future_local(glib::clone!(@strong self as actions => async move {
-            actions.run(token, action, paths, Some(dir), None).await;
+            actions.run(token, action, paths, Some(dir), None, None).await;
+        }));
+        true
+    }
+
+    /// Shelf and second-pane transfers own their selections. Don't change
+    /// the user's clipboard or let a stale row move a replacement file.
+    /// A move still receives the ordinary destination review.
+    pub(super) fn transfer_checked(
+        self: &Rc<Self>,
+        paths: Vec<PathBuf>,
+        dir: PathBuf,
+        moving: bool,
+        items: Cut,
+        folder_stamp: Stamp,
+    ) -> bool {
+        if paths.is_empty() || paths.iter().any(|p| !items.contains_key(p)) {
+            return false;
+        }
+        let Some(token) = self.begin(tr("Preparing…")) else {
+            return false;
+        };
+        self.track_sources(&paths);
+        self.affected.borrow_mut().push(dir.clone());
+        let captured = Transfer {
+            sources: items,
+            directory: dir.clone(),
+            folder_stamp,
+        };
+        let action = if moving { Action::Move } else { Action::Copy };
+        glib::spawn_future_local(glib::clone!(@strong self as ops => async move {
+            ops.run(token, action, paths, Some(dir), None, Some(captured)).await;
         }));
         true
     }
@@ -462,14 +526,12 @@ impl Operations {
             // A cancelled batch may have already changed some items. Keep
             // the report but leave a newly opened tab's selection alone.
             if refresh && still_here() {
-                if let Some(completed) = ops.completed.borrow().as_ref() {
-                    completed(Report { changed: true, ..Report::default() });
-                }
+                ops.report(Report { changed: true, ..Report::default() });
             }
         }));
     }
 
-    fn track_sources(&self, paths: &[PathBuf]) {
+    pub(super) fn track_sources(&self, paths: &[PathBuf]) {
         self.affected.borrow_mut().extend_from_slice(paths);
     }
 
@@ -483,7 +545,7 @@ impl Operations {
         self.track_sources(&paths);
         self.affected.borrow_mut().extend(target.iter().cloned());
         glib::spawn_future_local(glib::clone!(@strong self as actions => async move {
-            actions.run(token, action, paths, target, None).await;
+            actions.run(token, action, paths, target, None, None).await;
         }));
     }
 
@@ -494,6 +556,7 @@ impl Operations {
         paths: Vec<PathBuf>,
         mut target: Option<PathBuf>,
         cut_owner: Option<Weak<clipboard::Offer>>,
+        captured: Option<Transfer>,
     ) {
         if token.is_cancelled() {
             self.finish("Cancelled", String::new());
@@ -571,6 +634,36 @@ impl Operations {
             );
             return;
         }
+        if let Some(transfer) = &captured {
+            // An alias or a replacement folder introduced during review
+            // must not send any part of the batch to a different location.
+            if plans.iter().any(|plan| {
+                plan.item
+                    .as_ref()
+                    .is_ok_and(|item| !item.targets(&transfer.directory, transfer.folder_stamp))
+            }) {
+                self.finish(
+                    tr("The destination changed. Choose the folder again."),
+                    display(&transfer.directory),
+                );
+                return;
+            }
+            if let Some(stale) = plans.iter().find(|plan| {
+                plan.item.as_ref().is_ok_and(|item| {
+                    item.source != plan.input
+                        || !transfer
+                            .sources
+                            .get(&plan.input)
+                            .is_some_and(|stamp| item.matches_name_prompt(*stamp))
+                })
+            }) {
+                self.finish(
+                    tr("An item changed. Select it again before transferring."),
+                    display(&stale.input),
+                );
+                return;
+            }
+        }
         // A drag has no clipboard owner. Review its source and destination
         // exactly like another application's request to move cut files.
         let offer = cut_owner.as_ref().and_then(Weak::upgrade);
@@ -599,6 +692,25 @@ impl Operations {
         {
             self.finish("", String::new());
             return;
+        }
+        if let Some(transfer) = captured.filter(|_| review_move) {
+            // The review can stay open indefinitely. Abort the batch before
+            // the first move if the destination changed while it was open.
+            // Item::perform checks again after later conflict prompts.
+            let check = transfer.directory.clone();
+            let expected = transfer.folder_stamp;
+            let current = gio::spawn_blocking(move || {
+                expected.same_directory(&check)
+                    && check.canonicalize().is_ok_and(|path| path == check)
+            })
+            .await;
+            if !matches!(current, Ok(true)) {
+                self.finish(
+                    tr("The destination changed. Choose the folder again."),
+                    display(&transfer.directory),
+                );
+                return;
+            }
         }
         // Reserve the home bin only after confirmation. Keep one lock
         // across the whole restore batch, including Item::perform's final
@@ -638,15 +750,33 @@ impl Operations {
             let result = match plan.item {
                 _ if token.is_cancelled() => Err(Error::Cancelled),
                 Ok(item) => {
-                    self.process(
-                        Arc::new(item),
-                        &token,
-                        &bytes,
-                        &mut decision,
-                        total - index - 1,
-                        bin_lock.as_ref(),
-                    )
-                    .await
+                    let item = Arc::new(item);
+                    let result = self
+                        .process(
+                            item.clone(),
+                            &token,
+                            &bytes,
+                            &mut decision,
+                            total - index - 1,
+                            bin_lock.as_ref(),
+                        )
+                        .await;
+                    // Other windows can already act on this item while the
+                    // next transfer or conflict prompt is still in progress.
+                    match (action, &result) {
+                        (
+                            Action::Move | Action::Rename,
+                            Ok(Output::Created(to) | Output::MovedAcrossVolumes(to)),
+                        ) => {
+                            super::tags::relocate(&[(item.source.clone(), to.clone())]);
+                            super::shelf::retire(std::iter::once(&item.source));
+                        }
+                        (Action::Trash, Ok(Output::Trashed)) => {
+                            super::shelf::retire(std::iter::once(&item.source));
+                        }
+                        _ => (),
+                    }
+                    result
                 }
                 Err(error) => Err(error),
             };
@@ -659,9 +789,7 @@ impl Operations {
         }
         let status = batch.status(action);
         self.finish(&status, batch.details.join("\n\n"));
-        if let Some(callback) = self.completed.borrow().as_ref() {
-            callback(batch.report);
-        }
+        self.report(batch.report);
     }
 
     async fn process(
