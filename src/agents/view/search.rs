@@ -65,6 +65,7 @@ impl Desk {
         });
         pane.query.set_widget_name("agent-search-query");
         ui::accessible_name(&pane.query, tr("Text to find in project files"));
+        pane.query.style_context().add_class("aster-search");
         pane.query
             .set_placeholder_text(Some(tr("Find text in files")));
         pane.query.set_max_length(QUERY_LIMIT as i32);
