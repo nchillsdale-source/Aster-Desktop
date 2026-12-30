@@ -81,7 +81,7 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         .map(str::trim)
 }
 
-fn memory(info: &str) -> Option<Capacity> {
+pub(super) fn memory(info: &str) -> Option<Capacity> {
     let kib = |key| {
         field(info, key)?
             .split_whitespace()
@@ -108,7 +108,7 @@ fn storage() -> Option<Capacity> {
     )
 }
 
-fn cpu(old: &str, new: &str) -> Option<u8> {
+pub(super) fn cpu(old: &str, new: &str) -> Option<u8> {
     // The first eight counters include guest time via user/nice. Ignore
     // the explicit guest counters and treat idle plus IO wait as idle.
     let parse = |line: &str| {
@@ -358,6 +358,7 @@ fn fixture() -> Snapshot {
                 sensor: "Tctl",
             }),
             gpus: vec![Gpu {
+                slot: "01:00.0".into(),
                 name: "Example graphics processor".into(),
                 busy: Some(43),
                 vram: Capacity::new(8 * GIB, 5 * GIB),
