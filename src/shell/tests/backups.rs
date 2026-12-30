@@ -60,6 +60,7 @@ fn portable_preferences() {
         "desktop-effects",
         "mouse",
         "lumen-views",
+        "lock-screen",
         "language",
         "accessibility",
     ] {
