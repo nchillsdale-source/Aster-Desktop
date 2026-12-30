@@ -5,12 +5,15 @@ window, .aster { color: #ffffff; }
 /* Retain the chosen tint for normal mode. In high contrast even a pale
  * wallpaper behind a 35% panel must not wash out the text and icons. */
 .desktop-panel { background-color: #111621; }
-/* Back the freestanding clock on light or busy user-supplied SVGs. */
+/* Keep the backing inside the clock. An outward shadow is clipped by
+ * its drag target on the right and leaves a square edge on the desktop. */
 .clock-small, .clock-medium, .clock-large {
     background-color: rgba(12,17,29,.95);
-    border-radius: 10px;
-    box-shadow: 0 0 0 8px rgba(12,17,29,.95);
+    border-radius: 14px;
 }
+.clock-time { padding-left: 12px; }
+.clock-date { padding: 0 8px 6px 14px; }
+.clock-period { padding-right: 10px; }
 .pref-group, .settings-card, .settings-nav, .lumen-sidebar {
     background-color: #111621;
     box-shadow: inset 0 0 0 1px #77849c;
@@ -29,7 +32,13 @@ button.primary:disabled { background-color: #493831; color: #e5d3c7; }
 button:hover, .settings-link:hover, .settings-category:hover, row:hover {
     background-color: #364560;
 }
-button.primary:hover { background-color: #ffdfc5; color: #121520; }
+.calendar-panel button.calendar-day.outside { color: #d4ddf0; }
+button.primary:hover, button.calc-equals:hover, .calendar-panel button.calendar-day.chosen:hover {
+    background-color: #ffdfc5;
+    color: #121520;
+}
+.calendar-panel button.calendar-day.chosen { color: #121520; }
+.portal-page button.portal-stop:hover { background-color: #ffb8ab; color: #311714; }
 .settings-subpage.current, .pref-segments button:checked {
     color: #ffddc4;
     background-color: #44302c;
@@ -48,13 +57,14 @@ scrollbar slider:disabled { background-color: transparent; }
 /* This provider overrides the panel skin, including its pointer rule. */
 .desktop-panel button:focus { outline: 0; box-shadow: none; }
 .desktop-panel button:active, .desktop-panel.keyboard-focus button:focus,
-button:focus, entry:focus, .field:focus, row:focus, checkbutton:focus,
+button:focus, entry:focus, spinbutton:focus, .field:focus, row:focus, checkbutton:focus,
 radiobutton:focus, scale:focus, textview:focus, switch:focus {
     outline: 2px solid #fff0ac;
     outline-offset: -2px;
     box-shadow: inset 0 0 0 2px #fff0ac;
 }
-button.primary:focus {
+button.primary:focus, button.calc-equals:focus, .calendar-panel button.calendar-day.chosen:focus,
+.portal-page button.portal-stop:focus {
     outline: 2px solid #211326;
     outline-offset: -4px;
     box-shadow: inset 0 0 0 2px #ffffff;
