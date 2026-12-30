@@ -43,13 +43,17 @@ impl Page {
             .filter(|o| o.current.on)
             .or_else(|| d.layout.outputs.iter().find(|o| o.current.on))
             .map(|o| {
-                format!(
+                let mut text = format!(
                     "{}  ·  {}  ·  {}  ·  {}%",
                     o.name,
                     o.current.mode.resolution(),
                     o.current.mode.rate(),
                     f64::from(o.current.scale) / 10.
-                )
+                );
+                if let Some(policy) = o.current.sync.filter(|_| !o.sync_options().is_empty()) {
+                    text.push_str(&format!("  ·  VRR {}", policy.label()));
+                }
+                text
             })
             .unwrap_or_default();
         drop(draft);
