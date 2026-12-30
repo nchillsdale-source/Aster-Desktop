@@ -121,13 +121,13 @@ impl Browser {
         for view in [&self.view.details, &self.view.tiles] {
             let scroll = view.vadjustment();
             scroll.connect_value_changed(glib::clone!(@weak self as browser => move |_| {
-                browser.schedule_thumbnails();
+                browser.schedule_visible_rows();
             }));
             scroll.connect_changed(glib::clone!(@weak self as browser => move |_| {
-                browser.schedule_thumbnails();
+                browser.schedule_visible_rows();
             }));
             view.connect_map(
-                glib::clone!(@weak self as browser => move |_| browser.schedule_thumbnails()),
+                glib::clone!(@weak self as browser => move |_| browser.schedule_visible_rows()),
             );
         }
     }
@@ -181,18 +181,6 @@ impl Browser {
             }),
         );
         state.delay.replace(Some(source));
-    }
-
-    fn thumbnail_rows(&self) -> Option<RangeInclusive<i32>> {
-        let view = &self.view;
-        let (start, end) = if view.icons.is_mapped() {
-            view.icons.visible_range()?
-        } else if view.table.is_mapped() {
-            view.table.visible_range()?
-        } else {
-            return None;
-        };
-        Some(*start.indices().first()?..=*end.indices().first()?)
     }
 
     /// Restore just the offscreen icons. Rebuilding the whole model would
@@ -259,7 +247,7 @@ impl Browser {
         if self.closed.get() || !state.enabled() || self.trash() || state.delay.borrow().is_some() {
             return;
         }
-        let Some(mut rows) = self.thumbnail_rows() else {
+        let Some(mut rows) = self.visible_rows() else {
             return;
         };
         if settled_viewport {
