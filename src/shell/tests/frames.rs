@@ -40,7 +40,9 @@ pub(super) fn event(action: u8) {
 }
 
 pub(super) fn point(x: i32, y: i32) {
-    assert!((0..1600).contains(&x) && (0..1000).contains(&y));
+    let display = gdk::Display::default().unwrap();
+    let screen = display.monitor(0).unwrap().geometry();
+    assert!((0..screen.width()).contains(&x) && (0..screen.height()).contains(&y));
     fs::write(
         "/case/fixture/runtime/aster-window-point",
         format!("{x} {y}"),
