@@ -152,7 +152,7 @@ mod tests {
                 .push(Pending::prepare(root, 0, name, &true).unwrap());
         }
         fs::remove_file(&setup.files[1].staged).unwrap();
-        fs::create_dir(root.join(format!("taskbar.{}.tmp", std::process::id()))).unwrap();
+        fs::create_dir(root.join(format!("taskbar.json.{}.tmp", std::process::id()))).unwrap();
         assert_eq!(setup.commit(), Err(Failure::Partial));
         assert!(!root.join("welcome.json").exists());
     }
