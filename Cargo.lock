@@ -5,7 +5,7 @@ version = 4
 
 [[package]]
 name = "aster-desktop"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "cairo-rs",
  "gdk",
