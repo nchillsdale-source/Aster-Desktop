@@ -5,6 +5,7 @@
 //! Use GIO for both discovery and launch so visibility rules, XDG search
 //! paths, desktop entry field codes and D-Bus activation stay consistent.
 
+use super::folders::{self, Category, Folder};
 use gio::prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
@@ -55,6 +56,8 @@ pub(crate) struct App {
     pub detail: String,
     pub info: gio::AppInfo,
     pub startup_class: Option<glib::GString>,
+    pub(super) category: Category,
+    pub(super) initial: char,
     // Only these two strings are searched on each keystroke. Fold at discovery
     // time, preserving the original localized display name for presentation.
     folded: String,
@@ -62,6 +65,17 @@ pub(crate) struct App {
 }
 
 impl App {
+    /// A saved login app may have been uninstalled, hidden or replaced
+    /// since the list was edited. Ask GIO for today's desktop entry,
+    /// including the user's launcher overrides, without scanning all apps.
+    pub(crate) fn installed(id: &str) -> Option<Self> {
+        let desktop = gio::DesktopAppInfo::new(id)?;
+        if desktop.is_hidden() || !desktop.should_show() || desktop.id().as_deref() != Some(id) {
+            return None;
+        }
+        Self::new(desktop.upcast())
+    }
+
     /// Launching always looks up the current GIO entry by ID. The task
     /// strip needs replacement buttons only for a change to identity,
     /// matching, or presentation, not for a refreshed launch command.
@@ -105,9 +119,12 @@ impl App {
             aliases.push(' ');
             aliases.push_str(&keyword);
         }
+        let folded = fold(&name);
         Some(Self {
             id,
-            folded: fold(&name),
+            category: Category::from_tags(desktop.categories().as_deref().unwrap_or_default()),
+            initial: folders::initial(&folded),
+            folded,
             aliases: fold(&aliases),
             name,
             detail,
@@ -184,6 +201,7 @@ pub(super) const SETTINGS: &str = "Aster Settings";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hit {
     App(usize),
+    Folder(Folder, usize),
     Settings,
     Files,
     Guide,
@@ -194,7 +212,7 @@ pub(super) fn search(
     apps: &[App],
     text: &str,
     settings: bool,
-    include: impl Fn(&str) -> bool,
+    include: impl Fn(&App) -> bool,
 ) -> Vec<Hit> {
     let query = fold(text.trim());
     // The catalog is sorted once at discovery. Four rank buckets preserve
@@ -203,7 +221,7 @@ pub(super) fn search(
     let mut ranked: [Vec<Hit>; 4] = Default::default();
     let mut results = Vec::new();
     for (index, app) in apps.iter().enumerate() {
-        if !include(&app.id) {
+        if !include(app) {
             continue;
         }
         if query.is_empty() {
