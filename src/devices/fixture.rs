@@ -32,6 +32,8 @@ pub(super) struct Rig {
     pub no_pulse: bool,
     pub stale: bool,
     pub writes: Vec<String>,
+    pub streams: Vec<serde_json::Value>,
+    pub mixer_reads: usize,
     services: std::collections::BTreeSet<String>,
     scan: i64,
     scan_read_failed: bool,
@@ -294,6 +296,10 @@ impl Rig {
             })
         };
         Ok(match args {
+            ["--format=json", "list", "sink-inputs"] => {
+                self.mixer_reads += 1;
+                serde_json::to_string(&self.streams).unwrap()
+            }
             ["--format=json", "list", "sinks"] => serde_json::json!([
                 make(
                     7,
@@ -333,6 +339,26 @@ impl Rig {
                 assert!(id.parse::<u32>().is_ok(), "never write a default alias");
                 self.write(verb)?;
                 match *verb {
+                    "set-sink-input-volume" | "set-sink-input-mute" | "move-sink-input" => {
+                        let id = id.parse::<u32>().unwrap();
+                        let stream = self
+                            .streams
+                            .iter_mut()
+                            .find(|s| s["index"] == id)
+                            .expect("writes require a current playback stream");
+                        match *verb {
+                            "set-sink-input-volume" => {
+                                let level =
+                                    args[0].strip_suffix('%').unwrap().parse::<u8>().unwrap();
+                                assert!(level <= 100);
+                                for ch in stream["volume"].as_object_mut().unwrap().values_mut() {
+                                    ch["value_percent"] = args[0].into();
+                                }
+                            }
+                            "set-sink-input-mute" => stream["mute"] = (args == ["1"]).into(),
+                            _ => stream["sink"] = args[0].parse::<u32>().unwrap().into(),
+                        }
+                    }
                     "set-default-sink" => self.other_sink = *id == "9",
                     "set-default-source" => self.other_source = *id == "13",
                     "set-sink-volume" => {
