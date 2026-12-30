@@ -277,6 +277,7 @@ fn list(shell: &Rc<Shell>, root: &gtk::Box, projects: &[Project], current: u64) 
     let controls = ui::hbox(14);
     let filter = gtk::Entry::new();
     filter.set_widget_name("workspace-filter");
+    filter.style_context().add_class("aster-search");
     filter.set_placeholder_text(Some("Filter by name or folder"));
     filter.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("edit-find-symbolic"));
     controls.pack_start(&filter, true, true, 0);
