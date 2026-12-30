@@ -2,6 +2,7 @@
 //! Settings and Lumen run in separate processes. Keep view choices apart
 //! from window geometry and bookmarks, which Settings must never rewrite.
 mod controls;
+mod folders;
 
 use super::{icons::Size, thumbnail_settings, Browser, Preferences};
 use crate::{config, locale::tr};
@@ -97,7 +98,7 @@ impl Options {
     fn load() -> Self {
         // A first run after upgrading inherits the previous list/grid
         // choice. Merely opening a window must not save defaults.
-        let mut options = config::load::<Option<Self>>(KEY).unwrap_or_else(|| Self {
+        let options = config::load::<Option<Self>>(KEY).unwrap_or_else(|| Self {
             mode: if Preferences::load().grid {
                 Mode::Icons
             } else {
@@ -105,10 +106,14 @@ impl Options {
             },
             ..Self::default()
         });
-        for profile in &mut options.profiles {
+        options.validated()
+    }
+
+    fn validated(mut self) -> Self {
+        for profile in &mut self.profiles {
             profile.size = profile.size.min(3);
         }
-        options
+        self
     }
 
     fn profile(self) -> Profile {
@@ -150,18 +155,19 @@ impl Options {
 
 impl Browser {
     pub(super) fn connect_views(self: &Rc<Self>) {
+        folders::observe(self);
         let monitor = Options::watch(
-            glib::clone!(@weak self as browser => move |options| browser.apply_view(options)),
+            glib::clone!(@weak self as browser => move |defaults| browser.apply_view(browser.view_target().resolve(defaults))),
         );
         self.views_watch.replace(monitor);
-        let options = Options::load();
+        let options = self.view_target().load();
         self.views.set(options);
         self.prefs.borrow_mut().grid = options.mode != Mode::Details;
         self.configure_cells(options);
     }
 
     pub(super) fn change_view(self: &Rc<Self>, change: Change) {
-        match Options::save(change) {
+        match self.view_target().save(change) {
             Ok(options) => self.view_saved(options),
             Err(_) => self.notice(tr("Could not save view options.")),
         }
@@ -172,8 +178,8 @@ impl Browser {
     fn view_saved(self: &Rc<Self>, options: Options) {
         let grid = self.prefs.borrow().grid;
         self.apply_view(options);
-        if grid != self.prefs.borrow().grid {
-            self.save();
+        if !self.remember_views.get() && grid != self.prefs.borrow().grid {
+            self.save(|prefs, current| prefs.grid = current.grid);
         }
     }
 
