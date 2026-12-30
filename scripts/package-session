@@ -6,7 +6,7 @@ export PATH=/usr/bin:/bin LC_ALL=C
 umask 022
 usage() {
     printf '%s\n' 'Usage: scripts/package-session OUTPUT_DIRECTORY [BUILT_BINARY]' \
-        'Run scripts/build and scripts/build-compositor first. The default binary is dist/aster-desktop.' \
+        'Run scripts/build, scripts/build-compositor and scripts/build-locker first. The default binary is dist/aster-desktop.' \
         'Creates one unsigned RPM, without installing it or overwriting an existing RPM.'
 }
 fail() { printf 'package-session: %s\n' "$*" >&2; exit 1; }
@@ -20,7 +20,7 @@ binary=${2:-"$base/dist/aster-desktop"}
 for command in rpmbuild rpm rpmkeys rpm2cpio cpio tar diff readelf; do
     type -P "$command" >/dev/null || fail "Missing build tool $command"
 done
-[[ -f $binary && -x $binary ]] || fail 'Run scripts/build and scripts/build-compositor first.'
+[[ -f $binary && -x $binary ]] || fail 'Run scripts/build, scripts/build-compositor and scripts/build-locker first.'
 [[ $(uname -m) == x86_64 && $(env -i PATH="$PATH" HOME=/ LC_ALL=C rpm --eval '%{fedora}') == 45 ]] ||
     fail 'This session package requires Fedora 45 x86_64.'
 # RPM orders a tilde prerelease before the matching final release. Reject
@@ -43,6 +43,13 @@ clean=(/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C HOME="$work/home" TMPDIR="$wo
 "${clean[@]}" "$base/scripts/stage-session" "$work/stage" "$binary"
 staged=$work/stage/usr/libexec/aster-desktop/dist/aster-desktop
 compositor=$work/stage/usr/bin/aster-comp
+locker=$work/stage/usr/libexec/aster-desktop/dist/aster-swaylock
+readelf -h "$locker" | grep -F 'Advanced Micro Devices X86-64' >/dev/null ||
+    fail 'Expected the x86_64 Aster lock helper.'
+if ! grep -aFq 'swaylock version 1.8.6 Aster' "$locker" || ! grep -aFq 'ASTER_LOCK_LANG' "$locker" ||
+    ! readelf -d "$locker" | grep -F 'Shared library: [libpam.so.0]' >/dev/null; then
+    fail 'Rebuild the Aster lock helper with scripts/build-locker.'
+fi
 readelf -h "$compositor" | grep -F 'Advanced Micro Devices X86-64' >/dev/null ||
     fail 'Expected the x86_64 Aster compositor.'
 if ! grep -aFq 'io.asterdesktop.Nested' "$compositor" || ! grep -aFq 'ASTER_SESSION_DIR' "$compositor"; then
