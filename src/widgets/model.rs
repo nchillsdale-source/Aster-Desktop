@@ -18,6 +18,10 @@ pub(crate) enum Kind {
     AgentQueue,
     FileChanges,
     Note,
+    Checklist,
+    FocusTimer,
+    Converter,
+    Calculator,
     #[default]
     Custom,
 }
@@ -31,6 +35,10 @@ impl Kind {
             Self::AgentQueue => "Agent Queue",
             Self::FileChanges => "File Changes",
             Self::Note => "Quick Note",
+            Self::Checklist => "Checklist",
+            Self::FocusTimer => "Focus Timer",
+            Self::Converter => "Unit Converter",
+            Self::Calculator => "Calculator",
             Self::Custom => "My Widget",
         }
     }
@@ -43,6 +51,10 @@ impl Kind {
             Self::AgentQueue => "system-run-symbolic",
             Self::FileChanges => "document-open-recent-symbolic",
             Self::Note => "document-edit-symbolic",
+            Self::Checklist => "aster-checklist",
+            Self::FocusTimer => "aster-focus-timer",
+            Self::Converter => "aster-unit-converter",
+            Self::Calculator => "aster-calculator",
             Self::Custom => super::ICON,
         }
     }
@@ -98,6 +110,12 @@ pub(super) struct Recipe {
     /// A saved preference never overrides the current project's grant.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live_git: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub durations: super::focus::Durations,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl Recipe {
@@ -111,7 +129,8 @@ impl Recipe {
             | (Kind::AgentQueue, "Agent queue")
             | (Kind::FileChanges, "File changes")
             | (Kind::Note, "Quick note")
-            | (Kind::Custom, "My widget") => self.kind.name(),
+            | (Kind::Custom, "My widget") => crate::locale::tr(self.kind.name()),
+            (_, name) if name == self.kind.name() => crate::locale::tr(self.kind.name()),
             (_, name) => name,
         }
     }
@@ -125,18 +144,27 @@ impl Recipe {
             } else {
                 String::new()
             },
-            tint: if kind == Kind::Note {
-                Tint::Peach
-            } else {
-                Tint::Sky
+            tint: match kind {
+                Kind::Note | Kind::FocusTimer => Tint::Peach,
+                Kind::Checklist => Tint::Mint,
+                Kind::Converter => Tint::Lilac,
+                _ => Tint::Sky,
             },
             size: Size::Medium,
             twenty_four_hour: false,
             live_git: false,
+            durations: super::focus::Durations::default(),
         }
     }
 
     pub fn width(&self) -> i32 {
+        if self.kind == Kind::Calculator {
+            return match self.size {
+                Size::Small => 296,
+                Size::Medium => 354,
+                Size::Large => 428,
+            };
+        }
         match self.size {
             Size::Small => 246,
             Size::Medium => 288,
@@ -147,6 +175,16 @@ impl Recipe {
     pub fn height(&self) -> i32 {
         let normal = match self.kind {
             Kind::Clock => 130,
+            Kind::Checklist => 320,
+            Kind::FocusTimer => 218,
+            Kind::Converter => 296,
+            Kind::Calculator => {
+                return match self.size {
+                    Size::Small => 420,
+                    Size::Medium => 466,
+                    Size::Large => 510,
+                }
+            }
             Kind::Note | Kind::Custom | Kind::AgentQueue => 155,
             Kind::GitOverview => 160,
             Kind::FileChanges => 188,
@@ -210,11 +248,25 @@ pub(super) struct Card {
     #[serde(flatten)]
     pub recipe: Recipe,
     pub spot: Spot,
+    // Personal data belongs only to this installed card, never to a
+    // portable recipe or a potentially stale draft of the appearance.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub checklist: super::checklist::List,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub timer: super::focus::Session,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub conversion: super::converter::Pair,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub calculator: super::calculator::State,
     // A minimized editor can outlive a removal, even of an identical card.
     // Give each installed recipe a session-local identity. Moving a card,
     // typing a note or toggling Live leaves its editor valid.
     #[serde(skip)]
     pub version: Rc<()>,
+    // The current theme and font may need more room than a preset. Keep
+    // those temporary measurements out of saved positions and exports.
+    #[serde(skip)]
+    pub measured: std::cell::Cell<(i32, i32)>,
 }
 
 impl Card {
@@ -222,8 +274,25 @@ impl Card {
         Self {
             recipe,
             spot,
+            checklist: Default::default(),
+            timer: Default::default(),
+            conversion: Default::default(),
+            calculator: Default::default(),
             version: Rc::default(),
+            measured: Default::default(),
         }
+    }
+
+    pub fn size(&self) -> (i32, i32) {
+        let (w, h) = self.measured.get();
+        // A keypad can shrink below its preset when the panel takes
+        // space. Dragging and collision checks need its actual height.
+        let height = if self.recipe.kind == Kind::Calculator && h > 1 {
+            h
+        } else {
+            self.recipe.height().max(h)
+        };
+        (self.recipe.width().max(w), height)
     }
 
     /// Only the custom editor owns a text field. Other bodies and the Git
@@ -235,6 +304,7 @@ impl Card {
         draft.live_git = self.recipe.live_git;
         self.recipe = draft;
         self.version = Rc::default();
+        self.measured.set((0, 0));
     }
 }
 
@@ -319,6 +389,75 @@ mod tests {
         let restored: Desktop = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.locate(&desktop.widgets[1].version), None);
         assert_eq!(restored.locate(&restored.widgets[2].version), Some(2));
+    }
+
+    #[test]
+    fn utility_data_round_trips_on_the_installed_card_only() {
+        let previous = serde_json::json!({
+            "widgets": [{"kind":"note","title":"My note","text":"old text","spot":"note"}]
+        });
+        let desktop: Desktop = serde_json::from_value(previous).unwrap();
+        assert_eq!(desktop.widgets.len(), 1);
+        assert_eq!(desktop.widgets[0].recipe.text, "old text");
+        let note = serde_json::to_value(&desktop.widgets[0]).unwrap();
+        for key in [
+            "checklist",
+            "timer",
+            "durations",
+            "calculator",
+            "conversion",
+        ] {
+            assert!(note.get(key).is_none(), "unrelated data in old note: {key}");
+        }
+        assert_eq!(Desktop::default().widgets.len(), 3);
+
+        for (kind, key, value) in [
+            (
+                Kind::Checklist,
+                "checklist",
+                serde_json::json!({
+                    "items":[{"text":"One personal task", "done":true}], "draft":"Another task"
+                }),
+            ),
+            (
+                Kind::Converter,
+                "conversion",
+                serde_json::json!({
+                    "group":"temperature", "from":"°C", "to":"°F", "amount":"22"
+                }),
+            ),
+            (
+                Kind::FocusTimer,
+                "timer",
+                serde_json::json!({
+                    "rest":false, "mode":{"paused":{"remaining": 41400,"total":120000}}
+                }),
+            ),
+            (
+                Kind::Calculator,
+                "calculator",
+                serde_json::json!({
+                    "answer":42.0, "memory":7.0, "radians":true,
+                    "history":[{"expression":"6*7","result":42.0,"radians":false}]
+                }),
+            ),
+        ] {
+            let original = Card::new(Recipe::new(kind), Spot::Clock);
+            let mut profile = serde_json::to_value(&original).unwrap();
+            profile[key] = value.clone();
+            let mut current: Card = serde_json::from_value(profile).unwrap();
+            let mut draft = original.recipe;
+            draft.size = Size::Large;
+            current.edit(draft);
+            let restored = serde_json::to_value(&current).unwrap();
+            for (name, item) in value.as_object().unwrap() {
+                assert_eq!(&restored[key][name], item);
+            }
+            // Personal values do not become portable templates.
+            let template = serde_json::to_value(&current.recipe).unwrap();
+            assert!(template.get(key).is_none());
+            assert_eq!(template["size"], "large");
+        }
     }
 
     #[test]
