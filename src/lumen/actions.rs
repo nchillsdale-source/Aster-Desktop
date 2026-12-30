@@ -9,6 +9,7 @@ use std::{ffi::OsStr, fs, os::unix::fs::MetadataExt};
 pub(super) enum Action {
     Open,
     OpenWith,
+    RunAppImage,
     InTab,
     InWindow,
     Project,
@@ -37,6 +38,8 @@ pub(super) enum Action {
     Order(Order),
     Refresh,
     Help,
+    FileTools,
+    Extra(tools::Tool),
 }
 
 /// Follow a link only on an explicit Open. A shortcut outside the bin
@@ -70,6 +73,17 @@ impl Browser {
             self.notice(tr("Restore this item before opening it."));
             return;
         }
+        // Intercept AppImages before resolving links or consulting a MIME
+        // handler. Regular folders with this suffix still open as folders.
+        let image = appimage::candidate(&path);
+        if image
+            && !choose
+            && settings::options().appimages
+            && self.visible_entry(&path).is_some_and(|entry| !entry.folder)
+        {
+            self.review_appimage(path);
+            return;
+        }
         // Both Open and Open With resolve links on the worker, after the
         // user's explicit request. Never send a FIFO, socket or device to
         // an application chooser that might inspect its contents.
@@ -91,11 +105,15 @@ impl Browser {
                 Ok(Ok(Some(info))) if info.is_dir() && !choose => browser.change(path),
                 Ok(Ok(Some(info))) if info.is_dir() => browser.choose(path, &info).await,
                 Ok(Ok(Some(info))) if info.is_file() => {
-                    if choose
+                    if choose || image
                         || info.mode() & 0o111 != 0
                         || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("desktop"))
                     {
                         browser.choose(path, &info).await;
+                        return;
+                    }
+                    if browser.browsable_archive(&path) && settings::options().archives {
+                        archive::show(&browser, path);
                         return;
                     }
                     let file = gio::File::for_path(&path);
@@ -178,6 +196,7 @@ impl Browser {
             && matches!(
                 action,
                 Open | OpenWith
+                    | RunAppImage
                     | InTab
                     | InWindow
                     | Project
@@ -199,6 +218,8 @@ impl Browser {
             return;
         }
         match action {
+            Extra(tool) => self.tool_selection(tool, paths),
+            FileTools => self.file_tools(),
             Open => {
                 if let Some(p) = one {
                     self.activate(p.clone());
@@ -207,6 +228,11 @@ impl Browser {
             OpenWith => {
                 if let Some(p) = one {
                     self.open_checked(p.clone(), true);
+                }
+            }
+            RunAppImage => {
+                if let Some(p) = one {
+                    self.review_appimage(p.clone());
                 }
             }
             InTab => self.new_tab(one.unwrap_or(&dir).clone()),
@@ -273,8 +299,15 @@ impl Browser {
             Properties => self.properties(one.unwrap_or(&dir)),
             Hidden => {
                 self.prefs.borrow_mut().hidden ^= true;
-                self.save();
+                self.save(|prefs, current| prefs.hidden = current.hidden);
                 self.refresh();
+            }
+            Preview | Sidebar if self.is_split() => {
+                self.show_side(if matches!(action, Preview) {
+                    split::Side::Preview
+                } else {
+                    split::Side::Places
+                });
             }
             Preview | Sidebar => {
                 let mut prefs = self.prefs.borrow_mut();
@@ -292,7 +325,10 @@ impl Browser {
                 }
                 drop(prefs);
                 self.layout(self.view.root.allocated_width());
-                self.save();
+                self.save(|prefs, current| {
+                    prefs.sidebar = current.sidebar;
+                    prefs.preview = current.preview;
+                });
             }
             Layout(mode) => {
                 self.change_view(views::Change::Layout(mode));
@@ -317,7 +353,10 @@ impl Browser {
                 };
                 prefs.order = key;
                 drop(prefs);
-                self.save();
+                self.save(|prefs, current| {
+                    prefs.order = current.order;
+                    prefs.descending = current.descending;
+                });
                 self.remember_for_reflow();
                 self.scan();
             }
@@ -325,6 +364,8 @@ impl Browser {
                 self.notice("");
                 self.preview.stop();
                 self.thumbnails.retry_misses();
+                self.recount_folder_sizes();
+                self.drive_space.invalidate();
                 self.watch();
                 self.refresh();
             }
@@ -340,41 +381,55 @@ impl Browser {
         global: bool,
     ) {
         use Action::*;
-        let popover = gtk::Popover::new(Some(anchor));
-        popover.set_position(gtk::PositionType::Bottom);
-        // A small Lumen window can still have an entire monitor of space
-        // for a context menu. Let the compositor flip or slide the popup.
-        popover.set_constrain_to(gtk::PopoverConstraint::None);
-        if let Some((x, y)) = point {
-            popover.set_pointing_to(&gdk::Rectangle::new(x, y, 1, 1));
-        }
-        popover.connect_hide(|menu| {
-            glib::idle_add_local_once(
-                glib::clone!(@weak menu => move || menu.set_relative_to(gtk::Widget::NONE)),
-            );
-        });
+        let popover = if global {
+            menus::popup(anchor, anchor)
+        } else {
+            menu::context(anchor.as_ref(), point)
+        };
+        ui::accessible_name(
+            &popover,
+            tr(if global { "Lumen Menu" } else { "File actions" }),
+        );
         let body = ui::vbox(1);
         body.set_widget_name("lumen-context");
         body.style_context().add_class("lumen-menu");
         let dir = self.folder();
         let paths = Rc::new(if global { vec![] } else { self.selected() });
+        let guard = tools::Guard::new(self, &paths);
+        let folder = self.target_folder(&paths).is_some();
         let item = |text: &str, symbol: &str, action| {
             let choose = menus::action(
                 &popover,
                 symbol,
                 tr(text),
-                glib::clone!(@weak self as browser, @strong dir, @strong paths => move ||{
-                    browser.perform(action,dir.clone(),(*paths).clone());
+                glib::clone!(@weak self as browser, @strong dir, @strong paths, @strong guard => move || {
+                    let across = matches!(action, Extra(Tool::CopyAcross | Tool::MoveAcross));
+                    if guard.valid(&browser, &paths, across) {
+                        browser.perform(action, dir.clone(), (*paths).clone());
+                    }
                 }),
             );
+            if let Extra(tool) = action {
+                choose.set_widget_name(&format!("lumen-menu-{}", tool.widget()));
+                choose.set_sensitive(self.allowed(tool, &paths, folder));
+            }
             if matches!(action, EmptyBin) {
                 choose.set_widget_name("lumen-menu-empty-bin");
                 choose.set_sensitive(self.view.empty_bin.is_sensitive());
             }
+            if matches!(action, RunAppImage) {
+                choose.set_widget_name("lumen-menu-run-appimage");
+            }
+            if matches!(action, ViewOptions) {
+                choose.set_widget_name("lumen-menu-view-options");
+            }
+            menu::style(&choose, action);
             body.add(&choose);
         };
         let line = || body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let inside = self.trash();
+        let extra = |tool: tools::Tool| item(tool.label(self.is_split()), tool.icon(), Extra(tool));
+        use tools::Tool;
         if global {
             item("New Tab", "tab-new-symbolic", InTab);
             item("New Window", "window-new-symbolic", InWindow);
@@ -385,17 +440,21 @@ impl Browser {
                 item("Empty Recycle Bin…", "user-trash-symbolic", EmptyBin);
             }
             line();
+            item("Edit Location", "document-edit-symbolic", EditLocation);
+            item("Add or Remove Bookmark", "non-starred-symbolic", Bookmark);
+            item("File Tools…", "aster-tools", FileTools);
+            line();
             item("View Options…", "aster-settings", ViewOptions);
+            extra(Tool::Split);
             item(
                 if self.prefs.borrow().hidden {
                     "Hide Hidden Files"
                 } else {
                     "Show Hidden Files"
                 },
-                "view-reveal-symbolic",
+                "view-conceal-symbolic",
                 Hidden,
             );
-            item("Toggle Preview", "view-dual-symbolic", Preview);
             let thumbnails = gtk::CheckButton::with_label(tr("Show File Thumbnails"));
             thumbnails.set_widget_name("lumen-show-thumbnails");
             thumbnails.set_active(self.thumbnails.enabled());
@@ -408,9 +467,8 @@ impl Browser {
                 }),
             );
             body.add(&thumbnails);
+            item("Toggle Preview", ui::symbolic::PREVIEW_PANE, Preview);
             item("Toggle Places", "sidebar-show-symbolic", Sidebar);
-            item("Edit Location", "document-edit-symbolic", EditLocation);
-            item("Add or Remove Bookmark", "non-starred-symbolic", Bookmark);
             line();
             for (key, title) in model::Order::ALL {
                 let prefs = self.prefs.borrow();
@@ -444,64 +502,98 @@ impl Browser {
                 item("Empty Recycle Bin…", "user-trash-symbolic", EmptyBin);
             }
         } else {
-            let directory = paths.is_empty()
-                || (paths.len() == 1
-                    && self
-                        .listing
-                        .borrow()
-                        .entries
-                        .iter()
-                        .any(|entry| entry.path == paths[0] && entry.folder));
+            let entry = match paths.as_slice() {
+                [path] => self.visible_entry(path),
+                _ => None,
+            };
+            let directory = paths.is_empty() || entry.as_ref().is_some_and(|e| e.folder);
             if paths.len() == 1 {
                 item("Open", "document-open-symbolic", Open);
+                if appimage::candidate(&paths[0])
+                    && entry
+                        .as_ref()
+                        .is_some_and(|e| !e.folder && !e.link && e.kind != "Special")
+                {
+                    item(
+                        "Run AppImage…",
+                        "media-playback-start-symbolic",
+                        RunAppImage,
+                    );
+                }
                 item("Open With…", "application-x-executable-symbolic", OpenWith);
+                if !directory && self.browsable_archive(&paths[0]) {
+                    extra(Tool::Archive);
+                    if let Some(extract) = archive::extract_action(self, &popover, &paths, &guard) {
+                        body.add(&extract);
+                    }
+                }
+                if directory {
+                    extra(Tool::OpenAcross);
+                }
+            }
+            // Blank space belongs to this folder. Put creation and paste
+            // first, keeping launch actions and metadata in separate groups.
+            if paths.is_empty() {
+                item("New Folder", "folder-new-symbolic", NewFolder);
+                item("New File", "document-new-symbolic", NewFile);
+                item("Paste Here", "edit-paste-symbolic", Paste);
+                line();
             }
             if directory {
                 item("Open in New Tab", "tab-new-symbolic", InTab);
                 item("Open in New Window", "window-new-symbolic", InWindow);
-                item(
-                    "Open as Aster Project",
-                    "folder-development-symbolic",
-                    Project,
-                );
                 item("Open in Terminal", "utilities-terminal-symbolic", Terminal);
-                line();
-            } else if paths.len() == 1 {
-                if paths[0].parent() != Some(dir.as_path()) {
-                    item("Show in Folder", "folder-open-symbolic", Parent);
-                }
+                item("Open as Aster Project", "aster-projects", Project);
+            } else if paths.len() == 1 && paths[0].parent() != Some(dir.as_path()) {
+                item("Show in Folder", "folder-open-symbolic", Parent);
+            }
+            if paths.len() <= 1 {
                 line();
             }
-            if paths.is_empty() {
-                item("New Folder", "folder-new-symbolic", NewFolder);
-                item("New File", "document-new-symbolic", NewFile);
-            } else {
+            if !paths.is_empty() {
                 item("Cut", "edit-cut-symbolic", Cut);
                 item("Copy", "edit-copy-symbolic", Copy);
-            }
-            if directory && paths.len() == 1 {
-                item("Paste into Folder", "edit-paste-symbolic", PasteInto);
-            } else {
-                item("Paste Here", "edit-paste-symbolic", Paste);
+                if directory {
+                    item("Paste into Folder", "edit-paste-symbolic", PasteInto);
+                } else {
+                    item("Paste Here", "edit-paste-symbolic", Paste);
+                }
             }
             item("Copy Path", "edit-copy-symbolic", CopyPath);
-            if paths.len() == 1 {
-                item("Rename…", "edit-rename-symbolic", Rename);
+            if !paths.is_empty() {
+                if paths.len() == 1 {
+                    item("Rename…", "document-edit-symbolic", Rename);
+                } else {
+                    extra(Tool::Batch);
+                }
+                if self.is_split() {
+                    extra(Tool::CopyAcross);
+                    extra(Tool::MoveAcross);
+                }
+                line();
+                extra(Tool::Add);
+                extra(Tool::Tags);
+            } else {
+                extra(Tool::Shelf);
+            }
+            item("File Tools…", "aster-tools", FileTools);
+            line();
+            if paths.len() <= 1 {
+                item("Properties", "document-properties-symbolic", Properties);
             }
             if !paths.is_empty() {
                 item("Move to Recycle Bin…", "user-trash-symbolic", Trash);
             }
-            if paths.len() <= 1 {
-                line();
-                item("Properties", "document-properties-symbolic", Properties);
-            }
         }
-        let frame = ui::menu_scroll(&body, ui::menu_room(anchor) - 10);
-        frame.set_width_request(257);
-        frame.set_margin(5);
-        popover.add(&frame);
-        frame.show_all();
-        popover.popup();
+        self.present_menu(
+            &popover,
+            &body,
+            if global {
+                menu::Kind::Commands
+            } else {
+                menu::Kind::Context
+            },
+        );
     }
 
     fn sheet(&self, title: &str, icon: &str, height: i32, content: &impl IsA<gtk::Widget>) {
@@ -570,7 +662,15 @@ impl Browser {
             ("Back / Forward / Up", "Alt+Left / Right / Up"),
             ("Find by Name / Location", "Ctrl+F / Ctrl+L"),
             ("Bookmark / Hidden Files", "Ctrl+D / Ctrl+H"),
+            ("Split View / Switch Pane", "F3 / F6"),
+            ("File Tools", "F8"),
+            ("Add to Shelf", "Ctrl+Shift+A"),
+            ("File Shelf", "Ctrl+Shift+S"),
+            ("Color Tag", "Ctrl+Shift+T"),
+            ("Batch Rename", "F2"),
+            ("Connect to Server", "Ctrl+K"),
             ("Show Preview / Places", "F4 / F9"),
+            ("Resize Places", "Shift+F9"),
             ("Details / Icons", "Ctrl+1 / Ctrl+2"),
             ("Compact / Tiles / Gallery", "Ctrl+3 / 4 / 5"),
             ("Larger / Smaller Icons", "Ctrl++ / Ctrl+−"),
@@ -580,12 +680,12 @@ impl Browser {
             ("Copy / Cut / Paste", "Ctrl+C / X / V"),
             ("Copy Path", "Ctrl+Shift+C"),
             ("Rename / Properties", "F2 / Alt+Enter"),
-            ("Move to Recycle Bin", "Delete"),
+            ("Move to Recycle Bin", "Del"),
             ("Refresh / Lumen Menu", "F5 / F10"),
         ] {
             let row = ui::hbox(12);
             row.pack_start(&ui::paragraph(tr(label), "muted"), true, true, 0);
-            row.add(&ui::label(key, "accent"));
+            row.add(&ui::label(tr(key), "accent"));
             body.add(&row);
         }
         self.sheet(tr("Lumen Shortcuts"), "input-keyboard-symbolic", 426, &body);
