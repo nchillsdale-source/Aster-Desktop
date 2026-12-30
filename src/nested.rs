@@ -3,7 +3,9 @@
 //! overlays have different stacking and input requirements. Keep them on
 //! separate native Wayland surfaces so real windows fit between them.
 mod outputs;
-pub(crate) use outputs::{current_connector, primary, refresh_backgrounds, set_primary};
+pub(crate) use outputs::{
+    current_connector, panel_monitor, primary, refresh_backgrounds, set_primary,
+};
 
 use glib::translate::ToGlibPtr;
 use gtk::prelude::*;
@@ -32,6 +34,7 @@ struct Api {
     name: unsafe extern "C" fn(Window, *const c_char),
     layer: Set,
     anchor: Anchor,
+    margin: Anchor,
     keyboard: Set,
     monitor: unsafe extern "C" fn(Window, *mut gdk::ffi::GdkMonitor),
     zone: Set,
@@ -58,6 +61,7 @@ impl Api {
                 name: symbol!("set_namespace"),
                 layer: symbol!("set_layer"),
                 anchor: symbol!("set_anchor"),
+                margin: symbol!("set_margin"),
                 keyboard: symbol!("set_keyboard_mode"),
                 monitor: symbol!("set_monitor"),
                 zone: symbol!("set_exclusive_zone"),
@@ -87,6 +91,79 @@ impl Api {
     }
 }
 
+static API: OnceLock<Result<Api, String>> = OnceLock::new();
+
+/// Create a content-sized overlay only within a shell that already owns the
+/// layer surfaces. A passive readout must never steal keyboard focus.
+pub(crate) fn floating(window: &gtk::Window, name: &std::ffi::CStr, interactive: bool) -> bool {
+    let Some(Ok(api)) = API.get() else {
+        return false;
+    };
+    if window.is_realized() {
+        return false;
+    }
+    api.init_window(window, name, 3);
+    // SAFETY: Initialized, unrealized window on the GTK main thread.
+    unsafe {
+        (api.keyboard)(
+            window.to_glib_none().0,
+            if interactive { EXCLUSIVE } else { 0 },
+        );
+    }
+    if interactive {
+        // Request focus for the newly opened view, then allow ordinary
+        // keyboard focus transfers. A delayed or missing compositor event
+        // must never leave a permanent exclusive keyboard grab.
+        let pending = std::rc::Rc::new(Cell::new(true));
+        let release = move |window: &gtk::Window| {
+            if pending.replace(false) {
+                // SAFETY: Live layer window in a GTK main-thread callback.
+                unsafe { (api.keyboard)(window.to_glib_none().0, ON_DEMAND) };
+                window.queue_draw();
+            }
+        };
+        let on_focus = release.clone();
+        window.connect_is_active_notify(move |window| {
+            if window.is_active() {
+                on_focus(window);
+            }
+        });
+        glib::timeout_add_local_once(
+            std::time::Duration::from_millis(700),
+            glib::clone!(@weak window => move || release(&window)),
+        );
+    }
+    true
+}
+
+/// Place an overlay at a logical-pixel offset inside the specified corner.
+/// The negative exclusive zone keeps it from changing the desktop work area.
+pub(crate) fn position_float(
+    window: &gtk::Window,
+    monitor: &gdk::Monitor,
+    right: bool,
+    bottom: bool,
+    x: i32,
+    y: i32,
+) {
+    let Some(Ok(api)) = API.get() else { return };
+    let raw = window.to_glib_none().0;
+    // SAFETY: Both objects belong to GTK's main thread. Edge values in
+    // gtk-layer-shell are left, right, top and bottom in that order.
+    unsafe {
+        (api.monitor)(raw, monitor.to_glib_none().0);
+        for (edge, enabled, offset) in [
+            (0, !right, x),
+            (1, right, x),
+            (TOP, !bottom, y),
+            (BOTTOM, bottom, y),
+        ] {
+            (api.anchor)(raw, edge, enabled.into());
+            (api.margin)(raw, edge, if enabled { offset.max(0) } else { 0 });
+        }
+    }
+}
+
 pub struct Layers {
     api: &'static Api,
     pub panel: gtk::Window,
@@ -97,7 +174,6 @@ pub struct Layers {
 
 impl Layers {
     pub fn new(background: &gtk::Window) -> Result<Self, String> {
-        static API: OnceLock<Result<Api, String>> = OnceLock::new();
         if background.is_realized() {
             return Err("The background window is already realized".into());
         }
@@ -130,10 +206,8 @@ impl Layers {
         background: &gtk::Window,
         board: &std::rc::Rc<crate::widgets::Board>,
     ) {
-        if crate::session::standalone() {
-            self.outputs
-                .get_or_init(|| outputs::Outputs::new(self, background, board));
-        }
+        self.outputs
+            .get_or_init(|| outputs::Outputs::new(self, background, board));
     }
 
     pub fn reserve(&self, top: bool, pixels: i32) {
@@ -191,17 +265,23 @@ impl Layers {
 
     /// The bar's transparent shoulders and the space beside an open terminal
     /// must not absorb pointer events destined for the user's applications.
-    pub fn input(window: &gtk::Window, rect: (i32, i32, i32, i32)) {
-        let (x, y, w, h) = rect;
-        if w > 0 && h > 0 && window.is_realized() {
-            let rect = cairo::RectangleInt::new(x, y, w, h);
-            window.input_shape_combine_region(Some(&cairo::Region::create_rectangle(&rect)));
+    pub fn input(window: &gtk::Window, rect: Option<(i32, i32, i32, i32)>) {
+        if !window.is_realized() {
+            return;
         }
+        // GTK's null shape means the entire window accepts input. Always
+        // send an explicit empty region when there is no interactive area.
+        let region = match rect {
+            Some((x, y, w, h)) if w > 0 && h > 0 => {
+                cairo::Region::create_rectangle(&cairo::RectangleInt::new(x, y, w, h))
+            }
+            _ => cairo::Region::create(),
+        };
+        window.input_shape_combine_region(Some(&region));
     }
 
-    /// A hover must never cause a focus change, even on the very first
-    /// mapping of the controls surface. A later menu sets its own keyboard
-    /// mode and input shape in overlay() and Shell::input_regions().
+    /// Hovers never claim the keyboard. Shell::input_regions applies the
+    /// pointer region on every map, including this first passive one.
     pub fn show_hint(&self) {
         if self.controls.is_mapped() {
             return;
@@ -211,15 +291,13 @@ impl Layers {
             (self.api.keyboard)(self.controls.to_glib_none().0, 0);
         }
         self.controls.show();
-        self.controls
-            .input_shape_combine_region(Some(&cairo::Region::create()));
     }
 
     /// Keep the overlay unmapped until its first use. Some compositors
     /// leave the keyboard with no destination when a focused layer unmaps.
-    /// When closing, clear its input region and release exclusive focus
-    /// instead. It then receives no pointer events, and a click on any
-    /// client, widget or the panel transfers keyboard focus as usual.
+    /// On close, release exclusive focus and keep the surface mapped.
+    /// Shell::update_overlays then clears its pointer region so a click
+    /// can transfer focus to an app, desktop widget or the panel.
     pub fn overlay(&self, open: bool, menu: bool) {
         if !open && !self.controls.is_mapped() {
             return;
@@ -231,8 +309,6 @@ impl Layers {
             (self.api.keyboard)(raw, if focus { EXCLUSIVE } else { ON_DEMAND });
         }
         if !open {
-            self.controls
-                .input_shape_combine_region(Some(&cairo::Region::create()));
             self.controls.queue_draw();
             return;
         }
