@@ -1,4 +1,4 @@
-//! Exercise the real toolbar popover, the shared Settings panel and GTK's
+//! Exercise the real F10 popover, the shared Settings panel and GTK's
 //! file model using only assets generated in the private Wayland fixture.
 use super::*;
 use crate::lumen::views::Mode;
@@ -134,6 +134,16 @@ fn lumen_view_options() {
         },
     )
     .unwrap();
+    // The shared, pre-upgrade behavior remains available when the user
+    // explicitly opts out of remembering individual folder views.
+    config::save(
+        settings::KEY,
+        &settings::Options {
+            remember_views: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let browser = Browser::open(None, folder.clone());
     let window = browser.window.upgrade().unwrap();
     let view = &browser.view;
@@ -200,7 +210,24 @@ fn lumen_view_options() {
     assert_eq!(browser.views.get().size(), icons::Size::Gallery);
     press(key::_0);
     assert_eq!(browser.views.get().size(), icons::Size::ExtraLarge);
-    view.options.clicked();
+    assert!(view.list.is_mapped() && view.grid.is_mapped());
+    assert!(named(&view.bar, "lumen-view-options").is_none());
+    assert!(browser.key(key::F10, M::empty()));
+    pump(220);
+    let menu = browser.frame.popup.upgrade().unwrap();
+    let options = named(&menu, "lumen-menu-view-options").unwrap();
+    let items = named(&menu, "lumen-context")
+        .unwrap()
+        .downcast::<gtk::Box>()
+        .unwrap();
+    for _ in items.children() {
+        if options.is_focus() {
+            break;
+        }
+        menus::keypress(&window, key::Down);
+    }
+    assert!(options.is_focus() && window.activate_focus());
+    until(|| !menu.is_mapped());
     pump(225);
     let popup = window
         .focused_widget()
@@ -209,6 +236,10 @@ fn lumen_view_options() {
         .unwrap()
         .downcast::<gtk::Popover>()
         .unwrap();
+    assert_eq!(
+        popup.relative_to().as_ref(),
+        Some(browser.frame.more.upcast_ref())
+    );
     assert!(!browser.key(key::Delete, M::empty()));
     let layout = choice(&popup, "lumen-layout");
     let size = choice(&popup, "lumen-icon-size");
@@ -231,6 +262,7 @@ fn lumen_view_options() {
     assert_eq!(browser.views.get().size(), icons::Size::Gallery);
     assert_eq!(view.icons.row_spacing(), 2);
     capture(&browser, "view-options");
+    menus::compact_options(&popup);
     popup.popdown();
     pump(220);
     view.icons.select_path(&first);
@@ -265,7 +297,7 @@ fn lumen_view_options() {
 
     // A failed atomic save restores the old selection and leaves all
     // windows untouched. A later successful edit clears the alert.
-    let blocked = config_path.with_extension(format!("{}.tmp", std::process::id()));
+    let blocked = config_path.with_added_extension(format!("{}.tmp", std::process::id()));
     fs::create_dir(&blocked).unwrap();
     layout.set_active(Some(2));
     assert_eq!(layout.active(), Some(4));
@@ -290,5 +322,97 @@ fn lumen_view_options() {
     ready(&reopened);
     assert_eq!(reopened.views.get(), browser.views.get());
     assert_eq!(reopened.preview.root.allocated_width(), width);
+    reopened.window.upgrade().unwrap().close();
+}
+
+#[test]
+#[ignore = "requires the private Wayland compositor"]
+fn lumen_view_folder_memory() {
+    use views::{Change, Spacing};
+    let fixture = batch::fixture::init();
+    let a = fixture.path().join("Personal Photos");
+    let b = fixture.path().join("Work");
+    for folder in [&a, &b] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("hello"), b"sample").unwrap();
+    }
+    let file = config::directory().join("lumen-folder-views.json");
+    let left = batch::fixture::open(&a);
+    assert!(!file.exists());
+    assert!(left.key(key::_5, M::CONTROL_MASK));
+    left.change_view(Change::Size(3));
+    left.change_view(Change::Spacing(Spacing::Tight));
+    let custom = left.views.get();
+    assert_eq!(custom.mode, Mode::Gallery);
+    assert_eq!(custom.size(), icons::Size::Gallery);
+    assert_eq!(left.view.icons.row_spacing(), 2);
+    assert!(!fs::read_to_string(&file)
+        .unwrap()
+        .contains("Personal Photos"));
+    assert!(!config::directory().join("lumen-views.json").exists());
+    left.change(b.clone());
+    ready(&left);
+    assert_eq!(left.views.get().mode, Mode::Details);
+    left.change_view(Change::Layout(Mode::Tiles));
+    left.step(false);
+    ready(&left);
+    assert_eq!(left.views.get(), custom);
+    left.new_tab(b.clone());
+    ready(&left);
+    assert_eq!(left.views.get().mode, Mode::Tiles);
+    left.switch(0);
+    ready(&left);
+    assert_eq!(left.views.get(), custom);
+    left.toggle_split();
+    let right = left.peer().unwrap();
+    ready(&right);
+    right.change(b.clone());
+    ready(&right);
+    assert_eq!(right.views.get().mode, Mode::Tiles);
+    right.change_view(Change::Layout(Mode::Compact));
+    assert_eq!(left.views.get(), custom);
+    let second = batch::fixture::open(&b);
+    assert_eq!(second.views.get().mode, Mode::Compact);
+    second.change_view(Change::Layout(Mode::Icons));
+    assert_eq!(right.views.get().mode, Mode::Icons);
+    let panel = thumbnail_settings::panel();
+    let settings_window = gtk::Window::new(gtk::WindowType::Toplevel);
+    settings_window.add(&panel);
+    settings_window.show_all();
+    let layout = choice(&panel, "lumen-layout");
+    let toggle = named(&panel, "settings-lumen-remember-views")
+        .unwrap()
+        .downcast::<gtk::CheckButton>()
+        .unwrap();
+    until(|| toggle.is_mapped() && toggle.is_active());
+    assert_eq!(layout.active(), Some(0));
+    layout.set_active(Some(3));
+    pump(220);
+    assert_eq!(left.views.get(), custom);
+    assert_eq!(right.views.get().mode, Mode::Icons);
+    toggle.set_active(false);
+    until(|| left.views.get().mode == Mode::Tiles && right.views.get().mode == Mode::Tiles);
+    toggle.set_active(true);
+    until(|| left.views.get() == custom && right.views.get().mode == Mode::Icons);
+    settings_window.close();
+    second.window.upgrade().unwrap().close();
+    left.window.upgrade().unwrap().close();
+    pump(120);
+    let reopened = batch::fixture::open(&a);
+    assert_eq!(reopened.views.get(), custom);
+    reopened.view_options();
+    pump(220);
+    let popover = reopened.frame.popup.upgrade().unwrap();
+    let reset = named(&popover, "lumen-reset-view")
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    assert_eq!(reset.label().as_deref(), Some("Use Default View"));
+    reset.clicked();
+    assert_eq!(reopened.views.get().mode, Mode::Tiles);
+    popover.popdown();
+    reopened.change(b);
+    ready(&reopened);
+    assert_eq!(reopened.views.get().mode, Mode::Icons);
     reopened.window.upgrade().unwrap().close();
 }
