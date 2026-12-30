@@ -46,7 +46,7 @@ pub(super) fn on_demand(service: &str, method: &str) -> bool {
     )
 }
 
-fn battery(bus: &Bus) -> Result<Option<(u8, String)>> {
+fn battery(job: &Job, bus: &Bus) -> Result<Option<(u8, String)>> {
     let (path,): (Path,) = bus.call((UP, "/org/freedesktop/UPower", UP), "GetDisplayDevice", ())?;
     let device = (UP, path.as_str(), "org.freedesktop.UPower.Device");
     if !bus.get::<bool>(device, "IsPresent")? {
@@ -65,14 +65,17 @@ fn battery(bus: &Bus) -> Result<Option<(u8, String)>> {
         6 => ("Waiting to discharge", None),
         _ => ("Charge state unavailable", None),
     };
+    let state = job.label(state);
     let detail = estimate
         .and_then(|(key, suffix)| {
             let minutes = bus.get::<i64>(device, key).ok()? / 60;
             (1..=10080).contains(&minutes).then(|| {
                 format!(
-                    "{state} · about {} h {} min {suffix}",
+                    "{state} · {} {} h {} min {}",
+                    job.label("about"),
                     minutes / 60,
-                    minutes % 60
+                    minutes % 60,
+                    job.label(suffix)
                 )
             })
         })
@@ -142,7 +145,10 @@ fn brightness(job: &Job, bus: Option<&Bus>) -> Card {
     for light in lights {
         let level = ((u64::from(light.level) * 100 + u64::from(light.maximum) / 2)
             / u64::from(light.maximum)) as u16;
-        let mut row = Row::new(clean(&light.name), format!("{level}% · panel backlight"));
+        let mut row = Row::new(
+            clean(&light.name),
+            format!("{level}% · {}", job.label("panel backlight")),
+        );
         if enabled {
             row = row.slider(
                 level,
@@ -175,7 +181,7 @@ fn profiles(bus: &Bus, endpoint: Endpoint<'static>) -> Result<(String, Vec<Strin
     Ok((active, choices, degraded))
 }
 
-fn profile_card(bus: Option<&Bus>) -> Card {
+fn profile_card(job: &Job, bus: Option<&Bus>) -> Card {
     let mut card = Card::new("Power Profile", "aster-profile");
     for endpoint in SERVICES {
         let Some((current, choices, degraded)) = bus.and_then(|b| profiles(b, endpoint).ok())
@@ -192,10 +198,11 @@ fn profile_card(bus: Option<&Bus>) -> Card {
             } else {
                 description
             };
+            let detail = job.label(detail);
             let mut row = Row::new(
-                title,
+                job.label(title),
                 if selected {
-                    format!("Active · {detail}")
+                    format!("{} · {detail}", job.label("Active"))
                 } else {
                     detail.into()
                 },
@@ -217,7 +224,7 @@ fn profile_card(bus: Option<&Bus>) -> Card {
 pub(super) fn cards(job: &Job) -> Vec<Card> {
     let bus = Bus::open(job).ok();
     let mut power = Card::new("Battery", "aster-battery");
-    match bus.as_ref().and_then(|b| battery(b).ok()) {
+    match bus.as_ref().and_then(|b| battery(job, b).ok()) {
         Some(Some(reading)) => power.charge = Some(reading),
         Some(None) => power.note = Some("No system battery or UPS reported."),
         None => power.note = Some(
@@ -227,7 +234,7 @@ pub(super) fn cards(job: &Job) -> Vec<Card> {
     vec![
         power,
         brightness(job, bus.as_ref()),
-        profile_card(bus.as_ref()),
+        profile_card(job, bus.as_ref()),
     ]
 }
 
