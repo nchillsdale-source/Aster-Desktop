@@ -27,9 +27,11 @@ impl Shell {
         // Leave the fifth shortcut and the full Bluetooth label enough
         // space at 125% text size. The shell reserves the outer margins.
         let width = (self.window.allocated_width() - 76).clamp(1, 507);
-        // Keep the header reachable even above a tall, raised Dock. The
-        // inbox, overview and task panes scroll within the remaining space.
-        root.set_size_request(width, usable.clamp(1, 521));
+        // The monitor keeps its tab pages stable. The inbox instead asks
+        // for the current rows' height, so it can grow and shrink with
+        // incoming and dismissed notifications. The popup anchor caps
+        // both surfaces above the visible taskbar or raised Dock.
+        root.set_size_request(width, if inbox { -1 } else { usable.clamp(1, 521) });
         let close = ui::icon_button(
             "window-close-symbolic",
             tr(if inbox {
@@ -68,6 +70,7 @@ impl Shell {
                 button.set_widget_name(&format!("status-{id}"));
                 button.style_context().add_class("status-link");
                 ui::accessible_name(&button, tr(action));
+                button.set_tooltip_text(Some(tr(action)));
                 let tile = ui::vbox(5);
                 tile.set_halign(gtk::Align::Center);
                 tile.add(&ui::icon(icon, 21));
@@ -147,9 +150,7 @@ impl Shell {
         }
         self.stage.add_overlay(&block);
         self.stage.set_overlay_pass_through(&block, true);
-        if let Some(hint) = self.hints.bubble.upgrade() {
-            self.stage.reorder_overlay(&hint, -1);
-        }
+        self.raise_hint();
         block.show_all();
         if let Some(layers) = &self.layers {
             layers.show_hint();
