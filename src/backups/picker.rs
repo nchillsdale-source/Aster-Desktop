@@ -7,7 +7,7 @@ use std::path::PathBuf;
 pub(super) fn location(content: &gtk::Box, exporting: bool) -> gtk::Entry {
     let entry = gtk::Entry::new();
     entry.set_widget_name("backup-path");
-    entry.set_placeholder_text(Some("Absolute path or ~/filename.json"));
+    entry.set_placeholder_text(Some(tr("Absolute path or ~/filename.json")));
     entry.set_hexpand(true);
     if exporting {
         let stamp = glib::DateTime::now_local()
@@ -15,13 +15,13 @@ pub(super) fn location(content: &gtk::Box, exporting: bool) -> gtk::Entry {
             .map_or_else(|_| "backup".into(), |v| v.to_string());
         entry.set_text(&format!("~/aster-settings-{stamp}.json"));
     }
-    let caption = if exporting { "Save As" } else { "Backup File" };
+    let caption = tr(if exporting { "Save As" } else { "Backup File" });
     if let Some(a) = entry.accessible() {
         a.set_name(caption);
     }
     let row = ui::hbox(9);
     row.pack_start(&entry, true, true, 0);
-    let browse = ui::button("Browse…", "secondary");
+    let browse = ui::button(tr("Browse…"), "secondary");
     browse.set_widget_name("backup-browse");
     row.add(&browse);
     content.add(&ui::label(caption, "pref-title"));
@@ -50,10 +50,10 @@ fn choose(root: &gtk::Box, content: &gtk::Box, entry: &gtk::Entry, exporting: bo
     } else {
         ("Choose Backup", gtk::FileChooserAction::Open)
     };
-    bar.pack_start(&ui::label(caption, "pref-title"), true, true, 0);
-    let cancel = ui::button("Cancel", "secondary");
+    bar.pack_start(&ui::label(tr(caption), "pref-title"), true, true, 0);
+    let cancel = ui::button(tr("Cancel"), "secondary");
     cancel.set_widget_name("backup-picker-cancel");
-    let accept = ui::button("Choose", "primary");
+    let accept = ui::button(tr("Choose"), "primary");
     accept.set_widget_name("backup-picker-accept");
     accept.set_sensitive(false);
     bar.add(&cancel);
@@ -66,7 +66,7 @@ fn choose(root: &gtk::Box, content: &gtk::Box, entry: &gtk::Entry, exporting: bo
     files.set_select_multiple(false);
     if !exporting {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("JSON Settings"));
+        filter.set_name(Some(tr("JSON Settings")));
         filter.add_pattern("*.[jJ][sS][oO][nN]");
         files.add_filter(filter);
     }
