@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>Aster Desktop 1.0 Alpha 2 · Preview Gallery</title>
+  <title>Aster Desktop 1.0 Alpha 3 · Preview Gallery</title>
   <link rel="icon" href="assets/aster.svg">
   <style>
     :root {
@@ -21,7 +21,7 @@
     :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
     button, summary, input { font: inherit; color: inherit; }
     button, summary { cursor: pointer; }
-    button, summary, #find, nav a, #original { min-height: 2.75rem; }
+    button, summary, #find, nav a { min-height: 2.75rem; }
     button, h1, a, .brand { overflow-wrap: anywhere; }
     button, nav a, input { scroll-margin-block: .6rem; }
     button { background: var(--inset); border: 1px solid #737e92; border-radius: .6rem; }
@@ -36,6 +36,7 @@
       flex-direction: column; background: var(--side); border-right: 1px solid var(--rule);
     }
     .brand { display: flex; gap: .65rem; align-items: center; padding: 1.2rem .95rem; }
+    .brand > div { min-width: 0; }
     .brand strong { font-size: 1.06rem; line-height: 1.3; }
     .brand small { display: block; font-size: .81rem; color: var(--accent); font-weight: 600; }
     #toggle { margin-left: auto; padding: .45rem .75rem; display: none; }
@@ -75,14 +76,15 @@
     .stage video { width: 100%; object-fit: contain; }
     .stage img { margin-inline: auto; }
     #tour-film { aspect-ratio: 1440/984; width: min(100%, max(21.95rem, 96.59vh)); }
-    #effects-film { aspect-ratio: 1600/1000; width: min(100%, max(24rem, 105.6vh)); }
+    #lumen-screen-capture-film, #effects-film { aspect-ratio: 1600/1000; width: min(100%, max(24rem, 105.6vh)); }
     #scenes-film { aspect-ratio: 3440/1440; width: min(100%, max(35.84rem, 157.67vh)); }
     figcaption {
       margin-top: .85rem; display: flex; flex-wrap: wrap; align-items: baseline;
       gap: .6rem 1.7rem; justify-content: space-between; color: var(--muted);
     }
     figcaption p { flex: 1 1 26rem; max-width: 72ch; }
-    #original { font-size: .93rem; white-space: nowrap; display: inline-flex; align-items: center; }
+    .media-links { display: flex; flex-wrap: wrap; gap: .15rem 1rem; }
+    .media-links a, footer a { min-height: 2.75rem; font-size: .93rem; display: inline-flex; align-items: center; }
     details { border-top: 1px solid var(--rule); margin-top: 1.35rem; padding-top: .4rem; }
     summary { padding: .65rem 0; font-weight: 650; }
     .times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: .6rem; }
@@ -98,7 +100,7 @@
       nav { max-height: 60vh; padding: 0 var(--edge) 1rem; }
       .enhanced nav.collapsed { display: none; }
       header { margin: 1.2rem 0; }
-      figcaption { display: grid; }
+      figcaption { display: grid; grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 37rem) {
       header, .brand { flex-wrap: wrap; }
@@ -125,7 +127,7 @@
   <aside>
     <div class="brand">
       <img src="assets/aster.svg" width="40" height="40" alt="">
-      <div><strong>Aster Desktop</strong><small>Preview Gallery</small></div>
+      <div><strong>Aster Desktop</strong><small>Alpha 3 · Preview Gallery</small></div>
       <button type="button" id="toggle" aria-controls="library" aria-expanded="false">Browse</button>
     </div>
     <nav id="library" aria-label="Gallery">
@@ -134,13 +136,46 @@
         <output id="matches" for="find" aria-live="polite"></output>
       </div>
       <section>
-        <h2>Alpha 2 Videos</h2>
-        <a href="docs/media/aster-desktop.mp4" data-slide="tour" data-caption="The Fedora 45 desktop from login to sign-out. Sample files, simulated AI replies and example devices.">Desktop tour · 9:29</a>
-        <a href="docs/media/aster-wallpapers.mp4" data-slide="scenes" data-caption="See all four skies and landscapes in a silent 60 fps render of the bundled SVG layers.">Animated wallpapers</a>
-        <a href="docs/media/aster-effects.mp4" data-slide="effects" data-caption="Lumen in nested Aster on an RTX&nbsp;4090. Wobble strength is 87% and drag opacity is 74%. Transitions last 380&nbsp;ms.">Window Effects · 14 seconds</a>
+        <h2>Alpha 3 · Screen recording</h2>
+        <a href="docs/media/lumen-screen-capture.webm" data-slide="lumen-screen-capture" data-caption="Aster recorded this silent clip with Screen Capture. Resize Places, select five files and draw an arrow on a picture in Lumen.">Lumen in 20 seconds</a>
       </section>
       <section>
-        <h2>New in Alpha 2</h2>
+        <h2>Alpha 3 · Desktop</h2>
+        <a href="docs/media/widget-tools.png" data-slide="widget-tools" data-caption="A calculator, checklist, focus timer and unit converter share the desktop with a clock.">Desktop tools</a>
+        <a href="docs/media/widgets-gallery.png" data-slide="widgets-gallery" data-caption="Choose the Calculator, Checklist, Focus Timer or Unit Converter in the widget gallery.">Add a widget</a>
+        <a href="docs/media/calculator-basic.png" data-slide="calculator-basic" data-caption="Enter 2 + 3 × 4 with the keyboard or keypad. The result is 14, with memory and history controls below.">Standard calculator</a>
+        <a href="docs/media/calculator-scientific.png" data-slide="calculator-scientific" data-caption="The scientific keypad in radians shows 2π and a second set of functions, including inverse sine and cube root.">Scientific calculator</a>
+        <a href="docs/media/start-categories.png" data-slide="start-categories" data-caption="Browse folders by app type. The Games folder in this sample contains twelve apps.">Start by category</a>
+        <a href="docs/media/start-initials.png" data-slide="start-initials" data-caption="Jump to an initial in the Start Menu. Accented letters such as É and Ñ have their own entries.">Start A–Z</a>
+        <a href="docs/media/lock-screen-settings.png" data-slide="lock-screen-settings" data-caption="Choose Jellylight as the lock wallpaper and preview the picture independently of the desktop.">Lock screen background</a>
+        <a href="docs/media/lock-prompts.png" data-slide="lock-prompts" data-caption="Simulated requests show Touch sensor and Swipe finger. The icon clears during ordinary verification and after a failed attempt.">Fingerprint prompts</a>
+      </section>
+      <section>
+        <h2>Alpha 3 · Files and capture</h2>
+        <a href="docs/media/lumen-sidebar.png" data-slide="lumen-sidebar" data-caption="Resize the Places sidebar in Lumen and check the capacity and free space of mounted drives.">Places and drive space</a>
+        <a href="docs/media/lumen-multiselect.png" data-slide="lumen-multiselect" data-caption="Drag from empty space across a group of files in Lumen to select them together.">Select multiple files</a>
+        <a href="docs/media/lumen-menu-bottom.png" data-slide="lumen-menu-bottom" data-caption="A right-click near the bottom of Lumen opens the menu above the pointer.">Menus near the edge</a>
+        <a href="docs/media/lumen-menu-extract.png" data-slide="lumen-menu-extract" data-caption="Right-click a ZIP or TAR archive in Lumen and choose Extract to unpack it into a new folder.">Extract an archive</a>
+        <a href="docs/media/lumen-appimage-review.png" data-slide="lumen-appimage-review" data-caption="Check the path and execution permission before running a trusted AppImage in Lumen.">Review an AppImage</a>
+        <a href="docs/media/lumen-drawing.png" data-slide="lumen-drawing" data-caption="Draw a freehand arrow toward the moon in Lumen’s larger image preview. Save As creates a separate copy.">Draw on a picture</a>
+        <a href="docs/media/screen-capture.png" data-slide="screen-capture" data-caption="Press Print Screen in an Aster login to take a screenshot, record silent video or keep a live view in Picture-in-Picture (PiP).">Screen Capture</a>
+        <a href="docs/media/screenshot-markup.png" data-slide="screenshot-markup" data-caption="Add a white arrow and orange rectangle before copying or saving the screenshot.">Annotate a screenshot</a>
+      </section>
+      <section>
+        <h2>Alpha 3 · Panel and performance</h2>
+        <a href="docs/media/panel-font-picker.png" data-slide="panel-font-picker" data-caption="Search a compact list of fonts for Taskbar and Dock labels.">Find a font</a>
+        <a href="docs/media/tray-indicators.png" data-slide="tray-indicators" data-caption="Bluetooth, ChatGPT and Steam use distinct system tray icons.">Tray icons</a>
+        <a href="docs/media/monitor-history.png" data-slide="monitor-history" data-caption="A one-minute CPU graph peaks at 75%. The memory graph shows a smaller rise during the same test.">System Monitor history</a>
+        <a href="docs/media/monitor-diagnostics.png" data-slide="monitor-diagnostics" data-caption="A test reports a 264 ms interface pause alongside peak CPU and memory use by process.">Performance diagnostics</a>
+      </section>
+      <section>
+        <h2>Alpha 2 · Earlier videos</h2>
+        <a href="docs/media/aster-desktop.mp4" data-slide="tour" data-caption="The Alpha 2 desktop on Fedora 45 from login to sign-out. Sample files, simulated AI replies and example devices.">Desktop tour · 9:29</a>
+        <a href="docs/media/aster-wallpapers.mp4" data-slide="scenes" data-caption="Watch four animated skies and landscapes in a silent 60 fps render of the Alpha 2 SVG layers.">Animated wallpapers</a>
+        <a href="docs/media/aster-effects.mp4" data-slide="effects" data-caption="Lumen in nested Aster Alpha 2 on an RTX&nbsp;4090. Wobble strength is 87% and drag opacity is 74%. Transitions last 380&nbsp;ms.">Window Effects · 14 seconds</a>
+      </section>
+      <section>
+        <h2>Getting started</h2>
         <a href="docs/media/quick-setup.png" data-slide="quick-setup" data-caption="Choose a Taskbar or Dock, screen edge, clock, wallpaper and motion preference. Finish or skip setup and return to it later.">Quick Setup</a>
         <a href="docs/media/login-choices.png" data-slide="login-choices" data-caption="The test VM’s SDDM menu offers Aster and Aster (Safe Mode). The session picker looks different in Plasma Login Manager.">Login choices</a>
         <a href="docs/media/safe-mode.png" data-slide="safe-mode" data-caption="Start a recovery session with a still background and temporary settings.">Safe Mode</a>
@@ -243,8 +278,8 @@
   <main id="viewer" tabindex="-1">
     <header>
       <div aria-live="polite" aria-atomic="true">
-        <p class="eyebrow" id="group">Alpha 2 Videos</p>
-        <h1 id="title">Desktop tour · 9:29</h1>
+        <p class="eyebrow" id="group">Alpha 3 · Screen recording</p>
+        <h1 id="title">Lumen in 20 seconds</h1>
       </div>
       <div class="arrows" hidden>
         <span id="counter"></span>
@@ -258,8 +293,13 @@
     </header>
     <figure>
       <div class="stage">
-        <video id="tour-film" controls playsinline preload="metadata" width="1440" poster="docs/media/tour-cover.webp"
-               aria-label="Silent Aster Desktop walkthrough" src="docs/media/aster-desktop.mp4">
+        <video id="lumen-screen-capture-film" controls playsinline preload="metadata" width="1440" poster="docs/media/lumen-drawing.png"
+               aria-label="Silent recording of selecting files and drawing in Lumen" src="docs/media/lumen-screen-capture.webm">
+          <track kind="chapters" src="docs/media/lumen-screen-capture.vtt" srclang="en" label="Lumen actions">
+          <a href="docs/media/lumen-screen-capture.webm">Open the WebM</a>
+        </video>
+        <video id="tour-film" controls playsinline preload="none" width="1440" poster="docs/media/tour-cover.webp"
+               aria-label="Silent Aster Desktop Alpha 2 walkthrough" src="docs/media/aster-desktop.mp4" hidden>
           <track kind="chapters" src="docs/media/aster-desktop.vtt" srclang="en" label="Scene descriptions">
           <a href="docs/media/aster-desktop.mp4">Open the MP4</a>
         </video>
@@ -275,10 +315,24 @@
         <img id="shot" alt="" hidden>
       </div>
       <figcaption>
-        <p id="caption">The Fedora 45 desktop from login to sign-out. Sample files, simulated AI replies and example devices.</p>
-        <a id="original" href="docs/media/aster-desktop.mp4">Open MP4</a>
+        <p id="caption">Aster recorded this silent clip with Screen Capture. Resize Places, select five files and draw an arrow on a picture in Lumen.</p>
+        <div class="media-links">
+          <a id="original" href="docs/media/lumen-screen-capture.webm">Open WebM</a>
+          <a id="descriptions" href="docs/media/lumen-screen-capture.vtt">Timed descriptions</a>
+        </div>
       </figcaption>
     </figure>
+    <details id="lumen-screen-capture-chapters" open hidden>
+      <summary>Jump to a step in Lumen</summary>
+      <div class="times">
+        <button type="button" data-time="0"><time datetime="PT0S">0:00</time> Resize the Places sidebar</button>
+        <button type="button" data-time="3"><time datetime="PT3S">0:03</time> Select five files</button>
+        <button type="button" data-time="6.1"><time datetime="PT6.1S">0:06</time> Open the larger preview</button>
+        <button type="button" data-time="8.75"><time datetime="PT8.75S">0:08</time> Choose Edit, then Draw</button>
+        <button type="button" data-time="11.55"><time datetime="PT11.55S">0:11</time> Choose a white brush</button>
+        <button type="button" data-time="14.7"><time datetime="PT14.7S">0:14</time> Draw a freehand arrow</button>
+      </div>
+    </details>
     <details id="tour-chapters" open hidden>
       <summary>Jump to a Chapter</summary>
       <div class="times">
@@ -321,7 +375,7 @@
     </details>
     <footer>
       <span id="hint" hidden>Use the left and right arrows to browse outside the video player. </span>
-      <a href="docs/preview.md">Text guide</a> · <a href="README.md">Install Aster</a>
+      <a href="docs/preview.md">Text guide</a> · <a href="docs/packaging.md">Install Aster</a>
     </footer>
   </main>
 </div>
@@ -330,7 +384,7 @@
   // scripts disabled. With scripts enabled, load only the selected screenshot.
   const byId = id => document.getElementById(id);
   const links = Array.from(document.querySelectorAll('[data-slide]'));
-  const films = ['tour', 'scenes', 'effects'];
+  const films = ['lumen-screen-capture', 'tour', 'scenes', 'effects'];
   const compact = window.matchMedia('(max-width: 56rem)');
   const toggle = byId('toggle');
   const field = byId('find');
@@ -380,9 +434,14 @@
     byId('group').textContent = item.parentElement.querySelector('h2').textContent;
     byId('title').textContent = item.textContent;
     byId('caption').textContent = item.dataset.caption;
-    byId('original').textContent = isFilm ? 'Open MP4' : 'Full size';
+    const track = isFilm && byId(id + '-film').querySelector('track');
+    const descriptions = byId('descriptions');
+    descriptions.hidden = !track;
+    if (track) descriptions.href = track.src;
+    const openFilm = item.href.endsWith('.webm') ? 'Open WebM' : 'Open MP4';
+    byId('original').textContent = isFilm ? openFilm : 'Full size';
     byId('original').href = item.href;
-    document.title = item.textContent + ' · Aster Desktop Gallery';
+    document.title = item.textContent + ' · Aster Desktop Alpha 3 Gallery';
     // Keep the selected row visible without scrolling the viewer with it.
     if (!compact.matches && !item.hidden) {
       if (document.activeElement.matches('[data-slide]')) {
@@ -423,10 +482,13 @@
   }
 
   function filterLibrary() {
-    const q = field.value.toLowerCase().trim();
+    // Match the displayed section names, and accept A-Z for the A–Z label.
+    const normalize = text => text.toLowerCase().replaceAll('–', '-');
+    const q = normalize(field.value.trim());
     visible = links.filter(link => {
-      const text = link.textContent + ' ' + link.dataset.caption;
-      link.hidden = !text.toLowerCase().includes(q);
+      const group = link.parentElement.querySelector('h2').textContent;
+      const text = group + ' ' + link.textContent + ' ' + link.dataset.caption;
+      link.hidden = !normalize(text).includes(q);
       return !link.hidden;
     });
     for (const section of library.querySelectorAll('section')) {
@@ -475,7 +537,7 @@
     }
   });
   window.addEventListener('keydown', event => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key === 'Escape' && compact.matches && !library.classList.contains('collapsed')) {
       menu(false);
       toggle.focus();
@@ -488,8 +550,11 @@
     }
   });
   compact.addEventListener('change', () => {
+    const inLibrary = library.contains(document.activeElement);
+    const onToggle = document.activeElement === toggle;
     menu(false);
-    if (compact.matches && library.contains(document.activeElement)) toggle.focus();
+    if (compact.matches && inLibrary) toggle.focus();
+    if (!compact.matches && onToggle) field.focus();
   });
   window.addEventListener('hashchange', fromLocation);
   document.documentElement.classList.add('enhanced');
