@@ -10,6 +10,35 @@ pub(super) enum Scope {
     Login,
 }
 
+/// The selected policy, not an instantaneous measurement of the scanout.
+/// In particular, Automatic and On must survive a rollback as distinct values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum AdaptiveSync {
+    Off,
+    Automatic,
+    On,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum SyncSupport {
+    #[default]
+    Unknown,
+    Unsupported,
+    RequiresModeset,
+    Supported,
+}
+
+impl SyncSupport {
+    pub fn policies(self) -> &'static [AdaptiveSync] {
+        use AdaptiveSync::*;
+        match self {
+            Self::Supported => &[Off, Automatic, On],
+            Self::RequiresModeset => &[Off, On],
+            Self::Unknown | Self::Unsupported => &[],
+        }
+    }
+}
+
 /// A refresh of zero means the compositor has no precise figure. Keep mHz
 /// throughout so that, for instance, 59.94 and 60 Hz are different choices.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -47,12 +76,22 @@ pub(super) struct Choice {
     pub scale: i32,
     /// wl_output.transform including the optional reflection bit.
     pub transform: u32,
+    /// Missing on disabled connectors and older protocol versions. None
+    /// means omit the setting entirely, never infer a fixed refresh rate.
+    pub sync: Option<AdaptiveSync>,
 }
 
 impl Choice {
-    /// A disabled connector has no current mode or position on the wire.
-    pub fn matches(self, other: Self) -> bool {
-        self == other || (!self.on && !other.on)
+    /// Compare a snapshot to a request. Enabling a previously disabled
+    /// connector reveals its policy for the first time. Accept that value
+    /// only when the request omitted it, never when a policy was specified.
+    pub fn matches(self, requested: Self) -> bool {
+        (!self.on && !requested.on)
+            || self
+                == Self {
+                    sync: requested.sync.or(self.sync),
+                    ..requested
+                }
     }
 }
 
@@ -66,10 +105,37 @@ pub(super) struct Output {
     pub modes: Vec<Mode>,
     pub preferred: Option<Mode>,
     pub mirrored: bool,
+    pub sync_support: SyncSupport,
     pub current: Choice,
 }
 
 impl Output {
+    /// Require both a known, restorable starting policy and a supported
+    /// destination. Unsupported VRR must not block ordinary mode changes.
+    pub fn sync_options(&self) -> &'static [AdaptiveSync] {
+        let options = self.sync_support.policies();
+        if self.current.on && self.current.sync.is_some_and(|p| options.contains(&p)) {
+            options
+        } else {
+            &[]
+        }
+    }
+
+    pub fn validate_sync(&self, next: Choice) -> Check {
+        if next.sync == self.current.sync
+            || (next.on && next.sync.is_some_and(|p| self.sync_options().contains(&p)))
+        {
+            Ok(())
+        } else {
+            Err("Choose an Adaptive Sync setting supported by this display.")
+        }
+    }
+
+    pub fn can_restore_sync(&self, previous: Choice) -> bool {
+        // Disabled outputs retain their policy inside the compositor.
+        !self.current.on || !previous.on || self.validate_sync(previous).is_ok()
+    }
+
     pub fn logical(&self, value: Choice) -> (i32, i32) {
         let scaled = |n| (f64::from(n) * 1000. / f64::from(value.scale.max(1))).round() as i32;
         let (w, h) = (scaled(value.mode.w), scaled(value.mode.h));
@@ -161,6 +227,7 @@ impl Layout {
             }
         }
         for (output, &value) in self.outputs.iter().zip(values) {
+            output.validate_sync(value)?;
             if !value.on {
                 continue;
             }
@@ -250,10 +317,42 @@ impl Layout {
                 if value.scale == applied.current.scale {
                     value.scale = before.current.scale;
                 }
-            } else if value.matches(applied.current)
-                && (!before.current.on || output.modes.contains(&before.current.mode))
-            {
-                *value = before.current;
+            } else if !before.current.on || output.modes.contains(&before.current.mode) {
+                // A mode change can force an unchanged policy Off. Require
+                // positive evidence the old policy is no longer offered.
+                // with_available_sync restores the mode first in this case.
+                let forced_off = before.current.on
+                    && applied.current.on
+                    && before.current.mode != applied.current.mode
+                    && before.current.sync.is_some()
+                    && before.current.sync == applied.current.sync
+                    && value.sync == Some(AdaptiveSync::Off)
+                    && output.sync_support != SyncSupport::Unknown
+                    && !output.can_restore_sync(before.current);
+                // A combined rate + VRR request can also come back with only
+                // the rate applied. Still require every other field to match.
+                let expected = if value.sync == before.current.sync || forced_off {
+                    Choice {
+                        sync: value.sync,
+                        ..applied.current
+                    }
+                } else {
+                    applied.current
+                };
+                // Conversely, only the requested policy may have taken
+                // effect. Undo it only if every other field is still at
+                // its original value on the same active connector.
+                let policy_only = before.current.on
+                    && applied.current.on
+                    && applied.current.sync.is_some()
+                    && *value
+                        == Choice {
+                            sync: applied.current.sync,
+                            ..before.current
+                        };
+                if value.matches(expected) || policy_only {
+                    *value = before.current;
+                }
             }
         }
         if !result.iter().any(|v| v.on) || self.matches(&result) {
@@ -270,6 +369,26 @@ impl Layout {
             return None;
         }
         Some(result)
+    }
+
+    /// A mode switch can temporarily make the old policy unavailable.
+    /// Recover the previous geometry and Hz first in that case. Never send
+    /// a policy the driver currently says it cannot restore.
+    pub fn with_available_sync(&self, target: &[Choice]) -> Vec<Choice> {
+        self.outputs
+            .iter()
+            .zip(target)
+            .map(|(output, &choice)| {
+                if output.can_restore_sync(choice) {
+                    choice
+                } else {
+                    Choice {
+                        sync: output.current.sync,
+                        ..choice
+                    }
+                }
+            })
+            .collect()
     }
 
     pub fn arrange(&self, values: &mut [Choice], vertical: bool) {
@@ -294,6 +413,11 @@ impl Layout {
                 .max()
                 .unwrap_or_default();
             (values[index].x, values[index].y) = right;
+        }
+        if !enabled {
+            // Disabling a head sends no policy request. Discard a pending
+            // edit so toggling the draft back on reflects the live setting.
+            values[index].sync = self.outputs[index].current.sync;
         }
         values[index].on = enabled;
         normalize(values);
