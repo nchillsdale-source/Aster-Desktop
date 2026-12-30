@@ -4,7 +4,7 @@ Aster Desktop has a separate Wayland compositor, `aster-comp`. The shell and com
 
 Aster builds on [System76's cosmic-comp](https://github.com/pop-os/cosmic-comp) and Smithay. This tree tracks [upstream revision 0681eaf](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/winit.rs) using the [Fedora 45 cosmic-comp package](https://packages.fedoraproject.org/pkgs/cosmic-comp/cosmic-comp/fedora-45-updates.html) as its source. The downstream version **1.12.0-aster.1** identifies the compositor separately from the desktop.
 
-[Aster 1.0 Alpha 2](verification.md) adds animated window transitions and native tool windows. Use the matching shell and compositor from the same RPM or checkout. Alpha 1 and Alpha 2 share the upstream revision and compositor version string. Their Aster patches differ. Check the release checksum before comparing builds.
+[Aster 1.0 Alpha 3](verification.md#alpha-3) adds [custom window arrangements](windows.md#snap-zones), [screen capture](portals.md) and [Adaptive Sync](displays.md#variable-refresh-rate-and-adaptive-sync). Use the matching shell and compositor from the same RPM or checkout. The first three alphas share an upstream revision and compositor version string, but their Aster patches differ. Check the release checksum before comparing builds.
 
 ## How window effects are rendered
 
@@ -75,7 +75,7 @@ The outer window is called **Aster Desktop**. Closing it ends the nested session
 The cache is a flat directory named `build/compositor-inputs/`. It contains exactly the inputs listed in [inputs.sha256](../compositor/inputs.sha256) for a fresh download. Extra files are ignored. The cache totals about 89 MiB.
 
 1. On a connected Fedora 45 system, run `scripts/build-compositor --fetch-only` in the source tree.
-2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The original `Aster-Compositor-Source-1.0-Alpha.zip` bundle includes the cache for that release. Reuse cached inputs only when they match the current manifest. A normal checkout and GitHub's generated repository archives omit the cache.
+2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The [Alpha 3 supplement](packaging.md#release-files) `Aster-Compositor-Source-1.0-Alpha-3.zip` includes this cache. Reuse cached inputs only when they match the current manifest. A normal checkout and GitHub's generated repository archives omit the cache.
 3. Run `scripts/build-compositor --offline` on a compatible machine with the build prerequisites installed. This rebuilds only the compositor. The Aster shell has its own Cargo dependencies.
 4. Check `dist/aster-comp --version` and record `sha256sum dist/aster-comp` with the toolchain versions when comparing releases.
 
@@ -92,11 +92,14 @@ The default `tests/compositor-build.sh` runs offline failure checks in a disposa
 
 ## What Aster changes
 
+For a composited KMS frame, Aster records the client DMA-BUF handles as it builds the scene, before window clipping. The [frame reader](../compositor/src/frame_reads.rs) keeps them alive until the GPU finishes sampling them. The output thread watches an exported GPU fence through its event loop. Direct scanout continues to use Smithay’s plane ownership. See the [Wayland explicit synchronization protocol](https://raw.githubusercontent.com/wayland-mirror/wayland-protocols/main/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml) for the client release contract.
+
 | Source | Responsibility |
 | --- | --- |
 | [Downstream patch](../compositor/aster-comp.patch) | Builds a separate executable, identifies the nested window to the host, places windows as they open, honors drag snapping, restores keyboard focus when a layer closes and keeps the desktop usable if settings monitoring fails. |
 | [Session and socket](../compositor/src/aster.rs) | Reports the assigned Wayland and optional X11 display to the supervisor. Handles local window requests on the compositor event loop. |
 | [Protocol types](../compositor/src/protocol.rs) | Shares bounded data structures for placement rules, window inventory and restore. Window titles and document paths stay out of saved layouts. |
+| [Frame measurements](../compositor/src/performance.rs) | Compares draw time with each display's refresh interval during a [performance check](system-diagnostics.md). Records how many sampled frames used variable refresh. Contended samples are skipped so rendering can continue. |
 | [Geometry](../compositor/src/geometry.rs) | Computes fractional tiles and enforces the client's width and height limits independently when placing and resizing windows. |
 | [Window placement](../compositor/src/placement.rs) | Applies rules to ordinary floating windows. Matches an app, output and window order and scales saved rectangles to the usable display area. |
 | [Window history](../compositor/src/reopen.rs) and [session storage](../compositor/src/recall.rs) | Retain bounded placements per app, reserve one per live window and atomically replace the private state file on a background worker. |
@@ -108,6 +111,8 @@ The default `tests/compositor-build.sh` runs offline failure checks in a disposa
 Aster keeps the upstream rendering, device and Wayland backends. The nested desktop is a Wayland client of the host. The display-manager login selects the direct KMS backend. The [compositor source guide](../compositor/README.md) maps the local modules to the upstream build tree.
 
 For older X11 apps, install Fedora's optional [xorg-x11-server-Xwayland](https://packages.fedoraproject.org/pkgs/xorg-x11-server-Xwayland/xorg-x11-server-Xwayland/) package. Enable **Aster Settings → Apps & Tools → App Compatibility → Enable XWayland** and restart the nested desktop or sign out and back in. Only use it with trusted apps, as X11 clients share a server. Aster safe mode uses a temporary profile with XWayland disabled.
+
+KDE's [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) provides a capture source for X11 screen sharing. In an Aster login the [autostart condition](../packaging/session/50-aster-xwayland.conf) checks the local display published by the supervisor, including socket ownership and a bounded connection check. It uses `xdpyinfo` when installed and otherwise checks the local listener with Aster’s nonblocking helper. A missing display skips this optional service. Other desktops keep their existing startup behavior. The bridge's transparent, noninteractive capture window remains mapped in X11 so recording clients can read it. Aster excludes that window from the workspace to prevent a black tile or a recursive mirror.
 
 ## Window placement and recovery
 
