@@ -24,6 +24,8 @@ When attached at the top, the drawer puts the tabs and controls along its bottom
 
 In **Aster Settings → Apps & Tools → Terminal**, use the sample text to check the font, size and opacity. Drag the miniature drawer, click a position in the preview or use the sliders. You can set up the terminal before opening a shell. Leaving the page saves your choices.
 
+Open **Font** and type part of an installed fixed-width font name. Use **Down** to enter the list, the arrow keys to browse and **Enter** to choose. **Ctrl+F** returns to the search field. **Escape** dismisses the list and keeps the current font.
+
 From the drawer, open **Terminal Settings** with the sliders beside the hide button. Use **Tab** and **Shift+Tab** to move between controls and the arrow keys to adjust sliders. Choose **Done**, press **Escape** or click outside the panel to save. In the shell, **Tab** and **Shift+Tab** still go to the running program.
 
 Both editors update all open tabs and future tabs across workspaces. **Reset** in the drawer and **Reset Defaults** in Aster Settings restore the original appearance and centered, top-docked layout.
