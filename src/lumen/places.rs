@@ -91,6 +91,7 @@ impl Browser {
         title: &str,
         symbol: Icon,
         compact: bool,
+        detail: Option<&gtk::Label>,
     ) -> (gtk::Box, gtk::Button) {
         let row = ui::hbox(1);
         let b = gtk::Button::new();
@@ -101,7 +102,19 @@ impl Browser {
         body.add(&gtk::Image::from_pixbuf(pixbuf.as_ref()));
         let label = ui::short(title, "lumen-place-name", if compact { 10 } else { 14 });
         body.pack_start(&label, true, true, 0);
-        b.add(&body);
+        if let Some(detail) = detail {
+            // Use the entire button width for storage, even in a narrow
+            // pane. Keep the icon and name aligned with the other places.
+            b.style_context().add_class("lumen-drive");
+            ui::accessible_name(&b, title);
+            label.set_tooltip_text(None);
+            let content = ui::vbox(2);
+            content.add(&body);
+            content.add(detail);
+            b.add(&content);
+        } else {
+            b.add(&body);
+        }
         row.pack_start(&b, true, true, 0);
         (row, b)
     }
@@ -113,7 +126,11 @@ impl Browser {
         b.set_tooltip_text(Some(&display(&path)));
         b.connect_clicked(glib::clone!(@weak self as browser, @strong path => move |_| browser.change(path.clone())));
         b.connect_button_press_event(glib::clone!(@weak self as browser, @strong path => @default-return glib::Propagation::Proceed, move |_, event| {
-            if event.button() == 2 { browser.new_tab(path.clone()); return glib::Propagation::Stop; }
+            if event.button() == 2 {
+                browser.activate_pane();
+                browser.new_tab(path.clone());
+                return glib::Propagation::Stop;
+            }
             glib::Propagation::Proceed
         }));
         if !path.starts_with(operations::trash_root()) {
@@ -122,7 +139,7 @@ impl Browser {
     }
 
     fn link(self: &Rc<Self>, title: &str, symbol: Icon, path: PathBuf, removable: bool) {
-        let (row, b) = self.place_row(title, symbol, removable);
+        let (row, b) = self.place_row(title, symbol, removable, None);
         self.link_folder(&b, path.clone());
         if removable {
             let remove = view::button("forget", "window-close-symbolic", tr("Remove Bookmark"));
@@ -171,8 +188,15 @@ impl Browser {
             }
         }
         heading("DEVICES");
-        self.link(tr("File System"), Icon::Drive, PathBuf::from("/"), false);
+        area.add(&self.view.drive_list);
         self.device_links();
+        let (row, button) = self.place_row(tr("Network…"), Icon::Network, false, None);
+        button.set_tooltip_text(Some(tr("Connect to Server · Ctrl+K")));
+        ui::accessible_name(&button, tr("Connect to Server"));
+        button.connect_clicked(
+            glib::clone!(@weak self as browser=>move |_|network::show(&browser,"")),
+        );
+        area.add(&row);
         area.show_all();
         let star = &self.view.bookmark;
         let saved = prefs.favorites.contains(&self.folder());
@@ -198,6 +222,10 @@ impl Browser {
     }
 
     fn bookmark(self: &Rc<Self>, path: &Path, add: bool) {
+        if add && network::transient(&self.physical(path)) {
+            self.notice(tr("This network address lasts only for this login. Use Connect to Server to reconnect."));
+            return;
+        }
         if path.to_str().is_none() {
             self.notice(tr("The folder name cannot be saved as a UTF-8 bookmark."));
             return;
@@ -218,6 +246,13 @@ impl Browser {
         if let Err(error) = config::save("lumen", &saved) {
             self.notice(&format!("{} {error}", tr("Could not save bookmark.")));
             return;
+        }
+        if let Some(peer) = self.peer() {
+            peer.prefs
+                .borrow_mut()
+                .favorites
+                .clone_from(&saved.favorites);
+            peer.places();
         }
         self.prefs.borrow_mut().favorites = saved.favorites;
         self.places();
