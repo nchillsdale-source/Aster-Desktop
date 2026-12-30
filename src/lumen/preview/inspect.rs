@@ -28,6 +28,7 @@ pub(super) struct Item {
 pub(super) struct Still {
     pub file: Arc<File>,
     pub pdf: bool,
+    pub editable: Option<(std::path::PathBuf, operations::Stamp)>,
 }
 
 pub(super) enum Visual {
@@ -47,7 +48,7 @@ pub(super) struct Clip {
 
 const UNAVAILABLE: &str = "This item is unavailable. Refresh the folder and try again.";
 
-pub(super) fn pin(path: &Path) -> Result<File> {
+pub(in crate::lumen) fn pin(path: &Path) -> Result<File> {
     if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
         return Err(UNAVAILABLE);
     }
@@ -76,7 +77,7 @@ pub(super) fn pin(path: &Path) -> Result<File> {
     Ok(unsafe { File::from_raw_fd(fd as _) })
 }
 
-pub(super) fn filesystem(file: &File) -> Option<libc::c_long> {
+pub(in crate::lumen) fn filesystem(file: &File) -> Option<libc::c_long> {
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: On success fstatfs fully initializes the output structure.
     if unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
@@ -228,7 +229,7 @@ pub(super) fn load(path: &Path, cancel: &Cancel) -> Result<Item> {
             .unwrap_or_default()
             .to_string_lossy()
             .to_ascii_lowercase();
-        if let Err(note) = contents(&mut item, &suffix, file, meta.len(), cancel) {
+        if let Err(note) = contents(&mut item, path, &suffix, file, &meta, cancel) {
             item.note = Some(note);
         }
     }
@@ -252,7 +253,14 @@ pub(super) fn media_kind(ext: &str) -> Option<&'static str> {
     })
 }
 
-fn contents(item: &mut Item, ext: &str, file: File, len: u64, cancel: &Cancel) -> Result<()> {
+fn contents(
+    item: &mut Item,
+    path: &Path,
+    ext: &str,
+    file: File,
+    meta: &fs::Metadata,
+    cancel: &Cancel,
+) -> Result<()> {
     const MIB: u64 = 1024 * 1024;
     let Some(kind) = media_kind(ext) else {
         let (body, clipped) = text(&file)?;
@@ -268,7 +276,7 @@ fn contents(item: &mut Item, ext: &str, file: File, len: u64, cancel: &Cancel) -
         return Ok(());
     };
     item.kind = format!("{} {kind}", ext.to_ascii_uppercase());
-    if matches!(kind, "Image" | "Document") && len > 64 * MIB {
+    if matches!(kind, "Image" | "Document") && meta.len() > 64 * MIB {
         return Err("Image and PDF previews are limited to 64 MiB.");
     }
     if ext == "pdf" {
@@ -276,6 +284,7 @@ fn contents(item: &mut Item, ext: &str, file: File, len: u64, cancel: &Cancel) -
         item.still = Some(Still {
             file: Arc::new(file),
             pdf: true,
+            editable: None,
         });
         item.rows.push(("Preview", "Page 1".into()));
         return Ok(());
@@ -293,9 +302,15 @@ fn contents(item: &mut Item, ext: &str, file: File, len: u64, cancel: &Cancel) -
     }
     if kind == "Image" {
         item.visual = Visual::Picture(decode::frame(&file, false, 0., cancel)?);
+        let editable = streams
+            .as_ref()
+            .ok()
+            .filter(|probe| probe.editable(ext))
+            .map(|_| (path.to_owned(), operations::Stamp::new(meta)));
         item.still = Some(Still {
             file: Arc::new(file),
             pdf: false,
+            editable,
         });
         return Ok(());
     }
