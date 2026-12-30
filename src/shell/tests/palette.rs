@@ -81,6 +81,16 @@ fn command_palette() {
     field.set_text("lumen");
     assert_eq!(first(&shell), "Open Lumen");
     assert!(named(&shell, "palette-result-1").is_none());
+    field.set_text("volumen");
+    assert_eq!(first(&shell), "Sound");
+    for query in ["A–Z", "A-Z", "by app type", "All Apps", "Todas"] {
+        field.set_text(query);
+        assert_eq!(first(&shell), "Start Menu", "{query}");
+    }
+    field.set_text("scientific calculator");
+    assert_eq!(first(&shell), "Widgets");
+    field.set_text("fingerprint");
+    assert_eq!(first(&shell), "Lock Screen");
     field.set_text("lumen thumbnails");
     assert_eq!(first(&shell), "Lumen");
     assert!(access.description().unwrap().starts_with("Lumen, 1 of "));
