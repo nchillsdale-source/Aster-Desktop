@@ -201,6 +201,7 @@ const APP_XML: &str = r#"<node>
 
 #[derive(Default)]
 struct App {
+    tray_marks: bool,
     passive: bool,
     menu_only: bool,
     changed: bool,
@@ -231,6 +232,20 @@ fn export(c: &gio::DBusConnection, count: usize) -> Arc<Mutex<App>> {
             },
             move |_, _, _, _, property| {
                 let info = info.lock().unwrap();
+                if info.tray_marks {
+                    let (id, title, icon) = [
+                        ("blueman", "Bluetooth", "blueman-disabled"),
+                        ("chrome_status_icon_1", "ChatGPT", ""),
+                        ("steam", "Steam", "steam_tray"),
+                    ][number];
+                    match property {
+                        "Status" => return "Active".to_variant(),
+                        "Id" => return id.to_variant(),
+                        "Title" => return title.to_variant(),
+                        "IconName" => return icon.to_variant(),
+                        _ => (),
+                    }
+                }
                 match property {
                     "Status" if info.passive => "Passive".to_variant(),
                     "Status" if number == 0 => "NeedsAttention".to_variant(),
@@ -749,4 +764,49 @@ fn app_indicators_decline_a_plasma_bus() {
     assert!(!names
         .iter()
         .any(|n| n.starts_with("org.kde.StatusNotifierHost-")));
+}
+
+#[test]
+#[ignore = "scripts/test-wayland app_indicators_tray_art"]
+fn app_indicators_tray_art() {
+    let fixture = Fixture::new("indicator-tray-art");
+    let app = peer(&fixture.address);
+    let model = export(&app, 3);
+    model.lock().unwrap().tray_marks = true;
+    fixture.start();
+    until("private indicator watcher", || watcher(&app).is_some());
+    for path in ["/StatusNotifierItem", "/Indicator1", "/Indicator2"] {
+        register(&app, path).unwrap();
+    }
+    let icons = || {
+        tree(&fixture.strip)
+            .into_iter()
+            .filter(|w| w.widget_name() == "app-indicator" && w.is_mapped())
+            .map(|w| w.downcast::<gtk::Button>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    until("three tray icons", || icons().len() == 3);
+    pump(160);
+    crate::ui::capture_widget(&fixture.strip, "tray-art");
+    for name in ["Bluetooth", "ChatGPT", "Steam"] {
+        let button = icons()
+            .into_iter()
+            .find(|w| w.tooltip_text().as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(button.accessible().unwrap().name().as_deref(), Some(name));
+        let image = button.child().unwrap().downcast::<gtk::Image>().unwrap();
+        assert_eq!(image.storage_type(), gtk::ImageType::Surface);
+        assert!(image.allocated_width() >= 18);
+        button.clicked();
+    }
+    until("all activations preserved", || {
+        model
+            .lock()
+            .unwrap()
+            .clicks
+            .iter()
+            .filter(|c| *c == "Activate")
+            .count()
+            == 3
+    });
 }
