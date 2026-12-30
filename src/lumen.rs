@@ -1,28 +1,43 @@
 //! Lumen is an on-demand file browser, shipped in the Aster executable.
 //! A separate application ID gives it a genuine Wayland toplevel, independent
-//! focus and window controls, and no file monitors while it is closed.
+//! focus and window controls. No Lumen process runs while it is closed.
 mod actions;
+mod appimage;
+mod archive;
 mod associations;
+mod batch;
 mod devices;
+mod dividers;
+mod folder_sizes;
 mod icons;
 mod input;
+mod inspect;
 mod listing;
+mod menu;
 mod model;
 mod mount;
 mod navigation;
+mod network;
 mod operations;
 mod places;
 mod preview;
+mod settings;
+mod shelf;
+mod split;
+mod tags;
 pub(crate) mod thumbnail_settings;
 mod thumbnails;
+mod tools;
 mod transfer;
 mod view;
 mod views;
 
 use crate::{config, locale::tr, ui};
+pub(crate) use folder_sizes::session::keep as keep_folder_cache;
 use gtk::prelude::*;
 use model::{basename, display, Listing, Order, Place, Preferences, Scan, Tab};
 use operations::Operations;
+pub(crate) use preview::review_screenshot;
 use preview::Preview;
 use std::{
     cell::{Cell, RefCell},
@@ -76,7 +91,7 @@ pub(crate) fn open_bin() -> Result<gio::Subprocess, glib::Error> {
     crate::launch_view("--files", &operations::trash_root())
 }
 
-pub(crate) fn run() -> glib::ExitCode {
+pub(crate) fn run(tool: bool) -> glib::ExitCode {
     // The file manager and the programs it opens have no use for AI keys.
     for name in ["CODEX_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"] {
         std::env::remove_var(name);
@@ -89,13 +104,21 @@ pub(crate) fn run() -> glib::ExitCode {
     }
     // Percent-encoded file URIs preserve non-UTF-8 bytes and the caller's
     // working directory over GApplication's cross-process activation.
-    let uri = gio::File::for_path(path).uri();
+    let uri = if tool {
+        let Some(uri) = path.to_str().and_then(settings::shortcut) else {
+            return glib::ExitCode::FAILURE;
+        };
+        glib::GString::from(uri)
+    } else {
+        gio::File::for_path(path).uri()
+    };
     glib::set_application_name("Lumen");
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::HANDLES_OPEN);
-    app.connect_startup(|_| {
+    app.connect_startup(|app| {
         // Lumen has its own GTK process and does not run shell startup.
         crate::locale::initialize();
         styles();
+        folder_sizes::session::connect(app);
     });
     app.connect_activate(|app| {
         Browser::open(Some(app), glib::home_dir());
@@ -104,6 +127,8 @@ pub(crate) fn run() -> glib::ExitCode {
         for file in files {
             if let Some(path) = file.path() {
                 Browser::open(Some(app), path);
+            } else {
+                settings::launch(app, &file.uri());
             }
         }
     });
@@ -118,25 +143,36 @@ pub(crate) fn run() -> glib::ExitCode {
 struct Browser {
     window: glib::WeakRef<gtk::Window>,
     view: View,
+    frame: Rc<view::Frame>,
+    pane: split::Pane,
     preview: Rc<Preview>,
     thumbnails: thumbnails::Thumbnails,
+    folder_sizes: folder_sizes::State,
     operations: Rc<Operations>,
     prefs: RefCell<Preferences>,
     views: Cell<views::Options>,
+    remember_views: Cell<bool>,
     views_watch: RefCell<Option<gio::FileMonitor>>,
+    tools_watch: RefCell<Option<gio::FileMonitor>>,
     tabs: RefCell<Vec<Tab>>,
     active: Cell<usize>,
     listing: RefCell<Listing>,
+    loaded: Cell<bool>,
+    tags: tags::State,
     page: Cell<usize>,
     rendering: Cell<bool>,
     current: RefCell<Option<Arc<AtomicBool>>>,
+    pending_tool: Cell<Option<(u64, &'static str)>>,
+    reviewing_appimage: Cell<bool>,
     reload: RefCell<Option<glib::SourceId>>,
     changed_during_scan: Cell<bool>,
     scan_departures: RefCell<Vec<PathBuf>>,
     monitor: RefCell<Option<gio::FileMonitor>>,
     icons: Rc<RefCell<icons::Cache>>,
-    volumes: gio::VolumeMonitor,
+    volumes: std::cell::OnceCell<gio::VolumeMonitor>,
+    finding_devices: Cell<bool>,
     device_refresh: Cell<bool>,
+    drive_space: devices::Space,
     /// An eject requested in this window already has an operation status.
     /// Distinguish its removal signal from an unexpected unplug.
     releasing: RefCell<Option<PathBuf>>,
@@ -146,7 +182,8 @@ struct Browser {
     connections: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
     compact: Cell<bool>,
     layout_state: Cell<Option<(u8, bool, bool, views::Mode)>>,
-    divider_save: Cell<Option<glib::SourceId>>,
+    dividers: dividers::State,
+    layout_pending: Cell<bool>,
     closed: Cell<bool>,
 }
 
@@ -155,9 +192,46 @@ impl Browser {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_application(application);
         let prefs = Preferences::load();
-        let view = View::new(&window, &prefs);
+        let frame = Rc::new(view::Frame::new(&window, &prefs));
         let operations = Operations::new(&window);
-        view.root.pack_start(&operations.widget(), false, true, 0);
+        frame.root.pack_start(&operations.widget(), false, true, 0);
+        let this = Self::make_pane(&window, folder, prefs, frame, operations, false);
+        this.connect_frame(&window);
+        window.connect_delete_event(glib::clone!(@weak this => @default-return glib::Propagation::Proceed, move |window, _| {
+            if !this.operations.can_close() {
+                return glib::Propagation::Stop;
+            }
+            this.save_geometry(window);
+            glib::Propagation::Proceed
+        }));
+        let owner = RefCell::new(Some(this.clone()));
+        window.connect_destroy(move |_| {
+            if let Some(browser) = owner.take() {
+                browser.close_pane();
+                if let Some(other) = browser.peer() {
+                    other.close_pane();
+                }
+            }
+        });
+        this.restore();
+        this.layout(window.default_size().0);
+        if settings::options().split {
+            this.toggle_split();
+        }
+        window.show();
+        window.present();
+        this
+    }
+
+    fn make_pane(
+        window: &gtk::Window,
+        folder: PathBuf,
+        prefs: Preferences,
+        frame: Rc<view::Frame>,
+        operations: Rc<Operations>,
+        right: bool,
+    ) -> Rc<Self> {
+        let view = View::new(&frame, right);
         let icons = Rc::new(RefCell::new(icons::Cache::default()));
         let preview = Preview::new(icons.clone());
         // Preview hides at compact widths. Let the compositor offer that
@@ -169,25 +243,36 @@ impl Browser {
         let this = Rc::new(Self {
             window: window.downgrade(),
             view,
+            frame,
+            pane: split::Pane::new(right),
             operations,
             preview,
             thumbnails: thumbnails::Thumbnails::default(),
+            folder_sizes: folder_sizes::State::default(),
             prefs: RefCell::new(prefs),
             views: Cell::default(),
+            remember_views: Cell::new(settings::options().remember_views),
             views_watch: RefCell::default(),
+            tools_watch: RefCell::default(),
             active: Cell::new(0),
             tabs: RefCell::new(vec![Tab::new(folder)]),
             listing: RefCell::default(),
+            loaded: Cell::new(false),
+            tags: tags::State::default(),
             page: Cell::new(0),
             rendering: Cell::new(false),
             current: RefCell::default(),
+            pending_tool: Cell::new(None),
+            reviewing_appimage: Cell::new(false),
             reload: RefCell::default(),
             changed_during_scan: Cell::new(false),
             scan_departures: RefCell::default(),
             monitor: RefCell::default(),
             icons,
-            volumes: gio::VolumeMonitor::get(),
+            volumes: std::cell::OnceCell::new(),
+            finding_devices: Cell::new(false),
             device_refresh: Cell::new(false),
+            drive_space: devices::Space::default(),
             releasing: RefCell::default(),
             navigation: Cell::new(0),
             links: RefCell::default(),
@@ -195,45 +280,37 @@ impl Browser {
             connections: RefCell::default(),
             compact: Cell::new(false),
             layout_state: Cell::new(None),
-            divider_save: Cell::default(),
+            dividers: dividers::State::default(),
+            layout_pending: Cell::new(false),
             closed: Cell::new(false),
         });
-        this.connect(&window);
+        this.connect(window);
         this.connect_views();
+        this.connect_tool_settings();
+        this.connect_tags();
         this.connect_thumbnails();
         this.connect_places();
-        window.connect_delete_event(glib::clone!(@weak this => @default-return glib::Propagation::Proceed, move |window, _| {
-            if !this.operations.can_close() {
-                return glib::Propagation::Stop;
-            }
-            this.save_geometry(window);
-            glib::Propagation::Proceed
-        }));
-        let owner = RefCell::new(Some(this.clone()));
-        window.connect_destroy(move |_| {
-            if let Some(browser) = owner.take() {
-                browser.closed.set(true);
-                if let Some(timer) = browser.divider_save.take() {
-                    timer.remove();
-                    browser.save_divider();
-                }
-                browser.cancel_scan();
-                browser.stop_monitor();
-                if let Some(watch) = browser.views_watch.take() {
-                    watch.cancel();
-                }
-                browser.thumbnails.close();
-                browser.preview.stop();
-                for (source, handler) in browser.connections.take() {
-                    source.disconnect(handler);
-                }
-            }
-        });
-        this.restore();
-        this.layout(window.default_size().0);
-        window.show();
-        window.present();
         this
+    }
+
+    fn close_pane(&self) {
+        self.closed.set(true);
+        self.flush_dividers();
+        self.drive_space.close();
+        self.cancel_scan();
+        self.stop_monitor();
+        if let Some(watch) = self.views_watch.take() {
+            watch.cancel();
+        }
+        if let Some(watch) = self.tools_watch.take() {
+            watch.cancel();
+        }
+        self.tags.close();
+        self.thumbnails.close();
+        self.preview.stop();
+        for (source, handler) in self.connections.take() {
+            source.disconnect(handler);
+        }
     }
 
     fn folder(&self) -> PathBuf {
@@ -280,27 +357,13 @@ impl Browser {
         self.view.notice.set_visible(!text.is_empty());
     }
 
-    fn save(&self) {
-        // Another open window may have changed the bookmarks or been
-        // resized since this one opened. Only write our view preferences.
-        let persisted = Preferences::load();
-        let mut view = self.prefs.borrow().clone();
-        view.favorites = persisted.favorites;
-        view.width = persisted.width;
-        view.height = persisted.height;
-        // An older window changing its sort order must not undo a divider
-        // drag that was saved from a different Lumen window.
-        view.preview_width = persisted.preview_width;
-        if let Err(e) = config::save("lumen", &view) {
-            self.notice(&format!("Could not save Lumen preferences. {e}"));
-        }
-    }
-
-    fn save_divider(&self) {
-        let mut prefs = Preferences::load();
-        prefs.preview_width = self.prefs.borrow().preview_width;
-        if let Err(error) = config::save("lumen", &prefs) {
-            eprintln!("Lumen could not save the preview width. {error}");
+    fn save(&self, edit: impl FnOnce(&mut Preferences, &Preferences)) {
+        // Panes have independent live options. Persist only the group the
+        // user changed, retaining newer preferences in other tabs/windows.
+        let mut saved = Preferences::load();
+        edit(&mut saved, &self.prefs.borrow());
+        if let Err(e) = config::save("lumen", &saved) {
+            self.notice(&format!("{} {e}", tr("Could not save Lumen settings.")));
         }
     }
 
@@ -332,13 +395,30 @@ impl Browser {
         }
     }
 
+    // Mapping a previously hidden child while its parent is allocating
+    // can leave GtkPaned with its old bounds and an unmapped sidebar.
+    // Coalesce pane and window resize signals and use the final allocation.
+    fn queue_layout(self: &Rc<Self>) {
+        if self.layout_pending.replace(true) {
+            return;
+        }
+        glib::idle_add_local_once(glib::clone!(@weak self as browser => move || {
+            browser.layout_pending.set(false);
+            if !browser.closed.get() && browser.view.root.get_visible() {
+                browser.layout(browser.view.root.allocated_width());
+            }
+        }));
+    }
+
     fn layout(&self, width: i32) {
+        let width = self.visible_width(width);
         let prefs = self.prefs.borrow();
         let v = &self.view;
         // A size allocation can fire many times during a split-pane drag.
         // Visibility and styling change only across a width threshold or
         // when the user changes one of the three view switches.
-        let band = [590, 635, 695, 730, 790].partition_point(|&edge| width >= edge) as u8;
+        let band =
+            [340, 430, 520, 590, 635, 695, 730, 790].partition_point(|&edge| width >= edge) as u8;
         let mode = self.views.get().mode;
         let state = Some((band, prefs.preview, prefs.sidebar, mode));
         if self.layout_state.replace(state) == state {
@@ -348,23 +428,43 @@ impl Browser {
         self.compact.set(compact);
         // On a small window users can switch the side pane using F9 or F4
         // without allowing either one to squeeze out the file list.
-        let preview = prefs.preview && (!compact || !prefs.sidebar);
-        let places = prefs.sidebar;
+        let (places, preview) = if self.is_split() {
+            (
+                self.pane.side.get() == split::Side::Places && width >= 430,
+                self.pane.side.get() == split::Side::Preview && width >= 520,
+            )
+        } else {
+            (prefs.sidebar, prefs.preview && (!compact || !prefs.sidebar))
+        };
+        drop(prefs);
+        // The paned container still wraps Files when its first child is
+        // hidden. Never leave keyboard focus on a divider that disappeared.
+        if !places && v.places_split.is_focus() {
+            self.focus_files();
+        }
+        v.range.set_visible(width >= 340);
+        v.empty_bin.set_label(if width >= 430 {
+            tr("Empty Recycle Bin…")
+        } else {
+            ""
+        });
+        v.toggle.set_visible(width >= 430);
+        v.preview.set_visible(width >= 520);
+        v.forward.set_visible(width >= 340);
+        v.find.set_visible(width >= 340);
+        v.below
+            .set_label(if width >= 430 { tr("Subfolders") } else { "" });
         v.sidebar.set_visible(places);
         self.preview.root.set_visible(preview);
         view::state(&v.toggle, places);
         view::state(&v.preview, preview);
-        // The options button always exposes every layout. At narrow widths
-        // trade only the redundant shortcuts for a usable location field.
+        // F10 → View Options exposes every layout even when a narrow
+        // toolbar has no room for the Details and Icons shortcuts.
         for button in [&v.list, &v.grid] {
             button.set_visible(width >= 635);
         }
         view::state(&v.list, mode == views::Mode::Details);
         view::state(&v.grid, mode == views::Mode::Icons);
-        view::state(
-            &v.options,
-            !matches!(mode, views::Mode::Details | views::Mode::Icons),
-        );
         v.reload.set_visible(width >= 695);
         v.add.set_visible(width >= 635);
         v.bookmark.set_visible(width >= 590);
