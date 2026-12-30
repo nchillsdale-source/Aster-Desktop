@@ -2,11 +2,15 @@
 pub mod picker;
 pub(crate) mod preferences;
 pub(crate) mod reorder;
+pub(crate) mod symbolic;
 pub(crate) mod system_icons;
 pub(crate) mod window;
 use gtk::prelude::*;
 
 pub fn icon(name: &str, size: i32) -> gtk::Image {
+    if let Some(image) = symbolic::image(name, size) {
+        return image;
+    }
     if let Some(artwork) = system_icons::lookup(name) {
         return artwork.image(size);
     }
