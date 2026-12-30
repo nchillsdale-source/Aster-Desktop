@@ -63,6 +63,8 @@ const STYLE: &str = concat!(
     "\n",
     include_str!("../assets/widgets.css"),
     "\n",
+    include_str!("../assets/calculator.css"),
+    "\n",
     include_str!("../assets/terminal.css"),
     "\n",
     include_str!("../assets/layouts.css"),
@@ -80,6 +82,11 @@ const STYLE: &str = concat!(
     include_str!("../assets/agents.css"),
     "\n",
     include_str!("../assets/system.css"),
+    "\n",
+    include_str!("../assets/history.css"),
+    "\n",
+    include_str!("../assets/gaming.css"),
+    "\n",
     include_str!("../assets/task-manager.css"),
     "\n",
     include_str!("../assets/notifications.css"),
@@ -87,6 +94,10 @@ const STYLE: &str = concat!(
     include_str!("../assets/overview.css"),
     "\n",
     include_str!("../assets/portals.css"),
+    "\n",
+    include_str!("../assets/capture.css"),
+    "\n",
+    include_str!("../assets/lumen-preview.css"),
     "\n",
     include_str!("../assets/palette.css"),
     "\n",
@@ -112,6 +123,7 @@ pub(crate) fn launch_view(
 }
 
 fn create_shell(app: &gtk::Application) -> Rc<Shell> {
+    lumen::keep_folder_cache(app);
     install_styles();
     let window: gtk::Window = gtk::ApplicationWindow::new(app).upcast();
     window.set_title("Aster Desktop");
@@ -184,6 +196,13 @@ fn main() -> glib::ExitCode {
             glib::ExitCode::FAILURE
         };
     }
+    if arg == "--check-xwayland" && std::env::args_os().len() == 2 {
+        return if session::xwayland_live() {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
     if arg == "--check-login" {
         return if session::standalone() {
             glib::ExitCode::SUCCESS
@@ -196,8 +215,8 @@ fn main() -> glib::ExitCode {
         // connecting. It owns display rollback even if the GUI goes away.
         return crate::displays::preview_worker();
     }
-    if arg == "--files" {
-        return lumen::run();
+    if arg == "--files" || arg == "--lumen-tool" {
+        return lumen::run(arg == "--lumen-tool");
     }
     if arg == "--mcp" {
         // Do not initialize GTK, connect to Wayland or start a desktop
@@ -269,9 +288,27 @@ fn main() -> glib::ExitCode {
         for name in [
             "launcher",
             "palette",
+            "gaming-mode",
+            "performance-overlay",
             "overview",
             "window-next",
             "window-previous",
+            "window-tools",
+            "snap-zones",
+            "window-pin",
+            "tab-next",
+            "tab-previous",
+            "desktop-undo",
+            "zone-next",
+            "zone-1",
+            "zone-2",
+            "zone-3",
+            "zone-4",
+            "zone-5",
+            "zone-6",
+            "zone-7",
+            "zone-8",
+            "zone-9",
             "screenshot",
             "stop-capture",
             "session-menu",
@@ -293,12 +330,22 @@ fn main() -> glib::ExitCode {
                     match name {
                         "launcher" => shell.toggle(Page::Quick),
                         "palette" => shell.toggle(Page::Palette),
+                        "gaming-mode" => shell.toggle_gaming_mode(),
+                        "performance-overlay" => shell.toggle_performance_overlay(),
                         "overview" => shell.toggle(Page::Overview),
+                        "window-tools" | "snap-zones" => shell.show_setting(name),
+                        "window-pin" | "desktop-undo" | "tab-next" | "tab-previous" => {
+                            shell.window_action(name)
+                        }
+                        command if command.starts_with("zone-") => shell.window_action(command),
                         "window-next" | "window-previous" => {
                             shell.cycle_window(name == "window-previous")
                         }
                         "screenshot" => shell.capture_screen(),
-                        "stop-capture" => portals::stop(),
+                        "stop-capture" => {
+                            shell.hide_performance_overlay();
+                            portals::stop();
+                        }
                         "session-menu" => {
                             if session::standalone() {
                                 shell.toggle(Page::Quit);
@@ -357,6 +404,7 @@ fn main() -> glib::ExitCode {
             && std::env::var_os("ASTER_SAFE_MODE").is_none()
         {
             shell.startup_page(welcome);
+            shell.start_login_apps();
         }
         if action == "project" {
             let args = cmd.arguments();
@@ -369,6 +417,11 @@ fn main() -> glib::ExitCode {
         0
     });
     app.connect_shutdown(move |_| {
+        // Cancelling a capture normally restores a hidden HUD. During
+        // shutdown no new layer or sampling timer should be created.
+        if let Some(shell) = desktop.borrow().as_ref() {
+            shell.hide_performance_overlay();
+        }
         crate::portals::stop();
         crate::displays::shutdown();
         desktop.take();
