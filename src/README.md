@@ -4,7 +4,7 @@
 
 Aster Desktop runs the same Rust and GTK shell in three modes. [`./run`](../run) opens a window on the current Wayland desktop. `./run --nested` starts a private instance of Aster’s `aster-comp` compositor inside that desktop. The [standalone login](../docs/packaging.md) starts `aster-comp` under a session supervisor.
 
-This index follows the current source. See the [verification report](../docs/verification.md) for differences from the published Alpha. The [page catalog](shell/settings/catalog.rs) lists all 32 pages in seven Settings groups. The [page builder](shell/settings.rs) opens each page on demand. For an integration failure, look up the [shell tests](#integrated-shell-tests) and the [private Wayland harness](../tests/README.md#graphical-checks).
+This index follows the current source. See the [verification report](../docs/verification.md) for differences from the published Alpha. The [page catalog](shell/settings/catalog.rs) lists the pages in all seven Settings groups. The [page builder](shell/settings.rs) opens each page on demand. For an integration failure, look up the [shell tests](#integrated-shell-tests) and the [private Wayland harness](../tests/README.md#graphical-checks).
 
 - [Shell and Settings](#shell-and-settings)
 - [Projects and AI](#projects-and-ai)
@@ -27,6 +27,8 @@ This index follows the current source. See the [verification report](../docs/ver
 | [`config.rs`](config.rs) | Loads global and project preferences and replaces saved files atomically. |
 | [`config/setup.rs`](config/setup.rs) | Stages Quick Setup changes together, rolls back an incomplete commit and applies the new state only after saving. |
 | [`session.rs`](session.rs) | Distinguishes previews from a verified Aster login and selects normal or safe startup. |
+| [`session/lock_screen.rs`](session/lock_screen.rs) | Prepares a private PNG and the keyboard layout preference for the [lock screen](../docs/lock-screen.md). |
+| [`shell/session/lock_screen.rs`](shell/session/lock_screen.rs) | Builds the lock background preview and explains the sensor prompt. |
 | [`session/power.rs`](session/power.rs) | Checks idle protection and sends power requests to logind on a worker thread. |
 | [`nested.rs`](nested.rs) | Separates wallpaper, panel and overlays into Wayland layers so app windows can stack between them. |
 | [`nested/outputs.rs`](nested/outputs.rs) | Tracks the primary connector across display changes and rebuilds affected surfaces. |
@@ -76,8 +78,10 @@ This index follows the current source. See the [verification report](../docs/ver
 | [`ui.rs`](ui.rs) | Provides reusable GTK controls and reserves space for scrollbars beside content. |
 | [`ui/picker.rs`](ui/picker.rs) | Embeds folder, file and SVG selection in the active Aster window. |
 | [`ui/preferences.rs`](ui/preferences.rs) | Shares labeled choice groups, sliders and weak change observers between live preference editors. |
+| [`ui/preferences/font.rs`](ui/preferences/font.rs) | Filters font families in a keyboard-accessible popover sized to the available space. |
 | [`ui/reorder.rs`](ui/reorder.rs) | Tracks local drag gestures without exporting data to other applications. |
 | [`ui/system_icons.rs`](ui/system_icons.rs) | Loads and caches the SVG symbols used by the shell, tray and Settings. |
+| [`ui/symbolic.rs`](ui/symbolic.rs) | Tints the [Split View and Preview masks](../assets/lumen-controls/) at the current scale and foreground color. |
 | [`ui/window.rs`](ui/window.rs) | Shares Lumen’s title bar and window controls with Aster tools. |
 | [`accessibility.rs`](accessibility.rs) | Saves text size, high contrast and reduced motion together and preserves previous choices on failure. |
 | [`effects.rs`](effects.rs) | Resolves and saves the shared motion policy and sends it to Aster’s compositor. |
@@ -85,6 +89,7 @@ This index follows the current source. See the [verification report](../docs/ver
 | [`locale.rs`](locale.rs) | Manages display language, date order and week start for the current profile. |
 | [`locale/dates.rs`](locale/dates.rs) | Formats dates and clock periods independently of alarm scheduling. |
 | [`locale/spanish.rs`](locale/spanish.rs) | Supplies Spanish labels and guidance for the interface. |
+| [`locale/capture.rs`](locale/capture.rs) | Localizes the Print Screen chooser, recording states and annotation controls. |
 
 ### Settings backups
 
@@ -203,6 +208,7 @@ This index follows the current source. See the [verification report](../docs/ver
 | --- | --- |
 | [`launcher.rs`](launcher.rs) | Restores Start preferences, favorites and pins when the active project changes. |
 | [`launcher/catalog.rs`](launcher/catalog.rs) | Discovers installed apps through GIO, caches entries and ranks typed queries. |
+| [`launcher/folders.rs`](launcher/folders.rs) | Groups local applications by category and first letter for Start. |
 | [`launcher/browser.rs`](launcher/browser.rs) | Pages through search results and announces the keyboard selection. |
 | [`launcher/actions.rs`](launcher/actions.rs) | Anchors the shared Start and taskbar menus to the selected app. |
 | [`launcher/order.rs`](launcher/order.rs) | Persists one order for built-in tools and pinned apps using distinct identifiers. |
@@ -371,6 +377,19 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | [`layouts/xkb.rs`](layouts/xkb.rs) | Compiles proposed groups against system XKB data before applying changes. |
 | [`layouts/tests.rs`](layouts/tests.rs) | Checks variants, stale settings and four simultaneous groups. |
 | [`portals.rs`](portals.rs) | Ends active capture on lock or logout and stops a sharing test when it expires. |
+| [`portals/capture.rs`](portals/capture.rs) | Owns one confirmed capture at a time, the panel indicator and the lock and cancellation paths. |
+| [`portals/capture/chooser.rs`](portals/capture/chooser.rs) | Lists screens and windows and offers image and video modes, pointer visibility and delay. |
+| [`portals/capture/area.rs`](portals/capture/area.rs) | Maps mouse and keyboard selections onto the original pixels of a frozen display. |
+| [`portals/capture/preferences.rs`](portals/capture/preferences.rs) | Stores delay, recording frame rate and separate pointer defaults in Screen Sharing. |
+| [`portals/frames.rs`](portals/frames.rs) | Verifies the Wayland peer and receives image capture events off the GTK thread. |
+| [`portals/frames/sources.rs`](portals/frames/sources.rs) | Resolves the selected output or window again by compositor identity. |
+| [`portals/frames/buffer.rs`](portals/frames/buffer.rs) | Validates shared memory layouts and maps output rotations and reflections. |
+| [`portals/recording.rs`](portals/recording.rs) | Schedules frames in real time and stops safely when the selected source disappears. |
+| [`portals/recording/encoder.rs`](portals/recording/encoder.rs) | Encodes silent VP8 video on a worker with bounded input and shutdown. |
+| [`portals/recording/output.rs`](portals/recording/output.rs) | Stages private WebM clips and publishes completed files without replacing existing entries. |
+| [`portals/capture/tests.rs`](portals/capture/tests.rs) | Checks review, lock, cancellation, recording controls and compact layouts. |
+| [`portals/frames/tests.rs`](portals/frames/tests.rs) | Measures pixels, pointer visibility and orientation against real compositor output in a test session. |
+| [`portals/recording/tests.rs`](portals/recording/tests.rs) | Checks encoded clips, elapsed time, stop requests, output failures and source loss. |
 | [`portals/protocol.rs`](portals/protocol.rs) | Validates screen selections and PipeWire connections on a dedicated session bus connection. |
 | [`portals/view.rs`](portals/view.rs) | Shows portal support and offers screenshot and screen sharing checks. |
 
@@ -378,7 +397,7 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 
 [Lumen guide](../docs/lumen.md) · [Show File Thumbnails](../docs/lumen.md#show-file-thumbnails) · [Default Apps](../docs/default-apps.md)
 
-**Aster Settings → Apps & Tools → Lumen** and the **F10 → Show File Thumbnails** menu share a profile preference, enabled by default. Only visible local files enter the thumbnail queue. Each window has one thumbnail worker and an in-memory cache of up to 128 results. The selected-file preview pane has its own cancellation and size limits.
+**Aster Settings → Apps & Tools → Lumen** and the **F10 → Show File Thumbnails** menu share a profile preference, enabled by default. Only visible local files enter the thumbnail queue. Each visible pane has one thumbnail worker and an in-memory cache of up to 128 results. The selected-file preview pane has its own cancellation and size limits.
 
 Use the [private Wayland harness](../tests/README.md#graphical-checks) for graphical tests. Run `scripts/test-wayland thumbnail_lifecycle` for the list, grid and Settings switch, or `scripts/test-wayland lumen::preview::thumbnail` for isolated decoders. Recycle Bin tests must use temporary bins or the harness’s disposable home. Never run deletion tests against a real user’s bin.
 
@@ -389,6 +408,10 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`lumen.rs`](lumen.rs) | Starts Lumen as an independent Wayland file manager. |
 | [`lumen/view.rs`](lumen/view.rs) | Assembles the title bar, file views and adjustable preview pane. |
 | [`lumen/views.rs`](lumen/views.rs) | Stores layout, icon size and spacing preferences and switches the active file view. |
+| [`lumen/views/folders.rs`](lumen/views/folders.rs) | Keeps bounded per-folder layout preferences separate from the Lumen defaults. |
+| [`lumen/folder_sizes.rs`](lumen/folder_sizes.rs) | Schedules background folder totals and updates the visible listing. |
+| [`lumen/folder_sizes/cache.rs`](lumen/folder_sizes/cache.rs) | Shares watched directory totals and handles invalidation. |
+| [`lumen/folder_sizes/session.rs`](lumen/folder_sizes/session.rs) | Transfers valid totals and watches to the Aster shell between launches. |
 | [`lumen/views/controls.rs`](lumen/views/controls.rs) | Presents layout choices, shortcuts, size, spacing and reset controls in Lumen and Settings. |
 | [`lumen/input.rs`](lumen/input.rs) | Connects keyboard and pointer handlers once and saves deliberate divider moves. |
 | [`lumen/navigation.rs`](lumen/navigation.rs) | Keeps navigation history, selection and scroll position for each tab. |
@@ -397,8 +420,42 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`lumen/model.rs`](lumen/model.rs) | Performs bounded folder searches and sorts names in natural order. |
 | [`lumen/mount.rs`](lumen/mount.rs) | Detects bind mounts while walking folders for search or copy. |
 | [`lumen/devices.rs`](lumen/devices.rs) | Mounts and ejects drives and tracks tabs affected by removal. |
+| [`lumen/devices/space.rs`](lumen/devices/space.rs) | Queries drive capacity and available bytes asynchronously, rejecting stale mounts. |
+| [`lumen/dividers.rs`](lumen/dividers.rs) | Restores the Places and Preview widths, manages keyboard resizing and follows Settings changes. |
 | [`lumen/actions.rs`](lumen/actions.rs) | Routes file commands and rejects stale requests to open items. |
 | [`lumen/associations.rs`](lumen/associations.rs) | Offers a one-time file handler or an explicit change of default app. |
+
+### File Tools and split view
+
+| File | Responsibility |
+| --- | --- |
+| [`lumen/split.rs`](lumen/split.rs) | Pairs two browsers, tracks active-pane keyboard ownership and checks cross-pane transfers. |
+| [`lumen/tools.rs`](lumen/tools.rs) | Builds File Tools and validates each captured selection and destination before dispatch. |
+| [`lumen/settings.rs`](lumen/settings.rs) | Shares File Tools preferences and four fixed launch requests with searchable Aster Settings. |
+| [`lumen/network.rs`](lumen/network.rs) | Validates a server address and requests a runtime mount through KIO Fuse or GVfs. |
+| [`lumen/tags.rs`](lumen/tags.rs) | Displays accessible color markers and tracks tags through renames and moves. |
+| [`lumen/tags/store.rs`](lumen/tags/store.rs) | Serializes profile tag updates on a worker and preserves Unix filename bytes. |
+| [`lumen/tags/browser.rs`](lumen/tags/browser.rs) | Filters saved tags and reveals items in their original folders. |
+| [`lumen/shelf.rs`](lumen/shelf.rs) | Collects file identities across windows and reviews transfers without changing the clipboard. |
+| [`lumen/shelf/tests.rs`](lumen/shelf/tests.rs) | Tests shelf capacity, dismissal, stale selections and mixed-folder transfers. |
+| [`lumen/batch.rs`](lumen/batch.rs) | Snapshots a selection in listing order, presents the rename dialog and runs a reviewed batch. |
+| [`lumen/batch/editor.rs`](lumen/batch/editor.rs) | Updates the live name preview and explains blocked actions. |
+| [`lumen/batch/plan.rs`](lumen/batch/plan.rs) | Builds names and checks patterns, numbering, extensions and conflicts. |
+| [`lumen/batch/apply.rs`](lumen/batch/apply.rs) | Applies no-replace renames and accounts for rollback or partial failure. |
+| [`lumen/batch/fixture.rs`](lumen/batch/fixture.rs) | Shares disposable native-window test helpers for the file tools. |
+| [`lumen/batch/tests.rs`](lumen/batch/tests.rs) | Checks rename previews, conflicts, stale paths and rollback. |
+| [`lumen/archive.rs`](lumen/archive.rs) | Manages the archive viewer, cancellable loading and extraction. |
+| [`lumen/archive/catalog.rs`](lumen/archive/catalog.rs) | Verifies entry names, declared sizes, types and source identity. |
+| [`lumen/archive/reader.py`](lumen/archive/reader.py) | Reads ZIP and TAR streams inside the decoder sandbox, with no access to the destination. |
+| [`lumen/archive/extract.rs`](lumen/archive/extract.rs) | Stages private output below a pinned directory and publishes without replacing an existing folder. |
+| [`lumen/archive/viewer.rs`](lumen/archive/viewer.rs) | Handles directory navigation, archive-wide filtering, paging and selection. |
+| [`lumen/archive/tests.rs`](lumen/archive/tests.rs) | Covers archive formats, cancellation, damaged files and a sandboxed extraction. |
+| [`lumen/inspect.rs`](lumen/inspect.rs) | Runs cancellable checksums, disk usage and duplicate scans on workers. |
+| [`lumen/inspect/walk.rs`](lumen/inspect/walk.rs) | Bounds directory traversal and accounts for allocated space and file size. |
+| [`lumen/inspect/files.rs`](lumen/inspect/files.rs) | Computes digests and checks candidate duplicate groups byte for byte. |
+| [`lumen/inspect/results.rs`](lumen/inspect/results.rs) | Renders file verification, usage bars, drill-down and file groups. |
+| [`lumen/inspect/tests.rs`](lumen/inspect/tests.rs) | Checks byte comparisons, read limits, sparse content, identities and the inspection windows. |
+| [`lumen/tests/workbench.rs`](lumen/tests/workbench.rs) | Exercises pane focus, real transfers, tags, Settings, network cancellation and Spanish with larger text. |
 
 ### Icons and browser checks
 
@@ -414,6 +471,8 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`lumen/tests.rs`](lumen/tests.rs) | Exercises navigation, selection across pages and compact views. |
 | [`lumen/tests/associations.rs`](lumen/tests/associations.rs) | Tests one-time handlers, relocated trash and disconnected drives. |
 | [`lumen/tests/preview_width.rs`](lumen/tests/preview_width.rs) | Checks that selection changes and compact windows preserve the preferred pane width. |
+| [`lumen/tests/drag_selection.rs`](lumen/tests/drag_selection.rs) | Checks drag selection and file transfers in each view. |
+| [`lumen/tests/pointer.rs`](lumen/tests/pointer.rs) | Sends pointer and key sequences through the test compositor. |
 | [`lumen/tests/view_options.rs`](lumen/tests/view_options.rs) | Checks layouts, selection, keyboard targets, zoom and saved preferences across tabs. |
 | [`lumen/tests/tab_style.rs`](lumen/tests/tab_style.rs) | Checks the continuous tab highlight, title bar spacing and close target at two text sizes. |
 
@@ -439,9 +498,17 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`lumen/preview/inspect.rs`](lumen/preview/inspect.rs) | Inspects file types and limits text excerpts and folder counts. |
 | [`lumen/preview/process.rs`](lumen/preview/process.rs) | Passes one file handle to a restricted decoder and reaps cancelled helpers. |
 | [`lumen/preview/decode.rs`](lumen/preview/decode.rs) | Validates pixel buffers from FFmpeg and Poppler before passing them to GTK. |
+| [`lumen/preview/decode/jpeg.rs`](lumen/preview/decode/jpeg.rs) | Checks the primary JPEG header for Motion Photo and HDR gain map tags so Lumen can edit the still and protect the original. |
 | [`lumen/preview/thumbnail.rs`](lumen/preview/thumbnail.rs) | Checks the local filesystem, size and file identity before requesting a still, cover or first PDF page. |
 | [`lumen/preview/stage.rs`](lumen/preview/stage.rs) | Fits pictures, waveforms and text inside the width set by the user. |
 | [`lumen/preview/detail.rs`](lumen/preview/detail.rs) | Requests a larger image or PDF preview for zooming and panning. |
+| [`lumen/preview/detail/editor.rs`](lumen/preview/detail/editor.rs) | Shares crop, transforms, drawing, undo and preview gestures between Lumen and Screen Capture. |
+| [`lumen/preview/detail/editor/toolbar.rs`](lumen/preview/detail/editor/toolbar.rs) | Adapts editing controls and keyboard shortcuts to the active tool. |
+| [`lumen/preview/detail/editor/color.rs`](lumen/preview/detail/editor/color.rs) | Connects preset swatches, hex input and RGB sliders to a single brush color. |
+| [`lumen/preview/detail/editor/export.rs`](lumen/preview/detail/editor/export.rs) | Offers copy, save and save-as actions and handles errors in the editor. |
+| [`lumen/preview/detail/plan.rs`](lumen/preview/detail/plan.rs) | Applies edits at source resolution, independent of preview scaling. |
+| [`lumen/preview/detail/file.rs`](lumen/preview/detail/file.rs) | Checks the input identity and stages image files before publishing the edited pixels. |
+| [`lumen/preview/detail/screenshot.rs`](lumen/preview/detail/screenshot.rs) | Reviews unsaved screenshot pixels and offers explicit clipboard or file export. |
 | [`lumen/preview/player.rs`](lumen/preview/player.rs) | Handles playback, seeking and audio with at most one pending video frame. |
 | [`lumen/preview/tests.rs`](lumen/preview/tests.rs) | Checks preview limits, media controls and decoder cleanup. |
 
@@ -457,6 +524,11 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`widgets/model.rs`](widgets/model.rs) | Separates a reusable widget recipe from the position of each copy. |
 | [`widgets/layout.rs`](widgets/layout.rs) | Fits neighboring cards to the current canvas while preserving saved positions. |
 | [`widgets/views.rs`](widgets/views.rs) | Builds clocks, resource gauges, editable notes and text cards. |
+| [`widgets/calculator.rs`](widgets/calculator.rs) | Coordinates the keypad, editable expression, memory and history. |
+| [`widgets/calculator/engine.rs`](widgets/calculator/engine.rs) | Parses arithmetic and scientific expressions with depth and length limits. |
+| [`widgets/checklist.rs`](widgets/checklist.rs) | Keeps one list and draft per card. |
+| [`widgets/focus.rs`](widgets/focus.rs) | Updates each countdown and handles the end of a session. |
+| [`widgets/converter.rs`](widgets/converter.rs) | Converts quantities between compatible units. |
 | [`widgets/data.rs`](widgets/data.rs) | Shares system readings across widgets and expands live fields in custom text. |
 | [`widgets/editor.rs`](widgets/editor.rs) | Edits cards and saves templates for reuse across projects. |
 | [`widgets/activity.rs`](widgets/activity.rs) | Displays the active project’s agent queue. |
