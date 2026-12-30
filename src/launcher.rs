@@ -5,6 +5,7 @@
 pub(crate) mod actions;
 mod browser;
 mod catalog;
+mod folders;
 mod order;
 pub(crate) use order::Shortcut;
 mod pins;
@@ -74,6 +75,8 @@ struct Preferences {
     accent: Accent,
     search_bottom: bool,
     open_favorites: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_by: Option<folders::GroupBy>,
     keep_open: bool,
     // IDs survive display-name/localization changes. Missing apps simply
     // disappear from the list until reinstalled, retaining their stars.
