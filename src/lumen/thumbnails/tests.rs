@@ -57,6 +57,7 @@ fn fallback(browser: &Browser, path: &Path) {
     );
 }
 
+#[track_caller]
 fn frame(image: &Pixbuf, edge: i32, portrait: bool, color: [u8; 3]) {
     assert_eq!(
         (image.width(), image.height(), image.n_channels()),
@@ -201,7 +202,10 @@ fn thumbnail_lifecycle() {
     until(|| toggle.is_mapped() && toggle.is_active());
     browser.change(pending);
     until(|| cached(&stale) && state.busy.get());
-    frame(&icon(&browser, &stale), 48, false, [255, 0, 0]);
+    // Icons was selected for Gallery alone. A new folder starts in
+    // Details and must not inherit a 48px image from the previous grid.
+    assert!(browser.view.table.is_mapped());
+    frame(&icon(&browser, &stale), 22, false, [255, 0, 0]);
     let job = state.cancel.borrow().clone();
     toggle.set_active(false);
     until(|| idle() && !state.enabled());
@@ -220,7 +224,8 @@ fn thumbnail_lifecycle() {
     until(|| idle() && cached(&fresh));
     assert!(!cached(&stale));
     fallback(&browser, &plain);
-    frame(&icon(&browser, &fresh), 48, false, [0, 255, 0]);
+    assert!(browser.view.table.is_mapped());
+    frame(&icon(&browser, &fresh), 22, false, [0, 255, 0]);
     settings.close();
     browser.window.upgrade().unwrap().close();
     until(|| browser.closed.get());
@@ -330,10 +335,10 @@ fn thumbnail_gallery_retention() {
             !state.busy.get()
                 && state.delay.borrow().is_none()
                 && browser
-                    .thumbnail_rows()
+                    .visible_rows()
                     .is_some_and(|mut rows| rows.all(|row| state.displayed.borrow().contains(&row)))
         });
-        let rows = browser.thumbnail_rows().unwrap();
+        let rows = browser.visible_rows().unwrap();
         assert!(state.displayed.borrow().len() <= rows.count() + 2 * ROW_MARGIN as usize);
         assert!(state.cache.borrow().len() <= CACHE_LIMIT);
     };
