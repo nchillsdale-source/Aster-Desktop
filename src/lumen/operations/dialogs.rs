@@ -23,7 +23,7 @@ impl Operations {
         let icon = match id {
             "lumen-new-file" => "document-new-symbolic",
             "lumen-new-folder" => "folder-new-symbolic",
-            "lumen-rename" => "edit-rename-symbolic",
+            "lumen-rename" => "document-edit-symbolic",
             "lumen-move" => "edit-paste-symbolic",
             "lumen-restore" => "edit-undo-symbolic",
             "lumen-trash" | "lumen-empty-confirm" => "user-trash-symbolic",
