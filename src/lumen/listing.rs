@@ -1,7 +1,7 @@
-//! Only the active folder is watched. A burst of changes schedules one reload.
+//! Only the active folder has a listing monitor. A burst schedules one reload.
 //! Results from a previous tab, search or directory never touch the view.
 use super::*;
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::RangeInclusive};
 
 /// The paths and sort keys live on the Rust side. Limit GTK and the icon
 /// layout to one page, even in directories containing thousands of files.
@@ -9,6 +9,8 @@ pub(super) const PAGE: usize = 400;
 
 impl Browser {
     pub(super) fn cancel_scan(&self) {
+        self.folder_sizes.cancel();
+        self.drive_space.cancel_status();
         self.changed_during_scan.set(false);
         self.scan_departures.take();
         if let Some(source) = self.reload.borrow_mut().take() {
@@ -26,7 +28,11 @@ impl Browser {
     }
 
     pub(super) fn watch(self: &Rc<Self>) {
+        // Check the pane’s own flag. Its initial scan precedes window.show().
         self.stop_monitor();
+        if self.closed.get() || !self.view.root.get_visible() {
+            return;
+        }
         let dir = gio::File::for_path(self.folder());
         let Ok(monitor) =
             dir.monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
@@ -51,7 +57,7 @@ impl Browser {
     /// A busy download directory may change faster than the worker can
     /// enumerate it. Let it finish before considering one more scan. This
     /// keeps results visible under sustained writes and bounds queued work.
-    fn schedule_reload(self: &Rc<Self>) {
+    pub(super) fn schedule_reload(self: &Rc<Self>) {
         if self.current.borrow().is_some() {
             self.changed_during_scan.set(true);
         } else if self.reload.borrow().is_none() {
@@ -60,6 +66,7 @@ impl Browser {
                 glib::clone!(@weak self as browser => move || {
                     browser.reload.borrow_mut().take();
                     browser.refresh();
+                    browser.folder_sizes.wait_for_idle.set(true);
                 }),
             );
             self.reload.replace(Some(timer));
@@ -68,10 +75,15 @@ impl Browser {
 
     pub(super) fn refresh(self: &Rc<Self>) {
         self.remember();
+        self.find_devices();
+        self.refresh_space();
         self.scan();
     }
 
     pub(super) fn scan(self: &Rc<Self>) {
+        if self.closed.get() || !self.view.root.get_visible() {
+            return;
+        }
         self.cancel_scan();
         let token = Arc::new(AtomicBool::new(false));
         self.current.replace(Some(token.clone()));
@@ -119,6 +131,9 @@ impl Browser {
                         browser.detach_device(root);
                         return;
                     }
+                    if !place.within(&bin) {
+                        browser.restore_folder_sizes(place, &mut listing);
+                    }
                     let position = place
                         .selected
                         .first()
@@ -126,10 +141,12 @@ impl Browser {
                     browser.page.set(position.map_or(place.page, |i| i / PAGE));
                     drop(tabs);
                     browser.listing.replace(listing);
+                    browser.loaded.set(true);
                     if refresh_controls {
                         browser.location_controls();
                     }
                     browser.render();
+                    browser.refresh_status_space();
                 }
                 other => {
                     let why = match other {
@@ -144,6 +161,9 @@ impl Browser {
                     ));
                     browser.view.status.set_text(tr("Folder unavailable"));
                 }
+            }
+            if let Some((epoch, id)) = browser.pending_tool.take() {
+                browser.open_tool_when_ready(epoch, id);
             }
             if browser.changed_during_scan.replace(false) {
                 browser.schedule_reload();
@@ -168,6 +188,8 @@ impl Browser {
     }
 
     pub(super) fn clear(&self) {
+        self.loaded.set(false);
+        self.folder_sizes.cancel();
         self.rendering.set(true);
         self.thumbnails.reset();
         self.preview.stop();
@@ -237,38 +259,33 @@ impl Browser {
         }
         let mut restore = Vec::new();
         let mut cursor_index = 0;
+        let show_folder_sizes = self.folder_sizes.enabled.get() && !self.trash();
         for (index, entry) in listing.entries[offset..end].iter().enumerate() {
             let pixbuf = self.icons.borrow_mut().get(entry.icon, icon_size);
-            let size = if entry.folder || entry.link {
-                "—".into()
-            } else {
-                glib::format_size(entry.size).to_string()
-            };
-            let hint = entry.original.as_deref().map_or_else(
-                || display(&entry.path),
-                |original| format!("{} {}", tr("Restore to"), display(original)),
-            );
-            // GTK treats tooltip columns as Pango markup. Escape independently
-            // from the visible filename, which is always a plain text cell.
-            let tooltip = glib::markup_escape_text(&hint);
+            let size = entry.size_text(show_folder_sizes);
+            let kind = entry.kind_text();
+            // Keep the original name in column 1 for sorting and selection.
+            // Escape all filename content before decorating the display cell.
+            let (name, tooltip) = self.tags.row(place, entry);
             let iter = view.model.insert_with_values(
                 None,
                 &[
                     (0, &pixbuf),
                     (1, &entry.name),
                     (2, &size),
-                    (3, &entry.kind),
+                    (3, &kind),
                     (4, &entry.date()),
                     (5, &tooltip),
+                    (7, &name),
                 ],
             );
             if options.mode == views::Mode::Tiles {
                 // Don't build a description for other layouts. Use a
                 // separate text cell so long names can't hide metadata.
-                let details = if entry.folder || entry.link {
-                    entry.kind.clone()
+                let details = if entry.link || (entry.folder && !show_folder_sizes) {
+                    kind.to_owned()
                 } else {
-                    format!("{size} · {}", entry.kind)
+                    format!("{size} · {kind}")
                 };
                 view.model.set_value(&iter, 6, &details.to_value());
             }
@@ -329,16 +346,11 @@ impl Browser {
             }
         }
         view.paging.set_visible(total > PAGE);
-        view.range
-            .set_text(&format!("{}–{end} {} {total}", offset + 1, tr("of")));
+        let range = format!("{}–{end} {} {total}", offset + 1, tr("of"));
+        view.range.set_text(&range);
+        view.range.set_tooltip_text(Some(&range));
         view.previous.set_sensitive(offset != 0);
         view.next.set_sensitive(end < total);
-        view.space.set_text(
-            &listing
-                .available
-                .map(|n| format!("{} {}", glib::format_size(n), tr("free")))
-                .unwrap_or_default(),
-        );
         // Layout can resize the adjustment on the next frame. Reapply the
         // stored position after GTK knows the row heights.
         let scroll = place.scroll;
@@ -368,7 +380,26 @@ impl Browser {
         self.rendering.set(false);
         self.update_bin_action();
         self.selection_changed();
+        self.schedule_visible_rows();
+    }
+
+    /// Both features share GTK's visible range and scroll notifications,
+    /// but keep independent settings, workers and cancellation.
+    pub(super) fn schedule_visible_rows(self: &Rc<Self>) {
         self.schedule_thumbnails();
+        self.schedule_folder_sizes();
+    }
+
+    pub(super) fn visible_rows(&self) -> Option<RangeInclusive<i32>> {
+        let view = &self.view;
+        let (start, end) = if view.icons.is_mapped() {
+            view.icons.visible_range()?
+        } else if view.table.is_mapped() {
+            view.table.visible_range()?
+        } else {
+            return None;
+        };
+        Some(*start.indices().first()?..=*end.indices().first()?)
     }
 
     /// Place uses its first selected path to locate the right page after
@@ -441,6 +472,20 @@ impl Browser {
         self.operations.cut(actual, snapshot);
     }
 
+    /// A command can only apply to an entry on the visible page. Bound
+    /// menu and activation lookups even in a large recursive result set.
+    pub(super) fn visible_entry(&self, path: &Path) -> Option<std::cell::Ref<'_, model::Entry>> {
+        std::cell::Ref::filter_map(self.listing.borrow(), |listing| {
+            listing
+                .entries
+                .iter()
+                .skip(self.page.get() * PAGE)
+                .take(PAGE)
+                .find(|entry| entry.path == path)
+        })
+        .ok()
+    }
+
     /// A model row belongs to the displayed page. Keep pointer hit tests
     /// constant-time, including on pages far into large recursive searches.
     pub(super) fn entry_at(&self, row: &gtk::TreePath) -> Option<std::cell::Ref<'_, model::Entry>> {
@@ -476,6 +521,12 @@ impl Browser {
             1 => basename(&selection[0]),
             n => tr("{count} selected").replace("{count}", &n.to_string()),
         };
+        if let [path] = selection.as_slice() {
+            if let Some(color) = self.tags.label(&self.physical(path)) {
+                status.push_str("  ·  ");
+                status.push_str(color);
+            }
+        }
         if self.prefs.borrow().hidden && !self.trash() {
             status.push_str("  ·  ");
             status.push_str(tr("Hidden shown"));
