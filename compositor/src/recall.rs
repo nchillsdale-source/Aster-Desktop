@@ -4,13 +4,10 @@
 use super::{
     geometry::encode,
     placement::sequence,
-    protocol::{Zone, valid_id},
+    protocol::valid_id,
     reopen::{History, Saved},
 };
-use crate::shell::{
-    CosmicSurface, Shell, WorkspaceRestoreData,
-    layout::{floating::TiledCorners, is_dialog},
-};
+use crate::shell::{CosmicSurface, Shell, WorkspaceRestoreData, layout::is_dialog};
 use parking_lot::Mutex;
 use smithay::{desktop::layer_map_for_output, output::Output};
 use std::{
@@ -151,23 +148,14 @@ impl Recall {
         }
         let (x, w) = encode(geo.loc.x - area.loc.x, geo.size.w, area.size.w);
         let (y, h) = encode(geo.loc.y - area.loc.y, geo.size.h, area.size.h);
-        let adjusted = previous.was_snapped.and_then(|snap| snap.adjusted);
+        let adjusted = previous.was_snapped.and_then(|snap| snap.adjusted());
         let saved = Saved {
             app,
             output: output.name(),
             rect: adjusted.unwrap_or([x, y, w, h]),
             adjusted: adjusted.is_some(),
             maximized: previous.was_maximized,
-            snapped: previous.was_snapped.map(|snap| match snap.corner {
-                TiledCorners::Left => Zone::Left,
-                TiledCorners::Right => Zone::Right,
-                TiledCorners::Top => Zone::Top,
-                TiledCorners::Bottom => Zone::Bottom,
-                TiledCorners::TopLeft => Zone::TopLeft,
-                TiledCorners::TopRight => Zone::TopRight,
-                TiledCorners::BottomLeft => Zone::BottomLeft,
-                TiledCorners::BottomRight => Zone::BottomRight,
-            }),
+            snapped: previous.was_snapped.map(|snap| snap.saved_zone()),
             instance: None,
         };
         if self.recent.closed(number, saved)
