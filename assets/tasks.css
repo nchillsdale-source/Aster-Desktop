@@ -9,7 +9,7 @@
 }
 .task-strip button.task-item:hover { background: rgba(255,255,255,.095); }
 .task-strip button.task-item.missing { color: #a1a8b6; }
-.task-strip button.task-step { padding: 1px 2px; min-width: 0; min-height: 0; }
+.task-strip button.task-step { padding: 1px 2px; min-width: 20px; min-height: 22px; }
 .task-strip .task-title { font-size: 13px; font-weight: 500; }
 .task-strip .task-count {
     background-color: #323a49;
