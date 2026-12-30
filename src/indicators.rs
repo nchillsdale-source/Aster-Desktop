@@ -2,6 +2,7 @@
 //! In a normal Plasma preview the strip remains hidden, without even
 //! requesting the default session bus.
 
+mod artwork;
 mod bus;
 mod data;
 mod menu;
