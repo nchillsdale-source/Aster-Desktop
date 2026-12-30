@@ -8,7 +8,52 @@ With the desktop focused, press **Menu** or **Shift+F10** for the [desktop menu]
 
 **Home** has its own desktop. Each new [project](workspaces.md) starts with a clock, a system monitor and a blank quick note. Arrange cards, lock their positions and choose a different wallpaper in each project.
 
-Switching projects saves pending note text and cancels an unfinished drag. If a save fails, fix the reported storage problem and switch again. Aster keeps the edited desktop in memory for the retry.
+Switching projects saves pending widget edits and cancels an unfinished drag. If a save fails, fix the reported storage problem and switch again. Aster keeps the edited desktop in memory for the retry.
+
+## Desktop tools
+
+Open **Aster Settings → Desktop → Widgets** and select a tool from the [widget gallery](media/widgets-gallery.png) to add it to the current desktop. You can add more than one copy. Use **…** on the card or **On This Desktop → Edit** to change its name, size and accent. Each copy keeps its own data in the workspace profile. Removing a card also removes its saved data.
+
+[See all four tools on one desktop](media/widget-tools.png)
+
+### Checklist
+
+Type a task and press **Enter** or click **+**. New tasks appear at the top. Click a task or tab to its checkbox and press **Space** to mark it complete. The count updates without moving the row. Use **×** to remove a task. The undo arrow restores the last removal until the desktop is rebuilt.
+
+Each list remembers up to 100 tasks of 180 characters each, their checkmarks and the unfinished text in **New Task**. A checklist is a personal list. Adding an item here never starts an agent.
+
+### Focus Timer
+
+Press **Start** for 25 minutes of focus. Use **Pause** and **Resume** as needed. At the end of the interval the timer offers a five-minute break. Press **Start** when you want it to begin. The circular arrow resets the current interval and the skip button switches between focus and break.
+
+To change the defaults, open the card’s **…** menu and set **Focus Minutes** and **Break Minutes** to values from 1 to 99. A running or paused interval keeps its original length until reset. Time keeps passing during sleep and workspace switches. When the desktop is visible again, an expired timer offers the next interval and waits for you.
+
+A visible timer keeps counting down during **Gaming Mode**. A fullscreen game hides the timer and suspends its screen updates until you return.
+
+### Calculator
+
+| Standard keypad | Scientific keypad with **2nd** selected |
+| --- | --- |
+| [![Calculator with numbers, percentage, square root, memory and answer keys](media/calculator-basic.png)](media/calculator-basic.png) | [![Calculator showing twice pi and buttons for inverse trigonometry, powers and cube root](media/calculator-scientific.png)](media/calculator-scientific.png) |
+
+Type an expression in the display or use the keypad. Press **Enter** or **=** to save the result. **Escape** or **AC** clears the current calculation. **Ans** reuses the previous answer. Use a dot or comma for decimals and omit thousands separators. Click the copy button or press **Ctrl+C** in the display with no text selected to copy the result. With text selected, **Ctrl+C** copies the selection.
+
+- Try `200+10%` to add ten percent and get `220`, or `(3+4)*5` to get `35`.
+- After **Enter**, type an operator to keep calculating with the full result, or a digit to start fresh. For example, enter `1/3`, press **Enter**, then type `*3` and press **Enter** to get `1`.
+- Choose **ƒx** for scientific functions, then **2nd** for alternatives such as inverse trigonometry. **DEG** and **RAD** switch between degrees and radians. In degrees, `sin(30)` gives `0.5`.
+- **M+** adds the result to memory, **M−** subtracts it, **MR** recalls it and **MC** clears it.
+- **MR**, **Ans** and history insert a complete number at the cursor. If you enter `3` and recall `7`, the display shows `3×7`. To replace a number, select it first.
+- The history button opens the last 20 completed calculations. Select a row to reuse its result. Angle calculations show which mode you used. **Clear History** also clears **Ans**. Stored memory is separate.
+
+Each calculator saves its history, last answer, memory, keypad mode and angle setting in the current workspace. The unfinished expression stays in memory while you resize the card. It is left out of saved templates and calculation history. The display shows up to 15 significant digits for non-integer results.
+
+For very large or small numbers, type `1.2e-6` for 0.0000012. A calculation can contain up to 256 characters. **Outside number range** means a number is too large or too small to represent. **Undefined** can mean a function has no real answer for your input. For example, check the angle mode if a tangent is undefined.
+
+### Unit Converter
+
+Choose length, mass, temperature, speed, US liquid volume, data size or duration. Enter a number in the upper field and select the source and target units. The result updates as you type. For example, `25` °C gives `77` °F. The double arrow swaps the units and keeps your input. **Copy Result** copies the displayed number.
+
+Use a dot or comma as the decimal separator and omit thousands separators. The card remembers the last pair of units and the last valid quantity. For data sizes, decimal **GB** and binary **GiB** are separate choices.
 
 ## Live development widgets
 
@@ -64,7 +109,7 @@ Fields are case-sensitive and may be repeated. They expand only in the body of a
 - Choose **Clock**, **System Monitor** or **Quick Note** in the library for a ready-made widget. Drag the clock face or a card title to move it. Right-click the clock face to change its size or time format.
 - Type directly into a quick note. Aster saves changes after a short typing pause and flushes pending text on exit. Note content is local, unencrypted text.
 - During a drag only the selected widget moves. On release Aster looks for nearby open space. It keeps neighboring edges flush when necessary. On an overcrowded canvas widgets can overlap. Open **Widgets** and use **On This Desktop** to edit or remove a covered item.
-- Resizing the desktop temporarily adjusts colliding cards. Their saved anchors stay intact, so widening the window restores the original arrangement. **Lock Positions** disables manual dragging. It still allows temporary fitting and inline note edits.
+- Resizing the desktop or increasing text size temporarily adjusts colliding cards. Their saved positions stay intact, so restoring the original size restores the arrangement. **Lock Positions** disables manual dragging. It still allows temporary fitting and inline note edits.
 - Choose **Change Wallpaper** or right-click the desktop and choose **Wallpaper** for a still, an animated scene or your own SVG. Each workspace remembers its artwork, fit, frame rate, smoothing and pause state. Switching stops playback and cancels unfinished imports. The timeline starts at zero on return. [Wallpaper and motion](wallpapers.md)
 
 ## Reuse and share
@@ -90,7 +135,7 @@ The template library is a JSON array in `templates.json`. [The example library](
 | Plasma window or dedicated Aster login | `~/.config/aster-desktop/` |
 | Nested Aster via `./run --nested` | `~/.config/aster-desktop/nested/aster-desktop/` |
 
-If `XDG_CONFIG_HOME` is set, it replaces `~/.config`. Saving a template creates the directory and library. To share one recipe, copy only its JSON object into a new array. Your separate `desktop.json` includes live notes and personal layout settings.
+If `XDG_CONFIG_HOME` is set, it replaces `~/.config`. Saving a template creates the directory and library. To share one recipe, copy only its JSON object into a new array. Your separate `desktop.json` contains personal data in plain text, including notes, tasks, converter input, calculator history and layout settings. Keep that file private.
 
 Home keeps `desktop.json`, `wallpaper.json` and the imported `wallpaper.svg` directly in the configuration directory. Other projects use the same filenames under `projects/<id>/`, where `<id>` is the numeric key from `workspaces.json`. These files stay in Aster’s configuration directory when you rename a project. The project’s source folder stays untouched.
 
@@ -100,17 +145,18 @@ To import a library, close the widget picker. If `templates.json` is absent, cop
 
 | Key | Supported values |
 | --- | --- |
-| `kind` | `custom`, `note`, `clock` or `monitor` |
+| `kind` | `custom`, `note`, `clock`, `monitor`, `checklist`, `focus_timer`, `calculator` or `converter` |
 | `title` | A descriptive name. The editor accepts up to 52 characters. Clock names appear in the library. |
 | `text` | A custom widget's text or a note's initial contents. Use `\n` for a line break. |
 | `size` | `small`, `medium` or `large` |
 | `tint` | `peach`, `sky`, `mint` or `lilac` for the title icon |
 | `twenty_four_hour` | `true` or `false` for a clock, defaulting to `false` |
+| `durations` | Optional focus timer lengths in minutes, such as `{"focus": 25, "rest": 5}` |
 
 Custom widgets show up to two, three or five lines respectively, including wrapped lines. Quick notes scroll. A template contains no position. Aster selects a position independently for each copy.
 
 ## Maintenance
 
-In [the widget source](../src/widgets/), `model.rs` defines recipes and positions, `layout.rs` fits cards and `data.rs` expands fields. The live cards use `activity.rs`, `changes.rs`, `git.rs` and the event watcher in `watch.rs`.
+In [the widget source](../src/widgets/), `model.rs` defines recipes and positions, `layout.rs` fits cards and `data.rs` expands fields. The live cards use `activity.rs`, `changes.rs`, `git.rs` and the event watcher in `watch.rs`. The desktop tools live in `checklist.rs`, `focus.rs`, `converter.rs` and `calculator.rs`.
 
 Run `./dev cargo test --locked --bin aster-desktop widgets::` for unit checks. Use `scripts/test-wayland widgets::` for the [private Wayland tests](tray.md#wayland-test-harness) or `scripts/test-wayland --nested live_development` to exercise events, project switching and permission changes.
