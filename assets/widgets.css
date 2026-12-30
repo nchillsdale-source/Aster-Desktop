@@ -67,6 +67,8 @@ button.token { color: #ffbd98; font-size: 12px; padding: 6px; background: rgba(2
 button.token:hover { background: rgba(255,185,128,.17); }
 /* The development cards fit the smallest 246px recipe. Reserve space
  * for actions so long project names and code paths can ellipsize. */
+.widget.compact-development { padding: 9px 14px 11px; }
+.widget.compact-development #git-overview-status { font-size: 14px; }
 .queue-number { font-size: 24px; font-weight: 600; }
 button.widget-link {
     font-size: 12px;
@@ -81,3 +83,60 @@ button.widget-link:checked:disabled { color: #9199ab; background-color: rgba(255
 .changes-scope { font-size: 12px; color: #abb1bf; }
 .changes-action { font-size: 12px; font-weight: 500; }
 .changes-name { font-size: 13px; }
+/* Name, purpose and accent match the card created by the gallery.
+ * Natural wrapping keeps both columns available with larger type. */
+button.widget-utility-preset { padding: 11px 12px; }
+.widget-preset-name { font-size: 14px; font-weight: 600; }
+.widget-preset-hint { font-size: 12px; color: #ced4e1; }
+button.preset:focus, .widget button.widget-edit:focus,
+.widget.utility button:focus, .widget.utility checkbutton:focus,
+.widget.utility entry:focus {
+    box-shadow: inset 0 0 0 2px #ffbd98;
+}
+.widget.utility button.primary:focus {
+    box-shadow: inset 0 0 0 2px #ffffff, inset 0 0 0 4px #30201c;
+}
+/* Keep text and input boundaries legible over bright custom wallpapers. */
+.widget.utility, .widget.calculator-card { background: rgba(18,23,38,.94); }
+.widget.utility entry { padding: 7px 9px; border-color: #74819a; }
+.widget.utility button.secondary { padding: 7px 8px; }
+.widget.utility button.primary { padding: 7px 8px; }
+.widget.utility combobox button {
+    padding: 5px 8px;
+    background: #303746;
+    border: 1px solid #79859d;
+}
+.widget.utility combobox button:hover { background: #3c4556; }
+.widget-summary { color: #cdd3e0; font-size: 13px; }
+.widget-countdown {
+    font-size: 30px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+#widget-new-task, #widget-quantity { font-size: 14px; }
+#widget-converted { font-size: 15px; font-weight: 600; color: #f7f3ff; }
+.widget-output {
+    padding: 5px 9px;
+    border-radius: 9px;
+    background: #292f42;
+    border: 1px solid #74819a;
+}
+#widget-converted:focus { outline: 2px solid #ffbd98; outline-offset: 1px; }
+#widget-task { padding: 1px 4px; border-radius: 7px; }
+#widget-task:hover { background: rgba(255,255,255,.065); }
+#widget-task check { margin-right: 5px; }
+#widget-task:checked .checklist-text { color: #c5cddc; }
+#widget-remove-task { color: #d3d8e5; }
+#widget-remove-task:hover { color: #ffc7bf; background: rgba(245,136,125,.14); }
+
+button.widget-development-preset { padding: 10px 5px; }
+#widget-lock check, #widget-task check {
+    color: #ffffff;
+    background: #222938;
+    border: 1px solid #98a6bf;
+}
+#widget-lock check:checked, #widget-task check:checked {
+    background: #245748;
+    border-color: #90dec8;
+}
+#widget-lock:focus { box-shadow: inset 0 0 0 2px #ffbd98; }
