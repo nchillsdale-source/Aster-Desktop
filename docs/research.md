@@ -1,4 +1,4 @@
-# Aster Desktop 1.0 Alpha 2 maintainer references
+# Aster Desktop 1.0 Alpha 3 maintainer references
 
 Use this guide to trace a change from Aster’s implementation to its upstream specification and choose a regression check. The [development guide](development.md) covers the build and private Wayland test environment.
 
