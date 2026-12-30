@@ -27,6 +27,8 @@
 .panel-hours { font-size: 13px; font-weight: 600; }
 .panel-date { font-size: 11px; color: #c1c5d4; }
 .desktop-panel button.capturing { background: #624535; }
+/* The reveal target keeps receiving pointer crossings while the panel is
+   hidden. Leave the desktop or application underneath it fully visible. */
 window.layer-window, .layer-stage, .panel-hit, .panel-hit > revealer { background: transparent; }
 .desktop-panel.at-top {
     border-top: none;
@@ -68,7 +70,6 @@ window.layer-window, .layer-stage, .panel-hit, .panel-hit > revealer { backgroun
 .desktop-panel.custom-weight .task-title,
 .desktop-panel.custom-weight .panel-hours,
 .desktop-panel.custom-weight .panel-date { font-weight: inherit; }
-.panel-hit.hidden-edge { background-color: rgba(255,192,161,.54); border-radius: 4px; }
 /* Shared controls built in ui/preferences.rs. Keep matching sizes and
  * focus feedback in right-click editors and the embedded Settings pages. */
 .pref-caption { font-size: 14px; }
@@ -114,3 +115,28 @@ scale.pref-adjustment:disabled { opacity: .45; }
     background-color: rgba(255,179,139,.13);
     box-shadow: inset 0 0 0 2px #ffb38b;
 }
+
+/* Passive previews share the panel hint layer. No background outside the
+ * rounded cards and no input region covering the user's application. */
+#task-window-previews {
+    padding: 10px;
+    color: #f5f7fd;
+    background: #202530;
+    border: 1px solid #505767;
+    border-radius: 12px;
+}
+#task-window-previews .task-preview-title {
+    font-weight: 600;
+    font-size: 13px;
+}
+#task-window-previews .task-preview-meta {
+    color: #ffbd99;
+    font-size: 13px;
+}
+#task-window-previews .task-preview-image { background: #0d1016; }
+
+/* Font results keep the same type scale and contrast as the editor. */
+.font-family-list.view { background-color: #20232e; color: #f6f6f7; }
+.font-family-list.view:hover { background-color: #303443; }
+.font-family-list.view:selected { background-color: #554039; color: #ffe5d6; }
+.font-family-list.view:focus { outline-color: #ffc39e; outline-style: solid; outline-width: 1px; }
