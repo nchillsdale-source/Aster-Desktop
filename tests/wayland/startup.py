@@ -10,6 +10,9 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -25,6 +28,146 @@ PROFILE = Path("/case/fixture/config/aster-desktop/nested")
 SETTINGS = PROFILE / "aster-desktop"
 REPORT = RUNTIME / "mapped-client"
 BRIDGE = RUNTIME / "aster-desktop/nested.sock"
+
+
+def video_bridge_check(display):
+    # Exercise the actual packaged ExecCondition against the private X server.
+    # systemd's ':' command prefix leaves the Bash variables unexpanded.
+    unit = Path("/case/bin/50-aster-xwayland.conf").read_text()
+    shell, flag, script = shlex.split(unit.split("ExecCondition=:", 1)[1].replace("\\\n", " "))
+    # The seat mounts the candidate under /case, while /usr may contain
+    # an older Aster or none at all. Always exercise the packaged fallback,
+    # including on developer machines with the optional X11 tools installed.
+    installed = "/usr/libexec/aster-desktop/dist/aster-desktop"
+    candidate = ROOT / "dist/aster-desktop"
+    xdpyinfo = "/usr/bin/xdpyinfo"
+    missing = "/case/bin/absent-xdpyinfo"
+    assert script.count(installed) == 1 and os.access(candidate, os.X_OK)
+    assert xdpyinfo in script and not Path(missing).exists()
+    script = script.replace(installed, shlex.quote(str(candidate)))
+    checks = {"Aster fallback": script.replace(xdpyinfo, missing)}
+    if os.access(xdpyinfo, os.X_OK):
+        checks["xdpyinfo"] = script
+    for desktop, value, expected in (
+        ("Aster", display, 0 if display else 1),
+        ("Aster:Other", ":987654321", 1),
+        ("Aster", "localhost:0", 1),
+        ("KDE", None, 0),
+        ("GNOME", None, 0),
+    ):
+        env = {"XDG_CURRENT_DESKTOP": desktop}
+        if value:
+            env["DISPLAY"] = value
+        for probe, condition in checks.items():
+            result = subprocess.run([shell, flag, condition], env=env, timeout=5)
+            assert result.returncode == expected, (probe, desktop, value, result.returncode)
+
+
+def workspace_titles():
+    """Read one ext_foreign_toplevel_list_v1 snapshot from the inner seat.
+
+    GTK's X11 window stack must include the bridge. Only Wayland's workspace
+    list can tell us whether Aster also displayed the invisible proxy.
+    """
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    display = os.environ["WAYLAND_DISPLAY"]
+    assert runtime.parent == RUNTIME and re.fullmatch(r"aster\.\w{8}", runtime.name)
+    assert re.fullmatch(r"wayland-\d+", display)
+    with socket.socket(socket.AF_UNIX) as client, client.makefile("rb") as reader:
+        client.settimeout(1.5)
+        client.connect(str(runtime / display))
+
+        # These two interfaces pass no file descriptors. Read only the
+        # registry and window titles, without a new Python Wayland dependency.
+        def send(obj, opcode, payload):
+            client.sendall(struct.pack("=II", obj, (8 + len(payload)) << 16 | opcode) + payload)
+
+        def roundtrip(callback):
+            send(1, 0, struct.pack("=I", callback))  # wl_display.sync
+            while True:
+                obj, header = struct.unpack("=II", reader.read(8))
+                opcode, size = header & 0xffff, header >> 16
+                assert size >= 8 and size % 4 == 0
+                payload = reader.read(size - 8)
+                assert len(payload) == size - 8
+                assert (obj, opcode) != (1, 0), f"Wayland error: {payload!r}"
+                if obj == callback:
+                    return
+                yield obj, opcode, payload
+
+        interface = b"ext_foreign_toplevel_list_v1\0"
+        send(1, 1, struct.pack("=I", 2))  # wl_display.get_registry
+        name = None
+        for obj, opcode, payload in roundtrip(3):
+            if (obj, opcode) == (2, 0) and payload[8:].startswith(interface):
+                name, = struct.unpack_from("=I", payload)
+        assert name is not None, "No foreign toplevel list on the inner seat"
+        send(2, 0, struct.pack("=II", name, len(interface))
+             + interface + bytes(-len(interface) % 4) + struct.pack("=II", 1, 4))
+        windows = {}
+        for obj, opcode, payload in roundtrip(5):
+            if (obj, opcode) == (4, 0):  # list.toplevel
+                handle, = struct.unpack("=I", payload)
+                windows[handle] = ""
+            elif obj in windows and opcode == 0:  # handle.closed
+                del windows[obj]
+            elif obj in windows and opcode == 2:  # handle.title
+                windows[obj] = payload[4:].split(b"\0", 1)[0].decode()
+        return set(windows.values())
+
+
+def video_bridge_windows(Gtk, settle):
+    """Exercise the bridge's X properties without starting a screen share."""
+    normal = Gtk.Window(title="Aster bridge control")
+    proxy = Gtk.Window(title="Aster bridge proxy")
+    remap = Gtk.Window(title="Aster remapped bridge proxy")
+    try:
+        for window in (normal, proxy, remap):
+            window.set_wmclass("xwaylandvideobridge", "xwaylandvideobridge")
+            window.set_default_size(360, 200)
+        normal.show_all()
+        settle(350)
+        for window in (proxy, remap):
+            window.set_decorated(False)
+            window.set_accept_focus(False)
+            window.set_focus_on_map(False)
+            window.set_skip_taskbar_hint(True)
+            window.realize()
+        proxy.get_window().set_opacity(0.0)
+        proxy.show_all()
+        settle(400)
+        stack = {w.get_xid() for w in normal.get_screen().get_window_stack()}
+        for window in (normal, proxy):
+            native = window.get_window()
+            assert native.get_xid() in stack and native.is_viewable(), window.get_title()
+        assert not proxy.is_active(), "Transparent bridge stole X focus"
+        titles = workspace_titles()
+        assert normal.get_title() in titles, ("Visible window wrongly excluded", titles)
+        assert proxy.get_title() not in titles, ("Capture proxy on workspace", titles)
+
+        # First map this XID as a visible window. Unmapping it leaves a
+        # pending placement that must not reappear when it becomes a proxy.
+        remap.show_all()
+        settle(350)
+        xid = remap.get_window().get_xid()
+        assert remap.get_title() in workspace_titles(), "Opaque window excluded"
+        remap.hide()
+        settle(220)
+        assert remap.get_title() not in workspace_titles(), "Window never unmapped"
+        remap.get_window().set_opacity(0.0)
+        remap.show_all()
+        settle(350)
+        assert remap.get_window().get_xid() == xid and remap.get_window().is_viewable()
+        assert xid in {w.get_xid() for w in normal.get_screen().get_window_stack()}
+        titles = workspace_titles()
+        assert remap.get_title() not in titles, ("Remapped proxy on workspace", titles)
+        assert normal.get_title() in titles and not remap.is_active()
+        print("Passed XWayland bridge enumeration and workspace exclusion", flush=True)
+    finally:
+        remap.destroy()
+        proxy.destroy()
+        normal.destroy()
+        settle(200)
 
 
 def x11_client():
@@ -57,6 +200,7 @@ def x11_client():
         settle(220)
 
     assert rectangles[0][2] > 450 and rectangles[0] == rectangles[1], rectangles
+    video_bridge_windows(Gtk, settle)
     report = REPORT.with_suffix(".tmp")
     report.write_text(os.environ["DISPLAY"])
     report.rename(REPORT)
@@ -265,6 +409,7 @@ while connection.recv(4096):
                 assert live("Xwayland")
             else:
                 assert display is None and not live("Xwayland")
+            video_bridge_check(display)
             if label in ("early-exit", "no-notification"):
                 assert (probe / "started").exists()
                 if label == "no-notification":
