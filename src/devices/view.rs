@@ -1,7 +1,7 @@
 //! One short-lived controller per Settings page. An unmap cancels pending
 //! discovery, drops the device list and invalidates old confirmation rows.
 use super::{bluetooth, model::*, network};
-use crate::ui;
+use crate::{locale::tr, ui};
 use gio::prelude::*;
 use glib::clone;
 use gtk::prelude::*;
@@ -31,25 +31,28 @@ pub(super) fn page(screen: Screen, caption: &str) -> gtk::Widget {
 pub(super) fn with_session(screen: Screen, caption: &str, session: Session) -> gtk::Widget {
     let body = ui::vbox(14);
     body.style_context().add_class("devices");
+    if matches!(screen, Screen::Audio) {
+        body.add(&super::audio::mixer::widget(session.clone()));
+    }
     let header = ui::hbox(14);
     let summary = ui::vbox(5);
-    summary.add(&ui::paragraph(caption, "pref-help"));
+    summary.add(&ui::paragraph(tr(caption), "pref-help"));
     let status = ui::hbox(7);
     let spinner = gtk::Spinner::new();
     spinner.set_widget_name("devices-busy");
     spinner.set_no_show_all(true);
     status.add(&spinner);
-    let notice = ui::paragraph("Reading devices…", "device-status");
+    let notice = ui::paragraph(tr("Reading devices…"), "device-status");
     notice.set_widget_name("devices-status");
     status.pack_start(&notice, true, true, 0);
     summary.add(&status);
     header.pack_start(&summary, true, true, 0);
-    let hide = ui::button("Hide Nearby", "secondary");
+    let hide = ui::button(tr("Hide Nearby"), "secondary");
     hide.set_widget_name("devices-hide-nearby");
     hide.set_valign(gtk::Align::Start);
     hide.set_no_show_all(true);
     header.add(&hide);
-    let refresh = ui::button("Refresh", "secondary");
+    let refresh = ui::button(tr("Refresh"), "secondary");
     let icon = ui::icon("view-refresh-symbolic", 16);
     icon.set_margin_end(6);
     refresh.set_image(Some(&icon));
@@ -167,7 +170,7 @@ impl View {
         // Authorization agents are separate Wayland clients. The
         // compositor gives them keyboard focus while this page stays
         // mapped. Never guess which window is a prompt by its title.
-        self.status(caption, false);
+        self.status(tr(caption), false);
         self.spinner.show();
         self.spinner.start();
         if action.is_some() {
@@ -220,21 +223,27 @@ impl View {
             }
             let Ok(reply) = result else {
                 view.forget_nearby();
-                view.status("Could not read devices. Try Refresh.", true);
+                view.status(tr("Could not read devices. Try Refresh."), true);
                 return;
             };
             view.hide.set_visible(reply.session.scanned.is_some());
             view.session.replace(reply.session);
             match reply.notice {
                 Some(Err(message)) => {
-                    view.status(message, true);
+                    view.status(tr(message), true);
                     reveal(&view.notice);
                 }
-                Some(Ok(message)) => view.status(message, false),
+                Some(Ok(message)) => view.status(tr(message), false),
                 None => {
                     let snapshot = glib::DateTime::now_local()
-                        .map(|dt| format!("Last checked at {}", crate::locale::timestamp(&dt)))
-                        .unwrap_or_else(|_| "Current Snapshot".into());
+                        .map(|dt| {
+                            format!(
+                                "{} {}",
+                                tr("Last checked at"),
+                                crate::locale::timestamp(&dt)
+                            )
+                        })
+                        .unwrap_or_else(|_| tr("Current Snapshot").into());
                     view.status(&snapshot, false);
                 }
             }
@@ -250,10 +259,10 @@ impl View {
         block.set_spacing(11);
         let heading = ui::hbox(9);
         heading.add(&ui::icon(card.icon, 22));
-        heading.pack_start(&ui::paragraph(&card.title, "pref-title"), true, true, 0);
+        heading.pack_start(&ui::paragraph(tr(&card.title), "pref-title"), true, true, 0);
         block.add(&heading);
         if let Some(note) = card.note {
-            block.add(&ui::paragraph(note, "pref-help"));
+            block.add(&ui::paragraph(tr(note), "pref-help"));
         }
         if let Some((percent, state)) = card.charge {
             // Keep charge and estimate readable as text without adding
@@ -267,7 +276,7 @@ impl View {
             gauge.add_offset_value("full", 100.);
             gauge.set_value(percent.into());
             gauge.set_widget_name("devices-battery");
-            accessible(&gauge, "Battery Charge");
+            accessible(&gauge, tr("Battery Charge"));
             block.add(&gauge);
         }
         // Radios can return long lists. Keep active devices and the first
@@ -277,7 +286,7 @@ impl View {
         self.rows(&block, &card.title, rows.by_ref().take(visible));
         if rows.len() != 0 {
             let count = rows.len();
-            let expander = gtk::Expander::new(Some(&format!("{count} more options")));
+            let expander = gtk::Expander::new(Some(&format!("{count} {}", tr("more options"))));
             expander.set_widget_name("devices-more");
             let extra = ui::vbox(11);
             extra.set_margin_top(9);
@@ -326,18 +335,18 @@ impl View {
         confirmation.style_context().add_class("device-confirm");
         // Identical names can advertise different security or refer to
         // different adapters. Keep the full context in the confirmation.
-        let summary = format!("{card} · {}\n{}", row.title, row.detail);
+        let summary = format!("{} · {}\n{}", tr(card), row.title, row.detail);
         for control in row.controls {
             if let Some((current, min)) = control.level {
                 self.slider(block, &row.title, current, min, control.action);
                 continue;
             }
-            let button = ui::button(control.label, "device-action");
+            let button = ui::button(tr(control.label), "device-action");
             button.set_valign(gtk::Align::Center);
             if matches!(control.label, "Disconnect" | "Turn Off") {
                 button.style_context().add_class("device-off");
             }
-            accessible(&button, &format!("{} · {}", control.label, row.title));
+            accessible(&button, &format!("{} · {}", tr(control.label), row.title));
             let name = summary.clone();
             let verb = match (control.label, card) {
                 ("Use", "Microphone") => "Use Microphone",
@@ -376,9 +385,9 @@ impl View {
         }
         let text = ui::vbox(5);
         text.add(&ui::paragraph(name, "pref-title"));
-        text.add(&ui::paragraph(reason, "pref-help"));
+        text.add(&ui::paragraph(tr(reason), "pref-help"));
         let buttons = ui::hbox(8);
-        let cancel = ui::button("Cancel", "secondary");
+        let cancel = ui::button(tr("Cancel"), "secondary");
         cancel.set_widget_name("device-cancel");
         cancel.connect_clicked(clone!(@weak area, @weak origin => move |button| {
             if button.is_mapped() {
@@ -387,9 +396,9 @@ impl View {
             }
         }));
         ui::picker::bind_cancel(&cancel);
-        let apply = ui::button(label, "primary");
+        let apply = ui::button(tr(label), "primary");
         apply.set_widget_name("device-confirm");
-        accessible(&apply, &format!("Confirm {label} · {name}"));
+        accessible(&apply, &format!("{} {} · {name}", tr("Confirm"), tr(label)));
         apply.connect_clicked(clone!(@weak self as view, @weak area => move |button| {
             if button.is_mapped() && button.is_sensitive() && view.pending.upgrade().as_ref()==Some(&area) {
                 view.request(Some(action.clone()));
@@ -420,26 +429,26 @@ impl View {
         scale.set_draw_value(false);
         let initial = current.clamp(u16::from(min), 100);
         scale.set_value(initial.into());
-        accessible(&scale, &format!("{title} · percent"));
+        accessible(&scale, &format!("{title} · {}", tr("percent")));
         let stage = ui::label(
-            if current == initial {
+            tr(if current == initial {
                 "Current"
             } else {
                 "Draft"
-            },
+            }),
             "pref-help",
         );
         stage.set_width_chars(7);
         stage.set_xalign(1.);
-        let reset = ui::icon_button("edit-undo-symbolic", "Reset Draft Level");
-        accessible(&reset, &format!("Reset Level · {title}"));
+        let reset = ui::icon_button("edit-undo-symbolic", tr("Reset Draft Level"));
+        accessible(&reset, &format!("{} · {title}", tr("Reset Level")));
         reset.set_sensitive(false);
         reset.connect_clicked(clone!(@weak scale => move |_| scale.set_value(initial.into())));
         let level_label = move |percent: u16| {
             if percent == current {
                 format!("{percent}%")
             } else {
-                format!("Set {percent}%")
+                format!("{} {percent}%", tr("Set"))
             }
         };
         let set = ui::button(&level_label(initial), "device-action");
@@ -448,7 +457,7 @@ impl View {
         scale.connect_value_changed(clone!(@weak set, @weak reset, @weak stage => move |scale| {
             let percent = scale.value().round() as u8;
             let changed = u16::from(percent) != current;
-            stage.set_text(if changed { "Draft" } else { "Current" });
+            stage.set_text(tr(if changed { "Draft" } else { "Current" }));
             reset.set_sensitive(u16::from(percent) != initial);
             set.set_label(&level_label(u16::from(percent)));
             set.set_sensitive(changed);
