@@ -135,6 +135,9 @@ pub struct Settings {
     pub hit_area: i32,
     pub animate: bool,
     pub group: bool,
+    // A local opt-in to reading a transient, in-memory thumbnail. Do
+    // not import this permission from a portable layout backup.
+    pub live_previews: bool,
     // Local preview preference. Version 1 layout backups never contain
     // launch history and must not change this machine's tracking choice.
     pub preview_apps: bool,
@@ -171,6 +174,7 @@ impl Default for Settings {
             hit_area: 4,
             animate: true,
             group: true,
+            live_previews: false,
             preview_apps: true,
             search: true,
             projects: true,
