@@ -33,6 +33,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str, compact: bool, empty: bool) -> Self {
+        Self::with_language(name, compact, empty, false)
+    }
+
+    fn with_language(name: &str, compact: bool, empty: bool, spanish: bool) -> Self {
         assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
         assert_eq!(
             env::var("ASTER_TEST_OUTPUT").as_deref(),
@@ -105,6 +109,14 @@ impl Fixture {
             &serde_json::json!({"width":width,"height":height}),
         )
         .unwrap();
+        if spanish {
+            crate::config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+            crate::locale::initialize();
+            shell.show_setting("accessibility");
+            pump(140);
+            click(&shell, "access-size-125");
+            click(&shell, "access-contrast");
+        }
         shell.show_setting("default-apps");
         let scene = Self {
             shell,
@@ -222,8 +234,10 @@ fn default_apps_scope() {
     assert!(!button(&f.shell, "default-review-Compass.desktop").is_sensitive());
     screenshot(&f.shell, "default-apps-choose");
     f.review("Atlas");
+    assert!(f.check(0).is_focus());
     let old = button(&f.shell, "default-apps-confirm");
     click(&f.shell, "default-apps-cancel");
+    assert!(button(&f.shell, "default-review-Atlas.desktop").is_focus());
     old.clicked();
     assert_eq!(fs::read_to_string(&f.file).unwrap(), f.initial);
     f.review("Atlas");
@@ -339,4 +353,26 @@ fn default_apps_missing() {
     });
     assert!(named(&f.shell, "default-apps-confirm").is_none());
     assert_eq!(fs::read_to_string(&f.file).unwrap(), other);
+}
+
+#[test]
+#[ignore = "private D-Bus and XDG fixture only"]
+fn default_apps_spanish() {
+    let f = Fixture::with_language("apps-spanish", true, false, true);
+    assert_eq!(f.current("browser"), "Compass");
+    assert_eq!(
+        button(&f.shell, "default-choose-browser")
+            .label()
+            .as_deref(),
+        Some("Elegir")
+    );
+    screenshot(&f.shell, "default-apps-es");
+    f.choose("email");
+    f.review("Courier");
+    assert_eq!(f.check(0).label().as_deref(), Some("Enlaces de correo"));
+    assert!(f.check(0).is_focus());
+    screenshot(&f.shell, "default-apps-review-es");
+    click(&f.shell, "default-apps-cancel");
+    assert!(button(&f.shell, "default-review-Courier.desktop").is_focus());
+    assert_eq!(fs::read_to_string(&f.file).unwrap(), f.initial);
 }
