@@ -21,9 +21,10 @@ pub(super) enum Group {
     Accessibility,
     Language,
     Lumen,
+    LockScreen,
 }
 
-pub(super) const GROUPS: [Group; 10] = [
+pub(super) const GROUPS: [Group; 11] = [
     Group::Taskbar,
     Group::Menu,
     Group::Terminal,
@@ -34,6 +35,7 @@ pub(super) const GROUPS: [Group; 10] = [
     Group::Accessibility,
     Group::Language,
     Group::Lumen,
+    Group::LockScreen,
 ];
 
 impl Group {
@@ -68,6 +70,10 @@ impl Group {
                 "Desktop Effects",
                 "Window motion, drag opacity and animation styles",
             ),
+            Self::LockScreen => (
+                "Lock Screen Keyboard",
+                "Show the keyboard layout while unlocking",
+            ),
             Self::Lumen => ("Lumen File Views", "Layout, icon sizes and spacing"),
             Self::Windows => (
                 "Tool Windows",
@@ -89,6 +95,7 @@ impl Group {
             Self::Effects => &["desktop-effects"],
             Self::Mouse => &["mouse"],
             Self::Lumen => &["lumen-views"],
+            Self::LockScreen => &["lock-screen"],
             Self::Windows => &[
                 "agents-window",
                 "settings-window",
@@ -211,6 +218,7 @@ const MENU: Rules = &[
     ("open_favorites", Switch),
     ("keep_open", Switch),
 ];
+const MENU_GROUP: Rules = &[("group_by", Word(&["category", "initial"]))];
 const TERMINAL: Rules = &[
     ("width", Range(25, 100)),
     ("height", Range(20, 100)),
@@ -282,30 +290,40 @@ fn rules(file: &str) -> impl Iterator<Item = &'static (&'static str, Kind)> {
         "desktop-effects" => EFFECTS,
         "mouse" => MOUSE,
         "lumen-views" => LUMEN,
+        // A lock picture is private and device authentication is never portable.
+        "lock-screen" => &[("show_layout", Switch)],
         "language" => LANGUAGE,
         f if Group::Windows.files().contains(&f) => FRAME,
         _ => &[],
     };
-    base.iter().chain(if file == "taskbar" {
-        BAR_APPEARANCE
-    } else {
-        &[]
+    base.iter().chain(match file {
+        "taskbar" => BAR_APPEARANCE,
+        "launcher" => MENU_GROUP,
+        _ => &[],
     })
 }
 
 pub(super) type Fields = BTreeMap<String, Value>;
 
-/// Earlier v1 files have the complete original taskbar schema. Only
-/// migrate that exact shape, including in pending transactions and undo
+/// Earlier v1 files have the original taskbar and launcher schemas. Only
+/// migrate exact shapes, including in pending transactions and undo
 /// snapshots. Any partial set of new fields still fails validation.
 fn read_settings<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<BTreeMap<String, Fields>, D::Error> {
     let mut settings = BTreeMap::<String, Fields>::deserialize(input)?;
-    if let Some(panel) = settings.get_mut("taskbar") {
-        if panel.len() == BAR.len() && BAR.iter().all(|(key, _)| panel.contains_key(*key)) {
-            for (key, _) in BAR_APPEARANCE {
-                panel.insert((*key).to_owned(), Value::Null);
+    for (file, original, added) in [
+        ("taskbar", BAR, BAR_APPEARANCE),
+        ("launcher", MENU, MENU_GROUP),
+    ] {
+        let Some(fields) = settings.get_mut(file) else {
+            continue;
+        };
+        if fields.len() == original.len()
+            && original.iter().all(|(key, _)| fields.contains_key(*key))
+        {
+            for (key, _) in added {
+                fields.insert((*key).to_owned(), Value::Null);
             }
         }
     }
