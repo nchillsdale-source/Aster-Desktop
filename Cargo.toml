@@ -1,6 +1,6 @@
 [package]
 name = "aster-desktop"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 edition = "2021"
 description = "A lightweight Wayland desktop shell for AI-assisted development and agentic workflows"
 readme = "README.md"
@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 gtk = { version = "0.18", features = ["v3_24"] }
 gdk = "0.18"
-glib = "0.18"
+glib = { version = "0.18", features = ["v2_66"] }
 gio = "0.18"
 gdk-pixbuf = "0.18"
 pango = "0.18"
