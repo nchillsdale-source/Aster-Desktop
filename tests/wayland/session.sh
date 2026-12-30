@@ -158,7 +158,7 @@ for name in "${names[@]}"; do
     # Attach the virtual keyboard even when running a single matching
     # case. A missing FIFO would turn a write into an ordinary file.
     case "$name" in
-        tray::*|tasks::*|lumen::*|shell::*shortcut_drag|shell::*pointer_at_edge|\
+        tray::*|tasks::*|lumen::*|shell::*shortcut_drag|shell::*pointer_at_edge|shell::*overlay_input_after_rebind|\
         shell::*terminal_anchor|shell::*window_frames|shell::*desktop_menu_stack|\
         shell::*tool_window_effects|shell::*assistant_resize|shell::*resized_assistant_snap|shell::*tool_no_op_activation|\
         shell::*display_controls_keyboard|shell::*device_controls_keyboard)
