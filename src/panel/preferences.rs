@@ -11,7 +11,7 @@ use crate::ui::{
     preferences::{self as pref, group, rounded},
 };
 use gtk::prelude::*;
-use pango::prelude::FontFamilyExt;
+mod family;
 use std::{cell::Cell, rc::Rc};
 
 type Switch = fn(&mut Settings) -> &mut bool;
@@ -321,67 +321,7 @@ impl Panel {
 
     fn fonts(self: &Rc<Self>, form: &mut Form, prefs: &Settings) -> gtk::Box {
         let fonts = group(tr("Labels and Clock"));
-        let row = ui::hbox(8);
-        let label = ui::label(tr("Font Family"), "pref-caption");
-        label.set_width_request(100);
-        let picker = gtk::ComboBoxText::new();
-        picker.set_widget_name("panel-font-family");
-        // The font list sits low in a scrollable form. GTK otherwise
-        // changes the saved family as the picker passes under the mouse.
-        // Skip the combo's default handler and let the page scroll.
-        picker.connect_scroll_event(|combo, _| {
-            if !combo.is_popup_shown() && !combo.has_focus() {
-                combo.stop_signal_emission_by_name("scroll-event");
-            }
-            glib::Propagation::Proceed
-        });
-        ui::accessible_name(&picker, tr("Panel Font Family"));
-        label.set_mnemonic_widget(Some(&picker));
-        for cell in picker.cells() {
-            if let Ok(text) = cell.downcast::<gtk::CellRendererText>() {
-                text.set_ellipsize(pango::EllipsizeMode::End);
-                text.set_max_width_chars(24);
-            }
-        }
-        // Only enumerate installed fonts while the editor is open. Avoid
-        // rewriting the saved family if the font was temporarily removed.
-        let mut families = row
-            .pango_context()
-            .list_families()
-            .into_iter()
-            .map(|family| family.name())
-            .filter(|name| family_name(name))
-            .collect::<Vec<_>>();
-        families.sort_unstable();
-        families.dedup();
-        picker.append_text(tr("Aster Default"));
-        for family in families {
-            picker.append(Some(&family), &family);
-        }
-        let select = glib::clone!(@strong picker => move |settings: &Settings| {
-            let family = &settings.style().font_family;
-            if family.is_empty() && picker.active() != Some(0) {
-                picker.set_active(Some(0));
-            } else if !family.is_empty()
-                && picker.active_id().as_deref() != Some(family.as_str())
-                && !picker.set_active_id(Some(family))
-            {
-                picker.append(Some(family), &tr("{family} (unavailable)").replace("{family}", family));
-                picker.set_active_id(Some(family));
-            }
-            picker.set_tooltip_text(picker.active_text().as_deref());
-        });
-        select(prefs);
-        form.changes.push(Box::new(select));
-        picker.connect_changed(glib::clone!(@weak self as panel => move |picker| {
-            if picker.is_mapped() {
-                let name = picker.active_id().unwrap_or_default().to_string();
-                panel.edit(|p| p.look().font_family = name);
-            }
-        }));
-        row.add(&label);
-        row.pack_start(&picker, true, true, 0);
-        fonts.add(&row);
+        fonts.add(&self.family_picker(form, prefs));
         let size = pref::slider(
             &fonts,
             tr("Font Size"),
@@ -499,6 +439,25 @@ impl Panel {
             ],
         ));
         body.add(&timing);
+        let previews = group(tr("Window Previews"));
+        let live = gtk::CheckButton::with_label(tr("Live Window Previews"));
+        live.set_widget_name("panel-live-previews");
+        live.style_context().add_class("pref-check");
+        live.set_halign(gtk::Align::Start);
+        live.set_active(self.live_previews());
+        let hint = tr("Hover over a task or focus it to see a local thumbnail in an Aster login. Aster discards it when you leave. Reduce Motion shows a still image.");
+        if let Some(info) = live.accessible() {
+            info.set_description(hint);
+        }
+        live.connect_toggled(glib::clone!(@weak self as panel => move |button| {
+            if button.is_mapped() {
+                panel.edit(|p| p.live_previews = button.is_active());
+            }
+        }));
+        previews.add(&live);
+        previews.add(&ui::paragraph(hint, "pref-help"));
+        form.switches.push((live, |p| &mut p.live_previews));
+        body.add(&previews);
         let detection = if self.windows.supported() {
             "Aster checks windows on this display. Menus keep the panel visible."
         } else {
