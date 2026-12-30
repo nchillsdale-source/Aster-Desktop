@@ -2,6 +2,9 @@
    actions, the status line and the two native gauges are styled here. */
 .devices .device-status { color: #a9b6cb; font-size: 13px; }
 .devices .device-status.warning { color: #ffb099; }
+#app-mixer combobox button { background-color: #303746; padding: 7px 10px; }
+#app-mixer combobox button:hover { background-color: #3c4556; }
+#app-mixer button:focus { box-shadow: inset 0 0 0 2px #ffbf9e; }
 .devices spinner { color: #ffc39e; }
 .devices expander:focus > title,
 .devices button.device-action:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
