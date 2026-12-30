@@ -219,7 +219,7 @@ fn desktop_effect_preferences() {
 
     // Don't let a failed write claim success, drop keyboard focus or
     // leave a stale timer that overwrites the next successful change.
-    let blocked = file.with_extension(format!("{}.tmp", std::process::id()));
+    let blocked = file.with_added_extension(format!("{}.tmp", std::process::id()));
     fs::create_dir(&blocked).unwrap();
     opacity.grab_focus();
     opacity.set_value(40.);
@@ -317,7 +317,7 @@ fn lumen_thumbnail_preferences() {
 
     // Force an atomic write failure in the fixture. Restoring the check
     // must keep focus, report the error and avoid writing a second time.
-    let blocked = path.with_extension(format!("{}.tmp", std::process::id()));
+    let blocked = path.with_added_extension(format!("{}.tmp", std::process::id()));
     fs::create_dir(&blocked).unwrap();
     toggle.set_active(false);
     assert!(toggle.is_active() && toggle.is_focus());
@@ -372,6 +372,26 @@ fn lumen_thumbnail_preferences() {
     until("reset layout options", || size.active() == Some(1));
     assert_eq!(spacing.active(), Some(1));
     assert_eq!(layout.active(), Some(2));
+    let width: gtk::SpinButton = named(&shell, "lumen-sidebar-width")
+        .unwrap()
+        .downcast()
+        .unwrap();
+    let reset_width = button(&shell, "lumen-sidebar-reset");
+    assert!(!config::directory().join("lumen-sidebar.json").exists());
+    assert_eq!(
+        width.accessible().unwrap().name().as_deref(),
+        Some("Places Sidebar Width in Pixels")
+    );
+    assert!(width.allocated_height() >= 44 && reset_width.allocated_height() >= 44);
+    width.grab_focus();
+    pump(320);
+    assert!(width.is_focus());
+    width.set_value(320.);
+    assert_eq!(config::load::<Option<i32>>("lumen-sidebar"), Some(320));
+    screenshot(&shell, "settings-lumen-width");
+    reset_width.grab_focus();
+    assert!(shell.focus_host().activate_focus());
+    until("reset Places width", || width.value_as_int() == 188);
     fits(&shell);
     assert_eq!(config::load::<serde_json::Value>("lumen"), window);
     shell.window.close();
@@ -864,6 +884,30 @@ fn tray_system_status() {
     assert!(named(&shell, "task-confirm").is_none());
     assert!(!button(&shell, "task-end").is_sensitive());
     fits(&shell);
+    let check_performance_tabs = || {
+        for (tab, content) in [
+            ("status-history", "history-cpu"),
+            ("status-diagnostics", "diagnostics-run"),
+        ] {
+            click(&shell, tab);
+            until(content, || {
+                named(&shell, content).is_some_and(|w| w.allocated_width() > 1)
+            });
+            assert!(named(&shell, "task-list").is_none());
+            let scroll = named(&shell, content)
+                .unwrap()
+                .ancestor(gtk::ScrolledWindow::static_type())
+                .unwrap()
+                .downcast::<gtk::ScrolledWindow>()
+                .unwrap();
+            let x = scroll.hadjustment();
+            assert!(x.upper() <= x.page_size() + 1., "{tab} overflows");
+            fits(&shell);
+        }
+        assert!(named(&shell, "history-cpu").is_none());
+        assert!(named(&shell, "diagnostics-clear").is_none());
+    };
+    check_performance_tabs();
     shell
         .notifications
         .calendar("Reminder", "Focus regression", false);
@@ -891,6 +935,7 @@ fn tray_system_status() {
         fits(&shell);
         click(&shell, "status-tasks");
         fits(&shell);
+        check_performance_tabs();
         press(&shell, shortcut, key::n);
         fits(&shell);
         screenshot(&shell, "notification-small");
@@ -1199,7 +1244,31 @@ fn startup_and_window_preferences() {
     visit(&shell, "compatibility");
     let x11 = check("settings-xwayland");
     assert!(!x11.is_active());
-    x11.set_active(true);
+    assert!(x11
+        .accessible()
+        .unwrap()
+        .description()
+        .unwrap()
+        .contains("Sign out and back in"));
+    x11.grab_focus();
+    assert!(x11.has_focus());
+    assert!(shell.focus_host().activate_focus());
+    pump(290);
+    assert!(x11.has_focus() && x11.is_active());
+    if shell.nested
+        && std::path::Path::new("/usr/bin/Xwayland").is_file()
+        && env::var_os("DISPLAY").is_none()
+    {
+        let hint = named(&shell, "settings-wayland-only-hint")
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap();
+        assert!(hint.text().contains("may have failed to start"));
+        x11.set_active(false);
+        assert!(hint.text().contains("currently off"));
+        x11.set_active(true);
+        assert!(hint.text().contains("Sign in again"));
+    }
     assert_eq!(crate::session::startup_mode(), "xwayland");
     screenshot(&shell, "settings-compatibility");
     visit(&shell, "updates");
