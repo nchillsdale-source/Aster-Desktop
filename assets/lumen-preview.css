@@ -71,3 +71,79 @@
 }
 #lumen-detail .lumen-detail-tools { padding: 9px 13px; }
 #lumen-detail-fit { padding: 6px 12px; font-size: 13px; }
+/* Editing tools replace one another in the same row, preserving the
+ * viewport for small windows. Keep focus visible even on the color chip. */
+#lumen-detail .lumen-image-tools { padding: 0 13px 9px; }
+#lumen-detail .lumen-image-tools button,
+#lumen-detail .lumen-detail-tools button { padding: 3px 8px; }
+#lumen-detail .lumen-image-tools button.icon-button { padding: 4px; }
+/* .field also receives the high-contrast provider's border and focus. */
+#lumen-detail .lumen-image-tools spinbutton,
+#lumen-image-crop-bounds spinbutton {
+    min-height: 32px;
+    background: #303746;
+    border-radius: 8px;
+    color: #eef1f8;
+    padding: 0 4px;
+}
+#lumen-detail .lumen-image-tools spinbutton button,
+#lumen-image-crop-bounds spinbutton button { min-width: 22px; padding: 0 6px; }
+#lumen-detail .lumen-image-tools button:focus,
+#lumen-detail .lumen-image-tools spinbutton:focus,
+#lumen-image-crop-bounds spinbutton:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+#lumen-detail #lumen-image-color { min-width: 44px; }
+/* A shared drawing tool group keeps a checked state visible without
+ * moving focus away from the color and width fields. */
+#lumen-detail .lumen-pen-tools {
+    background-color: rgba(255,255,255,.06);
+    border-radius: 8px;
+    padding: 2px;
+}
+#lumen-detail .lumen-pen-tools button { padding: 4px; }
+#lumen-detail .lumen-pen-tools button:checked {
+    background-color: #ffb38b;
+    color: #30201c;
+}
+#lumen-detail .lumen-pen-tools button:checked:focus,
+#lumen-detail.aster-screenshot-review button.primary:focus {
+    box-shadow: inset 0 0 0 2px #30201c;
+}
+#lumen-detail.aster-screenshot-review .lumen-detail-tools { padding: 12px 14px 8px; }
+#lumen-detail.aster-screenshot-review .lumen-image-tools { padding: 0 14px 12px; }
+#lumen-detail.aster-screenshot-review #lumen-image-draw { color: #ffbd96; }
+#lumen-detail.aster-screenshot-review .lumen-screen-bar.horizontal { min-height: 60px; }
+#lumen-detail.aster-screenshot-review .lumen-screen-bar.horizontal .lumen-image-tools,
+#lumen-detail.aster-screenshot-review .lumen-screen-bar.horizontal .lumen-detail-tools {
+    padding: 8px 14px;
+}
+#lumen-detail.aster-screenshot-review .lumen-image-tools button:disabled image { opacity: .52; }
+#lumen-image-copy button.primary:focus { box-shadow: inset 0 0 0 2px #30201c; }
+/* The screen review also runs in the shell process, where GTK may use
+ * a light host theme. Draw these controls entirely in Aster's palette. */
+window#lumen-brush-picker,
+window#lumen-brush-picker.background {
+    background: #191d26;
+    color: #eef1f8;
+}
+#lumen-brush-picker .lumen-brush-palette button,
+#lumen-brush-picker #lumen-color-preview {
+    padding: 4px;
+    border-radius: 8px;
+    background: transparent;
+    transition: none;
+}
+#lumen-brush-picker .lumen-brush-palette button:checked {
+    box-shadow: inset 0 0 0 1px #9caac2;
+}
+#lumen-brush-picker .lumen-brush-palette button:hover,
+#lumen-brush-picker #lumen-color-preview:hover { background: #364156; }
+#lumen-brush-picker .lumen-brush-palette button:focus,
+#lumen-brush-picker #lumen-color-preview:focus,
+#lumen-brush-picker scale:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+#lumen-brush-picker button.primary:focus { box-shadow: inset 0 0 0 2px #30201c; }
+#lumen-brush-picker scale.pref-adjustment { padding: 12px 10px; border-radius: 7px; }
+#lumen-brush-picker #lumen-channel-red highlight { background: #ff6a62; }
+#lumen-brush-picker #lumen-channel-green highlight { background: #56d394; }
+#lumen-brush-picker #lumen-channel-blue highlight { background: #6aa9ff; }
+#lumen-brush-picker scale.pref-adjustment slider { background: #eef1f8; }
+#lumen-brush-picker #lumen-color-hex { font-family: monospace; }
