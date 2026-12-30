@@ -91,6 +91,7 @@ impl Shell {
         // on a full list the user can see how to make space for a new app.
         let query = gtk::SearchEntry::new();
         query.set_widget_name("project-app-search");
+        query.style_context().add_class("aster-search");
         query.set_placeholder_text(Some(tr("Find an installed app to add…")));
         if let Some(a) = query.accessible() {
             a.set_name(tr("Find an installed app"));
