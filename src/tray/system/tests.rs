@@ -33,7 +33,7 @@ fn nested_audio_needs_a_private_runtime_belonging_to_the_launcher() {
     assert!(choose_runtime(&runtime, Some(host), true).is_none());
 }
 
-fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+pub(super) fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
     if root.widget_name() == name {
         return Some(root.clone());
     }
@@ -44,7 +44,7 @@ fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
 }
 
 #[track_caller]
-fn wait(ready: impl Fn() -> bool) {
+pub(super) fn wait(ready: impl Fn() -> bool) {
     let start = Instant::now();
     while !ready() {
         assert!(
@@ -75,7 +75,8 @@ fn device_and_output() {
         &style,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
-    let root = panel();
+    let (root, mixer) = panel();
+    assert_eq!(mixer.label().as_deref(), Some("App Mixer"));
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_decorated(false);
     window.set_default_size(460, 570);
