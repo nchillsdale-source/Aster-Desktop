@@ -210,14 +210,14 @@ impl Defaults {
     pub fn label(&self, index: usize) -> &str {
         self.current[index]
             .as_ref()
-            .map_or("No default", |app| &app.name)
+            .map_or_else(|| crate::locale::tr("No default"), |app| app.name.as_str())
     }
 
     pub fn summary(&self) -> &str {
         if self.current.windows(2).all(|pair| pair[0] == pair[1]) {
             self.label(0)
         } else {
-            "Varies by format"
+            crate::locale::tr("Varies by format")
         }
     }
 
