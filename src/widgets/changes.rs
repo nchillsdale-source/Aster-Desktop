@@ -39,8 +39,8 @@ impl Changes {
         }));
         outer.pack_start(&rows, true, true, 0);
         let footer = ui::hbox(3);
-        let scope = ui::label("Root · src · app · lib · tests", "changes-scope");
-        scope.set_tooltip_text(Some("Direct files in these folders only. Follows Project overview filters and never reads contents."));
+        let scope = ui::short("Root · src · app · lib · tests", "changes-scope", 1);
+        scope.set_tooltip_text(Some("Root · src · app · lib · tests\nDirect files in these folders only. Follows Project overview filters and never reads contents."));
         footer.pack_start(&scope, true, true, 0);
         let clear = ui::button("Clear", "widget-link");
         clear.set_widget_name("file-changes-clear");
@@ -170,7 +170,7 @@ impl Changes {
 }
 
 fn hint(rows: &gtk::Box, text: &str) {
-    rows.add(&ui::label(text, "gauge-label"));
+    rows.add(&ui::short(text, "gauge-label", 1));
     rows.show_all();
 }
 
