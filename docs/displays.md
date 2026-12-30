@@ -6,7 +6,7 @@ Press **Ctrl+Alt+S** and open **Devices → Displays**. The page follows the com
 | --- | --- |
 | Plasma preview with `./run` | View logical dimensions, position, reported refresh rate and GTK's integer scale. Change the host layout in KDE System Settings. |
 | Private window with `./run --nested` | Change the inner display's scale. Resize the outer window to change its resolution. The virtual refresh rate describes the nested window. The host display stays unchanged. |
-| Dedicated Aster login | Arrange connected screens, enable or disable a screen, choose a resolution and refresh rate, scale and rotate each screen, and choose the primary desktop. |
+| Dedicated Aster login | Arrange, enable, scale or rotate screens. Choose a resolution, refresh rate and Adaptive Sync policy per display, and choose the primary desktop. |
 
 ## Change the layout
 
@@ -18,7 +18,29 @@ Press **Ctrl+Alt+S** and open **Devices → Displays**. The page follows the com
 
 The taskbar lists windows from every visible workspace. A fullscreen window on another display won't hide the panel. For a window that spans two displays, Aster checks its [position on the panel's own display](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/wayland/protocols/toplevel_info.rs#L601-L638).
 
+## Variable refresh rate and Adaptive Sync
+
+In an Aster login, search Settings for **VRR** or **Adaptive Sync**. Select a display and look for **Adaptive Sync (VRR)** below **Scale**. **Refresh Rate** selects a display mode such as 240 Hz. Variable refresh lets a compatible monitor adjust when it refreshes to match incoming frames. The page shows the selected policy. The actual refresh rate can vary while you use the desktop.
+
+| Setting | Behavior |
+| --- | --- |
+| **Off** | Use fixed refresh. |
+| **Automatic** | Request variable refresh while an app is full screen. Return to fixed refresh when it leaves full screen. |
+| **On** | Request variable refresh across the desktop, including windowed apps. |
+
+Some connections require a mode change each time variable refresh switches. Aster offers only **Off** and **On** for these. If the display is disabled, enable it and confirm the layout first. Where the driver reports no support or Aster cannot verify the available choices and current policy, the page explains why the control is unavailable. You can still adjust the display's other supported settings.
+
+Use **Apply**, check the picture, then choose **Keep Changes** within 15 seconds only if the picture is stable. If you see flicker or static, press **Esc** in the confirmation window, choose **Revert** or let the timer expire. Aster keeps a separate policy for each display.
+
+If **On** causes desktop-wide distortion, try **Automatic** to keep windowed apps at fixed refresh. **Off** keeps the selected refresh rate even in full screen. Choosing **Off** leaves a 240 Hz mode at 240 Hz. A driver can accept a VRR request even when the picture looks unstable. The [Linux KMS guide](https://docs.kernel.org/gpu/drm-kms.html#variable-refresh-properties) explains how frequent changes in the time between refreshes can affect panel brightness.
+
+When only a page or video flickers with **Off** selected, check whether the browser controls and other windows stay steady. Include that distinction, the app, display mode and approximate time in a bug report. There is no need to repeat an unstable mode change.
+
+When an output starts or resumes, Aster checks a saved **On** setting against the current display mode. If the driver rejects it, Aster falls back to **Off**. To check recent frame activity, open [System Monitor → Diagnostics](system-diagnostics.md) and start a check.
+
 ## Recovery and limits
+
+On older builds, the pointer may move while apps and the panel ignore clicks after a monitor reconnects. In an unlocked Aster login, press **Ctrl+Alt+Delete**, wait for **Session & Power** to appear, then press **Esc**. This dismisses the menu and restores normal click handling without signing out.
 
 Closing the confirmation dialog, leaving Displays or minimizing Settings during confirmation cancels the preview. A short-lived helper checks the timer even if the interface stalls. It attempts to restore the old layout when the shell disconnects. It has a private socket to the shell and exits when the page closes. It has no background service or network listener.
 
@@ -26,7 +48,7 @@ Connecting or disconnecting a monitor refreshes the page and invalidates the dra
 
 The dedicated login stores [the compositor's display state](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/config/mod.rs#L329-L343) under `$XDG_STATE_HOME/aster-desktop/compositor/`. The default base is `~/.local/state`. The nested compositor uses temporary state that disappears when you close the preview. Both leave a separate COSMIC desktop's output settings alone.
 
-Aster leaves adaptive sync and reflection alone. Layouts with active mirroring are read-only. Controls also stay read-only if the session or protocol cannot be verified or the existing modes cannot be restored. Use **Refresh** to discard a stale draft and reconnect.
+Aster preserves reflection. Layouts with active mirroring are read-only. Controls also stay read-only if the session or protocol cannot be verified or the existing modes cannot be restored. Use **Refresh** to discard a stale draft and reconnect.
 
 ## Implementation and tests
 
@@ -34,14 +56,17 @@ Aster uses the [WLR output management protocol](https://docs.rs/crate/wayland-pr
 
 Aster validates drafts locally. In the pinned upstream revision, even a successful protocol test can [change output state](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/state.rs#L514-L606) and [write the configuration](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/wayland/handlers/output_configuration.rs#L153-L230). Aster therefore waits for **Apply** before any output configuration request. **Keep Changes** requires a successful response and a fresh snapshot matching the submitted choices.
 
-Some drivers announce the same output layout more than once during a mode switch. If only the protocol serial changes, Aster keeps the original prompt and deadline. Changes to output identity, supported modes or the active layout still invalidate the prompt.
+The [COSMIC extension from version 2](../src/displays/protocols/cosmic-output-management-unstable-v1.xml) distinguishes all three Adaptive Sync policies and reports per-connector availability. Aster omits unchanged policies and sends scale and policy edits through a single configuration head. The [Aster compositor patch](../compositor/aster-comp.patch) checks explicit VRR switches with the DRM backend and updates the reported policy after queuing the change for rendering. Automatic switching follows the compositor's [full-screen check](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/kms/surface/mod.rs#L1058-L1064).
 
-Run the following checks in a source checkout. The GUI tests use private compositors and temporary profiles. Multi-screen geometry uses simulated connectors. These tests do not validate a physical graphics driver or cable hotplug.
+Some drivers announce the same output layout more than once during a mode switch. If only the protocol serial changes, Aster preserves a pending draft or keeps the original prompt and deadline. Changes to output identity, supported modes, VRR capability or the active layout still invalidate the prompt.
+
+Run the following checks in a source checkout. The GUI tests use private compositors and temporary profiles. Multi-screen geometry and Adaptive Sync use simulated connectors. Physical VRR, driver behavior and cable hotplug still need hardware testing.
 
 ```sh
 ./dev cargo test --locked --bin aster-desktop displays::
 scripts/test-wayland display_controls_
 scripts/test-wayland --nested display_controls_
+scripts/test-wayland --nested overlay_input_after_rebind
 ```
 
 ## Protocol notices
