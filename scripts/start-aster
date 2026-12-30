@@ -54,7 +54,7 @@ done
 for program in "$shell" /usr/bin/{aster-comp,swaylock,swayidle,systemd-notify,dbus-update-activation-environment}; do
     [[ -x $program ]] || refuse "Missing $program."
 done
-unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY ASTER_HOST_RUNTIME_DIR ASTER_PRIVATE_BUS ASTER_TEST_MODE ASTER_RECOVERY ASTER_SAFE_MODE ASTER_SESSION_DIR XAUTHORITY
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY ASTER_HOST_RUNTIME_DIR ASTER_PRIVATE_BUS ASTER_TEST_MODE ASTER_RECOVERY ASTER_SAFE_MODE ASTER_SESSION_DIR ASTER_LOCK_DIR XAUTHORITY
 export XDG_SESSION_DESKTOP=Aster
 export XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 # Ignore relative XDG base directories as required by the XDG specification.
@@ -139,10 +139,10 @@ cleanup_session() {
                 XDG_SESSION_DESKTOP= XDG_SESSION_TYPE= XDG_CURRENT_DESKTOP= || :
             timeout --kill-after=1s 3s systemctl --user unset-environment \
                 WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY XAUTHORITY XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
-                XDG_CURRENT_DESKTOP ASTER_IDLE_CONFIG_HOME || :
+                XDG_CURRENT_DESKTOP ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR || :
         else
             timeout --kill-after=1s 8s systemctl --user stop aster-session.target || :
-            timeout 3s systemctl --user unset-environment ASTER_IDLE_CONFIG_HOME || :
+            timeout 3s systemctl --user unset-environment ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR || :
         fi
     fi
     stop_child "$compositor"
@@ -159,7 +159,10 @@ aster_read_displays "$compositor" "$ASTER_SESSION_DIR" "$mode" || refuse "No val
 # A user manager may have started before the greeter selected this profile.
 # Give the idle script an Aster-specific config path, without overriding the
 # manager's XDG_CONFIG_HOME for other services.
-ASTER_IDLE_CONFIG_HOME="$profile" systemctl --user import-environment ASTER_IDLE_CONFIG_HOME
+# The locker reads an inert snapshot from this login's private runtime.
+# Never wait for wallpaper source media or the home directory during lock.
+ASTER_IDLE_CONFIG_HOME="$profile" ASTER_LOCK_DIR="$ASTER_SESSION_DIR" \
+    systemctl --user import-environment ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR
 imported=yes
 # Prevent services activated by a lingering user manager from inheriting
 # another desktop's display or Xauthority when native Wayland is selected.
