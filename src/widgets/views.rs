@@ -3,8 +3,8 @@
 use super::{
     data::{self, Readings},
     drag_handle,
-    model::{Kind, Recipe, Size},
-    Workspace,
+    model::{Card, Kind, Recipe, Size},
+    Binding, Workspace,
 };
 use crate::ui;
 use gtk::prelude::*;
@@ -17,16 +17,19 @@ use std::{
 pub(super) struct View {
     pub widget: gtk::Box,
     pub samples_metrics: bool,
+    pub timer: Option<super::focus::Timer>,
     pub refresh: Box<dyn Fn(&Readings)>,
 }
 
-pub(super) fn build(board: &Rc<Workspace>, index: usize, recipe: &Recipe) -> View {
+pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
+    let recipe = &card.recipe;
     let outer = ui::vbox(9);
     outer.set_size_request(recipe.width(), recipe.height());
     outer.style_context().add_class(recipe.tint.class());
     let mut view = View {
         widget: outer.clone(),
         samples_metrics: false,
+        timer: None,
         refresh: Box::new(|_| {}),
     };
     if recipe.kind == Kind::Clock {
@@ -36,16 +39,40 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, recipe: &Recipe) -> Vie
         return view;
     }
     outer.style_context().add_class("widget");
+    // Preserve both lines of Git metadata and all three file activity
+    // rows without letting GTK expand a Small card into its neighbors.
+    if recipe.size == Size::Small
+        && matches!(
+            recipe.kind,
+            Kind::GitOverview | Kind::AgentQueue | Kind::FileChanges
+        )
+    {
+        outer.style_context().add_class("compact-development");
+        outer.set_spacing(5);
+    }
+    if matches!(
+        recipe.kind,
+        Kind::Checklist | Kind::FocusTimer | Kind::Converter
+    ) {
+        outer.style_context().add_class("utility");
+    } else if recipe.kind == Kind::Calculator {
+        // The keypad has its own compact input layout.
+        outer.style_context().add_class("calculator-card");
+    }
     let head = ui::hbox(7);
     let mark = ui::icon(recipe.kind.icon(), 17);
     mark.style_context().add_class("tint");
     let title = ui::label(recipe.display_title(), "widget-title");
+    title.set_tooltip_text(Some(recipe.display_title()));
     title.set_ellipsize(pango::EllipsizeMode::End);
     head.add(&mark);
     head.pack_start(&title, true, true, 0);
     let row = ui::hbox(0);
     row.pack_start(&drag_handle(board, index, &head), true, true, 0);
-    let menu = ui::icon_button("view-more-horizontal-symbolic", "Edit Widget");
+    let menu = ui::icon_button(
+        "view-more-horizontal-symbolic",
+        crate::locale::tr("Edit Widget"),
+    );
     menu.style_context().add_class("widget-edit");
     let weak = Rc::downgrade(board);
     menu.connect_clicked(move |button| {
@@ -55,7 +82,12 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, recipe: &Recipe) -> Vie
     });
     row.add(&menu);
     outer.add(&row);
+    let binding = || Binding::new(board, &outer, index, card);
     match recipe.kind {
+        Kind::Checklist => super::checklist::build(&outer, card, binding()),
+        Kind::FocusTimer => view.timer = Some(super::focus::build(&outer, card, binding())),
+        Kind::Converter => super::converter::build(&outer, card, binding()),
+        Kind::Calculator => super::calculator::build(&outer, card, binding()),
         Kind::Monitor => {
             let (monitor, refresh) = monitor(recipe);
             outer.pack_start(&monitor, true, true, 0);
@@ -205,7 +237,7 @@ fn note(parent: &gtk::Box, recipe: &Recipe, board: &Rc<Workspace>, index: usize)
     let scroll = crate::ui::scroller();
     scroll.add(&text);
     area.add(&scroll);
-    let hint = ui::label("Write a note…", "note-placeholder");
+    let hint = ui::label(crate::locale::tr("Write a note…"), "note-placeholder");
     hint.set_valign(gtk::Align::Start);
     hint.set_no_show_all(true);
     hint.set_visible(recipe.text.is_empty());
