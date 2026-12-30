@@ -193,7 +193,7 @@ fn language_and_time() {
     let profile = crate::config::directory();
     assert!(profile.starts_with("/case/fixture/"));
     let path = profile.join("language.json");
-    let blocker = path.with_extension(format!("{}.tmp", std::process::id()));
+    let blocker = path.with_added_extension(format!("{}.tmp", std::process::id()));
     let saved = std::fs::read(&path).unwrap();
     std::fs::create_dir(&blocker).unwrap();
     click(&shell, "English");
