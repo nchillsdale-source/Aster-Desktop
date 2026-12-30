@@ -156,7 +156,7 @@ impl Tile {
             // A scrolling viewport asks for the minimum, which without
             // this floor is just a single ellipsis beside every icon.
             label.set_width_chars(8);
-            label.set_max_width_chars(13);
+            label.set_max_width_chars(18);
             content.add(&label);
             label
         });
@@ -239,6 +239,10 @@ impl Tile {
 
     pub fn contains(&self, id: u32) -> bool {
         self.target.windows.contains(&id)
+    }
+
+    pub(super) fn members(&self) -> &[u32] {
+        &self.target.windows
     }
 
     /// Read only this tile's current windows. A group shows the application's
