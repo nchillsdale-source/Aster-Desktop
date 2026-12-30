@@ -1,7 +1,7 @@
 //! A local task list shared by the System Monitor and Settings. A snapshot
 //! stays still while the user selects a specific process. Only the review's
 //! explicit, mapped End Task button can request termination.
-mod process;
+pub(super) mod process;
 
 use super::size;
 use crate::{locale::tr, shell::Shell, ui};
@@ -72,6 +72,7 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     let header = ui::hbox(8);
     let search = gtk::SearchEntry::new();
     search.set_widget_name("task-search");
+    search.style_context().add_class("aster-search");
     search.set_placeholder_text(Some(tr("Filter by name or PID")));
     ui::accessible_name(&search, tr("Filter tasks by name or process ID"));
     let refresh = ui::icon_button("view-refresh-symbolic", tr("Refresh Tasks"));
