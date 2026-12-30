@@ -72,12 +72,22 @@ fn device_controls_keyboard() {
     shell.show(Page::Status(false));
     pump(180);
     assert!(button(&shell, "status-device").is_focus());
-    send_key(&shell, key::Right);
-    assert_eq!(opened(&shell), Some(Page::Status(false)));
-    assert!(button(&shell, "status-tasks").is_focus());
-    assert!(named(&shell, "task-search").is_some());
-    send_key(&shell, key::Left);
-    assert_eq!(opened(&shell), Some(Page::Status(false)));
+    for (key, tab, content) in [
+        (key::Right, "status-tasks", "task-search"),
+        (key::Right, "status-history", "history-range"),
+        (key::Right, "status-diagnostics", "diagnostics-run"),
+        (key::Right, "status-device", "status-links"),
+        (key::Left, "status-diagnostics", "diagnostics-run"),
+        (key::Left, "status-history", "history-range"),
+        (key::End, "status-diagnostics", "diagnostics-run"),
+        (key::Home, "status-device", "status-links"),
+    ] {
+        send_key(&shell, key);
+        assert_eq!(opened(&shell), Some(Page::Status(false)));
+        let selected = button(&shell, tab).downcast::<gtk::RadioButton>().unwrap();
+        assert!(selected.is_focus() && selected.is_active(), "{tab}");
+        assert!(named(&shell, content).is_some(), "{content}");
+    }
     let links = named(&shell, "status-links").unwrap();
     assert!(links.child_focus(gtk::DirectionType::TabForward));
     assert!(button(&shell, "status-network").is_focus());
@@ -301,6 +311,55 @@ fn device_controls_compact() {
 }
 
 #[test]
+#[ignore = "private Wayland, fixed synthetic device catalog"]
+fn device_controls_spanish() {
+    let shell = private_shell("devices-spanish");
+    crate::config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+    crate::locale::initialize();
+    crate::config::save(
+        "settings-window",
+        &serde_json::json!({"width":700,"height":450}),
+    )
+    .unwrap();
+    shell.show_setting("accessibility");
+    pump(130);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    visit(&shell, "network");
+    ready(&shell);
+    fits(&shell, "network");
+    assert!(has(&shell, "Wi-Fi activado") && has(&shell, "Conectado · 84% de señal"));
+    assert!(has(&shell, "Aster studio"), "retain the actual SSID");
+    screenshot(&shell, "devices-es-network");
+    act(&shell, "Desconectar · Aster studio");
+    assert!(button(&shell, "device-cancel").is_focus());
+    assert_eq!(
+        button(&shell, "device-confirm").label().as_deref(),
+        Some("Desconectar")
+    );
+    screenshot(&shell, "devices-es-confirm");
+    press(&shell, Mod::empty(), key::Escape);
+    assert!(item(&shell, "Desconectar · Aster studio").is_focus());
+    for (id, label, name) in [
+        ("bluetooth", "Bluetooth activado", "Orbit headphones"),
+        ("audio", "Por defecto · 48%", "Built-in speakers"),
+        ("power", "Con batería", "Internal panel"),
+    ] {
+        visit(&shell, id);
+        ready(&shell);
+        fits(&shell, id);
+        assert!(has(&shell, label), "{id} missing {label}");
+        assert!(has(&shell, name), "{id} must retain {name}");
+        screenshot(&shell, &format!("devices-es-{id}"));
+    }
+    visit(&shell, "graphics");
+    pump(90);
+    assert!(has(&shell, "Renderizado del fondo"));
+    screenshot(&shell, "devices-es-graphics");
+    shell.close();
+}
+
+#[test]
 #[ignore = "isolated desktop with delayed fake hardware"]
 fn device_controls_errors() {
     let shell = private_shell("devices-errors");
@@ -393,4 +452,23 @@ fn device_controls_external_prompt() {
     assert!(page.is_mapped() && shell.has_popup());
     shell.close();
     shell.window.close();
+}
+
+#[test]
+#[ignore = "private Wayland, synthetic hardware and GTK focus chain"]
+fn device_controls_app_mixer() {
+    let shell = private_shell("devices-app-mixer");
+    shell.show(Page::Status(false));
+    pump(180);
+    let mixer = button(&shell, "system-app-mixer");
+    assert!(mixer.is_mapped());
+    mixer.grab_focus();
+    assert!(shell.focus_host().activate_focus());
+    until("tray opens the live mixer", || {
+        named(&shell, "app-mixer").is_some_and(|w| w.is_mapped())
+    });
+    ready(&shell);
+    fits(&shell, "audio");
+    assert!(has(&shell, "Play audio in an app"));
+    shell.close();
 }
