@@ -17,7 +17,7 @@ Enter dates as `YYYY-MM-DD`. For an evening time, use `6:45 PM` (`6:45 p. m.` in
 
 Spanish covers Settings navigation, catalog search, Start, Quick Launcher controls, panel labels, calendar controls and the session menu. Settings and the [Command Palette](launcher.md#command-palette) match English and translated page names. In Quick Launcher, **Ajustes de Aster** and **Aster Settings** both open Settings.
 
-**1.0 Alpha 2** adds translations for the following controls.
+These examples show how to find common controls in either language.
 
 | English | Español |
 | --- | --- |
