@@ -9,7 +9,11 @@
 mod history;
 
 use super::{empty, icon, label, list_in, panel, row, Axis, Row};
-use crate::{config, ui::icon_button};
+use crate::{
+    config,
+    locale::tr,
+    ui::{accessible_name, icon_button},
+};
 use gtk::prelude::*;
 use history::{Clip, History, PNG_LIMIT, TEXT_LIMIT};
 use serde::{Deserialize, Serialize};
@@ -17,6 +21,8 @@ use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
+
+const PREVIEW_HEIGHT: i32 = 240;
 
 /// Only this boolean ever goes to disk, never a clip or search string.
 #[derive(Default, Serialize, Deserialize)]
@@ -111,15 +117,19 @@ impl Session {
                     return;
                 }
                 if let Some(item) = decode(data) {
-                    let changed = session.history.borrow_mut().remember(Rc::new(item));
-                    if changed {
-                        if let Some(view) = session.view.borrow().upgrade() {
-                            view.render();
-                        }
-                    }
+                    session.remember(item);
                 }
             });
         });
+    }
+
+    fn remember(&self, item: Clip) {
+        let changed = self.history.borrow_mut().remember(Rc::new(item));
+        if changed {
+            if let Some(view) = self.view.borrow().upgrade() {
+                view.render();
+            }
+        }
     }
 
     /// Both the tray and Settings pause the same listener. Invalidate any
@@ -134,14 +144,14 @@ impl Session {
     /// should never put someone's recent copies on a shared screen.
     pub(super) fn preferences(self: &Rc<Self>) -> gtk::Widget {
         use crate::ui;
-        let root = ui::preferences::group("Clipboard Privacy");
-        let capture = gtk::CheckButton::with_label("Keep Clipboard History");
+        let root = ui::preferences::group(tr("Clipboard Privacy"));
+        let capture = gtk::CheckButton::with_label(tr("Keep Clipboard History"));
         capture.set_widget_name("settings-clipboard-history");
         capture.style_context().add_class("workspace-option");
         capture.set_active(!self.paused.get());
         root.add(&capture);
         root.add(&ui::paragraph(
-            "Aster keeps up to 24 text or image copies in memory. Turn history off to stop collecting new items. Existing copies stay until you clear them or quit Aster.",
+            tr("Aster keeps up to 24 text or image copies in memory. Turn history off to stop collecting new items. Existing copies stay until you clear them or quit Aster."),
             "pref-help",
         ));
         let status = ui::paragraph("", "warning");
@@ -165,7 +175,7 @@ impl Session {
                 let paused = !button.is_active();
                 if !button.is_mapped() || paused == session.paused.get() { return; }
                 let saved = session.set_paused(paused);
-                status.set_text("Could not save. This setting applies until exit.");
+                status.set_text(tr("Could not save. This setting applies until exit."));
                 status.set_visible(!saved);
             }),
         );
@@ -173,26 +183,34 @@ impl Session {
     }
 
     pub fn popup(self: &Rc<Self>, close: Rc<dyn Fn()>) -> gtk::Widget {
-        let (root, head) = panel("Clipboard", "edit-paste-symbolic");
+        let (root, head) = panel(tr("Clipboard"), "edit-paste-symbolic");
+        root.set_widget_name("clipboard-tray");
         let count = label("0", "tray-count");
         let pause = gtk::Button::new();
         pause.style_context().add_class("icon-button");
         pause.set_always_show_image(true);
-        let clear = icon_button("edit-clear-all-symbolic", "Clear Aster History Only");
+        let clear = icon_button("edit-clear-all-symbolic", tr("Clear Aster History Only"));
         head.add(&count);
         head.add(&pause);
         head.add(&clear);
         let search = gtk::SearchEntry::new();
-        search.set_placeholder_text(Some("Search clipboard"));
+        search.set_widget_name("clipboard-search");
+        search.style_context().add_class("aster-search");
+        search.set_placeholder_text(Some(tr("Search clipboard")));
+        accessible_name(&search, tr("Search clipboard"));
         root.add(&search);
-        let rows = list_in(&root, 240);
+        let (rows, scroll) = list_in(&root, 96, PREVIEW_HEIGHT);
         let footer = Row::new(Axis::Horizontal, 8);
         footer.style_context().add_class("tray-footer");
-        let status = label("", "tray-detail");
+        let status = crate::ui::paragraph("", "tray-detail");
+        status.set_max_width_chars(24);
+        if let Some(info) = status.accessible() {
+            info.set_role(gtk::atk::Role::Statusbar);
+        }
         footer.pack_start(&status, true, true, 0);
         if self.board.is_some() && is_plasma() {
-            let plasma = gtk::Button::with_label("Plasma History");
-            plasma.set_tooltip_text(Some("Show KDE’s Clipboard History in Klipper"));
+            let plasma = gtk::Button::with_label(tr("Plasma History"));
+            plasma.set_tooltip_text(Some(tr("Show KDE’s Clipboard History in Klipper")));
             footer.add(&plasma);
             plasma.connect_clicked(glib::clone!(@strong close, @weak status => move |_| {
                 glib::spawn_future_local(glib::clone!(@strong close, @weak status => async move {
@@ -205,7 +223,7 @@ impl Session {
                     if opened {
                         close();
                     } else {
-                        status.set_text("Klipper is unavailable");
+                        status.set_text(tr("Klipper is unavailable"));
                     }
                 }));
             }));
@@ -217,6 +235,8 @@ impl Session {
             count,
             search,
             rows,
+            scroll,
+            visible: RefCell::default(),
             status,
             clear,
             pause,
@@ -232,7 +252,9 @@ impl Session {
                 view.session.capture();
             }
             glib::idle_add_local_once(glib::clone!(@weak view => move || {
-                view.search.grab_focus();
+                if view.search.is_mapped() {
+                    view.search.grab_focus();
+                }
             }));
         });
         root.upcast()
@@ -312,10 +334,20 @@ struct View {
     search: gtk::SearchEntry,
     count: gtk::Label,
     rows: Row,
+    scroll: gtk::ScrolledWindow,
+    visible: RefCell<Vec<ClipRow>>,
     pause: gtk::Button,
     clear: gtk::Button,
     status: gtk::Label,
     close: Rc<dyn Fn()>,
+}
+
+/// Restoring focus by row position after a new copy could make Enter
+/// copy or remove the wrong item. Keep only weak references to clips.
+struct ClipRow {
+    clip: Weak<Clip>,
+    recall: gtk::Button,
+    remove: gtk::Button,
 }
 
 impl View {
@@ -337,7 +369,7 @@ impl View {
                 let saved = view.session.set_paused(paused);
                 view.render();
                 if !saved {
-                    view.status.set_text("Setting applies until exit");
+                    view.status.set_text(tr("Setting applies until exit"));
                 }
             }));
         self.clear
@@ -347,6 +379,7 @@ impl View {
                 view.session.history.borrow_mut().items.clear();
                 view.search.set_text("");
                 view.render();
+                view.search.grab_focus();
             }));
     }
 
@@ -362,11 +395,16 @@ impl View {
             self.session.history.borrow_mut().remember(item.clone());
             (self.close)();
         } else {
-            self.status.set_text("Copy failed. Try again.");
+            self.status.set_text(tr("Copy failed. Try again."));
         }
     }
 
     fn render(self: &Rc<Self>) {
+        let focused = self.visible.take().into_iter().find_map(|row| {
+            let removing = row.remove.is_focus();
+            (removing || row.recall.is_focus()).then_some((row.clip, removing))
+        });
+        let mut restore = None;
         for child in self.rows.children() {
             self.rows.remove(&child);
         }
@@ -385,11 +423,9 @@ impl View {
             )
         };
         self.pause.set_image(Some(&icon(glyph, 16)));
-        self.pause.set_tooltip_text(Some(tip));
-        if let Some(accessible) = self.pause.accessible() {
-            accessible.set_name(tip);
-        }
-        self.status.set_text(status);
+        self.pause.set_tooltip_text(Some(tr(tip)));
+        accessible_name(&self.pause, tr(tip));
+        self.status.set_text(tr(status));
         let history = self.session.history.borrow();
         self.clear.set_sensitive(!history.items.is_empty());
         self.count.set_text(&history.items.len().to_string());
@@ -398,8 +434,10 @@ impl View {
             let line = Row::new(Axis::Horizontal, 3);
             let recall = gtk::Button::new();
             recall.style_context().add_class("tray-row");
-            recall.set_tooltip_text(Some("Copy to Clipboard"));
+            let copy_tip = tr("Copy to Clipboard");
+            recall.set_tooltip_text(Some(copy_tip));
             let (symbol, title, subtitle) = item.description();
+            accessible_name(&recall, &format!("{copy_tip} · {title} · {subtitle}"));
             recall.add(&row(symbol, &title, &subtitle));
             // A click can arrive after a clear, filter change or newer copy.
             // Detached rows must neither hold the old payload alive nor put
@@ -411,7 +449,9 @@ impl View {
                 }),
             );
             line.pack_start(&recall, true, true, 0);
-            let remove = icon_button("window-close-symbolic", "Remove from Aster History");
+            let remove_tip = tr("Remove from Aster History");
+            let remove = icon_button("window-close-symbolic", remove_tip);
+            accessible_name(&remove, &format!("{remove_tip} · {title} · {subtitle}"));
             remove.set_valign(gtk::Align::Center);
             remove.connect_clicked(glib::clone!(@weak self as view, @weak item => move |button| {
                 if !button.is_mapped() { return; }
@@ -420,6 +460,21 @@ impl View {
             }));
             line.add(&remove);
             self.rows.add(&line);
+            let clip = Rc::downgrade(item);
+            if let Some((previous, removing)) = &focused {
+                if previous.ptr_eq(&clip) {
+                    restore = Some(if *removing {
+                        remove.clone()
+                    } else {
+                        recall.clone()
+                    });
+                }
+            }
+            self.visible.borrow_mut().push(ClipRow {
+                clip,
+                recall,
+                remove,
+            });
         }
         if self.rows.children().is_empty() {
             let (title, detail) = if !query.is_empty() {
@@ -435,9 +490,56 @@ impl View {
                     "Copy text, files or a PNG to see them here.",
                 )
             };
-            empty(&self.rows, "edit-copy-symbolic", title, detail);
+            empty(&self.rows, "edit-copy-symbolic", tr(title), tr(detail));
         }
+        drop(history);
         self.rows.show_all();
+        // Show whole two-line rows at either end of the history. The
+        // actual text height depends on the user's font and text size.
+        let limit = self
+            .visible
+            .borrow()
+            .first()
+            .map_or(PREVIEW_HEIGHT, |first| {
+                let gap = self.rows.spacing();
+                let step = first
+                    .recall
+                    .preferred_height()
+                    .1
+                    .max(first.remove.preferred_height().1)
+                    + gap;
+                let count = ((PREVIEW_HEIGHT + gap) / step).max(1);
+                (count * step - gap).max(self.scroll.min_content_height())
+            });
+        self.scroll.set_max_content_height(limit);
+        if let Some(button) = restore {
+            self.reveal_focus(&button);
+            button.grab_focus();
+        } else if focused.is_some() {
+            // The clip was removed or evicted. Return to the search field
+            // instead of leaving focus on a different Remove button.
+            self.search.grab_focus();
+        }
+    }
+
+    // When a batch of new items arrives the focused clip may now be
+    // several rows below the viewport. Wait for GTK to allocate its row
+    // before scrolling, and ignore any meanwhile-detached controls.
+    fn reveal_focus(&self, button: &gtk::Button) {
+        let scroll = &self.scroll;
+        let rows = &self.rows;
+        let pending = Cell::new(true);
+        button.connect_size_allocate(glib::clone!(@weak rows, @weak scroll => move |button, _| {
+            if pending.replace(false) {
+                glib::idle_add_local_once(glib::clone!(@weak button, @weak rows, @weak scroll => move || {
+                    if !button.is_mapped() || !button.is_focus() { return; }
+                    let Some(row) = button.parent() else { return };
+                    if let Some((_, y)) = row.translate_coordinates(&rows, 0, 0) {
+                        scroll.vadjustment().clamp_page(y.into(), (y + row.allocated_height()).into());
+                    }
+                }));
+            }
+        }));
     }
 }
 
@@ -446,6 +548,14 @@ fn is_plasma() -> bool {
         .unwrap_or_default()
         .split(':')
         .any(|name| name.eq_ignore_ascii_case("KDE"))
+}
+
+#[cfg(test)]
+impl super::Tray {
+    pub(crate) fn sample_copy(&self, text: &str) {
+        assert!(self.clipboard.board.is_none(), "use the fixture tray");
+        self.clipboard.remember(Clip::Text(text.to_owned()));
+    }
 }
 
 async fn show_klipper() -> Result<glib::Variant, glib::Error> {
