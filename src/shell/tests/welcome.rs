@@ -86,7 +86,8 @@ fn welcome_setup() {
             .map(|key| fs::read(config_dir.join(format!("{key}.json"))).ok())
     };
     let original = documents();
-    let blocked = config_dir.join(format!("taskbar.{}.tmp", std::process::id()));
+    // Quick Setup stages batches separately from ordinary preference writes.
+    let blocked = config_dir.join(format!("taskbar.setup-{}", std::process::id()));
     // New profiles have no config directory until the first successful
     // write. Create the blocked temporary path and its parents together.
     fs::create_dir_all(&blocked).unwrap();
@@ -99,7 +100,7 @@ fn welcome_setup() {
 
     // Even if all four preference files are ready, inability to save the
     // completion marker must leave every one untouched and the draft open.
-    let last = config_dir.join(format!("welcome.{}.tmp", std::process::id()));
+    let last = config_dir.join(format!("welcome.setup-{}", std::process::id()));
     fs::create_dir(&last).unwrap();
     click(&shell, "welcome-finish");
     assert_eq!(opened(&shell), Some(Page::Welcome));
@@ -107,12 +108,12 @@ fn welcome_setup() {
     assert!(!marker.exists());
     unchanged();
     assert_eq!(documents(), original);
+    fs::remove_dir(last).unwrap();
     assert!(fs::read_dir(&config_dir).unwrap().all(|entry| !entry
         .unwrap()
         .file_name()
         .to_string_lossy()
         .contains(".setup-")));
-    fs::remove_dir(last).unwrap();
     click(&shell, "welcome-finish");
     assert_eq!(
         opened(&shell),
