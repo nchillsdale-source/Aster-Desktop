@@ -121,6 +121,7 @@ impl Desk {
     fn file_list(self: &Rc<Self>, body: &gtk::Box, files: &[String]) {
         let search = gtk::SearchEntry::new();
         search.set_widget_name("agent-file-search");
+        search.style_context().add_class("aster-search");
         search.set_placeholder_text(Some("Filter by file name or path"));
         body.add(&search);
         let list = ui::vbox(2);
