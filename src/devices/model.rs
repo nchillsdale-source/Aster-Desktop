@@ -33,6 +33,9 @@ pub(super) struct Job {
     pub cancel: gio::Cancellable,
     pub session: Session,
     pub deadline: Instant,
+    // The GTK language is thread-local. Carry only the display choice
+    // across the worker boundary, keeping protocol values unchanged.
+    spanish: bool,
 }
 
 impl Job {
@@ -41,6 +44,17 @@ impl Job {
             cancel,
             session,
             deadline: Instant::now() + Duration::from_secs(8),
+            spanish: crate::locale::spanish(),
+        }
+    }
+
+    /// Only Aster's static status labels go through the catalog. Never
+    /// translate service, adapter, SSID, peer or audio endpoint names.
+    pub fn label(&self, text: &'static str) -> &'static str {
+        if self.spanish {
+            crate::locale::devices::worker(text)
+        } else {
+            text
         }
     }
 
