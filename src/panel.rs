@@ -115,7 +115,14 @@ pub(crate) fn menu_frame(
         .filter(|&h| h > 1)
         .unwrap_or_else(|| ui::menu_room(body));
     menu.set_constrain_to(gtk::PopoverConstraint::None);
-    menu.set_position(if panel.is_some_and(|p| p.top()) {
+    // A standalone task strip can show a context menu before the
+    // owning Shell has been bound. Use its actual panel edge then.
+    let top = panel.map(|p| p.top()).unwrap_or_else(|| {
+        std::iter::successors(menu.relative_to(), |parent| parent.parent())
+            .find(|widget| widget.style_context().has_class("desktop-panel"))
+            .is_some_and(|row| row.style_context().has_class("at-top"))
+    });
+    menu.set_position(if top {
         gtk::PositionType::Bottom
     } else {
         gtk::PositionType::Top
@@ -231,6 +238,9 @@ impl Panel {
                 .collect(),
             divider(),
         );
+        // An active recorder keeps a Stop control even when ordinary
+        // notification icons have been hidden in panel preferences.
+        tray.pack_start(&crate::portals::indicator(), false, false, 0);
         let indicators = crate::indicators::panel(shell);
         tray.pack_start(&indicators, false, false, 0);
         for tool in [
@@ -641,6 +651,9 @@ impl Panel {
         }
         let hours24 = value.hours24;
         let previous = self.settings.replace(value);
+        if previous.live_previews && !self.live_previews() {
+            crate::portals::previews::stop();
+        }
         if previous.hours24 != hours24 {
             crate::locale::clock_changed(hours24);
         }
@@ -809,6 +822,10 @@ impl Panel {
 
     pub fn top(&self) -> bool {
         self.settings.borrow().top
+    }
+
+    pub(crate) fn live_previews(&self) -> bool {
+        self.settings.borrow().live_previews
     }
 
     /// Return the actual center of a panel button in output coordinates.
