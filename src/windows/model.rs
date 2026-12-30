@@ -42,6 +42,9 @@ use wayland_protocols::ext::{
 
 struct Window {
     handle: Handle,
+    // The compositor identifier, unlike the per-connection protocol ID,
+    // can safely identify this exact window on the capture connection.
+    identifier: Option<String>,
     detail: Detail,
     task: Task,
     workspaces: Vec<Workspace>,
@@ -168,6 +171,18 @@ impl Model {
         self.windows.iter().any(|window| window.task.id == id)
     }
 
+    pub(super) fn preview_source(&self, id: u32) -> Option<String> {
+        let window = self.find(id)?;
+        if window.task.minimized || window.task.app_id == crate::SHELL_ID {
+            return None;
+        }
+        let identifier = window
+            .identifier
+            .as_deref()
+            .filter(|value| !value.is_empty())?;
+        Some(format!("window:{identifier}"))
+    }
+
     fn find(&self, id: u32) -> Option<&Window> {
         self.windows
             .iter()
@@ -252,6 +267,7 @@ impl Dispatch<List, ()> for Model {
                 state.windows.push(Window {
                     detail: state.info.get_cosmic_toplevel(&toplevel, qh, ()),
                     handle: toplevel,
+                    identifier: None,
                     task: Task {
                         id: state.last_id,
                         ..Task::default()
@@ -286,6 +302,9 @@ impl Dispatch<Handle, ()> for Model {
             return;
         };
         match event {
+            handle::Event::Identifier { identifier } => {
+                state.windows[i].identifier = Some(identifier)
+            }
             handle::Event::Title { title } => state.windows[i].task.title = super::caption(&title),
             handle::Event::AppId { app_id } => state.windows[i].task.app_id = app_id,
             handle::Event::Done => state.changed = true,
