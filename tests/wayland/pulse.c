@@ -106,6 +106,13 @@ static void scenario(int test)
     case '&': control_key(KEY_2); break; /* Icons */
     case '(': control_key(KEY_1); break; /* Details */
     case ')': control_key(KEY_H); break; /* Hidden files */
+    case '?': /* Focus the Places divider, including when Places is hidden. */
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTSHIFT, 1);
+        tap(KEY_F9);
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTSHIFT, 0);
+        break;
+    case '+': tap(KEY_RIGHT); break;
+    case '-': tap(KEY_LEFT); break;
     case '>':
         org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTMETA, 1);
         tap(KEY_E);
@@ -113,8 +120,14 @@ static void scenario(int test)
         break;
     case '<': project_shortcut(KEY_E); break;
     case '^': project_shortcut(KEY_N); break; /* Notification center */
-    case '~': point(1190, 502); break; /* Do Not Disturb */
-    case '_': point(1544, 571); break; /* Dismiss a notification */
+    case '~': point(1074, 445); break; /* Do Not Disturb checkbox */
+    case '@': /* Gaming Mode */
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTMETA, 1);
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTSHIFT, 1);
+        tap(KEY_G);
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTSHIFT, 0);
+        org_kde_kwin_fake_input_keyboard_key(input, KEY_LEFTMETA, 0);
+        break;
     case '*': tap(KEY_G); tap(KEY_P); tap(KEY_U); break; /* Find Graphics in Settings */
     case '|': point(3408, 1410); break; /* End the nested 3440 × 1440 GPU fixture */
     case 'W': project_shortcut(KEY_W); break; /* Workspace chooser */
@@ -150,13 +163,16 @@ static void scenario(int test)
         break;
     }
     case '0': point(800, 500); break;
-    /* Measured title-bar and resize coordinates on the private 1600x1000
-     * test seat. Only the GTK frame tests write this disposable file. */
+    /* Fixtures can locate a rendered control on the private virtual seat.
+     * The GPU seat defaults to an ultrawide output. */
     case ':': {
         FILE *position = fopen("/case/fixture/runtime/aster-window-point", "r");
         unsigned x, y;
         if (position) {
-            if (fscanf(position, "%u %u", &x, &y) == 2 && x < 1600 && y < 1000)
+            const char *gpu = getenv("ASTER_TEST_GPU");
+            const int wide = gpu && !strcmp(gpu, "1") && !getenv("ASTER_TEST_SIZE");
+            if (fscanf(position, "%u %u", &x, &y) == 2 &&
+                x < (wide ? 3440u : 1600u) && y < (wide ? 1440u : 1000u))
                 point((int)x, (int)y);
             fclose(position);
         }
@@ -219,7 +235,7 @@ static void scenario(int test)
     case 'l': point(1400, 617); break;
     case 'k': point(1363, 854); break;
     case 'c': point(1506, 970); break; /* clock */
-    case 'i': point(1393, 970); break; /* Recycle bin */
+    case 'i': point(1357, 970); break; /* Recycle Bin, left of System Monitor */
     case 'h': point(125, 100); break;
     case 'm': point(350, 360); break;
     case 'b': org_kde_kwin_fake_input_button(input, BTN_LEFT, 1); break;
