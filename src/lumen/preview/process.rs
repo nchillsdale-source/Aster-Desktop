@@ -19,6 +19,7 @@ pub(super) enum Tool {
     Ffmpeg,
     Probe,
     Pdf,
+    Archive,
 }
 
 /// Kill and reap on every return path, including malformed data, an early
@@ -36,7 +37,7 @@ impl Drop for Guard {
 /// A file descriptor duplicated with try_clone would share its seek offset
 /// with audio, video and metadata readers. Opening our pinned kernel handle
 /// creates an independent position and never reopens the original path.
-pub(super) fn reader(file: &File) -> Result<File> {
+pub(in crate::lumen) fn reader(file: &File) -> Result<File> {
     File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
         .map_err(|_| "This file is no longer readable.")
 }
@@ -46,13 +47,21 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
         Tool::Ffmpeg => "/usr/bin/ffmpeg",
         Tool::Probe => "/usr/bin/ffprobe",
         Tool::Pdf => "/usr/bin/pdftoppm",
+        Tool::Archive => "/usr/bin/python3",
     };
     if !std::path::Path::new(executable).is_file() {
         return Err(match tool {
             Tool::Pdf => "Install Poppler utilities to preview PDF pages.",
+            Tool::Archive => "Install Python 3 to browse archives.",
             _ => "Install FFmpeg with ffprobe to preview this format.",
         });
     }
+    // Python finds its standard library relative to its executable.
+    let inside = if matches!(tool, Tool::Archive) {
+        executable
+    } else {
+        "/decoder"
+    };
     let mut command = Command::new("/usr/bin/bwrap");
     command
         .current_dir("/")
@@ -104,10 +113,10 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
             "/empty",
             "--ro-bind",
             executable,
-            "/decoder",
+            inside,
         ]);
     // PDF and SVG text can use system fonts, never private user fonts.
-    if !matches!(tool, Tool::Probe) && !playing {
+    if matches!(tool, Tool::Pdf | Tool::Ffmpeg) && !playing {
         for path in [
             "/etc/fonts",
             "/usr/share/fonts",
@@ -118,15 +127,19 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
             command.args(["--ro-bind-try", path, path]);
         }
     }
-    command.args(["--", "/decoder"]).args(args);
+    command.args(["--", inside]).args(args);
     // SAFETY: Only async-signal-safe setrlimit and errno access between
     // fork and exec. Also bound virtual memory for input parsers which
     // allocate before FFmpeg's pixel limit is checked.
     unsafe {
         command.pre_exec(move || {
+            let (mib, seconds) = match tool {
+                Tool::Archive => (384, 45),
+                _ => (768, if playing { 240 } else { 5 }),
+            };
             for (resource, limit) in [
-                (libc::RLIMIT_AS, 768 << 20),
-                (libc::RLIMIT_CPU, if playing { 240 } else { 5 }),
+                (libc::RLIMIT_AS, mib << 20),
+                (libc::RLIMIT_CPU, seconds),
                 (libc::RLIMIT_CORE, 0),
             ] {
                 let limits = libc::rlimit {
@@ -143,12 +156,36 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
     command.spawn().map(Guard).map_err(|_| ISOLATION)
 }
 
+/// Keep archive parsing in the same read-only sandbox as image decoders.
+/// Only the caller in Lumen can choose and write destination paths. It
+/// checks each frame and only publishes a folder after a clean child exit.
+pub(in crate::lumen) fn archive<T>(
+    file: &File,
+    args: &[&str],
+    cancel: &Cancel,
+    consume: impl FnOnce(&mut dyn io::BufRead) -> Result<T>,
+) -> Result<T> {
+    let mut child = launch(file, Tool::Archive, args, false).map_err(|error| match error {
+        ISOLATION => "Archive browsing needs Bubblewrap with user namespaces enabled.",
+        _ => error,
+    })?;
+    // Skipping an unselected compressed TAR member can legitimately
+    // take longer than the media idle timeout without emitting a byte.
+    let timeout = Duration::from_secs(120);
+    let mut stream = output(&mut child, cancel, timeout)?;
+    stream.get_mut().idle = timeout;
+    let result = consume(&mut stream)?;
+    finish(&mut child, cancel).map_err(|_| "The archive reader stopped unexpectedly.")?;
+    Ok(result)
+}
+
 /// Polling makes a blocked decoder interruptible without a reader thread
 /// or a process ID shared with GTK. Only the owner ever kills the child.
 pub(super) struct Output<'a> {
     pipe: ChildStdout,
     cancel: &'a Cancel,
     deadline: Instant,
+    idle: Duration,
 }
 
 impl Read for Output<'_> {
@@ -160,7 +197,7 @@ impl Read for Output<'_> {
         };
         // A video can run for two minutes, but it must still deliver data.
         // Do not let a stuck decoder keep playing audio under a frozen frame.
-        let deadline = self.deadline.min(Instant::now() + Duration::from_secs(5));
+        let deadline = self.deadline.min(Instant::now() + self.idle);
         while !self.cancel.stopped() && Instant::now() < deadline {
             // SAFETY: A single initialized pollfd, with a live owned pipe.
             match unsafe { libc::poll(&mut fd, 1, 30) } {
@@ -189,6 +226,7 @@ pub(super) fn output<'a>(
             pipe: child.0.stdout.take().ok_or(UNREADABLE)?,
             cancel,
             deadline: Instant::now() + timeout,
+            idle: Duration::from_secs(5),
         },
     ))
 }
