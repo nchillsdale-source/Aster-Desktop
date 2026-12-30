@@ -10,10 +10,12 @@ mod developer_tools;
 mod devices;
 mod displays;
 mod frames;
+mod gaming;
 mod handoffs;
 mod indicators;
 mod layouts;
 mod local_mcp;
+mod lock_screen;
 mod model_monitor;
 mod overview;
 mod pacing;
@@ -25,9 +27,11 @@ mod projects;
 mod reopen;
 mod session_handoff;
 mod settings;
+mod startup_apps;
 mod tour;
 mod wallpaper;
 mod welcome;
+mod window_tools;
 
 const SAMPLE: &str = r#"## A small Rust iterator
 
