@@ -1,5 +1,5 @@
 use super::{protocol, Hub, Kind, TEST_SECONDS};
-use crate::ui;
+use crate::{locale::tr, ui};
 use glib::clone;
 use gtk::prelude::*;
 use std::{
@@ -17,6 +17,7 @@ pub(super) struct Page {
     state: gtk::Label,
     stop: gtk::Button,
     tools: gtk::Box,
+    capture: gtk::Box,
     shot: gtk::Button,
     cast: gtk::Button,
     shot_info: gtk::Label,
@@ -50,24 +51,33 @@ fn tools_row(
     (button, info)
 }
 
-pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
+pub(super) fn page(hub: Rc<Hub>, launch: Option<Box<dyn Fn(super::Mode)>>) -> gtk::Widget {
     let body = ui::vbox(14);
     body.style_context().add_class("portal-page");
     if hub.address.is_none() {
-        let card = ui::preferences::group("Preview Mode");
+        let card = ui::preferences::group(tr("Preview Mode"));
         card.set_widget_name("portal-preview");
-        card.add(&ui::paragraph("Use your current desktop’s screenshot and sharing controls. This preview never asks to see your host screen.", "pref-help"));
+        card.add(&ui::paragraph(tr("Use your current desktop’s screenshot and sharing controls. This preview never asks to see your host screen."), "pref-help"));
         body.add(&card);
-        let login = ui::preferences::group("Available after signing in to Aster");
+        body.add(&super::capture::settings(None));
+        let login = ui::preferences::group(tr("Available after signing in to Aster"));
         for (icon, title, help) in [
-            ("aster-capture", "Take a Screenshot", "Press Print to choose an area or window in the system picker."),
-            ("aster-share", "Test Sharing", "Check access to a screen or window for 30 seconds. Aster never reads or records frames."),
+            (
+                "aster-capture",
+                "Take a Screenshot",
+                "Choose a screen, area or window. Review the result before saving.",
+            ),
+            (
+                "aster-share",
+                "Test Sharing",
+                "Check the sharing connection for 30 seconds without reading frames.",
+            ),
         ] {
             let row = ui::hbox(12);
             row.add(&ui::icon(icon, 24));
             let detail = ui::vbox(3);
-            detail.add(&ui::label(title, "pref-value"));
-            detail.add(&ui::paragraph(help, "pref-help"));
+            detail.add(&ui::label(tr(title), "pref-value"));
+            detail.add(&ui::paragraph(tr(help), "pref-help"));
             row.pack_start(&detail, true, true, 0);
             login.add(&row);
         }
@@ -75,19 +85,19 @@ pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
         return body.upcast();
     }
     let heading = ui::hbox(14);
-    let refresh = ui::button("Refresh", "secondary");
+    let refresh = ui::button(tr("Refresh"), "secondary");
     let icon = ui::icon("view-refresh-symbolic", 16);
     icon.set_margin_end(6);
     refresh.set_image(Some(&icon));
     refresh.set_always_show_image(true);
     refresh.set_valign(gtk::Align::Start);
-    refresh.set_tooltip_text(Some("Refresh Portal Status"));
+    refresh.set_tooltip_text(Some(tr("Refresh Portal Status")));
     refresh.set_widget_name("portal-refresh");
     let access = ui::vbox(4);
     // GtkCheckButton's built-in label refuses to wrap at larger text
     // sizes. A normal wrapping label keeps Refresh and the switch visible.
     let allow = gtk::CheckButton::new();
-    let label = "Allow Aster capture tools this session";
+    let label = tr("Allow Aster capture tools this session");
     allow.add(&ui::paragraph(label, "pref-title"));
     if let Some(info) = allow.accessible() {
         info.set_name(label);
@@ -95,7 +105,10 @@ pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
     allow.set_active(hub.allowed.get());
     allow.set_widget_name("portal-allow");
     access.add(&allow);
-    access.add(&ui::paragraph("Turn off to cancel an Aster request and disable Print until you turn it on or sign in again.", "pref-help"));
+    access.add(&ui::paragraph(
+        tr("Turn off to stop capture, recording and Picture-in-Picture, and disable Print and live window previews for this session."),
+        "pref-help",
+    ));
     heading.pack_start(&access, true, true, 0);
     heading.add(&refresh);
     body.add(&heading);
@@ -105,7 +118,7 @@ pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
     let state = ui::paragraph("", "portal-state");
     state.set_widget_name("portal-state");
     banner.pack_start(&state, true, true, 0);
-    let stop = ui::button("Cancel", "portal-stop");
+    let stop = ui::button(tr("Cancel"), "portal-stop");
     stop.set_valign(gtk::Align::Center);
     stop.set_widget_name("portal-stop");
     stop.set_no_show_all(true);
@@ -113,16 +126,18 @@ pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
     body.add(&banner);
 
     let tools = ui::vbox(14);
-    let (shot, shot_info) = tools_row(&tools, "Screenshot", "aster-capture",
-        "Take Screenshot", "portal-shot",
-        "Press Print or open the system picker here. The system may also copy the image to your clipboard.");
-    let (cast, cast_info) = tools_row(&tools, "Sharing Test", "aster-share",
-        "Test Sharing", "portal-cast",
-        "Choose one screen or window. Aster checks the PipeWire connection for 30 seconds without reading or sending frames.");
+    let capture = super::capture::settings(launch);
+    tools.add(&capture);
+    let (shot, shot_info) = tools_row(&tools, tr("System Screenshot Picker"), "aster-capture",
+        tr("Open Picker"), "portal-shot",
+        tr("Use the desktop portal instead. It may save or copy immediately without Aster’s markup tools."));
+    let (cast, cast_info) = tools_row(&tools, tr("Sharing Test"), "aster-share",
+        tr("Test Sharing"), "portal-cast",
+        tr("Choose one screen or window. Aster checks the PipeWire connection for 30 seconds without reading or sending frames."));
     tools.show_all();
     tools.set_no_show_all(true);
     body.add(&tools);
-    body.add(&ui::paragraph("Other apps manage their own requests. Stop sharing in the app that started your call or recording.", "pref-help"));
+    body.add(&ui::paragraph(tr("Other apps manage their own requests. Stop sharing in the app that started your call or recording."), "pref-help"));
 
     let page = Rc::new(Page {
         hub,
@@ -131,6 +146,7 @@ pub(super) fn page(hub: Rc<Hub>) -> gtk::Widget {
         state,
         stop,
         tools,
+        capture,
         shot,
         cast,
         shot_info,
@@ -242,7 +258,8 @@ impl Page {
 
     pub(super) fn update(&self) {
         let job = self.hub.current.borrow();
-        let busy = job.is_some();
+        let tool = self.hub.tool.borrow().clone();
+        let busy = job.is_some() || tool.is_some();
         let loading = self.query.borrow().is_some();
         let allow = self.hub.allowed.get();
         let info = self.support.get();
@@ -255,6 +272,16 @@ impl Page {
             self.refresh.grab_focus();
         }
         let css = self.banner.style_context();
+        self.capture.set_sensitive(allow);
+        self.stop.set_sensitive(true);
+        if let Some(tool) = tool {
+            css.add_class("portal-busy");
+            let (message, action) = tool.status();
+            self.state.set_text(tr(message));
+            self.stop.set_label(tr(action));
+            self.stop.set_sensitive(action != "Saving…");
+            return;
+        }
         if let Some(job) = job.as_ref() {
             // Collapse the normal cards so even a small scrolled Settings
             // pane keeps Stop within reach after the picker is dismissed.
@@ -270,7 +297,7 @@ impl Page {
                     Kind::Screenshot => "Screenshot requested. Complete the system dialog.",
                     Kind::Test => "Sharing requested. Choose a source in the system dialog.",
                 });
-                self.stop.set_label("Cancel");
+                self.stop.set_label(tr("Cancel"));
             }
             return;
         }
@@ -284,13 +311,13 @@ impl Page {
         } else if let Some(message) = self.hub.notice.get() {
             message
         } else if info.shot < 2 && info.sources == 0 {
-            "No supported capture tools. Check the desktop portal and refresh."
+            "System picker and sharing test unavailable. Print uses Aster’s capture tools."
         } else if info.legacy {
             "This portal lacks app registration. Its picker may show Unknown Application."
         } else {
-            "Ready · Aster requests the system picker for each capture."
+            "Ready · Press Print to open Screen Capture."
         };
-        self.state.set_text(status);
+        self.state.set_text(tr(status));
         let shot = match info.shot {
             _ if loading => "Checking…".into(),
             0 => "Screenshot portal unavailable".into(),
