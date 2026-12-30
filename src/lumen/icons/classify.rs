@@ -218,7 +218,9 @@ pub(super) fn file(name: &str, mime: &str, executable: bool, empty: bool) -> Ico
         "iso" | "img" | "nrg" | "udf" | "toast" => Disk,
         "dmg" | "squashfs" | "wim" | "sparsebundle" => Compressed,
         "ova" | "ovf" | "vdi" | "vhd" | "vhdx" | "vmdk" | "qcow" | "qcow2" | "vmx" => Virtual,
-        "exe" | "appimage" | "run" | "com" | "elf" | "out" | "app" | "x86_64" => Application,
+        "exe" | "appimage" | "appimages" | "run" | "com" | "elf" | "out" | "app" | "x86_64" => {
+            Application
+        }
         "bin" | "dat" | "rom" | "hex" | "dump" | "core" | "fw" => Binary,
         "dll" | "so" | "dylib" | "a" | "lib" | "rlib" | "pyd" | "ko" | "bundle" => Library,
         "o" | "lo" | "la" | "res" | "pdb" => Object,
