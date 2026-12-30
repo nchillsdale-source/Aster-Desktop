@@ -147,8 +147,8 @@ fn links(job: &Job) -> Result<Vec<Card>> {
             if !wifi {
                 if let Some(on) = enabled {
                     let mut radio = Row::new(
-                        if on { "Wi-Fi On" } else { "Wi-Fi Off" },
-                        "Applies to all Wi-Fi adapters",
+                        job.label(if on { "Wi-Fi On" } else { "Wi-Fi Off" }),
+                        job.label("Applies to all Wi-Fi adapters"),
                     );
                     if on && state >= 30 {
                         radio = radio.button(
@@ -162,11 +162,12 @@ fn links(job: &Job) -> Result<Vec<Card>> {
                         Some("This changes Wi-Fi for the whole computer and can interrupt active connections.")));
                 }
             } else if state >= 30 && enabled == Some(true) {
-                card.rows.push(Row::new("Nearby Networks", "").button(
-                    "Scan",
-                    Action::Network(Command::Scan(target.clone())),
-                    None,
-                ));
+                card.rows
+                    .push(Row::new(job.label("Nearby Networks"), "").button(
+                        "Scan",
+                        Action::Network(Command::Scan(target.clone())),
+                        None,
+                    ));
             }
             wifi = true;
             if enabled == Some(false) {
@@ -199,8 +200,14 @@ fn links(job: &Job) -> Result<Vec<Card>> {
             120 => "Connection failed",
             _ => "Unavailable",
         };
+        let status = job.label(status);
         let detail = match &current {
-            Some(ap) => format!("{status} · {}% signal · {}", ap.strength, ap.protection()),
+            Some(ap) => format!(
+                "{status} · {}% {} · {}",
+                ap.strength,
+                job.label("signal"),
+                job.label(ap.protection())
+            ),
             None => status.into(),
         };
         let mut row = Row::new(title, detail).active(state == 100);
@@ -215,7 +222,7 @@ fn links(job: &Job) -> Result<Vec<Card>> {
         card.rows.push(row);
         if wireless && job.session.scanned.as_ref() == Some(path) && matches!(state, 30 | 100 | 120)
         {
-            nearby(&mut card, &bus, &target, current.as_ref());
+            nearby(job, &mut card, &bus, &target, current.as_ref());
         }
         cards.push(card);
     }
@@ -234,7 +241,7 @@ fn join_buttons(row: Row, target: &Target, point: Option<Point>) -> Row {
         .button("Join Once", op(true), Some(ONCE))
 }
 
-fn nearby(card: &mut Card, bus: &Bus, target: &Target, current: Option<&Point>) {
+fn nearby(job: &Job, card: &mut Card, bus: &Bus, target: &Target, current: Option<&Point>) {
     let Ok(paths) = bus.get::<Vec<Path>>((NM, &target.path, WIFI), "AccessPoints") else {
         card.note = Some("Could not read access points. Try Scan again.");
         return;
@@ -267,7 +274,12 @@ fn nearby(card: &mut Card, bus: &Bus, target: &Target, current: Option<&Point>) 
     for ap in points.into_iter().take(12) {
         let row = Row::new(
             ap.name(),
-            format!("{}% signal · {}", ap.strength, ap.protection()),
+            format!(
+                "{}% {} · {}",
+                ap.strength,
+                job.label("signal"),
+                job.label(ap.protection())
+            ),
         );
         card.rows.push(join_buttons(row, target, Some(ap)));
     }
