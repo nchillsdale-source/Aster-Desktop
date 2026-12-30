@@ -167,7 +167,13 @@ contains 'Optional Bluetooth pairing helper'
 contains '/usr/bin/blueman-applet'
 contains 'io.asterdesktop.Lumen.svg'
 contains 'solid background'
+contains 'Fingerprint prompts unavailable'
 excludes NEED
+stub "$app/dist/aster-swaylock"
+expect 0 --session
+excludes 'Fingerprint prompts unavailable'
+untrusted=$app/dist/aster-swaylock expect 0 --session
+contains 'Fingerprint prompts unavailable'
 vte_symbols=$selected expect 1 --session
 contains 'Missing vte_terminal_get_text_range_format'
 untrusted=$lib/libvte-2.91.so.0 expect 1 --session
