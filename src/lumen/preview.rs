@@ -2,9 +2,10 @@
 //! share its isolated decoders, with separate cancellation and size limits.
 mod decode;
 mod detail;
+pub(crate) use detail::review_screenshot;
 mod inspect;
 mod player;
-mod process;
+pub(super) mod process;
 mod stage;
 #[cfg(test)]
 mod tests;
@@ -24,7 +25,11 @@ use std::{
     },
     time::Duration,
 };
-pub(super) use thumbnail::{thumbnail, thumbnail_candidate};
+pub(super) use {
+    inspect::{filesystem, pin},
+    process::reader,
+    thumbnail::{local, thumbnail, thumbnail_candidate},
+};
 
 /// Construct the GTK image on the main thread, after accepting the result.
 pub(super) fn pixbuf(pixels: Pixels) -> gdk_pixbuf::Pixbuf {
@@ -51,6 +56,7 @@ impl Cancel {
 pub(super) struct Preview {
     pub(super) root: gtk::Box,
     body: gtk::Box,
+    hint_label: gtk::Label,
     icons: Rc<RefCell<icons::Cache>>,
     selected: RefCell<Option<PathBuf>>,
     delay: Cell<Option<glib::SourceId>>,
@@ -94,9 +100,15 @@ impl Preview {
         gutter.pack_start(&bar, true, true, 0);
         content.add(&gutter);
         root.pack_start(&content, true, true, 0);
+        // Reuse this accessible label when the list refreshes. A reader
+        // can still hold its handle after the preview has changed.
+        let hint_label = ui::paragraph("", "muted");
+        hint_label.set_xalign(0.5);
+        hint_label.set_justify(gtk::Justification::Center);
         let pane = Rc::new(Self {
             root,
             body,
+            hint_label,
             icons,
             selected: RefCell::default(),
             delay: Cell::default(),
@@ -115,7 +127,9 @@ impl Preview {
         // A directory monitor can repopulate the list without changing
         // this item. Keep its stream and seek position in that case. The
         // owner calls stop() first to invalidate an updated file in place.
-        if path.is_some() && self.selected.borrow().as_deref() == path {
+        if self.selected.borrow().as_deref() == path
+            && (path.is_some() || self.hint_label.parent().is_some())
+        {
             return;
         }
         self.selected.replace(path.map(Path::to_owned));
@@ -155,7 +169,7 @@ impl Preview {
         }
         let Some(path) = self.selected.borrow().clone() else {
             self.hint(
-                "view-reveal-symbolic",
+                ui::symbolic::PREVIEW_PANE,
                 "Select one item to preview it here.",
             );
             return;
@@ -196,11 +210,9 @@ impl Preview {
         let icon = ui::icon(name, 38);
         icon.set_margin_top(55);
         icon.style_context().add_class("lumen-preview-idle");
-        let label = ui::paragraph(tr(message), "muted");
-        label.set_xalign(0.5);
-        label.set_justify(gtk::Justification::Center);
+        self.hint_label.set_text(tr(message));
         self.body.add(&icon);
-        self.body.add(&label);
+        self.body.add(&self.hint_label);
         self.body.show_all();
     }
 
