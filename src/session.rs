@@ -6,6 +6,7 @@
 //! This is *mode selection*, not a privilege boundary. Device, account and
 //! power decisions still belong to logind, polkit and their system services.
 
+pub(crate) mod lock_screen;
 pub(crate) mod power;
 use gio::prelude::*;
 use std::{
@@ -21,19 +22,39 @@ use std::{
 /// pathname without a listener. Only a conclusive refusal or disappearance
 /// is safe to ignore. Never delete sockets or wait behind a full backlog.
 pub(crate) fn stale_display(path: &Path) -> bool {
-    let Ok(socket) = gio::Socket::new(
-        gio::SocketFamily::Unix,
-        gio::SocketType::Stream,
-        gio::SocketProtocol::Default,
-    ) else {
-        return false;
-    };
-    socket.set_blocking(false);
-    let addr = gio::UnixSocketAddress::new(path);
-    gio::prelude::SocketExt::connect(&socket, &addr, gio::Cancellable::NONE).is_err_and(|error| {
+    connect_local(path).is_err_and(|error| {
         error.matches(gio::IOErrorEnum::ConnectionRefused)
             || error.matches(gio::IOErrorEnum::NotFound)
     })
+}
+
+fn connect_local(path: &Path) -> Result<(), glib::Error> {
+    let socket = gio::Socket::new(
+        gio::SocketFamily::Unix,
+        gio::SocketType::Stream,
+        gio::SocketProtocol::Default,
+    )?;
+    socket.set_blocking(false);
+    let addr = gio::UnixSocketAddress::new(path);
+    gio::prelude::SocketExt::connect(&socket, &addr, gio::Cancellable::NONE)
+}
+
+/// DISPLAY can outlive XWayland. Only the supervisor's local display
+/// syntax is accepted. Never block the Settings thread on a full backlog.
+fn local_x11_live(display: &str, directory: &Path) -> bool {
+    let Some(number) = display.strip_prefix(':').filter(|value| {
+        !value.is_empty() && value.len() <= 10 && value.bytes().all(|c| c.is_ascii_digit())
+    }) else {
+        return false;
+    };
+    let path = directory.join(format!("X{number}"));
+    fs::symlink_metadata(&path)
+        .is_ok_and(|meta| meta.file_type().is_socket() && meta.uid() == unsafe { libc::geteuid() })
+        && connect_local(&path).is_ok()
+}
+
+pub(crate) fn xwayland_live() -> bool {
+    env::var("DISPLAY").is_ok_and(|display| local_x11_live(&display, Path::new("/tmp/.X11-unix")))
 }
 
 fn display_name(name: &str) -> bool {
@@ -190,6 +211,31 @@ pub(crate) fn recovery() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xwayland_needs_a_live_owned_local_listener() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("X17");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let live = |value| local_x11_live(value, tmp.path());
+        assert!(live(":17"));
+        for invalid in [
+            "",
+            ":",
+            "17",
+            ":17.0",
+            ":17/../X17",
+            "localhost:17",
+            ":99999999999",
+        ] {
+            assert!(!live(invalid));
+        }
+        std::os::unix::fs::symlink(&path, tmp.path().join("X2")).unwrap();
+        assert!(!live(":2"));
+        drop(listener);
+        assert!(!live(":17"));
+        assert!(path.exists());
+    }
 
     #[test]
     fn a_stale_wayland_socket_is_not_an_active_login() {
