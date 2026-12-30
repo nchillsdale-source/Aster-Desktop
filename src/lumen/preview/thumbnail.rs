@@ -22,7 +22,7 @@ pub(in crate::lumen) fn thumbnail_candidate(path: &Path) -> bool {
 /// Automatic reads are more conservative than selecting a file. Accept
 /// known local storage only. In particular, a FUSE mount can be a remote
 /// provider that would download each visible item on first read.
-fn local(kind: libc::c_long) -> bool {
+pub(in crate::lumen) fn local(kind: libc::c_long) -> bool {
     // Linux filesystem magic values missing from the libc crate.
     const XFS: libc::c_long = 0x5846_5342;
     const EXFAT: libc::c_long = 0x2011_BAB0;
