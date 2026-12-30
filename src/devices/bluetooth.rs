@@ -55,7 +55,7 @@ impl Peer {
         }
     }
 
-    fn row(&self) -> Row {
+    fn row(&self, job: &Job) -> Row {
         let state = if self.blocked {
             "Blocked by the desktop"
         } else if self.connected {
@@ -65,7 +65,7 @@ impl Peer {
         } else {
             "Nearby · unpaired"
         };
-        let row = Row::new(&self.label, state).active(self.connected);
+        let row = Row::new(&self.label, job.label(state)).active(self.connected);
         if self.blocked {
             return row;
         }
@@ -145,20 +145,20 @@ pub(super) fn cards(job: &Job) -> Vec<Card> {
         };
         let name = clean(path.rsplit('/').next().unwrap_or("Adapter"));
         let mut card = Card::new(
-            format!("Adapter · {name}"),
+            format!("{} · {name}", job.label("Adapter")),
             if powered { ICON } else { "aster-bluetooth-off" },
         );
         let mut radio = Row::new(
-            if powered {
+            job.label(if powered {
                 "Bluetooth On"
             } else {
                 "Bluetooth Off"
-            },
-            if powered {
+            }),
+            job.label(if powered {
                 "Ready for connections"
             } else {
                 "Turn on to see paired devices"
-            },
+            }),
         );
         if powered {
             radio = radio.button("Scan", Action::Bluetooth(Command::Scan(path.clone())), None);
@@ -190,7 +190,8 @@ pub(super) fn cards(job: &Job) -> Vec<Card> {
             } else {
                 SCAN
             });
-            card.rows.extend(peers.iter().take(24).map(Peer::row));
+            card.rows
+                .extend(peers.iter().take(24).map(|peer| peer.row(job)));
         }
         cards.push(card);
         if cards.len() == 4 {
