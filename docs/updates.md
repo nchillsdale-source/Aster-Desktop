@@ -1,8 +1,8 @@
 # Signed updates and rollback
 
-Aster Desktop 1.0 Alpha 2 for Fedora 45 x86-64 updates the shell, Lumen and `aster-comp` together in one local `aster-desktop` RPM. There is no background service, update feed or built-in release key. You choose the package and the signer you trust. Keep another working desktop available while testing the Aster login.
+Aster Desktop 1.0 Alpha 3 for Fedora 45 x86-64 updates the shell, Lumen, `aster-comp` and the [lock helper](lock-screen.md#what-runs-during-lock) together in one local `aster-desktop` RPM. There is no background service, update feed or built-in release key. You choose the package and the signer you trust. Keep another working desktop available while testing the Aster login.
 
-The [1.0 Alpha 2 trial RPM](packaging.md#release-files) is unsigned. The verifier will refuse that download. Use the steps below for a signed package whose signer you trust. The [local build procedure](packaging.md#build-and-inspect-the-package) and [signing instructions](#sign-a-local-build) describe how to prepare one.
+The [1.0 Alpha 3 trial RPM](packaging.md#release-files) is unsigned. The verifier will refuse that download. Use the steps below for a signed package whose signer you trust. The [local build procedure](packaging.md#build-and-inspect-the-package) and [signing instructions](#sign-a-local-build) describe how to prepare one.
 
 ## Check a release in Settings
 
