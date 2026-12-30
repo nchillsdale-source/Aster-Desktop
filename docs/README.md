@@ -4,15 +4,15 @@
 
 Start with [Using Aster](usage.md) for keyboard shortcuts and everyday tasks. Press **F1** in the shell to search the [Aster User Guide](aster-guide.md) offline. Reopen [Quick Setup](settings.md#help-and-quick-setup) in **Aster Settings → System → Help & Setup**.
 
-These guides cover **Aster Desktop 1.0 Alpha 2**. Explore the [new features and screenshots](preview.md#current-source), then check [what was tested](verification.md#current-source) before choosing a session.
+**Aster Desktop 1.0 Alpha 3** adds [Snap Zones](windows.md#snap-zones), [desktop tools](widgets.md#desktop-tools), [screen recording](portals.md#record-a-video) and [image editing in Lumen](lumen.md#edit-an-image). Explore the [new features and screenshots](preview.md#alpha-3), then check [what was tested](verification.md#alpha-3) before choosing a session.
 
 ## Try the Alpha
 
-Choose a download from the [1.0 Alpha 2 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.2). The [file list](packaging.md#release-files) explains the checksums and offline build inputs.
+Choose a download from the [1.0 Alpha 3 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.3). The [file list](packaging.md#release-files) explains the checksums and offline build inputs.
 
 | Goal | First step |
 | --- | --- |
-| Explore without installing | Extract `Aster-Desktop-1.0-Alpha-2.zip` and open [Preview.html](../Preview.html) locally. |
+| Explore without installing | Extract `Aster-Desktop-1.0-Alpha-3.zip` and open [Preview.html](../Preview.html) locally. |
 | Run inside Plasma | On Fedora 45 x86-64, [build a windowed preview](../README.md#try-it-on-plasma). Your current desktop keeps managing applications. |
 | Test a separate login | Read the [installation](packaging.md#try-the-package-in-a-test-machine) and [recovery](packaging.md#recover-a-session) steps first. The Fedora RPM is unsigned. Use a disposable VM and keep a working fallback desktop. |
 
@@ -20,7 +20,7 @@ Choose a download from the [1.0 Alpha 2 release](https://github.com/nchillsdale-
 
 | Guide | What you can do |
 | --- | --- |
-| [Project Workspaces](workspaces.md) | Open a folder, switch projects, choose startup apps and manage per-project access. |
+| [Project Workspaces](workspaces.md) | Open a folder, switch projects, launch [Project Apps](workspaces.md#project-apps) on demand and manage per-project access. |
 | [Troubleshooting](agents.md#troubleshoot-an-error) | Start an editable error report from any app or review output from the built-in terminal. |
 | [AI Tools](settings.md#find-ai-tools) | Check loaded local models, keep a project handoff note and find the troubleshooting shortcuts. |
 | [Agent Center](agents.md) | Review the task and destination, run it, inspect activity, cancel work and undo eligible edits. |
@@ -28,18 +28,19 @@ Choose a download from the [1.0 Alpha 2 release](https://github.com/nchillsdale-
 | [Local MCP](mcp-clients.md) | Connect a compatible local client, select the information it can read and disconnect it. |
 | [External clients](client-integrations.md) | Identify the programs Aster can call directly, what leaves the computer and which integrations remain limited. |
 | [Terminal](terminal.md) | Use the drop-down terminal, keep tabs by workspace and adjust placement, opacity and font. |
-| [Lumen](lumen.md) | Choose a view, adjust spacing, preview files, manage tabs and work with removable storage and the Recycle Bin. |
+| [Lumen](lumen.md) | Browse folders side by side, preview files, [run an AppImage](lumen.md#run-an-appimage) and use [File Tools](lumen.md#file-tools) for the shelf, tags, batch rename, archives, disk scans, checksums and network folders. |
 
 ## Personalize the desktop
 
 | Guide | What you can do |
 | --- | --- |
 | [Aster Settings](settings.md) | Search all seven groups and distinguish session, profile, workspace and computer settings. |
-| [Taskbar and Dock](taskbar.md) | Change layout, visibility and tray placement, and reorder pinned shortcuts. |
-| [Start and Quick Launcher](launcher.md) | Choose a Start layout, organize favorites and search installed apps. |
-| [Widgets](widgets.md) | Add project information or build a custom widget from a template. |
+| [Taskbar and Dock](taskbar.md) | Adjust size, fonts and visibility, hide individual tray icons and reorder pinned shortcuts. |
+| [Start and Quick Launcher](launcher.md) | Browse app folders or initials, organize favorites and choose which view opens first. |
+| [Lock Screen](lock-screen.md) | Pick a separate background and learn when to touch or swipe the fingerprint reader. |
+| [Widgets](widgets.md) | Add a [scientific calculator](widgets.md#calculator), checklist, focus timer or unit converter, or build your own widget. |
 | [Desktop Effects](windows.md#desktop-effects) | Set wobble, drag opacity and transition styles, or use Reduce Motion. |
-| [Window management](windows.md) | Snap, move and restore windows, set app rules and opt into XWayland. |
+| [Window management](windows.md) | Create [Snap Zones](windows.md#snap-zones), group or tab windows, keep one on top and undo a rearrangement with [Window Tools](windows.md#window-tools). |
 | [Window overview](overview.md) | Find an existing window and switch with the keyboard. |
 | [Calendar](calendar.md) | Plan a multi-day event, choose its marker color and manage tasks, alarms and reminders. |
 | [Tray](tray.md) | Inspect notifications, pause interruptions, manage clipboard history and open the bin in Lumen. |
@@ -52,8 +53,12 @@ Choose a download from the [1.0 Alpha 2 release](https://github.com/nchillsdale-
 | Guide | What you can do |
 | --- | --- |
 | [Devices](devices.md) | Check sound, networking, Wi-Fi, Bluetooth and power controls before applying real changes. |
-| [Displays](displays.md) | Arrange outputs, choose a primary display and confirm or revert proposed changes. |
-| [Portals](portals.md) | Check screenshot and screen-sharing support and diagnose missing portal backends. |
+| [Gaming Mode and Performance Overlay](gaming.md) | Quiet interruptions and check display timing, CPU and GPU load. Adjust volume by app in the [App Mixer](devices.md#app-mixer). |
+| [Displays](displays.md) | Arrange outputs, choose a primary display and set [Adaptive Sync (VRR)](displays.md#variable-refresh-rate-and-adaptive-sync) for each supported monitor. |
+| [Startup Manager](startup.md) | Choose apps to open at Aster sign-in and check which launch requests succeeded. |
+| [System Monitor history](system-history.md) | Inspect up to an hour of CPU, memory, GPU and temperature readings. |
+| [Performance diagnostics](system-diagnostics.md) | Run a 10-second check for stutters and compare frame timings, shell delays and resource use by process. |
+| [Screen Capture and sharing](portals.md) | Mark up a screenshot, record a video, keep a [picture-in-picture](portals.md#picture-in-picture) view or test screen sharing. |
 | [Keyboard layouts](layouts.md) | Select input layouts and learn which session owns keyboard changes. |
 | [Language and time](language.md) | Choose a language and set a consistent 12- or 24-hour clock. |
 | [Default apps](default-apps.md) | Inspect application associations and choose handlers. |
