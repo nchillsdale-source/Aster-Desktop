@@ -2,7 +2,7 @@
 //! No command lines or environment variables. Name groups in the overview
 //! are never targets. A review holds exactly one kernel process handle.
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, Read},
     os::{
@@ -19,8 +19,8 @@ const DENIED: &str = "Permission denied. No request was sent.";
 const PROTECTED: &str = "Aster protects this session task.";
 const UNVERIFIED: &str = "Couldn’t verify this task. No request was sent.";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Identity {
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(in crate::tray::system) struct Identity {
     pub pid: i32,
     pub name: String,
     start: u64,
@@ -204,46 +204,107 @@ fn cpu(start: u64, now: u64, hz: i64, elapsed: Duration) -> Option<u32> {
     Some((ticks as f64 * 100.0 / (hz as f64 * elapsed.as_secs_f64())).round() as u32)
 }
 
+/// A single bounded pass shared by Tasks and the performance recorder.
+/// A counter is valid only for this user and this exact process instance.
+pub(in crate::tray::system) struct Counters {
+    uid: u32,
+    page: u64,
+    hz: i64,
+    pub limited: bool,
+    rows: HashMap<Identity, Counter>,
+}
+
+struct Counter {
+    at: Instant,
+    ticks: u64,
+    bytes: u64,
+}
+
+impl Counters {
+    pub fn read() -> Result<Self, &'static str> {
+        if cfg!(test) || std::env::var_os("ASTER_TEST_MODE").is_some() {
+            return Err("User tasks are unavailable.");
+        }
+        // SAFETY: These calls only query the current user and system constants.
+        let (uid, page, hz) = unsafe {
+            (
+                libc::geteuid(),
+                libc::sysconf(libc::_SC_PAGESIZE),
+                libc::sysconf(libc::_SC_CLK_TCK),
+            )
+        };
+        if page <= 0 || uid == 0 {
+            return Err("User tasks are unavailable.");
+        }
+        let mut limited = false;
+        let mut rows = HashMap::new();
+        let entries = fs::read_dir("/proc").map_err(|_| "Can’t read the process list.")?;
+        for (n, pid) in entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
+            .filter(|pid| *pid > 1)
+            .enumerate()
+        {
+            if n >= LIMIT {
+                limited = true;
+                break;
+            }
+            if let Some((id, data)) = sample(pid, uid) {
+                rows.insert(
+                    id,
+                    Counter {
+                        at: Instant::now(),
+                        ticks: data.ticks,
+                        bytes: data.resident.saturating_mul(page as u64),
+                    },
+                );
+            }
+        }
+        Ok(Self {
+            uid,
+            page: page as u64,
+            hz,
+            limited,
+            rows,
+        })
+    }
+
+    /// Resident memory is instantaneous. CPU needs two matching snapshots.
+    pub fn usage<'a>(
+        &'a self,
+        last: Option<&'a Self>,
+    ) -> impl Iterator<Item = (&'a Identity, Option<u32>, u64)> + 'a {
+        self.rows.iter().map(move |(id, current)| {
+            let load = last.and_then(|prev| prev.rows.get(id)).and_then(|prior| {
+                cpu(
+                    prior.ticks,
+                    current.ticks,
+                    self.hz,
+                    current.at.saturating_duration_since(prior.at),
+                )
+            });
+            (id, load, current.bytes)
+        })
+    }
+}
+
 /// Read on a GIO worker only when opened or refreshed. All tests get
 /// inert fixtures, even if invoked from an actual login.
 pub(super) fn snapshot() -> Result<Snapshot, &'static str> {
     if cfg!(test) || std::env::var_os("ASTER_TEST_MODE").is_some() {
         return Ok(fixture());
     }
-    // SAFETY: These calls only query the current user and system constants.
-    let (uid, page, hz) = unsafe {
-        (
-            libc::geteuid(),
-            libc::sysconf(libc::_SC_PAGESIZE),
-            libc::sysconf(libc::_SC_CLK_TCK),
-        )
-    };
-    if page <= 0 || uid == 0 {
-        return Err("User tasks are unavailable.");
-    }
-    let mut list = Snapshot::default();
-    let mut first = Vec::new();
-    let entries = fs::read_dir("/proc").map_err(|_| "Can’t read the process list.")?;
     let began = Instant::now();
-    for (n, pid) in entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|pid| *pid > 1)
-        .enumerate()
-    {
-        if n >= LIMIT {
-            list.limited = true;
-            break;
-        }
-        if let Some((id, data)) = sample(pid, uid) {
-            first.push((id, data.ticks, Instant::now()));
-        }
-    }
+    let first = Counters::read()?;
+    let mut list = Snapshot {
+        limited: first.limited,
+        ..Snapshot::default()
+    };
     if let Some(remaining) = Duration::from_millis(200).checked_sub(began.elapsed()) {
         std::thread::sleep(remaining);
     }
-    for (id, ticks, at) in first {
-        let Some((current, data)) = sample(id.pid, uid) else {
+    for (id, Counter { ticks, at, .. }) in first.rows {
+        let Some((current, data)) = sample(id.pid, first.uid) else {
             continue;
         };
         if id != current {
@@ -252,8 +313,8 @@ pub(super) fn snapshot() -> Result<Snapshot, &'static str> {
         list.tasks.push(Task {
             protected: essential(&id.name),
             id,
-            bytes: data.resident.saturating_mul(page as u64),
-            cpu: cpu(ticks, data.ticks, hz, at.elapsed()),
+            bytes: data.resident.saturating_mul(first.page),
+            cpu: cpu(ticks, data.ticks, first.hz, at.elapsed()),
         });
     }
     list.protect_session(session_pids());
