@@ -224,9 +224,21 @@ fn task_overflow() {
     search.show();
     strip.style(19, true, true, false, 350);
     strip.tools(
-        vec![("start", start.clone()), ("search", search)],
+        vec![("start", start.clone()), ("search", search.clone())],
         gtk::Separator::new(gtk::Orientation::Vertical),
     );
+    // Simulate a delayed font change after the strip has measured its
+    // built-ins. A wide desktop must use the available space, not clip
+    // the first running application's title at the old viewport edge.
+    strip.style(19, true, true, false, 580);
+    let fitted = || strip.scroll.allocated_width() == strip.content.preferred_width().1;
+    until(fitted);
+    let original = strip.scroll.allocated_width();
+    search.set_width_request(search.allocated_width() + 85);
+    until(|| fitted() && strip.scroll.allocated_width() > original);
+    search.set_width_request(-1);
+    until(|| fitted() && strip.scroll.allocated_width() == original);
+    strip.style(19, true, true, false, 350);
     strip.set_windows((1..=8).map(window).collect());
     until(|| visible(8));
     let pos = || start.translate_coordinates(&strip.root, 0, 0).unwrap().0;
