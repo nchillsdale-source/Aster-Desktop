@@ -42,6 +42,9 @@ impl DayCell {
     fn set(&self, day: Option<Day>, selected: Day, today: Day, marks: Marks) {
         self.date.set(day);
         self.button.set_sensitive(day.is_some());
+        // Treat all six weeks as one Tab stop. Arrow and Page keys move
+        // this stop along with the selection, including across months.
+        self.button.set_can_focus(day == Some(selected));
         let Some(day) = day else {
             // At the limits of the supported years this reused cell is
             // blank. Clear the previous month's styling and spoken name.
@@ -67,6 +70,10 @@ impl DayCell {
         if day == today {
             hint.push_str(" · ");
             hint.push_str(crate::locale::tr("Today"));
+        }
+        if day == selected {
+            hint.push_str(" · ");
+            hint.push_str(crate::locale::tr("Selected"));
         }
         self.markers.set(marks, day == selected);
         hint.push_str(&marks.hint());
