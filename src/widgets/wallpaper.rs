@@ -51,7 +51,9 @@ struct Scene {
     animated: bool,
 }
 
-const SCENES: &[Scene] = &[
+// Keep one address for the gallery. A const slice can embed every SVG and
+// preview more than once when the shell builds across several codegen units.
+static SCENES: [Scene; 10] = [
     Scene {
         title: "Northlight",
         source: Source::Northlight,
@@ -215,22 +217,33 @@ impl super::Board {
         self.update_coverage();
     }
 
+    /// A session override must apply to newly loaded projects and clear
+    /// without resuming a wallpaper already paused by fullscreen or its owner.
+    pub(crate) fn set_gaming(&self, enabled: bool) {
+        if self.gaming.replace(enabled) != enabled {
+            self.update_coverage();
+        }
+    }
+
     /// COSMIC can keep sending frame callbacks for a completely hidden
     /// background layer. Pause only on the interactive output. Maximized
     /// windows may still expose wallpaper around their edges, so leave
     /// those alone. If tracking disappears, resume the visible animation.
     pub(crate) fn update_coverage(&self) {
-        let Some(source) = self.windows.get() else {
-            return;
-        };
         let connector = crate::nested::current_connector();
         let covered = (connector.is_some() || !crate::session::standalone())
-            && source.upgrade().is_some_and(|windows| {
-                windows.covers(connector.as_deref(), |task, _| {
-                    task.fullscreen && !task.minimized
-                })
-            });
-        self.active.borrow().set_covered(covered);
+            && self
+                .windows
+                .get()
+                .and_then(std::rc::Weak::upgrade)
+                .is_some_and(|windows| {
+                    windows.covers(connector.as_deref(), |task, _| {
+                        task.fullscreen && !task.minimized
+                    })
+                });
+        self.active
+            .borrow()
+            .set_coverage(covered, self.gaming.get());
     }
 
     pub(crate) fn apply_motion_preference(&self) {
@@ -306,6 +319,9 @@ struct Loading {
 pub(super) struct State {
     prefs: RefCell<Preferences>,
     player: RefCell<Option<Rc<Player>>>,
+    // Gaming Mode can be enabled on a visible desktop. Pause passive
+    // background work then, but keep interactive countdowns responsive.
+    pub(super) background_paused: Cell<bool>,
     pub(super) covered: Cell<bool>,
     loading: RefCell<Option<Loading>>,
     revision: Cell<u64>,
@@ -322,7 +338,7 @@ impl State {
     /// temporary. Never persist either one over a user's own pause choice.
     fn effective(&self) -> Playback {
         let mut playback = self.prefs.borrow().playback;
-        playback.paused |= self.covered.get() || crate::accessibility::reduce_motion();
+        playback.paused |= self.background_paused.get() || crate::accessibility::reduce_motion();
         playback
     }
 
@@ -401,12 +417,20 @@ impl Workspace {
         still.then(|| self.desktop.borrow().wallpaper)
     }
 
-    fn set_covered(&self, covered: bool) {
-        if self.wall.covered.replace(covered) == covered {
+    pub(super) fn set_coverage(self: &Rc<Self>, covered: bool, gaming: bool) {
+        if self.wall.covered.replace(covered) != covered {
+            self.sync_timers();
+            if !covered && gaming {
+                // No periodic refresh will arrive for newly visible cards.
+                self.refresh_clock();
+            }
+        }
+        let paused = covered || gaming;
+        if self.wall.background_paused.replace(paused) == paused {
             return;
         }
         self.wall.sync_player();
-        if !covered {
+        if !paused {
             // Refresh the clock and counters as soon as the desktop is
             // visible again, instead of waiting up to three seconds.
             self.refresh();
@@ -468,9 +492,9 @@ impl Workspace {
         let prefs = self.wall.prefs.borrow();
         match prefs.source {
             Source::Still => match self.desktop.borrow().wallpaper {
-                Wallpaper::Dusk => "Dusk".into(),
-                Wallpaper::Night => "Night".into(),
-                Wallpaper::Plain => "Plain".into(),
+                Wallpaper::Dusk => tr("Dusk").into(),
+                Wallpaper::Night => tr("Night").into(),
+                Wallpaper::Plain => tr("Plain").into(),
             },
             Source::Imported => prefs.imported.clone(),
             selected => SCENES
@@ -646,7 +670,7 @@ impl Workspace {
 
     pub(super) fn wallpaper_row(self: &Rc<Self>, page: &gtk::Box, origin: Origin) -> gtk::Box {
         let line = ui::hbox(12);
-        line.add(&ui::label("Wallpaper", "widget-title"));
+        line.add(&ui::label(tr("Wallpaper"), "widget-title"));
         let active = ui::label(&self.wallpaper_name(), "caption");
         active.set_widget_name("widget-wallpaper-name");
         active.set_max_width_chars(22);
@@ -658,7 +682,7 @@ impl Workspace {
             glib::clone!(@weak self as board, @weak active as name => move || {
                 let mut loading = board.wall.loading.borrow_mut();
                 if let Some(load) = loading.as_mut() {
-                    name.set_text("Preparing…");
+                    name.set_text(tr("Preparing…"));
                     load.refresh.push(Box::new(glib::clone!(@weak board, @weak name => move || {
                         name.set_text(&board.wallpaper_name());
                     })));
@@ -668,7 +692,7 @@ impl Workspace {
             }),
         );
         line.pack_start(&active, true, true, 0);
-        let button = ui::button("Change Wallpaper", "secondary");
+        let button = ui::button(tr("Change Wallpaper"), "secondary");
         button.connect_clicked(
             glib::clone!(@weak self as board, @weak page => move |button| {
                 if button.is_mapped() {
@@ -961,25 +985,30 @@ impl super::Board {
     pub fn graphics_preferences(&self) -> gtk::Widget {
         let active = self.active.borrow().clone();
         let page = ui::vbox(13);
-        let behavior = ui::preferences::group("Wallpaper Rendering");
-        let enable = gtk::CheckButton::with_label("Use Hardware Acceleration When Available");
+        let behavior = ui::preferences::group(tr("Wallpaper Rendering"));
+        let enable = gtk::CheckButton::with_label(tr("Use Hardware Acceleration When Available"));
         enable.set_widget_name("graphics-acceleration");
         enable.set_active(!config::load::<bool>("software-rendering"));
         enable.set_sensitive(!svg::forced_cairo());
         enable.style_context().add_class("pref-check");
         behavior.add(&enable);
-        behavior.add(&note(if svg::forced_cairo() {
+        behavior.add(&note(tr(if svg::forced_cairo() {
             "Software rendering is forced by ASTER_WALLPAPER_RENDERER=cairo for this session."
         } else {
             "Aster uses the GPU for animated wallpapers when available. If OpenGL fails, the CPU takes over. This setting does not affect other apps."
-        }, "pref-help"));
+        }), "pref-help"));
         let error = note("", "warning");
         error.set_no_show_all(true);
         behavior.add(&error);
         page.add(&behavior);
         let current = ui::preferences::group("");
         let row = ui::hbox(8);
-        row.pack_start(&ui::label("Current Wallpaper", "pref-title"), true, true, 0);
+        row.pack_start(
+            &ui::label(tr("Current Wallpaper"), "pref-title"),
+            true,
+            true,
+            0,
+        );
         let rate = ui::hbox(0);
         row.add(&rate);
         current.add(&row);
@@ -1010,8 +1039,11 @@ impl super::Board {
             } else {
                 backend.style_context().remove_class("accent");
             }
-            if backend.text() != report.summary { backend.set_text(&report.summary); }
-            if detail.text() != report.detail { detail.set_text(&report.detail); }
+            let summary = tr(&report.summary);
+            // Driver and device descriptions are supplied by the graphics stack.
+            let description = if report.accelerated { report.detail.as_str() } else { tr(&report.detail) };
+            if backend.text().as_str() != summary { backend.set_text(summary); }
+            if detail.text().as_str() != description { detail.set_text(description); }
         });
         // Driver discovery and fallback finish on a future frame. The
         // same page may return from the minimized tools list many times.
@@ -1043,15 +1075,15 @@ impl super::Board {
             match config::save("software-rendering", &!enabled) {
                 Ok(()) => error.hide(),
                 Err(e) => {
-                    error.set_text(&format!("Applied temporarily. Could not save graphics settings. {e}"));
+                    error.set_text(&format!("{} {e}", tr("Applied temporarily. Could not save graphics settings.")));
                     error.show();
                 }
             }
         }));
-        let checks = ui::preferences::group("Graphics Support");
+        let checks = ui::preferences::group(tr("Graphics Support"));
         let row = ui::hbox(12);
-        row.pack_start(&ui::paragraph("Check which driver can draw an animated wallpaper without changing your background.", "pref-help"), true, true, 0);
-        let check = ui::button("Check Graphics Support", "secondary");
+        row.pack_start(&ui::paragraph(tr("Check which driver can draw an animated wallpaper without changing your background."), "pref-help"), true, true, 0);
+        let check = ui::button(tr("Check Graphics Support"), "secondary");
         check.set_widget_name("graphics-check");
         check.set_halign(gtk::Align::Start);
         check.set_valign(gtk::Align::Center);
@@ -1063,8 +1095,8 @@ impl super::Board {
             if !button.is_mapped() { return; }
             device.show();
             device.set_text(&match svg::probe_graphics(button) {
-                Ok(driver) => format!("Hardware acceleration available · {driver}"),
-                Err(why) => format!("Hardware acceleration unavailable. {why}"),
+                Ok(driver) => format!("{} · {driver}", tr("Hardware acceleration available")),
+                Err(why) => format!("{} {why}", tr("Hardware acceleration unavailable.")),
             });
         }));
         row.add(&check);
