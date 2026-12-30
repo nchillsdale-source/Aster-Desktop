@@ -1,6 +1,7 @@
 //! Verified login controls. Neither preview is allowed to send the host
 //! to sleep or to change its lock policy. Confirmation buttons are bound
 //! to one action, are never the default focus and expire with their page.
+mod lock_screen;
 use super::*;
 use crate::{
     locale::tr,
@@ -13,7 +14,7 @@ use crate::{
 impl Action {
     fn label(self) -> &'static str {
         tr(match self {
-            Self::Lock => "Lock Screen",
+            Self::Lock => "Lock Now",
             Self::Suspend => "Suspend",
             Self::SignOut => "Sign Out",
             Self::Restart => "Restart",
@@ -23,11 +24,7 @@ impl Action {
 
     fn info(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Lock => (
-                "lock",
-                "aster-lock",
-                "Keep apps open and require your password.",
-            ),
+            Self::Lock => ("lock", "aster-lock", "Keep apps open and require sign-in."),
             Self::Suspend => (
                 "suspend",
                 "aster-sleep",
@@ -66,6 +63,7 @@ impl Shell {
         if cfg!(test) || !login::standalone() {
             return;
         }
+        login::lock_screen::initialize(crate::locale::spanish());
         let shell = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let ready = gio::spawn_blocking(|| power::idle_active(login::idle_minutes()))
@@ -238,6 +236,13 @@ impl Shell {
         let root = ui::vbox(14);
         root.set_widget_name("session-preferences");
         let intro = ui::preferences::group(tr("Screen Lock"));
+        let appearance = ui::button(tr("Lock Screen Appearance"), "secondary");
+        appearance.set_widget_name("session-lock-appearance");
+        appearance.set_height_request(44);
+        appearance.set_halign(gtk::Align::Start);
+        appearance.connect_clicked(glib::clone!(@weak self as shell => move |button| {
+            if button.is_mapped() { shell.show_setting("lock-screen"); }
+        }));
         let row = ui::hbox(12);
         row.add(&ui::icon("aster-lock", 25));
         if !login::standalone() {
@@ -246,6 +251,7 @@ impl Shell {
             explanation.set_widget_name("session-preview");
             row.pack_start(&explanation, true, true, 0);
             intro.add(&row);
+            intro.add(&appearance);
             root.add(&intro);
             let more = ui::preferences::group(tr("In an Aster login"));
             more.add(&ui::paragraph(tr("Use Super+L to lock. Ctrl+Alt+Delete opens session and power controls. Aster waits for the screen to lock before requesting sleep."), "pref-help"));
@@ -254,7 +260,7 @@ impl Shell {
         }
         row.pack_start(
             &ui::paragraph(
-                tr("Press Super+L to lock immediately. Unlock with your account password."),
+                tr("Press Super+L to lock immediately. Your system controls how you unlock."),
                 "pref-help",
             ),
             true,
@@ -269,6 +275,7 @@ impl Shell {
         }));
         row.add(&lock);
         intro.add(&row);
+        intro.add(&appearance);
         root.add(&intro);
         root.add(&idle_form());
         let more = ui::preferences::group(tr("Session & Power"));
