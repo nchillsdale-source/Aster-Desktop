@@ -196,7 +196,9 @@ pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    // Keep the complete filename. A wallpaper worker and its Settings
+    // page can write lock-screen.png and lock-screen.json concurrently.
+    let temp = path.with_added_extension(format!("{}.tmp", std::process::id()));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -251,6 +253,23 @@ mod tests {
         symlink(&external, root.join("projects")).unwrap();
         assert!(ProfileDir::open(&root, 9, true).is_err());
         assert_eq!(fs::read_dir(external).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn same_stem_images_and_settings_have_independent_staging_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let json = temp.path().join("lock-screen.json");
+        let image = temp.path().join("lock-screen.png");
+        let pending = image.with_added_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&pending, b"in progress").unwrap();
+        write(&json, &true).unwrap();
+        assert!(read::<bool>(&json).unwrap());
+        assert!(write_bytes(&image, b"may not overwrite active writer").is_err());
+        assert_eq!(fs::read(&pending).unwrap(), b"in progress");
+        fs::remove_file(pending).unwrap();
+        write_bytes(&image, b"image").unwrap();
+        assert_eq!(fs::read(image).unwrap(), b"image");
+        assert!(read::<bool>(&json).unwrap());
     }
 
     #[test]
