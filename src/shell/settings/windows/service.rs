@@ -152,23 +152,38 @@ impl Endpoint {
         self.send(Request::Effects(value)).is_ok()
     }
 
-    /// Only called for an explicit interaction or opening this page.
-    /// Reading is bounded and off the GTK thread in case a compositor stalls.
+    fn receive(socket: UnixDatagram, timeout: Duration) -> Option<Reply> {
+        socket.set_nonblocking(false).ok()?;
+        socket.set_read_timeout(Some(timeout)).ok()?;
+        let mut buf = vec![0; PACKET_BYTES + 1];
+        let n = socket.recv(&mut buf).ok()?;
+        if n > PACKET_BYTES {
+            return None;
+        }
+        serde_json::from_slice(&buf[..n]).ok()
+    }
+
+    /// Only on the short-lived diagnostics worker. Missing frame data
+    /// must not stall a task sample, or be mistaken for a fast frame.
+    pub(super) fn frame_probe(&self, id: u64, finish: bool) -> Option<FrameStats> {
+        let socket = self.send(Request::FrameProbe { id, finish }).ok()?;
+        match Self::receive(socket, Duration::from_millis(120))? {
+            Reply::Frames(data)
+                if data.over_budget <= data.frames && data.adaptive <= data.frames =>
+            {
+                Some(data)
+            }
+            _ => None,
+        }
+    }
+
+    /// Read off the GTK thread with a deadline. The opt-in performance
+    /// overlay also uses this path, with at most one pending sample.
     pub(super) fn request(&self, request: Request, done: impl FnOnce(Reply) + 'static) {
         let socket = self.send(request);
         glib::MainContext::default().spawn_local(async move {
             let reply = gio::spawn_blocking(move || {
-                let socket = socket.ok()?;
-                socket.set_nonblocking(false).ok()?;
-                socket
-                    .set_read_timeout(Some(Duration::from_millis(950)))
-                    .ok()?;
-                let mut buf = vec![0; PACKET_BYTES + 1];
-                let n = socket.recv(&mut buf).ok()?;
-                if n > PACKET_BYTES {
-                    return None;
-                }
-                serde_json::from_slice(&buf[..n]).ok()
+                Self::receive(socket.ok()?, Duration::from_millis(950))
             })
             .await
             .ok()
