@@ -58,15 +58,19 @@ impl Shell {
                 return Reply::Configured;
             }
             Request::Restore(ref slots) if !valid_layout(slots) => return Reply::Unavailable,
+            Request::Manage(tool) => return self.aster_manage(tool),
+            Request::Restore(_) | Request::Place(..) if self.aster_busy() => {
+                return Reply::Unavailable;
+            }
             _ => {}
         }
         let mut result = vec![];
-        let mut count = 0;
+        let mut before = Vec::new();
         // A window can only be moved within its own visible output. Never
         // pull a hidden project, dialog or minimized app into view.
         let outputs = self.outputs().cloned().collect::<Vec<_>>();
         for output in outputs {
-            let Some(workspace) = self.active_space_mut(&output) else {
+            let Some(workspace) = self.active_space(&output) else {
                 continue;
             };
             let name = output.name();
@@ -102,9 +106,18 @@ impl Shell {
                     ordinal: *next,
                 };
                 *next = next.saturating_add(1);
-                if usize::from(key.ordinal) >= MAX_WINDOWS {
+                // A blocked parent keeps its ordinal, so a sibling can
+                // never inherit its slot while a dialog is open.
+                if usize::from(key.ordinal) >= MAX_WINDOWS
+                    || self
+                        .deepest_modal_child_for(&window.active_window())
+                        .is_some()
+                {
                     continue;
                 }
+                let Some(workspace) = self.active_space(&output) else {
+                    continue;
+                };
                 let Some(geo) = workspace.floating_layer.element_geometry(&window) else {
                     continue;
                 };
@@ -126,13 +139,20 @@ impl Shell {
                     // A minimized or closed sibling can change an ordinal.
                     // Only move the actual surface the user last selected.
                     Request::Place(id, target, zone) if *id == instance && *target == key => {
+                        self.aster_remember(&window, false);
+                        let Some(workspace) = self.active_space_mut(&output) else {
+                            return Reply::Unavailable;
+                        };
                         workspace.aster_place(window, *zone);
                         return Reply::Moved(1);
                     }
                     Request::Restore(slots) => {
-                        if let Some(slot) = slots.iter().find(|s| s.key == key) {
+                        if let Some(slot) = slots.iter().find(|s| s.key == key)
+                            && let Some(previous) = super::tools::Before::from(workspace, &window)
+                            && let Some(workspace) = self.active_space_mut(&output)
+                        {
+                            before.push(previous);
                             workspace.aster_rect(window, slot.rect, area, Anchor::Start);
-                            count += 1;
                         }
                     }
                     _ => {}
@@ -142,6 +162,8 @@ impl Shell {
         if matches!(request, Request::Inventory) {
             Reply::Windows(result)
         } else {
+            let count = before.len();
+            self.aster_tools.save(before);
             Reply::Moved(count)
         }
     }
@@ -151,21 +173,56 @@ impl Shell {
 /// and the pre-snap floating size for dragging away, separately from any
 /// rectangle the user chose by resizing the snapped window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Snap {
-    pub(in crate::shell) corner: TiledCorners,
-    pub(in crate::shell) adjusted: Option<[i32; 4]>,
+pub enum Snap {
+    Preset(TiledCorners, Option<Region>),
+    Custom(Region),
 }
 
 impl From<TiledCorners> for Snap {
     fn from(corner: TiledCorners) -> Self {
-        Self {
-            corner,
-            adjusted: None,
-        }
+        Self::Preset(corner, None)
     }
 }
 
 impl Snap {
+    // A freeform rectangle has no directional edge. Pressing an arrow
+    // after dropping into a zone starts the ordinary snap sequence.
+    pub(in crate::shell) fn corner(self) -> Option<TiledCorners> {
+        match self {
+            Self::Preset(corner, _) => Some(corner),
+            Self::Custom(_) => None,
+        }
+    }
+
+    pub(super) fn adjusted(self) -> Option<Region> {
+        match self {
+            Self::Preset(_, rect) => rect,
+            Self::Custom(rect) => Some(rect),
+        }
+    }
+
+    pub(super) fn saved_zone(self) -> Zone {
+        use TiledCorners::*;
+        match self.corner() {
+            Some(Left) => Zone::Left,
+            Some(Right) => Zone::Right,
+            Some(Top) => Zone::Top,
+            Some(Bottom) => Zone::Bottom,
+            Some(TopLeft) => Zone::TopLeft,
+            Some(TopRight) => Zone::TopRight,
+            Some(BottomLeft) => Zone::BottomLeft,
+            Some(BottomRight) => Zone::BottomRight,
+            None => Zone::Center,
+        }
+    }
+
+    fn restored(zone: Zone, rect: Region, adjusted: bool) -> Option<Self> {
+        match corners(zone) {
+            Some(corner) => Some(Self::Preset(corner, adjusted.then_some(rect))),
+            None => adjusted.then_some(Self::Custom(rect)),
+        }
+    }
+
     pub(in crate::shell) fn record_resize(
         &mut self,
         area: Rectangle<i32, Logical>,
@@ -176,7 +233,11 @@ impl Snap {
         }
         let (x, w) = encode(actual.loc.x - area.loc.x, actual.size.w, area.size.w);
         let (y, h) = encode(actual.loc.y - area.loc.y, actual.size.h, area.size.h);
-        self.adjusted = Some([x, y, w, h]);
+        let rect = [x, y, w, h];
+        match self {
+            Self::Preset(_, adjusted) => *adjusted = Some(rect),
+            Self::Custom(area) => *area = rect,
+        }
     }
 
     pub(in crate::shell) fn geometry(
@@ -185,31 +246,41 @@ impl Snap {
         area: Rectangle<i32, Logical>,
         gaps: (i32, i32),
     ) -> Rectangle<i32, Local> {
-        let preset = self.corner.relative_geometry(area, gaps);
+        let (corner, adjusted) = match self {
+            Self::Custom(rect) => {
+                if area.size.w <= 0 || area.size.h <= 0 {
+                    // An output may lose its usable area while being removed.
+                    return Rectangle::new((0, 0).into(), (1, 1).into());
+                }
+                return fitted(window, rect, area, Anchor::Start, Anchor::Start);
+            }
+            Self::Preset(corner, adjusted) => (corner, adjusted),
+        };
+        let preset = corner.relative_geometry(area, gaps);
         if area.size.w < 1 || area.size.h < 1 {
             return preset;
         }
-        let rect = self.adjusted.unwrap_or_else(|| {
+        let rect = adjusted.unwrap_or_else(|| {
             let (x, w) = encode(preset.loc.x - area.loc.x, preset.size.w, area.size.w);
             let (y, h) = encode(preset.loc.y - area.loc.y, preset.size.h, area.size.h);
             [x, y, w, h]
         });
         use TiledCorners::*;
-        let horizontal = match self.corner {
+        let horizontal = match corner {
             Right | TopRight | BottomRight => Anchor::End,
-            Top | Bottom if self.adjusted.is_none() => Anchor::Center,
+            Top | Bottom if adjusted.is_none() => Anchor::Center,
             _ => Anchor::Start,
         };
-        let vertical = match self.corner {
+        let vertical = match corner {
             Bottom | BottomRight | BottomLeft => Anchor::End,
-            Left | Right if self.adjusted.is_none() => Anchor::Center,
+            Left | Right if adjusted.is_none() => Anchor::Center,
             _ => Anchor::Start,
         };
         fitted(window, rect, area, horizontal, vertical)
     }
 }
 
-fn fitted(
+pub(super) fn fitted(
     window: &CosmicMapped,
     rect: [i32; 4],
     area: Rectangle<i32, Logical>,
@@ -236,12 +307,7 @@ impl Workspace {
             self.floating_layer.map(window, None);
             return None;
         }
-        if let Some(zone) = snapped {
-            let corner = corners(zone)?;
-            let snap = Snap {
-                corner,
-                adjusted: adjusted.then_some(rect),
-            };
+        if let Some(snap) = snapped.and_then(|zone| Snap::restored(zone, rect, adjusted)) {
             return Some(
                 self.floating_layer
                     .restore_snap(&window, snap)
@@ -271,7 +337,7 @@ impl Workspace {
         }
     }
 
-    fn aster_rect(
+    pub(super) fn aster_rect(
         &mut self,
         window: CosmicMapped,
         rect: [i32; 4],
@@ -301,4 +367,29 @@ fn corners(zone: Zone) -> Option<TiledCorners> {
         Zone::BottomLeft => TiledCorners::BottomLeft,
         Zone::BottomRight => TiledCorners::BottomRight,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_custom_zone_has_no_directional_history_after_resize_or_reopen() {
+        let mut snap = Snap::Custom([7500, 0, 2500, UNIT]);
+        assert_eq!(snap.corner(), None);
+        snap.record_resize(
+            Rectangle::new((0, 0).into(), (3440, 1380).into()),
+            Rectangle::new((2846, 0).into(), (594, 1380).into()),
+        );
+        let adjusted = snap.adjusted().unwrap();
+        assert_ne!(adjusted[2], 2500);
+        let reopened = Snap::restored(snap.saved_zone(), adjusted, true).unwrap();
+        assert_eq!(snap, reopened);
+        assert_eq!(reopened.corner(), None);
+        let side = Snap::restored(Zone::Right, adjusted, true).unwrap();
+        assert_eq!(side.corner(), Some(TiledCorners::Right));
+        assert_eq!(side.saved_zone(), Zone::Right);
+        assert_eq!(side.adjusted(), Some(adjusted));
+        assert_eq!(Snap::restored(Zone::Center, adjusted, false), None);
+    }
 }
