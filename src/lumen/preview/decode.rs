@@ -1,6 +1,8 @@
 //! FFmpeg and Poppler decode untrusted formats in the child. GTK receives
 //! only validated, tightly packed 8-bit pixels. No second image decoder or
 //! document parser runs in the browser, even for SVG, HTML or PDF.
+mod jpeg;
+
 use super::{
     process::{self, Guard, Tool},
     Cancel, Result,
@@ -19,6 +21,7 @@ pub(super) const CLIP: f64 = 120.;
 const POSTER: i32 = 640;
 const DETAIL: i32 = 2048;
 const ICON: i32 = 96;
+const IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(in crate::lumen) struct Pixels {
     pub width: i32,
@@ -70,6 +73,9 @@ impl Pixels {
                 .ok_or(BAD_FRAME)
         };
         let (width, height) = (dimension(w)?, dimension(h)?);
+        if i64::from(width) * i64::from(height) > 24_000_000 {
+            return Err(BAD_FRAME);
+        }
         let mut data = vec![0; (width * height * channels) as usize];
         input.read_exact(&mut data).map_err(|_| BAD_FRAME)?;
         Ok(Some(Self {
@@ -111,6 +117,8 @@ pub(super) struct Stream {
     pub codec_type: String,
     #[serde(default)]
     pub codec_name: String,
+    #[serde(default)]
+    pub pix_fmt: String,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub sample_rate: Option<String>,
@@ -127,9 +135,52 @@ pub(super) struct Probe {
 #[derive(Deserialize)]
 struct Format {
     duration: Option<String>,
+    #[serde(default)]
+    format_name: String,
 }
 
 impl Probe {
+    /// A still-image suffix alone could disguise a movie or an animation.
+    /// Never flatten a high-bit-depth document to 8-bit in the editor.
+    pub fn editable(&self, extension: &str) -> bool {
+        let [image] = self.streams.as_slice() else {
+            return false;
+        };
+        let (Some(w @ 1..=16_384), Some(h @ 1..=16_384)) = (image.width, image.height) else {
+            return false;
+        };
+        if image.codec_type != "video" || w * h > 24_000_000 {
+            return false;
+        }
+        matches!(
+            (
+                extension,
+                self.format.format_name.as_str(),
+                image.codec_name.as_str(),
+                image.pix_fmt.as_str()
+            ),
+            (
+                "png",
+                "png_pipe",
+                "png",
+                "rgb24" | "rgba" | "gray" | "ya8" | "pal8"
+            ) | (
+                "jpg" | "jpeg" | "jpe" | "jfif",
+                "jpeg_pipe",
+                "mjpeg",
+                "gray"
+                    | "yuvj420p"
+                    | "yuvj422p"
+                    | "yuvj444p"
+                    | "yuvj440p"
+                    | "yuvj411p"
+                    | "yuv420p"
+                    | "yuv422p"
+                    | "yuv444p"
+            )
+        )
+    }
+
     pub fn track(&self, kind: &str) -> Option<&Stream> {
         self.streams.iter().find(|s| s.codec_type == kind)
     }
@@ -148,7 +199,7 @@ pub(super) fn probe(file: &File, cancel: &Cancel) -> Result<Probe> {
     let mut args = INPUT.to_vec();
     args.extend([
         "-show_entries",
-        "format=duration:stream=codec_type,codec_name,width,height,duration,sample_rate,channels",
+        "format=duration,format_name:stream=codec_type,codec_name,pix_fmt,width,height,duration,sample_rate,channels",
         "-of",
         "json",
         "-i",
@@ -178,10 +229,55 @@ pub(super) fn icon(file: &File, kind: &str, cancel: &Cancel) -> Result<Pixels> {
 /// is the same pinned file and is still subject to all original limits.
 /// At most 2048 × 2048 × 4 bytes can reach GTK for one detail frame.
 pub(super) fn detail(file: &File, pdf: bool, cancel: &Cancel) -> Result<Pixels> {
-    if cancel.stopped() || !file.metadata().is_ok_and(|m| m.len() <= 64 * 1024 * 1024) {
+    if cancel.stopped() || !file.metadata().is_ok_and(|m| m.len() <= IMAGE_BYTES) {
         return Err(BAD_FRAME);
     }
     still(file, pdf, 0., DETAIL, None, cancel)
+}
+
+pub(super) struct Original {
+    pub pixels: Pixels,
+    pub copy_only: bool,
+}
+
+/// Only an explicit Edit request may load original pixels. Keep the
+/// isolated decoder and its 24 MP limit. No resize or thumbnail fallback.
+pub(super) fn original(file: &File, cancel: &Cancel) -> Result<Original> {
+    if cancel.stopped() || !file.metadata().is_ok_and(|m| m.len() <= IMAGE_BYTES) {
+        return Err(BAD_FRAME);
+    }
+    let copy_only =
+        jpeg::has_auxiliary_data(std::io::BufReader::new(process::reader(file)?), cancel)
+            .map_err(|_| BAD_FRAME)?;
+    if cancel.stopped() {
+        return Err(BAD_FRAME);
+    }
+    let mut args = decoder("");
+    args.extend([
+        "-an",
+        "-frames:v",
+        // Some JPEG demuxers expose a gain map as a second frame. Only
+        // tagged photos may use the primary frame on its own.
+        if copy_only { "1" } else { "2" },
+        "-pix_fmt",
+        "rgba",
+        "-c:v",
+        "pam",
+        "-threads",
+        "1",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ]);
+    let mut child = process::launch(file, Tool::Ffmpeg, &args, false)?;
+    let mut input = process::output(&mut child, cancel, Duration::from_secs(12))?;
+    let pixels = Pixels::read(&mut input, 16_384)?.ok_or(BAD_FRAME)?;
+    // Reject an unexpected second frame or any other trailing output.
+    if pixels.channels != 4 || !input.fill_buf().is_ok_and(|bytes| bytes.is_empty()) {
+        return Err(BAD_FRAME);
+    }
+    process::finish(&mut child, cancel)?;
+    Ok(Original { pixels, copy_only })
 }
 
 fn still(
