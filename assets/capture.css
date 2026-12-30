@@ -1,0 +1,110 @@
+/* Screen Capture shares the native Aster title bar and warm action colors. */
+#aster-capture { background: #171a23; color: #f0f2f8; }
+#aster-capture .capture-modes {
+    background: #10131b;
+    border: 1px solid #303543;
+    border-radius: 10px;
+    padding: 3px;
+}
+#aster-capture .capture-modes button,
+#aster-capture .capture-scopes button {
+    color: #c1c8d6;
+    font-weight: 500;
+    font-size: 14px;
+    padding: 8px 9px;
+    border-radius: 7px;
+}
+#aster-capture .capture-scopes button {
+    background: #20242f;
+    border: 1px solid #383e4e;
+    border-radius: 10px;
+    padding: 13px 7px 11px;
+}
+#aster-capture .capture-scopes button:hover,
+#aster-capture .capture-modes button:hover { background: #2a303d; color: #fff; }
+#aster-capture .capture-modes button:checked { background: #343543; color: #fff; }
+#aster-capture .capture-scopes button:checked {
+    color: #ffc19e;
+    border-color: #edac86;
+    background: #382e2e;
+}
+#aster-capture .capture-modes button:checked image { color: #ffb38b; }
+#aster-capture combobox button, #capture-preferences combobox button {
+    min-height: 22px;
+    background: #252a35;
+    border: 1px solid #414858;
+    padding: 5px 9px;
+    border-radius: 7px;
+}
+#aster-capture checkbutton check {
+    background: #151923;
+    border: 1px solid #8491a8;
+    min-height: 16px;
+    min-width: 16px;
+    border-radius: 5px;
+    margin-right: 6px;
+}
+#aster-capture checkbutton check:checked {
+    background: #ffb38b;
+    border-color: #ffb38b;
+    color: #30201c;
+}
+#aster-capture .capture-info { font-size: 13px; color: #b7c0d3; }
+#aster-capture .capture-error { color: #ffb9b4; }
+#aster-capture button:focus, #aster-capture checkbutton:focus, #capture-preferences combobox button:focus {
+    box-shadow: inset 0 0 0 2px #ffc49f;
+}
+#aster-capture button.primary { min-height: 24px; font-weight: 600; }
+#aster-capture button.primary:focus { box-shadow: inset 0 0 0 2px #30201c; }
+#panel-capture-stop {
+    background: #582d39;
+    color: #ffe1e4;
+    padding: 4px 8px;
+    border-radius: 8px;
+    min-height: 20px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+#panel-capture-stop image { color: #ff9b9d; }
+#panel-capture-stop:hover { background: #713948; }
+#panel-capture-stop:focus { box-shadow: inset 0 0 0 2px #ffdad6; }
+#capture-area .capture-area-tip {
+    background: #191d27;
+    border: 1px solid #687487;
+    color: #f8f9fb;
+    border-radius: 12px;
+    padding: 11px 14px;
+    box-shadow: 0 3px 12px rgba(0,0,0,.24);
+}
+#capture-area .capture-area-size { font-weight: 600; font-feature-settings: "tnum"; }
+#capture-area button:focus { box-shadow: inset 0 0 0 2px #ffc49f; }
+#capture-area button.primary:focus { box-shadow: inset 0 0 0 2px #30201c; }
+
+/* Local floating view. Keep the controls on a separate, opaque strip so
+ * they are readable over bright video and never obscure the selected crop. */
+#capture-floating-view { background: #0c0f15; color: #f5f7fd; }
+#capture-floating-view .picture-header {
+    background: #202530;
+    box-shadow: inset 0 1px #4a505f, inset 0 -1px #3b404f;
+    padding: 3px 4px;
+}
+#capture-floating-view .picture-title {
+    padding-left: 7px;
+    color: #ffbe9a;
+    font-size: 13px;
+    font-weight: 600;
+}
+#capture-floating-view button.icon-button {
+    color: #e9edf7;
+    padding: 4px;
+    min-width: 26px;
+    min-height: 26px;
+    border-radius: 7px;
+}
+#capture-floating-view button:hover { background: #373d4b; }
+#capture-floating-view button:disabled { color: #929aaf; }
+#capture-floating-view button#picture-close:hover { background: #a83245; color: #fff; }
+#capture-floating-view button:focus, #picture-canvas:focus {
+    box-shadow: inset 0 0 0 2px #ffbd99;
+}
+#aster-capture .capture-scopes button:disabled { color: #8993a8; background: #171a23; }
