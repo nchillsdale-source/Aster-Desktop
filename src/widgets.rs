@@ -2,9 +2,13 @@
 //! The board owns one persistent GTK canvas and refresh timer. Its workspace
 //! owns the cards, their saved state and the currently playing wallpaper.
 mod activity;
+mod calculator;
 mod changes;
+mod checklist;
+mod converter;
 mod data;
 mod editor;
+mod focus;
 mod git;
 mod layout;
 mod model;
@@ -40,8 +44,8 @@ pub struct Board {
     pub canvas: gtk::Overlay,
     layout: gtk::Layout,
     active: RefCell<Rc<Workspace>>,
-    reflow_queued: Cell<bool>,
     windows: std::cell::OnceCell<Weak<crate::windows::Windows>>,
+    gaming: Cell<bool>,
 }
 
 /// Only the board keeps this model alive. Every project-specific callback
@@ -58,12 +62,94 @@ struct Workspace {
     changes: Rc<changes::Changes>,
     agents: activity::Agents,
     drag: Cell<Option<Drag>>,
+    reflow_queued: Cell<bool>,
     views: RefCell<Vec<views::View>>,
     metrics: RefCell<Readings>,
     open: Rc<dyn Fn(Option<usize>)>,
+    countdown: Cell<Option<glib::SourceId>>,
     pending_write: RefCell<Option<glib::SourceId>>,
     dirty: Cell<bool>,
     report: Rc<dyn Fn(&str)>,
+}
+
+/// Keep an action tied to this particular rendering of one installed
+/// card. Queued GTK edits must never write to a replacement at the same
+/// index after a rebuild, removal or project switch.
+#[derive(Clone)]
+struct Binding {
+    workspace: Weak<Workspace>,
+    root: glib::WeakRef<gtk::Box>,
+    index: usize,
+    version: Rc<()>,
+}
+
+// A truncated number can be mistaken for a different answer. Measure the
+// actual font (including the user's text scale) and shrink only when needed.
+// Reserve stable row height in CSS to avoid moving controls while typing.
+fn fit_number(result: &gtk::Label) {
+    let last = Cell::new(100);
+    result.connect_size_allocate(move |label, allocation| {
+        let room = allocation.width() - 2;
+        if room <= 0 {
+            return;
+        }
+        let layout = label.create_pango_layout(Some(&label.text()));
+        let mut percent = 100;
+        let mut attrs = None;
+        while layout.pixel_size().0 > room && percent > 40 {
+            percent -= 2;
+            let list = pango::AttrList::new();
+            list.insert(pango::AttrFloat::new_scale(f64::from(percent) / 100.));
+            layout.set_attributes(Some(&list));
+            attrs = Some(list);
+        }
+        if last.replace(percent) != percent {
+            label.set_attributes(attrs.as_ref());
+        }
+    });
+}
+
+impl Binding {
+    fn new(workspace: &Rc<Workspace>, root: &gtk::Box, index: usize, card: &Card) -> Self {
+        Self {
+            workspace: Rc::downgrade(workspace),
+            root: root.downgrade(),
+            index,
+            version: card.version.clone(),
+        }
+    }
+
+    fn current(&self) -> bool {
+        self.root
+            .upgrade()
+            .is_some_and(|root| root.parent().is_some())
+            && self.workspace.upgrade().is_some_and(|board| {
+                board
+                    .desktop
+                    .borrow()
+                    .widgets
+                    .get(self.index)
+                    .is_some_and(|card| Rc::ptr_eq(&card.version, &self.version))
+            })
+    }
+
+    /// Session-only edits can survive a card rebuild without causing a
+    /// disk write on every keystroke.
+    fn edit(&self, change: impl FnOnce(&mut Card)) -> Option<Rc<Workspace>> {
+        let workspace = self.workspace.upgrade().filter(|_| self.current())?;
+        change(&mut workspace.desktop.borrow_mut().widgets[self.index]);
+        Some(workspace)
+    }
+
+    /// Use the existing delayed writer, so entering numbers or ticking
+    /// several tasks does not synchronously rewrite desktop.json each time.
+    fn update(&self, change: impl FnOnce(&mut Card)) -> bool {
+        let Some(workspace) = self.edit(change) else {
+            return false;
+        };
+        workspace.defer_save();
+        true
+    }
 }
 
 impl Board {
@@ -92,8 +178,8 @@ impl Board {
             canvas,
             layout,
             active: RefCell::new(active),
-            reflow_queued: Cell::new(false),
             windows: std::cell::OnceCell::new(),
+            gaming: Cell::default(),
         });
         crate::locale::bind_board(&board);
         board.active.borrow().restore_wallpaper();
@@ -110,20 +196,23 @@ impl Board {
                 let dims = (size.width() as u32, size.height() as u32);
                 if layout.size() != dims {
                     layout.set_size(dims.0, dims.1);
-                    // Moving children inside size-allocate loses GTK's follow-up
-                    // layout request. Wait for this allocation to finish first.
-                    if !board.reflow_queued.replace(true) {
-                        glib::idle_add_local_once(glib::clone!(@weak board => move || {
-                            board.reflow_queued.set(false);
-                            board.active.borrow().reposition();
-                        }));
-                    }
+                    board.active.borrow().queue_reflow();
                 }
             }
         });
         board.active.borrow().rebuild();
 
-        // One timer for the whole board, regardless of the number of widgets.
+        board
+            .canvas
+            .connect_map(glib::clone!(@weak board => move |_| {
+                board.active.borrow().sync_timers();
+            }));
+        board
+            .canvas
+            .connect_unmap(glib::clone!(@weak board => move |_| {
+                board.active.borrow().sync_timers();
+            }));
+        // One sample timer for the whole board, regardless of widget count.
         // An invisible board never requests samples from /proc or redraws.
         let weak = Rc::downgrade(&board);
         glib::timeout_add_seconds_local(3, move || {
@@ -142,15 +231,7 @@ impl Board {
     /// readings so refreshing clock faces and custom date fields does not
     /// sample sensors, refresh Git metadata or interrupt an in-progress note.
     pub(crate) fn refresh_clock(&self) {
-        let workspace = self.active.borrow();
-        let metrics = workspace.metrics.borrow();
-        let desktop = workspace.desktop.borrow();
-        let views = workspace.views.borrow();
-        for (card, view) in desktop.widgets.iter().zip(views.iter()) {
-            if matches!(card.recipe.kind, model::Kind::Clock | model::Kind::Custom) {
-                (view.refresh)(&metrics);
-            }
-        }
+        self.active.borrow().refresh_clock();
     }
 
     pub fn panel(&self, index: Option<usize>, close: Rc<dyn Fn()>) -> gtk::Widget {
@@ -186,6 +267,9 @@ impl Board {
                 return;
             }
             current.drag.set(None);
+            if let Some(source) = current.countdown.take() {
+                source.remove();
+            }
             let next = Workspace::load(
                 id,
                 &self.canvas,
@@ -231,10 +315,12 @@ impl Workspace {
             changes: Rc::default(),
             agents: activity::Agents::default(),
             drag: Cell::new(None),
+            reflow_queued: Cell::new(false),
             views: RefCell::new(Vec::new()),
             metrics: RefCell::new(Readings::default()),
             open,
             report,
+            countdown: Cell::new(None),
             pending_write: RefCell::new(None),
             dirty: Cell::new(false),
         })
@@ -270,14 +356,42 @@ impl Workspace {
             self.layout.remove(&child);
         }
         for (index, card) in self.desktop.borrow().widgets.iter().enumerate() {
-            let view = views::build(self, index, &card.recipe);
+            let view = views::build(self, index, card);
+            // GTK size requests are minimums. Reflow if text or contents
+            // change the card's footprint, never on a position-only move.
+            let previous = Cell::new((card.recipe.width(), card.recipe.height()));
+            view.widget
+                .connect_size_allocate(glib::clone!(@weak self as board => move |_, rect| {
+                    let size = (rect.width(), rect.height());
+                    if previous.replace(size) != size {
+                        board.queue_reflow();
+                    }
+                }));
             self.layout.put(&view.widget, 0, 0);
             view.widget.show_all();
             views.push(view);
         }
         drop(views);
-        self.refresh();
+        self.sync_timers();
+        // A workspace can first appear with Gaming Mode already on.
+        // Initialize its clock and custom text without polling sensors.
+        if self.wall.background_paused.get() {
+            self.refresh_clock();
+        } else {
+            self.refresh();
+        }
         self.reposition();
+    }
+
+    // Moving children inside size-allocate loses GTK's follow-up layout
+    // request. Wait for the whole batch of allocations to finish first.
+    fn queue_reflow(self: &Rc<Self>) {
+        if !self.reflow_queued.replace(true) {
+            glib::idle_add_local_once(glib::clone!(@weak self as board => move || {
+                board.reflow_queued.set(false);
+                board.reposition();
+            }));
+        }
     }
 
     fn reposition(&self) {
@@ -285,8 +399,26 @@ impl Workspace {
         if self.drag.get().is_some() || space.0 <= 1 || space.1 <= 1 {
             return;
         }
-        let positions = self.desktop.borrow().layout(space);
-        for (rect, view) in positions.iter().zip(self.views.borrow().iter()) {
+        let desktop = self.desktop.borrow();
+        let views = self.views.borrow();
+        for (card, view) in desktop.widgets.iter().zip(views.iter()) {
+            // The keypad expands with the card. On a short screen, give
+            // the bottom row room above the panel, then restore the
+            // requested size when the canvas grows. GTK still enforces
+            // the natural minimum for the current text and button sizes.
+            if card.recipe.kind == Kind::Calculator {
+                let height = card.recipe.height().min(space.1);
+                if view.widget.height_request() != height {
+                    view.widget.set_height_request(height);
+                }
+            }
+            card.measured.set((
+                view.widget.allocated_width(),
+                view.widget.allocated_height(),
+            ));
+        }
+        let positions = desktop.layout(space);
+        for (rect, view) in positions.iter().zip(views.iter()) {
             let (x, y) = (rect.x, rect.y);
             if (
                 self.layout.child_x(&view.widget),
@@ -321,13 +453,13 @@ impl Workspace {
             return;
         };
         let desktop = self.desktop.borrow();
-        let recipe = &desktop.widgets[index].recipe;
+        let (widget_width, widget_height) = desktop.widgets[index].size();
         let (width, height) = self.space();
         let x = (pointer.0 - drag.offset.0).round() as i32;
         let y = (pointer.1 - drag.offset.1).round() as i32;
         drag.target = (
-            x.clamp(0, (width - recipe.width()).max(0)),
-            y.clamp(0, (height - recipe.height()).max(0)),
+            x.clamp(0, (width - widget_width).max(0)),
+            y.clamp(0, (height - widget_height).max(0)),
         );
         self.drag.set(Some(drag));
         let (x, y) = drag.target;
@@ -352,11 +484,25 @@ impl Workspace {
         self.reposition();
     }
 
+    fn refresh_clock(&self) {
+        if self.wall.covered.get() {
+            return;
+        }
+        let metrics = self.metrics.borrow();
+        let desktop = self.desktop.borrow();
+        let views = self.views.borrow();
+        for (card, view) in desktop.widgets.iter().zip(views.iter()) {
+            if matches!(card.recipe.kind, model::Kind::Clock | model::Kind::Custom) {
+                (view.refresh)(&metrics);
+            }
+        }
+    }
+
     fn refresh(&self) {
         // A background layer can stay mapped beneath a fullscreen app.
         // Do not repaint hidden clocks and gauges or sample /proc there.
         // Event-driven project watchers and note saves stay independent.
-        if self.wall.covered.get() {
+        if self.wall.background_paused.get() {
             self.metrics.borrow_mut().skip_interval();
             return;
         }
@@ -388,6 +534,10 @@ impl Workspace {
     /// writes during typing, then flush immediately on any other edit or exit.
     fn note(self: &Rc<Self>, index: usize, value: String) {
         self.desktop.borrow_mut().widgets[index].recipe.text = value;
+        self.defer_save();
+    }
+
+    fn defer_save(self: &Rc<Self>) {
         self.dirty.set(true);
         if let Some(previous) = self.pending_write.take() {
             previous.remove();
@@ -443,7 +593,9 @@ fn drag_handle(
             | gdk::EventMask::BUTTON_RELEASE_MASK
             | gdk::EventMask::BUTTON1_MOTION_MASK,
     );
-    handle.set_tooltip_text(Some("Drag to move · Right-click to edit"));
+    handle.set_tooltip_text(Some(crate::locale::tr(
+        "Drag to move · Right-click to edit",
+    )));
     let weak: Weak<Workspace> = Rc::downgrade(board);
     handle.connect_button_press_event(glib::clone!(@strong weak => move |_,event| {
         if let Some(board) = weak.upgrade() {
@@ -500,7 +652,7 @@ impl Workspace {
             assert!(actual.y() + actual.height() <= self.space().1);
             assert!(
                 bounds.iter().all(|prior| actual.intersect(prior).is_none()),
-                "overlap in a widget layout with enough available space"
+                "overlap in a widget layout with enough available space: {actual:?} vs {bounds:?}"
             );
             bounds.push(actual);
         }
