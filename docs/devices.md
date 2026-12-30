@@ -1,8 +1,8 @@
 # Device controls
 
-Press **Ctrl+Alt+S** to open Aster Settings. Choose **Connections → Network & Wi-Fi** or **Bluetooth**, or open **Devices → Sound** or **Power & Battery**. Each page checks its own devices on opening. **Refresh** updates the reading and the time it was checked. There is no background poll or automatic radio scan. Expand **more options** on a long list to see the remaining choices.
+Press **Ctrl+Alt+S** to open Aster Settings. Choose **Connections → Network & Wi-Fi** or **Bluetooth**, or open **Devices → Sound** or **Power & Battery**. Each page checks its own devices on opening. **Refresh** updates the reading and the time it was checked. The App Mixer updates while Sound is open. Radio scans require a click. Expand **more options** on a long list to see the remaining choices.
 
-For quick access, click the **System Monitor** icon in the tray. Use **Left** or **Right** on the tabs to switch between **Overview** and **Tasks**. The bell and **Ctrl+Alt+N** open the separate notification inbox. Press **Tab** to reach the five shortcuts. Use arrow keys, **Home** or **End** to move between them, then press **Enter** to open a page. **Sharing** opens [Screen sharing](portals.md). Opening a shortcut never changes a setting.
+For quick access, click the **System Monitor** icon in the tray. Use **Left** or **Right** on the tabs to switch between **Overview**, **Tasks**, [History](system-history.md) and [Diagnostics](system-diagnostics.md). The bell and **Ctrl+Alt+N** open the separate notification inbox. In **Overview**, press **Tab** to reach the five device shortcuts. Use arrow keys, **Home** or **End** to move between them, then press **Enter** to open a page. **Sharing** opens [Screen sharing](portals.md). Opening a shortcut never changes a setting.
 
 Check marks identify connected devices, default audio endpoints and the active power profile. When an action requires review, read the target and current state. **Cancel** starts focused. Press **Escape** to return to the device, or **Tab** to the named action to continue. Arrow keys change a slider draft. Tab to **Set** to apply it.
 
@@ -41,6 +41,19 @@ An accepted request can still be waiting for credentials or network setup. Aster
 Put the device in pairing mode, choose **Pair**, and check any code in the desktop’s pairing prompt. Only accept a device you recognize. Pairing can persist after logout. Select **Connect** if the device remains disconnected. **Disconnect** leaves the pairing intact. Aster never marks a device trusted or accepts a PIN on your behalf. [BlueZ device API](https://bluez.readthedocs.io/en/latest/device-api/)
 
 ## Sound
+
+### App Mixer
+
+Play audio in an app, then open **Devices → Sound** or choose **App Mixer** in the tray’s System Monitor. The list updates every two seconds while the page is visible. Apps appear while they have playback streams. A paused app can stay listed if it keeps its stream open.
+
+- Use the slider and **Set** to apply a level from 0 to 100% to that app. **Mute** and **Unmute** take effect immediately and keep the level.
+- Choose an **Output**, then **Move** to route that app to headphones, speakers or another available output. The desktop default stays the same.
+- Aster groups related streams, for example several tabs in one browser. The row shows the highest channel level. **Set** applies one level to all channels in the group. **Multiple outputs** means the app is using more than one device.
+- If another tool boosted an app above 100%, the mixer shows that reading separately. **Set** always applies the value beside the slider. Numbers before duplicate app or device names distinguish the current streams and outputs.
+
+The mixer uses the local PulseAudio or PipeWire Pulse service and a JSON-capable `pactl`. It shows up to 32 apps with up to 32 identifiable streams per app. Aster checks the stream and device identities again before applying changes. If an app restarts or a device disconnects partway through, check the reported levels and outputs before trying again. The mixer controls current streams. Aster does not save routing rules for future launches.
+
+### Default devices
 
 - Under **Output** or **Microphone**, choose **Use** to change the desktop default. Existing streams can retain their original routing.
 - The device row shows the current level. Move the slider to create a **Draft**, then use the undo arrow to reset it or **Set** to apply 0–100% to every channel on the default device. The displayed PulseAudio level averages channels. A reading above 100% stays visible, with a draft limited to 100%. Refreshing, leaving the page or applying another action discards unapplied levels.
