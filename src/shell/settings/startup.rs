@@ -8,7 +8,12 @@ use crate::{
 };
 use gtk::prelude::*;
 
-fn preference(name: &'static str, title: &'static str, hint: &'static str, card: &gtk::Box) {
+fn preference(
+    name: &'static str,
+    title: &'static str,
+    hint: &'static str,
+    card: &gtk::Box,
+) -> gtk::CheckButton {
     let toggle = gtk::CheckButton::with_label(tr(title));
     toggle.set_widget_name(&format!("settings-{name}"));
     toggle.style_context().add_class("pref-check");
@@ -38,27 +43,44 @@ fn preference(name: &'static str, title: &'static str, hint: &'static str, card:
     card.add(&toggle);
     card.add(&ui::paragraph(tr(hint), "pref-help"));
     card.add(&status);
+    toggle
 }
 
-fn info(page: &gtk::Box, icon: &str, label: &str, hint: &str) {
+fn info(page: &gtk::Box, icon: &str, label: &str, hint: &str) -> gtk::Label {
     let row = ui::hbox(12);
     let text = ui::vbox(4);
     row.add(&ui::icon(icon, 24));
     text.add(&ui::paragraph(label, "pref-title"));
-    text.add(&ui::paragraph(tr(hint), "pref-help"));
+    let help = ui::paragraph(tr(hint), "pref-help");
+    text.add(&help);
     row.pack_start(&text, true, true, 0);
     page.add(&row);
+    help
+}
+
+// An absent DISPLAY alone cannot distinguish a pending opt-in from a
+// failed server at login. Keep this separate from a lost, published display.
+fn wayland_only_hint(enabled: bool) -> &'static str {
+    if enabled {
+        "Sign in again to use XWayland. If you already did, it may have failed to start."
+    } else {
+        "X11 support is currently off. This choice takes effect when Aster starts."
+    }
 }
 
 pub(super) fn compatibility(layered: bool) -> gtk::Widget {
     let page = ui::vbox(12);
+    let card = group(tr("Older Applications"));
+    let x11 = preference(
+        "xwayland",
+        "Enable XWayland",
+        "Run X11 apps and games alongside Wayland apps. Sign out and back in to apply.",
+        &card,
+    );
     let installed = std::path::Path::new("/usr/bin/Xwayland").is_file();
-    let live = layered
+    let published = layered
         && std::env::var_os("ASTER_SESSION_DIR").is_some()
-        && std::env::var("DISPLAY").is_ok_and(|s| {
-            s.strip_prefix(':')
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
-        });
+        && std::env::var_os("DISPLAY").is_some_and(|s| !s.is_empty());
     let (state, help) = if session::safe_mode() {
         (
             "Safe Mode",
@@ -66,10 +88,15 @@ pub(super) fn compatibility(layered: bool) -> gtk::Widget {
         )
     } else if !layered {
         ("Windowed Preview", "Your current desktop manages X11. Use an Aster login or a nested session to manage XWayland.")
-    } else if live {
+    } else if published && session::xwayland_live() {
         (
             "XWayland is running",
             "Native Wayland apps continue to use Wayland.",
+        )
+    } else if published && installed {
+        (
+            "XWayland is not responding",
+            "Wayland apps can still run. Save your work and sign in again to restart XWayland.",
         )
     } else if !installed {
         (
@@ -77,19 +104,19 @@ pub(super) fn compatibility(layered: bool) -> gtk::Widget {
             "On Fedora, install xorg-x11-server-Xwayland before starting a new session.",
         )
     } else {
-        (
-            "Wayland Only",
-            "X11 support is currently off. This choice takes effect when Aster starts.",
-        )
+        ("Wayland Only", wayland_only_hint(x11.is_active()))
     };
-    info(&page, "aster-compatibility", tr(state), help);
-    let card = group(tr("Older Applications"));
-    preference(
-        "xwayland",
-        "Enable XWayland",
-        "Let X11 applications and older games open alongside Wayland apps. Restart Aster to apply.",
-        &card,
-    );
+    let hint = info(&page, "aster-compatibility", tr(state), help);
+    if layered && installed && !published && !session::safe_mode() {
+        hint.set_widget_name("settings-wayland-only-hint");
+        x11.connect_toggled(glib::clone!(@weak hint => move |button| {
+            hint.set_text(tr(wayland_only_hint(button.is_active())));
+        }));
+    }
+    card.add(&ui::paragraph(
+        tr("KDE’s optional XWayland Video Bridge helps X11 apps share your screen. It starts only when XWayland is available. Games can run without the bridge."),
+        "pref-help",
+    ));
     page.add(&card);
     let privacy = group(tr("Privacy"));
     privacy.add(&ui::paragraph(tr("X11 apps share one X server and may see each other’s windows or input. Enable this only for apps you trust."), "pref-help"));
