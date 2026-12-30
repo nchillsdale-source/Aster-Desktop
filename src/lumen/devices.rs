@@ -5,6 +5,8 @@
 use super::*;
 use crate::launcher::actions as menus;
 use icons::Icon;
+mod space;
+pub(super) use space::Space;
 
 #[derive(Clone, PartialEq)]
 enum Job {
@@ -162,7 +164,59 @@ fn detach(tab: &mut Tab, root: &Path, fallback: &Path) -> bool {
 
 impl Browser {
     pub(super) fn connect_devices(self: &Rc<Self>) {
-        let monitor = &self.volumes;
+        self.connect_space();
+        self.find_devices();
+    }
+
+    // The first GVolumeMonitor::get() synchronously activates the native
+    // GVfs provider. Its cold start can take tens of seconds with sleeping
+    // drives. Let the session bus do that asynchronously, then construct
+    // the actual monitor on GTK's main thread as required by GIO.
+    pub(super) fn find_devices(self: &Rc<Self>) {
+        if self.volumes.get().is_some() || self.finding_devices.replace(true) {
+            return;
+        }
+        let owner = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let ready = if let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await {
+                bus.call_future(
+                    Some("org.gtk.vfs.UDisks2VolumeMonitor"),
+                    "/org/gtk/Private/RemoteVolumeMonitor",
+                    "org.freedesktop.DBus.Peer",
+                    "Ping",
+                    None,
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    120_000,
+                )
+                .await
+                .map_or_else(
+                    |error| {
+                        error
+                            .message()
+                            .contains("org.freedesktop.DBus.Error.ServiceUnknown")
+                    },
+                    |_| true,
+                )
+            } else {
+                // GIO also has a native Unix backend without a session bus.
+                true
+            };
+            glib::idle_add_local_once(move || {
+                let Some(browser) = owner.upgrade().filter(|b| !b.closed.get()) else {
+                    return;
+                };
+                browser.finding_devices.set(false);
+                if ready {
+                    browser.attach_devices();
+                }
+                browser.device_links();
+            });
+        });
+    }
+
+    fn attach_devices(self: &Rc<Self>) {
+        let monitor = self.volumes.get_or_init(gio::VolumeMonitor::get);
         let refresh = glib::clone!(@weak self as browser => move ||browser.refresh_devices());
         for handler in [
             monitor.connect_mount_added(glib::clone!(@strong refresh => move |_,_|refresh())),
@@ -192,21 +246,65 @@ impl Browser {
     /// One attachment may produce drive, volume and mount signals together.
     fn refresh_devices(self: &Rc<Self>) {
         if !self.device_refresh.replace(true) {
+            self.drive_space.invalidate();
             glib::idle_add_local_once(glib::clone!(@weak self as browser =>move ||{
                 browser.device_refresh.set(false);
-                browser.places();
+                browser.device_links();
             }));
         }
     }
 
+    // A drive arriving late must not tear down Places, its focused
+    // bookmarks or the user's open Network menu.
     pub(super) fn device_links(self: &Rc<Self>) {
-        for device in devices(&self.volumes) {
-            let (row, button) =
-                self.place_row(&device.title, Icon::Removable, !device.jobs.is_empty());
+        if self.closed.get() {
+            return;
+        }
+        let list = &self.view.drive_list;
+        for child in list.children() {
+            list.remove(&child);
+        }
+        self.drive_space.clear_rows();
+        let root = PathBuf::from("/");
+        let detail = space::label();
+        let (row, button) = self.place_row(tr("File System"), Icon::Drive, false, Some(&detail));
+        self.link_folder(&button, root.clone());
+        self.drive_space.add(Some(root), &button, detail);
+        list.add(&row);
+        let Some(monitor) = self.volumes.get() else {
+            let message = if self.finding_devices.get() {
+                tr("Looking for drives…")
+            } else {
+                tr("Drives unavailable. Press F5 to retry.")
+            };
+            let status = ui::paragraph(message, "lumen-drive-space");
+            status.set_widget_name("lumen-drive-status");
+            status.set_width_chars(1);
+            status.set_margin_start(10);
+            status.set_margin_end(10);
+            if let Some(info) = status.accessible() {
+                info.set_role(gtk::atk::Role::Statusbar);
+            }
+            list.add(&status);
+            list.show_all();
+            self.refresh_space();
+            return;
+        };
+        for device in devices(monitor) {
+            let detail = space::label();
+            let (row, button) = self.place_row(
+                &device.title,
+                Icon::Removable,
+                !device.jobs.is_empty(),
+                Some(&detail),
+            );
             let root = device.root;
             let title = device.title;
             if let Some(path) = device.location {
-                self.link_folder(&button, path);
+                self.link_folder(&button, path.clone());
+                // A display label can differ from the mount point. Keep
+                // both available even when the sidebar truncates the label.
+                button.set_tooltip_text(Some(&format!("{title}\n{}", display(&path))));
             } else if let Some(job) = device.jobs.iter().find(|j| matches!(j, Job::Mount(_))) {
                 let hint = format!("Mount and Open {title}");
                 button.set_tooltip_text(Some(&hint));
@@ -215,8 +313,10 @@ impl Browser {
                 }
                 button.connect_clicked(glib::clone!(@weak self as browser,@strong job =>move |_|browser.start_device(job.clone(),None)));
             } else {
+                button.set_tooltip_text(Some(&title));
                 button.set_sensitive(false);
             }
+            self.drive_space.add(root.clone(), &button, detail);
             if !device.jobs.is_empty() {
                 let options = view::button(
                     "device",
@@ -226,20 +326,26 @@ impl Browser {
                 let jobs = device.jobs;
                 options.connect_clicked(glib::clone!(@weak self as browser => move |anchor|{
                     let popup=menus::popup(&browser.view.places,anchor);
+                    ui::accessible_name(&popup,&title);
                     let body=ui::vbox(2);
-                    body.add(&ui::short(&title,"lumen-place-name",25));
+                    body.style_context().add_class("lumen-menu");
+                    let name=ui::short(&title,"lumen-tools-heading",25);
+                    name.set_margin_start(12);
+                    body.add(&name);
                     for job in &jobs {
                         let icon=if matches!(job,Job::Mount(_)){"drive-removable-media-symbolic"}else{"media-eject-symbolic"};
-                        body.add(&menus::action(&popup,icon,job.label(),glib::clone!(@weak browser,@strong job,@strong root => move || {
+                        body.add(&menus::action(&popup,icon,tr(job.label()),glib::clone!(@weak browser,@strong job,@strong root => move || {
                             browser.start_device(job.clone(),root.clone());
                         })));
                     }
-                    menus::present(&popup,&body);
+                    browser.present_menu(&popup,&body,menu::Kind::Device);
                 }));
                 row.add(&options);
             }
-            self.view.places.add(&row);
+            list.add(&row);
         }
+        list.show_all();
+        self.refresh_space();
     }
 
     fn start_device(self: &Rc<Self>, task: Job, root: Option<PathBuf>) {
@@ -247,7 +353,10 @@ impl Browser {
             return;
         };
         // Menus can outlive the sidebar row that opened them.
-        let Some(device) = devices(&self.volumes)
+        let Some(monitor) = self.volumes.get() else {
+            return;
+        };
+        let Some(device) = devices(monitor)
             .into_iter()
             .find(|d| d.root == root && d.jobs.contains(&task))
         else {
@@ -285,7 +394,12 @@ impl Browser {
                     let location = match &task {
                         Job::Mount(v) => v
                             .get_mount()
-                            .filter(|m| browser.volumes.mounts().contains(m))
+                            .filter(|m| {
+                                browser
+                                    .volumes
+                                    .get()
+                                    .is_some_and(|v| v.mounts().contains(m))
+                            })
                             .and_then(|m| m.default_location().path()),
                         _ => None,
                     };
@@ -357,6 +471,11 @@ impl Browser {
                 changed = true;
                 active |= index == self.active.get();
             }
+        }
+        // A collapsed pane keeps navigation state only. Its new place
+        // will be loaded on the next F3, without waking a hidden monitor.
+        if !self.view.root.get_visible() {
+            return;
         }
         if active {
             self.restore();
