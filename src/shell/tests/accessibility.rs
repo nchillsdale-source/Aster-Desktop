@@ -79,7 +79,7 @@ fn reading_and_motion() {
         serde_json::json!({"size":"larger","contrast":true,"reduce_motion":true})
     );
     // Failed atomic writes must not leave a toggle claiming a change.
-    let blocked = path.with_extension(format!("{}.tmp", std::process::id()));
+    let blocked = path.with_added_extension(format!("{}.tmp", std::process::id()));
     fs::create_dir(&blocked).unwrap();
     click(&shell, "access-motion");
     assert!(accessibility::reduce_motion());
