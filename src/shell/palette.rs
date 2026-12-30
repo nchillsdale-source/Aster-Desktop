@@ -343,6 +343,7 @@ impl Shell {
         let input = gtk::Entry::new();
         self.palette_search.set(Some(&input));
         input.set_widget_name("palette-input");
+        input.style_context().add_class("aster-search");
         input.set_placeholder_text(Some(tr("Find a command, app, setting, project or window")));
         if let Some(a) = input.accessible() {
             a.set_name(tr("Command Palette"));
@@ -486,9 +487,25 @@ impl Palette {
                 continue;
             }
             if let Some(rank) = launcher::score(&item.name, &item.terms, &text) {
+                if item.scope == Scope::Settings
+                    && rank == 3
+                    && text.split_whitespace().any(|word| {
+                        !item.name.contains(word)
+                            && !item.terms[item.summary_start..].contains(word)
+                            && !settings::keyword(&item.terms[..item.summary_start], word)
+                    })
+                {
+                    continue;
+                }
                 offers_files |= item.target == Target::Files;
-                let bucket =
-                    search_bucket(item.scope, rank, &text, &item.terms[item.summary_start..]);
+                // The monitor covers many devices. An alias such as GPU
+                // should follow a page specifically describing that topic.
+                // An explicit request for System Monitor still ranks first.
+                let bucket = if rank == 3 && item.target == Target::Page(Page::Status(false)) {
+                    4
+                } else {
+                    search_bucket(item.scope, rank, &text, &item.terms[item.summary_start..])
+                };
                 buckets[bucket].push(item.target);
             }
         }
