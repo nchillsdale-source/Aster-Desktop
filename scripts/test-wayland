@@ -14,6 +14,7 @@ if [[ ${1:-} == --help || ${1:-} == -h ]]; then
     exit
 fi
 
+bash tests/check-private-bus.sh
 mode=kwin
 work="$(mktemp -d -t aster-wayland.XXXXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
@@ -109,7 +110,8 @@ if [[ ${1:-} == startup ]]; then
     # Consent, quick-note and logout targets use the same virtual seat
     # coordinates even if the operator opts into a GPU render node.
     render_env+=(ASTER_TEST_SIZE=1600x1000)
-    mounts+=(--ro-bind "$PWD/tests/wayland/startup.py" /case/bin/startup.py)
+    mounts+=(--ro-bind "$PWD/tests/wayland/startup.py" /case/bin/startup.py
+        --ro-bind "$PWD/packaging/session/50-aster-xwayland.conf" /case/bin/50-aster-xwayland.conf)
 fi
 if [[ ${1:-} == windows ]]; then
     [[ $mode == cosmic ]] || { echo 'Use scripts/test-wayland --nested windows.' >&2; exit 2; }
