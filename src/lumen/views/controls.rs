@@ -1,7 +1,7 @@
 //! The same native, labelled controls live in Aster Settings and Lumen's
 //! popover. Only the owning Lumen window needs an immediate callback.
 //! Other open windows receive the atomic save through their file monitors.
-use super::{Browser, Change, Mode, Options, Spacing};
+use super::{folders::Target, Browser, Change, Mode, Options, Spacing};
 use crate::{locale::tr, ui};
 use gtk::prelude::*;
 use std::{cell::Cell, rc::Rc};
@@ -9,33 +9,35 @@ use std::{cell::Cell, rc::Rc};
 pub(in crate::lumen) fn panel() -> gtk::Box {
     let group = ui::preferences::group(tr("File Views"));
     group.add(&ui::paragraph(
-        tr("Changes apply to all Lumen windows. Each view remembers its own icon size and spacing."),
+        tr("Choose the default layout, icon size and spacing for folders without a saved view."),
         "pref-help",
     ));
-    group.add(&controls(|_| {}));
+    group.add(&controls(Target::Defaults, |_| {}));
+    crate::lumen::settings::view_memory(&group);
     group
 }
 
 impl Browser {
     pub(in crate::lumen) fn view_options(self: &Rc<Self>) {
-        let popover = gtk::Popover::new(Some(&self.view.options));
-        popover.set_position(gtk::PositionType::Bottom);
-        popover.connect_hide(|menu| {
-            glib::idle_add_local_once(
-                glib::clone!(@weak menu => move || menu.set_relative_to(gtk::Widget::NONE)),
-            );
-        });
+        let anchor = &self.frame.more;
+        let popover = crate::launcher::actions::popup(anchor, anchor);
+        ui::accessible_name(&popover, tr("View Options"));
         let body = ui::vbox(10);
         body.set_widget_name("lumen-view-menu");
-        body.set_margin(12);
+        body.set_margin(7);
         body.set_width_request(300);
-        body.add(&ui::label(tr("View Options"), "pref-title"));
+        let target = self.view_target();
+        let title = if target == Target::Defaults {
+            tr("View Options")
+        } else {
+            tr("View for This Folder")
+        };
+        body.add(&ui::label(title, "pref-title"));
         body.add(&controls(
+            target,
             glib::clone!(@weak self as browser => move |options| browser.view_saved(options)),
         ));
-        popover.add(&body);
-        body.show_all();
-        popover.popup();
+        self.present_menu(&popover, &body, crate::lumen::menu::Kind::Options);
     }
 }
 
@@ -45,14 +47,17 @@ fn choice(grid: &gtk::Grid, row: i32, id: &str, label: &str) -> gtk::ComboBoxTex
     control.set_hexpand(true);
     control.set_height_request(38);
     ui::accessible_name(&control, label);
-    let caption = ui::paragraph(label, "pref-caption");
+    // GtkScrolledWindow asks for a natural height at the smallest width.
+    // A character-wrapping grid caption can then reserve one line per
+    // letter, leaving an empty half-page below this three-row popover.
+    let caption = ui::label(label, "pref-caption");
     caption.set_mnemonic_widget(Some(&control));
     grid.attach(&caption, 0, row, 1, 1);
     grid.attach(&control, 1, row, 1, 1);
     control
 }
 
-fn controls(on_save: impl Fn(Options) + 'static) -> gtk::Grid {
+fn controls(target: Target, on_save: impl Fn(Options) + 'static) -> gtk::Grid {
     let grid = gtk::Grid::new();
     grid.set_column_spacing(12);
     grid.set_row_spacing(8);
@@ -66,7 +71,14 @@ fn controls(on_save: impl Fn(Options) + 'static) -> gtk::Grid {
     for name in ["Tight", "Normal", "Roomy"] {
         spacing.append_text(tr(name));
     }
-    let reset = ui::button(tr("Reset View"), "secondary");
+    let reset = ui::button(
+        if target == Target::Defaults {
+            tr("Reset View")
+        } else {
+            tr("Use Default View")
+        },
+        "secondary",
+    );
     reset.set_widget_name("lumen-reset-view");
     reset.set_halign(gtk::Align::End);
     grid.attach(&reset, 0, 3, 2, 1);
@@ -95,20 +107,22 @@ fn controls(on_save: impl Fn(Options) + 'static) -> gtk::Grid {
         spacing.set_active(Some(options.profile().spacing as u32));
         syncing.set(false);
     });
-    let save = Rc::new(glib::clone!(@strong reflect, @weak error => move |change| {
-        if syncing.get() { return; }
-        match Options::save(change) {
-            Ok(value) => {
-                error.hide();
-                reflect(value);
-                on_save(value);
+    let save = Rc::new(
+        glib::clone!(@strong reflect, @weak error, @strong target => move |change| {
+            if syncing.get() { return; }
+            match target.save(change) {
+                Ok(value) => {
+                    error.hide();
+                    reflect(value);
+                    on_save(value);
+                }
+                Err(_) => {
+                    reflect(target.load());
+                    error.show();
+                }
             }
-            Err(_) => {
-                reflect(Options::load());
-                error.show();
-            }
-        }
-    }));
+        }),
+    );
     layout.connect_changed(glib::clone!(@strong save => move |combo| {
         if let Some(index) = combo.active() {
             save(Change::Layout(Mode::ALL[index as usize]));
@@ -128,8 +142,8 @@ fn controls(on_save: impl Fn(Options) + 'static) -> gtk::Grid {
 
     let observer = Rc::new(Cell::new(None));
     grid.connect_map(glib::clone!(@strong observer => move |_| {
-        observer.set(Options::watch(reflect.clone()));
-        reflect(Options::load());
+        observer.set(Options::watch(glib::clone!(@strong target, @strong reflect => move |defaults| reflect(target.resolve(defaults)))));
+        reflect(target.load());
     }));
     grid.connect_unmap(move |_| {
         if let Some(monitor) = observer.take() {
