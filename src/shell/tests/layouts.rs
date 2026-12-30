@@ -65,6 +65,15 @@ fn keyboard_layout_controls() {
         .downcast::<gtk::SearchEntry>()
         .unwrap();
     let apply = button(&shell, "layout-apply");
+    assert_eq!(
+        search.accessible().unwrap().name().as_deref(),
+        Some("Search by language, code or variant")
+    );
+    button(&shell, "layout-next").grab_focus();
+    click(&shell, "layout-next");
+    assert!(button(&shell, "layout-next").is_focus());
+    click(&shell, "layout-previous");
+    assert!(button(&shell, "layout-next").is_focus());
     let badge = named(&shell, "layout-state")
         .unwrap()
         .downcast::<gtk::Label>()
@@ -77,6 +86,7 @@ fn keyboard_layout_controls() {
     until("German", || named(&shell, "layout-add-de").is_some());
     screenshot(&shell, "keyboard-add");
     click(&shell, "layout-add-de");
+    assert!(search.is_focus());
     assert!(!path.exists());
     assert_eq!(badge.text(), "Draft · 2 of 4");
     assert!(!button(&shell, "layout-refresh").is_sensitive());
@@ -106,6 +116,7 @@ fn keyboard_layout_controls() {
     });
     click(&shell, "layout-add-us-dvorak");
     click(&shell, "layout-edit-2-up");
+    assert!(button(&shell, "layout-edit-1-up").is_focus());
     let combo = named(&shell, "layout-toggle")
         .unwrap()
         .downcast::<gtk::ComboBoxText>()
@@ -175,5 +186,80 @@ fn keyboard_layout_controls_compact() {
     assert!(std::fs::read_to_string(path)
         .unwrap()
         .contains("layout: \"us\""));
+    shell.close();
+}
+
+#[test]
+#[ignore = "private Wayland, read-only keyboard and backup forms"]
+fn keyboard_layout_controls_spanish() {
+    let shell = private_shell("layouts-spanish");
+    crate::config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+    crate::locale::initialize();
+    crate::config::save(
+        "settings-window",
+        &serde_json::json!({"width":700,"height":450}),
+    )
+    .unwrap();
+    shell.show_setting("accessibility");
+    pump(140);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    let (scroll, path) = editor(
+        &shell,
+        Path::new("/case/fixture/layouts-spanish/compositor"),
+        700,
+        450,
+    );
+    assert_eq!(
+        button(&shell, "layout-apply").label().as_deref(),
+        Some("Aplicar cambios")
+    );
+    let search = named(&shell, "layout-search")
+        .unwrap()
+        .downcast::<gtk::SearchEntry>()
+        .unwrap();
+    assert_eq!(
+        search.accessible().unwrap().name().as_deref(),
+        Some("Buscar por idioma, código o variante")
+    );
+    search.set_text("de");
+    until("German", || named(&shell, "layout-add-de").is_some());
+    click(&shell, "layout-add-de");
+    let toggle = named(&shell, "layout-toggle")
+        .unwrap()
+        .downcast::<gtk::ComboBoxText>()
+        .unwrap();
+    assert_eq!(toggle.active_text().as_deref(), Some("Ambas Mayús"));
+    assert_eq!(toggle.active_id().as_deref(), Some("grp:shifts_toggle"));
+    toggle.grab_focus();
+    pump(160);
+    let x = scroll.hadjustment();
+    assert!(x.upper() <= x.page_size() + 1.);
+    screenshot(&shell, "keyboard-es-draft");
+    click(&shell, "layout-reset");
+    assert!(search.is_focus());
+    assert!(!path.exists());
+    shell.show_setting("backups");
+    pump(150);
+    assert_eq!(
+        button(&shell, "backup-save").label().as_deref(),
+        Some("Guardar copia")
+    );
+    assert_eq!(
+        named(&shell, "backup-check-launcher")
+            .unwrap()
+            .accessible()
+            .unwrap()
+            .name()
+            .as_deref(),
+        Some("Menú Inicio del espacio principal")
+    );
+    screenshot(&shell, "backups-es");
+    click(&shell, "backup-restore");
+    assert_eq!(
+        button(&shell, "backup-review").label().as_deref(),
+        Some("Revisar copia")
+    );
+    assert!(named(&shell, "backup-confirm").is_none());
     shell.close();
 }
