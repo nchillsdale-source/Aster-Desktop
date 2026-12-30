@@ -124,6 +124,20 @@ def changed(a, b, box):
     return sum(diff.histogram()[12:])
 
 
+def dismiss(image):
+    # The Gaming Mode hint can wrap, pushing the first notification down
+    # a line. Locate its light dismiss glyph in the card's right margin.
+    pixels = image.load()
+    glyph = [(x, y) for y in range(493, 570) for x in range(1534, 1555)
+             if min(pixels[x, y]) > 180]
+    assert 8 <= len(glyph) <= 120, "no distinct dismiss button in the first row"
+    xs, ys = zip(*glyph)
+    x = (min(xs) + max(xs)) // 2
+    y = (min(ys) + max(ys)) // 2
+    (RUNTIME / "aster-window-point").write_text(f"{x} {y}")
+    click(":")
+
+
 def unread(image):
     # The small apricot dot occupies the top-right corner of the bell. No
     # other tray tool has that color in a fresh profile with an empty Trash.
@@ -174,10 +188,11 @@ def exercise(bus, pid):
     assert changed(before, inbox, top) < 60, "unexpected overlay above the inbox"
     click("~")  # Do Not Disturb
     quiet = capture("dnd")
-    # The panel grows leftward as tray tools are added. Inspect the check
-    # row, rather than a former 35px-wide slot now occupied by static text.
-    assert changed(inbox, quiet, (1000, 485, 1240, 519)) > 60, "DND did not toggle"
-    click("_")  # Dismiss the first row.
+    # The dedicated inbox has the checkbox directly below its title.
+    checkbox = (1064, 435, 1084, 455)
+    message = (1062, 493, 1569, 581)
+    assert changed(inbox, quiet, checkbox) > 60, "DND did not toggle"
+    dismiss(quiet)
     until(lambda: (first, 2) in closed, "a user dismissal for the first message")
     empty = capture("dismissed")
     step("^", 0.45)
@@ -192,10 +207,44 @@ def exercise(bus, pid):
     step("^", 0.5)
     saved = capture("received")
     assert not unread(saved)
-    assert changed(empty, saved, (1115, 557, 1565, 675)) > 1500, "silent item missing"
-    click("_")
+    assert changed(empty, saved, message) > 1500, "silent item missing"
+    dismiss(saved)
     until(lambda: (second, 2) in closed, "a user dismissal for the silent message")
     assert closed == [(first, 2), (second, 2)]
+    # Use the actual shortcut and a fresh notification for each transition.
+    # Gaming Mode must leave an existing quiet preference intact on exit.
+    step("^", 0.45)
+    step("@", 0.5)
+    step("@", 0.5)
+    step("^", 0.5)
+    assert changed(quiet, capture("kept-dnd"), checkbox) < 10, "Gaming Mode cleared DND"
+    click("~")
+    assert changed(inbox, capture("alerts-on"), checkbox) < 10, "DND stayed on"
+    step("^", 0.45)
+    step("@", 0.5)
+    third = notify("Match started", "Check the inbox after playing.")
+    time.sleep(0.55)
+    game = capture("gaming")
+    assert unread(game), "Gaming Mode lost the unread badge"
+    assert changed(before, game, bottom) < 60, "Gaming Mode allowed a banner"
+    assert changed(before, game, top) < 60, "Gaming Mode moved a banner to the top"
+    step("^", 0.5)
+    stored = capture("gaming-inbox")
+    assert not unread(stored)
+    dismiss(stored)
+    until(lambda: (third, 2) in closed, "a user dismissal in Gaming Mode")
+    assert changed(capture("gaming-empty"), stored, message) > 1500, "Gaming Mode lost a notification"
+    step("^", 0.45)
+    step("@", 0.5)
+    fourth = notify("Match finished", "Banners should now be visible again.")
+    time.sleep(0.55)
+    resumed = capture("gaming-resumed")
+    assert unread(resumed)
+    assert changed(before, resumed, bottom) > 12000, "Gaming Mode left alerts muted"
+    step("^", 0.5)
+    dismiss(capture("resumed-inbox"))
+    until(lambda: (fourth, 2) in closed, "a user dismissal after Gaming Mode")
+    assert closed == [(ident, 2) for ident in (first, second, third, fourth)]
     assert owner(bus, SERVICE) == server
 
 
@@ -231,7 +280,7 @@ def main():
             if app.poll() is None:
                 app.terminate()
                 app.wait(5)
-    print("Packaged COSMIC owner, banner, badge, DND, dismissals and KWin isolation passed")
+    print("Packaged Aster owner, banner, badge, DND, Gaming Mode, dismissals and KWin isolation passed")
 
 
 if __name__ == "__main__":
