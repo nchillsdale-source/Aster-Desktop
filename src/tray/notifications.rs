@@ -35,6 +35,7 @@ pub(crate) struct Notifications {
     server: RefCell<Option<bus::Server>>,
     inbox: RefCell<Inbox>,
     silent: Cell<bool>,
+    gaming: Cell<bool>,
     badge: RefCell<Option<Badge>>,
     last_count: Cell<usize>,
     toast: RefCell<Option<Toast>>,
@@ -64,6 +65,7 @@ impl Notifications {
             server: RefCell::default(),
             inbox: RefCell::default(),
             silent: Cell::new(false),
+            gaming: Cell::default(),
             badge: RefCell::default(),
             last_count: Cell::new(0),
             toast: RefCell::default(),
@@ -113,6 +115,21 @@ impl Notifications {
         self.silent.get()
     }
 
+    // Keep Do Not Disturb independently editable while Gaming Mode is
+    // active. Leaving a game must respect changes made during the game.
+    fn quiet(&self) -> bool {
+        self.silent.get() || self.gaming.get()
+    }
+
+    pub(crate) fn set_gaming(self: &Rc<Self>, enabled: bool) {
+        if self.gaming.replace(enabled) != enabled {
+            if enabled {
+                self.hide_banner();
+            }
+            self.refresh();
+        }
+    }
+
     /// A reviewed request and the inbox checkbox change the same session
     /// state. Refreshing the checkbox must not queue another render.
     pub(crate) fn set_silent(self: &Rc<Self>, enabled: bool) {
@@ -144,7 +161,7 @@ impl Notifications {
                 requested: 8000,
             },
         );
-        if sound && !self.silent.get() {
+        if sound && !self.quiet() {
             alarm_sound();
         }
     }
@@ -162,7 +179,7 @@ impl Notifications {
             self.inbox
                 .borrow_mut()
                 .receive(sender, replacement, notice, unread, Instant::now())?;
-        if unread && !self.silent.get() {
+        if unread && !self.quiet() {
             self.pending.set(Some(id));
         }
         self.changed(evicted);
@@ -254,7 +271,7 @@ impl Notifications {
                 }
             }
             let Some(id) = service.pending.take() else { return };
-            if service.silent.get() || service.open_view().is_some() { return; }
+            if service.quiet() || service.open_view().is_some() { return; }
             // End the inbox borrow before calling the shell. A banner
             // callback may open the center and mark its contents read.
             let hook = service.toast.borrow();
@@ -319,7 +336,17 @@ impl Notifications {
         root.add(&hint);
         let rows = ui::vbox(8);
         let scroll = ui::scroll(&rows);
-        scroll.set_min_content_height(if close.is_some() { 48 } else { 215 });
+        scroll.set_widget_name("notification-history");
+        if close.is_some() {
+            // A short inbox should occupy only the space its rows use.
+            // Bound natural growth for long bodies and full histories.
+            // A smaller host may allocate less and scroll the rows.
+            scroll.set_min_content_height(72);
+            scroll.set_max_content_height(392);
+            scroll.set_propagate_natural_height(true);
+        } else {
+            scroll.set_min_content_height(215);
+        }
         root.pack_start(&scroll, true, true, 0);
 
         let view = Rc::new(View {
@@ -389,6 +416,7 @@ impl View {
         let state = self.service.status.get();
         self.silent.set_active(self.service.silent.get());
         self.hint.set_text(tr(match state {
+            _ if self.service.gaming.get() => "Gaming Mode pauses banners and calendar sounds. Your Do Not Disturb choice still applies after the game.",
             _ if self.service.silent.get() => "Banners and calendar sounds are paused. New messages still appear here.",
             Status::Inactive => "Calendar reminders appear here. Plasma handles other application notifications in this preview.",
             Status::Starting => "Connecting to the private session…",
@@ -428,7 +456,15 @@ impl View {
                 self.rows.remove(&child);
             }
         }
+        let clearing = self.clear.is_focus() && inbox.entries.is_empty();
         self.clear.set_sensitive(!inbox.entries.is_empty());
+        if clearing {
+            if let Some(close) = &self.close {
+                close.grab_focus();
+            } else {
+                self.silent.grab_focus();
+            }
+        }
         if inbox.entries.is_empty() {
             let empty = ui::vbox(10);
             empty.set_valign(gtk::Align::Center);
