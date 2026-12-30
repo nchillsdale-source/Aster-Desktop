@@ -8,13 +8,10 @@ use views::{Change, Mode};
 impl Browser {
     pub(super) fn connect(self: &Rc<Self>, window: &gtk::Window) {
         let v = &self.view;
-        window.connect_key_press_event(glib::clone!(@weak self as browser => @default-return glib::Propagation::Proceed, move |_,event| {
-            if browser.key(event.keyval(),event.state()) {glib::Propagation::Stop} else {glib::Propagation::Proceed}
-        }));
         v.root.connect_size_allocate(
-            glib::clone!(@weak self as browser => move |_,rect| browser.layout(rect.width())),
+            glib::clone!(@weak self as browser => move |_,_| browser.queue_layout()),
         );
-        self.connect_divider(&v.split);
+        self.connect_dividers();
         // GtkTreeView has already allocated its header buttons when the
         // scroller emits size-allocate. Hiding a column in that signal can
         // leave a permanent gap above the next column. Schedule one update
@@ -70,9 +67,6 @@ impl Browser {
         v.new_tab.connect_clicked(
             glib::clone!(@weak self as browser => move |_| browser.new_tab(browser.folder())),
         );
-        v.more.connect_clicked(
-            glib::clone!(@weak self as browser => move |b| browser.menu(b,None,true)),
-        );
         for (button, act) in [
             (&v.bookmark, Action::Bookmark),
             (&v.reload, Action::Refresh),
@@ -83,7 +77,6 @@ impl Browser {
             (&v.empty_bin, Action::EmptyBin),
             (&v.list, Action::Layout(Mode::Details)),
             (&v.grid, Action::Layout(Mode::Icons)),
-            (&v.options, Action::ViewOptions),
         ] {
             button.connect_clicked(glib::clone!(@weak self as browser => move |_|browser.act(act)));
         }
@@ -130,82 +123,33 @@ impl Browser {
                 self.offer_files(&widget);
             }
         }
-        self.operations.connect_busy_changed(
-            glib::clone!(@weak self as browser => move || browser.update_bin_action()),
-        );
-        self.operations
-            .connect_completed(glib::clone!(@weak self as browser => move |report| {
-                if !report.changed { return; }
-                browser.remember();
-                let folder=browser.folder();
-                let actual=browser.physical(&folder);
-                let created=report.created.into_iter()
-                    .filter(|p|p.parent()==Some(actual.as_path()))
-                    .filter_map(|p|p.file_name().map(|name|folder.join(name)))
-                    .collect::<Vec<_>>();
-                if !created.is_empty() {
-                    let mut tabs=browser.tabs.borrow_mut();
-                    let place=&mut tabs[browser.active.get()].place;
-                    place.selected=created;
-                    place.scroll=0.;
-                    place.page=0;
-                    place.query.clear();
-                    // Clearing an entry can synchronously fire search-changed.
-                    // Never keep a mutable tab borrow across a GTK callback.
-                    drop(tabs);
-                    browser.view.search.set_text("");
-                }
-                browser.scan();
-            }));
     }
 
-    /// The saved value is the right pane's logical width. GtkPaned reports
-    /// the left pane's position and reserves a theme-dependent handle in
-    /// between. Use the measured child widths so no handle pixels get saved.
-    fn connect_divider(self: &Rc<Self>, split: &gtk::Paned) {
-        split.connect_size_allocate(glib::clone!(@weak self as browser => move |split, _| {
-            let pane = &browser.preview.root;
-            if !pane.is_visible() || split.min_position() > split.max_position() {
-                return;
-            }
-            let available = split.position() + pane.allocated_width();
-            let target = (available - browser.prefs.borrow().preview_width)
-                .clamp(split.min_position(), split.max_position());
-            if target != split.position() {
-                split.set_position(target);
-            }
-        }));
-        // GTK's own gesture handles pointer grabs, touch and keyboard moves.
-        // It may consume the button release. Record only position changes
-        // originating in an input gesture, never a layout clamp or a click
-        // on the text, a scrollbar, a tab or the media controls.
-        split.connect_position_notify(glib::clone!(@weak self as browser => move |split| {
-            use gdk::EventType::*;
-            let Some(event) = gtk::current_event() else { return };
-            let editing = match event.event_type() {
-                MotionNotify => event.state().is_some_and(|s| s.contains(M::BUTTON1_MASK)),
-                TouchUpdate => true,
-                KeyPress => split.has_focus(),
-                _ => false,
-            };
-            if !editing || !browser.preview.root.is_visible() {
-                return;
-            }
-            let Some(files) = split.child1() else { return };
-            let available = files.allocated_width() + browser.preview.root.allocated_width();
-            let width = (available - split.position()).clamp(model::PREVIEW_MIN, 8192);
-            browser.prefs.borrow_mut().preview_width = width;
-            // Coalesce a drag and flush a pending change on window close.
-            if let Some(timer) = browser.divider_save.take() {
-                timer.remove();
-            }
-            let timer = glib::timeout_add_local_once(Duration::from_millis(160),
-                glib::clone!(@weak browser => move || {
-                    browser.divider_save.take();
-                    browser.save_divider();
-                }));
-            browser.divider_save.set(Some(timer));
-        }));
+    pub(super) fn completed(self: &Rc<Self>, created: &[PathBuf]) {
+        if !self.view.root.get_visible() || self.closed.get() {
+            return;
+        }
+        self.remember();
+        let folder = self.folder();
+        let actual = self.physical(&folder);
+        let created = created
+            .iter()
+            .filter(|p| p.parent() == Some(actual.as_path()))
+            .filter_map(|p| p.file_name().map(|name| folder.join(name)))
+            .collect::<Vec<_>>();
+        if !created.is_empty() {
+            let mut tabs = self.tabs.borrow_mut();
+            let place = &mut tabs[self.active.get()].place;
+            place.selected = created;
+            place.scroll = 0.;
+            place.page = 0;
+            place.query.clear();
+            // Clearing an entry can synchronously fire search-changed.
+            // Never keep a mutable tab borrow across a GTK callback.
+            drop(tabs);
+            self.view.search.set_text("");
+        }
+        self.scan();
     }
 
     pub(super) fn key(self: &Rc<Self>, keyval: gdk::keys::Key, state: M) -> bool {
@@ -233,6 +177,38 @@ impl Browser {
         if state.intersects(M::SUPER_MASK | M::META_MASK) {
             return false;
         }
+        if shift && !ctrl && !alt && k == key::F9 {
+            if !v.sidebar.is_visible() {
+                self.act(Action::Sidebar);
+            }
+            if v.sidebar.is_visible() {
+                v.places_split.grab_focus();
+            }
+            return true;
+        }
+        if v.places_split.has_focus() {
+            // Let GtkPaned handle arrows and page steps. Keep file
+            // operations, especially Delete, out of the resize gesture.
+            if matches!(k, key::Escape | key::Return | key::KP_Enter) {
+                self.focus_files();
+                return true;
+            }
+            let window_shortcut = !ctrl
+                && !alt
+                && !shift
+                && matches!(
+                    k,
+                    key::F1 | key::F3 | key::F4 | key::F5 | key::F6 | key::F8 | key::F9 | key::F10
+                );
+            let tab_shortcut = ctrl
+                && !alt
+                && (matches!(k, key::Tab | key::ISO_Left_Tab)
+                    || !shift && matches!(k, key::w | key::t | key::n | key::l | key::f));
+            if !window_shortcut && !tab_shortcut {
+                return false;
+            }
+            self.focus_files();
+        }
         if ctrl && !alt && matches!(k, key::Tab | key::ISO_Left_Tab) {
             self.cycle(!shift);
             return true;
@@ -245,6 +221,9 @@ impl Browser {
         }
         if ctrl && shift && !alt {
             match k {
+                key::s if !text => self.run_tool(tools::Tool::Shelf),
+                key::a if !text => self.run_tool(tools::Tool::Add),
+                key::t if !text => self.run_tool(tools::Tool::Tags),
                 key::n => self.act(Action::NewFolder),
                 // The nested compositor reserves Ctrl+Alt+N for system
                 // status. This binding works in both Aster sessions.
@@ -256,6 +235,7 @@ impl Browser {
             self.act(Action::NewFile);
         } else if ctrl && !alt && !shift {
             match k {
+                key::k => self.run_tool(tools::Tool::Server),
                 key::t => self.new_tab(self.folder()),
                 key::n => self.new_window(self.folder()),
                 key::w => self.close_tab(self.active.get()),
@@ -308,11 +288,15 @@ impl Browser {
                     v.icons.unselect_all();
                 }
                 key::F1 => self.act(Action::Help),
+                key::F3 => self.toggle_split(),
+                key::F6 if self.is_split() => self.switch_pane(),
+                key::F8 => self.file_tools(),
                 key::F4 => self.act(Action::Preview),
                 key::F5 => self.act(Action::Refresh),
                 key::F9 => self.act(Action::Sidebar),
                 key::F10 => self.menu(&v.more, None, true),
                 _ if text => return false,
+                key::F2 if self.selected().len() > 1 => self.run_tool(tools::Tool::Batch),
                 key::F2 => self.act(Action::Rename),
                 key::Delete => self.act(Action::Trash),
                 key::BackSpace => self.up(),
@@ -329,7 +313,19 @@ impl Browser {
         true
     }
 
-    fn press(self: &Rc<Self>, w: &gtk::Widget, button: u32, x: i32, y: i32) -> bool {
+    pub(super) fn press(self: &Rc<Self>, w: &gtk::Widget, button: u32, x: i32, y: i32) -> bool {
+        // GtkEventBox does not acquire focus on click like the file views do.
+        if button == 1 && w == self.view.empty_area.upcast_ref::<gtk::Widget>() {
+            self.activate_pane();
+            w.grab_focus();
+            return false;
+        }
+        // A consumed middle/right mouse press never reaches GTK’s normal
+        // focus handler. All following shortcuts must use the clicked side.
+        if matches!(button, 2 | 3 | 8 | 9) && self.is_split() && !self.is_current() {
+            self.activate_pane();
+            self.focus_files();
+        }
         if button == 8 || button == 9 {
             self.step(button == 9);
             return true;
