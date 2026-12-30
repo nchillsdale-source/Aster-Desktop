@@ -16,6 +16,75 @@ fn visibility(shell: &Shell, index: u32) {
     pump(120);
 }
 
+#[test]
+#[ignore = "private Wayland desktop, in-memory clipboard only"]
+fn clipboard_navigation() {
+    env::set_var("ASTER_TEST_MODE", "1");
+    let shell = private_shell_at("clipboard-navigation", 760, 500);
+    crate::config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+    crate::locale::initialize();
+    shell.show_setting("accessibility");
+    pump(150);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    shell.close();
+    shell.show(Page::Clipboard);
+    pump(200);
+    let root = named(&shell, "clipboard-tray").unwrap();
+    let search = named(&shell, "clipboard-search").unwrap();
+    let name = |w: &gtk::Widget| w.accessible().unwrap().name().unwrap().to_string();
+    assert!(search.is_focus());
+    assert_eq!(name(&search), "Buscar en el portapapeles");
+    let fits = || {
+        let (_, top) = root.translate_coordinates(&shell.stage, 0, 0).unwrap();
+        assert!(top >= 0);
+        assert!(
+            top + root.allocated_height()
+                <= shell.stage.allocated_height() - shell.taskbar().height()
+        );
+        assert!(!tree(&root).iter().any(|w| w.is_mapped()
+            && w.downcast_ref::<gtk::Label>()
+                .is_some_and(|l| l.layout().unwrap().is_ellipsized())));
+    };
+    fits();
+    screenshot(&shell, "clipboard-empty-es");
+    let empty = root.allocated_height();
+    shell.tray.sample_copy("File or link");
+    pump(80);
+    let remove = button(&shell, "Quitar del historial de Aster");
+    remove.grab_focus();
+    let original = name(remove.upcast_ref());
+    assert!(original.contains("File or link") && original.contains("caracteres"));
+    for i in 0..10 {
+        shell.tray.sample_copy(&format!("Borrador {i}"));
+    }
+    pump(150);
+    assert!(root.allocated_height() > empty);
+    fits();
+    let focused = shell.focus_host().focused_widget().unwrap();
+    assert_eq!(
+        name(&focused),
+        original,
+        "new copies must keep row identity"
+    );
+    let viewport = focused
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap();
+    let (_, y) = focused.translate_coordinates(&viewport, 0, 0).unwrap();
+    assert!(y >= 0 && y + focused.allocated_height() <= viewport.allocated_height());
+    screenshot(&shell, "clipboard-history-es");
+    focused.downcast::<gtk::Button>().unwrap().clicked();
+    pump(80);
+    assert!(search.is_focus());
+    click(&shell, "Borrar solo el historial de Aster");
+    assert!(search.is_focus());
+    assert_eq!(root.allocated_height(), empty);
+    click(&shell, "Pausar el historial del portapapeles");
+    assert!(button(&shell, "Reanudar el historial del portapapeles").is_sensitive());
+    fits();
+    shell.window.close();
+}
+
 fn scale(shell: &Shell, name: &str, value: f64) {
     let slider = all_widgets(shell)
         .into_iter()
@@ -38,6 +107,32 @@ fn panel_is_open(shell: &Shell) -> bool {
         .downcast::<gtk::Revealer>()
         .unwrap()
         .reveals_child()
+}
+
+// An invisible input target must still receive real pointer crossings.
+// Draw the widget on clear ARGB so even a translucent line is detected.
+#[track_caller]
+fn transparent_edge(shell: &Shell) {
+    let panel = shell.taskbar();
+    let edge = &panel.root;
+    assert!(!panel_is_open(shell) && edge.is_mapped());
+    let (w, h) = (edge.allocated_width(), edge.allocated_height());
+    assert!(w > 0 && (2..=14).contains(&h));
+    let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+    edge.draw(&cairo::Context::new(&image).unwrap());
+    let alpha = image
+        .data()
+        .unwrap()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| u32::from_ne_bytes(*pixel) >> 24)
+        .max();
+    assert_eq!(
+        alpha,
+        Some(0),
+        "hidden {w} × {h} edge painted over the desktop"
+    );
 }
 
 fn open_panel(shell: &Rc<Shell>) {
@@ -97,6 +192,40 @@ fn tall_dock_on_short_display() {
         shell.close();
         pump(170);
         assert!(shell.taskbar().height() >= 142);
+        let strip = named(&shell, "panel-task-scroll")
+            .unwrap()
+            .downcast::<gtk::ScrolledWindow>()
+            .unwrap();
+        let row = strip
+            .child()
+            .unwrap()
+            .downcast::<gtk::Viewport>()
+            .unwrap()
+            .child()
+            .unwrap()
+            .downcast::<gtk::Box>()
+            .unwrap();
+        let mut visible = 0;
+        for target in row
+            .children()
+            .into_iter()
+            .filter(|w| w.is_mapped() && !w.is::<gtk::Separator>())
+        {
+            let (left, _) = target.translate_coordinates(&strip, 0, 0).unwrap();
+            let right = left + target.allocated_width();
+            let width = strip.allocated_width();
+            if left < width && right > 0 {
+                assert!(
+                    left >= 0 && right <= width,
+                    "clipped app {left}..{right} in {width}px strip"
+                );
+                visible += 1;
+            }
+        }
+        assert!(visible > 0);
+        for name in ["Scroll Tasks Left", "Scroll Tasks Right"] {
+            assert!(button(&shell, name).allocated_width() >= 24);
+        }
         shell.show(Page::Status(false));
         pump(350);
         check("status-device");
@@ -243,7 +372,7 @@ fn panel_appearance_and_tray() {
             .unwrap()
     };
     let original = font();
-    let height = panel.height();
+    let bar_height = panel.height();
     let monitor = button(&shell, "System Monitor");
     let inbox = button(&shell, "Notifications · Ctrl+Alt+N");
     shell.show_setting("panel");
@@ -265,11 +394,10 @@ fn panel_appearance_and_tray() {
     }
     let family = named(&shell, "panel-font-family")
         .unwrap()
-        .downcast::<gtk::ComboBoxText>()
+        .downcast::<gtk::MenuButton>()
         .unwrap();
-    assert_eq!(family.active(), Some(0));
-    // Scrolling through Appearance should not silently pick a different
-    // installed font when the closed combo passes beneath the pointer.
+    assert_eq!(family.tooltip_text().as_deref(), Some("Aster Default"));
+    // Merely passing over the selector while scrolling never edits a font.
     let mut event = gdk::Event::new(gdk::EventType::Scroll);
     event
         .downcast_mut::<gdk::EventScroll>()
@@ -277,8 +405,58 @@ fn panel_appearance_and_tray() {
         .as_mut()
         .direction = gdk::ffi::GDK_SCROLL_DOWN;
     assert!(!family.emit_by_name::<bool>("scroll-event", &[&event]));
-    assert_eq!(family.active(), Some(0));
-    assert!(family.set_active_id(Some("Monospace")));
+    assert_eq!(family.tooltip_text().as_deref(), Some("Aster Default"));
+    family.clicked();
+    let popover = family.popover().unwrap();
+    until("font list", || popover.is_mapped());
+    let filter = tree(&popover)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::Entry>().ok())
+        .unwrap();
+    pump(220);
+    assert!(filter.is_focus());
+    let list = tree(&popover)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::TreeView>().ok())
+        .unwrap();
+    let (width, height) = (popover.allocated_width(), popover.allocated_height());
+    assert!(
+        (245..450).contains(&width) && (120..410).contains(&height),
+        "{width}×{height}"
+    );
+    let (_, y) = filter.translate_coordinates(&popover, 0, 0).unwrap();
+    assert!((0..45).contains(&y), "unused space above font search: {y}");
+    assert_eq!(list.visible_range().unwrap().0.indices(), [0]);
+    let image = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).unwrap();
+    popover.draw(&cairo::Context::new(&image).unwrap());
+    let mut file = File::create(Path::new("/case/results").join("panel-font-picker.png")).unwrap();
+    image.write_to_png(&mut file).unwrap();
+    filter.set_text("no such font in aster");
+    pump(85);
+    assert!(list.selection().selected().is_none());
+    filter.emit_activate();
+    assert!(popover.is_mapped());
+    filter.set_text("monoSPACE");
+    pump(90);
+    assert_eq!(family.tooltip_text().as_deref(), Some("Aster Default"));
+    filter.emit_activate();
+    until("close font picker", || !popover.is_mapped());
+    assert_eq!(family.tooltip_text().as_deref(), Some("Monospace"));
+    family.clicked();
+    until("reopen on saved font", || {
+        filter.is_focus() && popover.is_mapped()
+    });
+    pump(190);
+    let (model, iter) = list.selection().selected().unwrap();
+    let selected = model.path(&iter).unwrap();
+    let (first, last) = list.visible_range().unwrap();
+    assert!(selected >= first && selected <= last);
+    assert_eq!(model.value(&iter, 1).get::<String>().unwrap(), "Monospace");
+    filter.set_text("aster");
+    send_key(&shell, gdk::keys::constants::Escape);
+    until("dismiss font picker", || !popover.is_mapped());
+    assert_eq!(family.tooltip_text().as_deref(), Some("Monospace"));
+    assert!(family.is_focus());
     click(&shell, "Bold");
     scale(&shell, "Font Size", 20.);
     scale(&shell, "Bar Height", 90.);
@@ -286,13 +464,17 @@ fn panel_appearance_and_tray() {
     assert!(custom.size() > original.size());
     assert_eq!(custom.weight(), pango::Weight::Bold);
     assert!(custom.family().unwrap().contains("Monospace"));
-    assert!(panel.height() > height && panel.height() >= 90);
+    assert!(
+        panel.height() > bar_height && panel.height() >= 90,
+        "old {bar_height} new {}",
+        panel.height()
+    );
     click(&shell, "Dock");
-    assert_eq!(family.active(), Some(0));
+    assert_eq!(family.tooltip_text().as_deref(), Some("Aster Default"));
     assert_eq!(font().size(), original.size());
     scale(&shell, "Bar Height", 78.);
     click(&shell, "Taskbar");
-    assert_eq!(family.active_id().as_deref(), Some("Monospace"));
+    assert_eq!(family.tooltip_text().as_deref(), Some("Monospace"));
     assert_eq!(font(), custom);
     click(&shell, "Items");
     click(&shell, "System Monitor");
@@ -316,7 +498,7 @@ fn panel_appearance_and_tray() {
     pump(120);
     assert!(monitor.is_mapped() && inbox.is_mapped());
     assert_eq!(font(), original);
-    assert_eq!(panel.height(), height);
+    assert_eq!(panel.height(), bar_height);
 }
 
 #[test]
@@ -402,6 +584,7 @@ fn taskbar_and_dock() {
     assert!(!panel_is_open(&shell));
     assert_eq!(panel.reserve(), 0);
     assert_eq!(panel.root.allocated_height(), 6);
+    transparent_edge(&shell);
     assert!(panel.root.allocated_width() > 50);
     if let Some(layers) = &shell.layers {
         assert_eq!(
@@ -452,6 +635,7 @@ fn taskbar_and_dock() {
         "drawer covers top bar, got {:?}",
         shell.terminal_rect()
     );
+    transparent_edge(&shell);
     press(&shell, Mod::empty(), key::F12);
     pump(350);
     assert!(panel_is_open(&shell), "drawer gone, bar should return");
@@ -512,6 +696,54 @@ fn taskbar_and_dock() {
     assert!(!window.is_mapped());
 }
 
+/// Binding the private compositor's initially unassigned layers to its
+/// single output recreates their Wayland surfaces, just like reconnecting
+/// a monitor at the same resolution. No real display settings are changed.
+#[test]
+#[ignore = "scripts/test-wayland --nested overlay_input_after_rebind"]
+fn overlay_input_after_rebind() {
+    if env::var("ASTER_TEST_COMPOSITOR").as_deref() != Ok("cosmic") {
+        return;
+    }
+    let shell = private_shell("overlay-rebind");
+    let layers = shell.layers.as_ref().unwrap();
+    let app = gtk::Window::new(gtk::WindowType::Toplevel);
+    let button = gtk::Button::new();
+    let clicks = Rc::new(Cell::new(0));
+    button.connect_clicked(glib::clone!(@strong clicks => move |_| clicks.set(clicks.get() + 1)));
+    app.add(&button);
+    app.set_decorated(false);
+    app.maximize();
+    app.show_all();
+    layers.show_hint();
+    pump(500);
+    let click_app = || {
+        assert!(layers.controls.is_mapped());
+        frames::point(800, 500);
+        frames::event(b'b');
+        frames::event(b'u');
+        clicks.get()
+    };
+    assert_eq!(click_app(), 1, "initially transparent overlay");
+    let remapped = Rc::new(Cell::new(false));
+    layers
+        .controls
+        .connect_map(glib::clone!(@strong remapped => move |_| remapped.set(true)));
+    layers.watch_outputs(&shell.window, &shell.board);
+    until("overlay remap", || remapped.get());
+    pump(200);
+    assert_eq!(click_app(), 2, "the remapped overlay swallowed a click");
+    shell.show(Page::Menu);
+    pump(250);
+    assert!(shell.menu_open());
+    assert_eq!(click_app(), 2, "outside click must dismiss the open menu");
+    assert!(!shell.menu_open());
+    assert_eq!(click_app(), 3, "closed menu must pass clicks through again");
+    app.close();
+    shell.window.close();
+    pump(100);
+}
+
 /// A real pointer must reveal the edge, remain over child buttons without
 /// flickering and reach other applications through transparent layer areas.
 #[test]
@@ -546,6 +778,7 @@ fn pointer_at_edge() {
     pump(400);
     assert!(!panel_is_open(&shell));
     assert_eq!(shell.taskbar().root.allocated_height(), 4);
+    transparent_edge(&shell);
     input("1");
     pump(350);
     assert!(panel_is_open(&shell), "a real edge enter reveals the panel");
@@ -572,6 +805,7 @@ fn pointer_at_edge() {
     input("0");
     pump(450);
     assert!(!panel_is_open(&shell), "hide again after leaving the Dock");
+    transparent_edge(&shell);
 
     if nested {
         // No coordinate simulation inside the application. The actual
@@ -1356,6 +1590,182 @@ fn live_settings_previews() {
             }
         }
         shell.close();
+    }
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "requires the isolated Aster capture seat"]
+fn panel_preview_focus() {
+    crate::portals::enable_guest_capture();
+    let shell = private_shell("panel-window-previews");
+    let preview = || named(&shell, "task-window-previews");
+    let source = gtk::Window::new(gtk::WindowType::Toplevel);
+    source.set_title("Test window");
+    source.set_default_size(480, 300);
+    source.show_all();
+    until("mapped running task", || {
+        shell
+            .taskbar()
+            .windows()
+            .list()
+            .iter()
+            .any(|w| w.title == "Test window")
+    });
+    pump(150);
+    let tile = || button(&shell, "Test window");
+    let hover = |enter| {
+        let (kind, signal) = if enter {
+            (gdk::EventType::EnterNotify, "enter-notify-event")
+        } else {
+            (gdk::EventType::LeaveNotify, "leave-notify-event")
+        };
+        let event = gdk::Event::new(kind)
+            .downcast::<gdk::EventCrossing>()
+            .unwrap();
+        let _ = tile().emit_by_name::<bool>(signal, &[&*event]);
+    };
+    assert!(!shell.taskbar().live_previews());
+    hover(true);
+    pump(440);
+    assert!(shell.hints.bubble.upgrade().is_some());
+    assert!(preview().is_none());
+    hover(false);
+
+    open_panel(&shell);
+    click(&shell, "Behavior");
+    click(&shell, "panel-live-previews");
+    assert!(shell.taskbar().live_previews());
+    click(&shell, "Done");
+    pump(250);
+    hover(true);
+    hover(false);
+    pump(390);
+    assert!(preview().is_none());
+    hover(true);
+    until("thumbnail above taskbar", || preview().is_some());
+    pump(300);
+    let check = |top| {
+        let strip = preview().unwrap();
+        assert!(shell.stage.is_overlay_pass_through(&strip));
+        let (x, y) = strip.translate_coordinates(&shell.stage, 0, 0).unwrap();
+        assert!(x > 0 && x + strip.allocated_width() < shell.stage.allocated_width());
+        if top {
+            assert!(y > shell.taskbar().height() && y < 200);
+        } else {
+            assert!(
+                y > 200
+                    && y + strip.allocated_height()
+                        < shell.stage.allocated_height() - shell.taskbar().height()
+            );
+        }
+    };
+    check(false);
+    hover(false);
+    assert!(preview().is_none());
+    open_panel(&shell);
+    click(&shell, "Dock");
+    click(&shell, "Top");
+    click(&shell, "Done");
+    pump(250);
+    let focus = |enter| {
+        let event = gdk::Event::new(gdk::EventType::FocusChange)
+            .downcast::<gdk::EventFocus>()
+            .unwrap();
+        let signal = if enter {
+            "focus-in-event"
+        } else {
+            "focus-out-event"
+        };
+        let _ = tile().emit_by_name::<bool>(signal, &[&*event]);
+    };
+    focus(true);
+    until("thumbnail below Dock", || preview().is_some());
+    pump(220);
+    check(true);
+    focus(false);
+    assert!(preview().is_none());
+    hover(true);
+    crate::portals::stop();
+    pump(420);
+    assert!(preview().is_none(), "a delayed hover must not survive lock");
+    hover(false);
+    hover(true);
+    until("new live thumbnail", || preview().is_some());
+    crate::portals::stop();
+    assert!(preview().is_none(), "visible previews are revoked on lock");
+    source.close();
+    shell.window.close();
+}
+
+/// The panel and the keyboard-only fallback should grow live and shrink
+/// again. Use only locally simulated reminders, with sound disabled.
+#[test]
+#[ignore = "private virtual Wayland display"]
+fn notification_panel_tracks_contents() {
+    let shell = private_shell_at("notification-fit", 760, 560);
+    let history = || {
+        named(&shell, "notification-history")
+            .unwrap()
+            .downcast::<gtk::ScrolledWindow>()
+            .unwrap()
+    };
+    let height = || {
+        let view = shell.popup.borrow().as_ref().unwrap().surface.clone();
+        let h = view.allocated_height();
+        assert!(
+            h <= shell.window.allocated_height() - shell.taskbar().height() - 20,
+            "notification pane no longer fits above the panel at {h}px"
+        );
+        h
+    };
+    for hidden in [false, true] {
+        if hidden {
+            shell.show_setting("panel");
+            pump(130);
+            click(&shell, "Items");
+            click(&shell, "Notifications");
+            shell.close();
+            pump(140);
+            assert!(shell.taskbar().anchor_x(Page::Status(true)).is_none());
+        }
+        press(&shell, Mod::CONTROL_MASK | Mod::MOD1_MASK, key::n);
+        pump(120);
+        let empty = height();
+        assert!(empty <= 300, "empty inbox uses {empty}px");
+        assert!(button(&shell, "Close Notifications").is_focus());
+        shell
+            .notifications
+            .calendar("Reminder", "Review draft", false);
+        pump(140);
+        let one = height();
+        assert!(one <= 320, "one reminder uses {one}px");
+        assert!(!history().vscrollbar().unwrap().is_mapped());
+        if !hidden {
+            screenshot(&shell, "notifications-single");
+        }
+        for i in 1..=15 {
+            shell
+                .notifications
+                .calendar("Reminder", &format!("Agenda item {i}"), false);
+        }
+        pump(180);
+        if !hidden {
+            screenshot(&shell, "notifications-full");
+        }
+        let many = height();
+        assert!(many > one, "live inbox did not grow: {one} to {many}");
+        assert!(history().vscrollbar().unwrap().is_mapped());
+        let clear = button(&shell, "notification-clear");
+        clear.grab_focus();
+        clear.emit_clicked();
+        pump(180);
+        assert!(!clear.is_sensitive());
+        assert!(button(&shell, "Close Notifications").is_focus());
+        assert!(!history().vscrollbar().unwrap().is_mapped());
+        assert!((height() - empty).abs() <= 2, "empty inbox did not shrink");
+        shell.close();
+        pump(90);
     }
     shell.window.close();
 }
