@@ -1,7 +1,10 @@
-//! A single device snapshot, requested on opening and Refresh. No timer,
-//! network probes, persistent history or sound connection at shell startup.
+//! Overview is a one-shot snapshot. The other pages are built on demand.
+//! There is no process, frame, GPU or audio polling at shell startup.
 mod audio;
+mod diagnostics;
 mod hardware;
+mod history;
+pub(crate) use history::{Readout, SensorReader};
 mod readings;
 mod tasks;
 
@@ -61,8 +64,11 @@ fn choose_runtime(runtime: &Path, host: Option<&Path>, nested: bool) -> Option<P
     .then(|| host.to_owned())
 }
 
-pub(crate) fn panel() -> gtk::Widget {
-    overview(true)
+fn panel() -> (gtk::Widget, gtk::Button) {
+    let mixer = ui::button(tr("App Mixer"), "system-action");
+    mixer.set_widget_name("system-app-mixer");
+    mixer.set_tooltip_text(Some(tr("Open App Mixer in Sound Settings")));
+    (overview(Some(&mixer)), mixer)
 }
 
 /// Keep the same task controls in both locations. Each view owns its own
@@ -73,59 +79,91 @@ pub(crate) fn monitor(
 ) -> gtk::Widget {
     let root = ui::vbox(10);
     root.set_widget_name("system-monitor");
+    ui::accessible_name(&root, tr("System Monitor"));
+    // A single tab strip fits both the tray and the narrow Settings pane.
+    // Keep the close button outside the arrow-key navigation group.
     let header = ui::hbox(6);
-    if tray.is_some() {
-        header.pack_start(
-            &ui::short(tr("System Monitor"), "pref-title", 19),
-            true,
-            true,
-            0,
-        );
-    }
+    let strip = ui::hbox(2);
+    strip.style_context().add_class("monitor-tabs");
+    header.pack_start(&strip, true, true, 0);
     let stack = gtk::Stack::new();
     stack.set_homogeneous(false);
     let summary = ui::vbox(10);
     let board = if let Some((quick, _)) = tray {
         summary.add(quick);
-        panel()
+        let (board, mixer) = panel();
+        mixer.connect_clicked(glib::clone!(@weak shell => move |button| {
+            if button.is_mapped() {
+                shell.show_setting("audio");
+            }
+        }));
+        board
     } else {
-        let board = overview(false);
+        let board = overview(None);
         board.set_margin_end(10);
         board
     };
     let details = ui::scroll(&board);
     summary.pack_start(&details, true, true, 0);
     stack.add_named(&summary, "overview");
-    let first = gtk::RadioButton::with_label(tr("Overview"));
-    let second = gtk::RadioButton::with_label_from_widget(&first, tr("Tasks"));
-    for (button, other, id, page) in [
-        (&first, &second, "status-device", "overview"),
-        (&second, &first, "status-tasks", "tasks"),
-    ] {
+    let group = gtk::RadioButton::new();
+    for (i, (name, id, page)) in [
+        ("Overview", "status-device", "overview"),
+        ("Tasks", "status-tasks", "tasks"),
+        ("History", "status-history", "history"),
+        ("Diagnostics", "status-diagnostics", "diagnostics"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let button = if i == 0 {
+            group.clone()
+        } else {
+            gtk::RadioButton::from_widget(&group)
+        };
         button.set_mode(false);
         button.set_widget_name(id);
         button.style_context().add_class("status-tab");
+        ui::accessible_name(&button, tr(name));
+        let label = gtk::Label::new(Some(tr(name)));
+        label.set_ellipsize(pango::EllipsizeMode::End);
+        button.set_tooltip_text(Some(tr(name)));
+        button.add(&label);
         button.connect_toggled(glib::clone!(@weak stack, @weak shell => move |button| {
             if !button.is_active() { return; }
-            if page == "tasks" && stack.child_by_name(page).is_none() {
-                let body = tasks::panel(&shell);
+            if stack.child_by_name(page).is_none() {
+                let body = match page {
+                    "tasks" => tasks::panel(&shell),
+                    "history" => history::panel(),
+                    "diagnostics" => diagnostics::panel(),
+                    _ => return,
+                };
                 stack.add_named(&body, page);
                 body.show_all();
             }
             stack.set_visible_child_name(page);
         }));
-        button.connect_key_press_event(glib::clone!(@weak other => @default-return glib::Propagation::Proceed, move |button, event| {
+        button.connect_key_press_event(glib::clone!(@weak strip => @default-return glib::Propagation::Proceed, move |button, event| {
             use gdk::{keys::constants as key, ModifierType as M};
-            if button.is_mapped() && matches!(event.keyval(), key::Left | key::Right)
-                && !event.state().intersects(M::CONTROL_MASK | M::MOD1_MASK | M::SHIFT_MASK | M::SUPER_MASK)
-            {
-                other.set_active(true);
-                other.grab_focus();
-                return glib::Propagation::Stop;
+            if !button.is_mapped() || event.state().intersects(M::CONTROL_MASK | M::MOD1_MASK | M::SHIFT_MASK | M::SUPER_MASK) {
+                return glib::Propagation::Proceed;
             }
-            glib::Propagation::Proceed
+            let tabs = strip.children();
+            let count = tabs.len();
+            let next = match event.keyval() {
+                key::Left => (i + count - 1) % count,
+                key::Right => (i + 1) % count,
+                key::Home => 0,
+                key::End => count - 1,
+                _ => return glib::Propagation::Proceed,
+            };
+            if let Some(tab) = tabs[next].downcast_ref::<gtk::RadioButton>() {
+                tab.set_active(true);
+                tab.grab_focus();
+            }
+            glib::Propagation::Stop
         }));
-        header.add(button);
+        strip.pack_start(&button, true, true, 0);
     }
     if let Some((_, close)) = tray {
         header.add(close);
@@ -136,19 +174,20 @@ pub(crate) fn monitor(
     root.upcast()
 }
 
-fn overview(tray: bool) -> gtk::Widget {
+fn overview(mixer: Option<&gtk::Button>) -> gtk::Widget {
     let root = ui::vbox(12);
     root.set_widget_name("system-page");
     root.style_context().add_class("system-page");
     root.set_width_request(420);
     let head = ui::hbox(8);
-    if tray {
+    if let Some(mixer) = mixer {
         head.pack_start(
             &ui::label(tr("Device Snapshot"), "pref-title"),
             true,
             true,
             0,
         );
+        head.add(mixer);
     } else {
         head.pack_start(
             &ui::paragraph(
@@ -160,14 +199,16 @@ fn overview(tray: bool) -> gtk::Widget {
             0,
         );
     }
-    let refresh = if tray {
+    let refresh = if mixer.is_some() {
         ui::icon_button(
             "view-refresh-symbolic",
             tr("Refresh Device and Memory Snapshot"),
         )
     } else {
         let refresh = ui::button(tr("Refresh"), "secondary");
-        refresh.set_image(Some(&ui::icon("view-refresh-symbolic", 16)));
+        let icon = ui::icon("view-refresh-symbolic", 16);
+        icon.set_margin_end(6);
+        refresh.set_image(Some(&icon));
         refresh.set_always_show_image(true);
         refresh.set_valign(gtk::Align::Center);
         refresh
@@ -179,7 +220,7 @@ fn overview(tray: bool) -> gtk::Widget {
     device.style_context().add_class("system-block");
     device.add(&ui::paragraph(tr("Reading device information…"), "caption"));
     root.add(&device);
-    if tray {
+    if mixer.is_some() {
         root.add(&audio::controls());
     }
     let processes = ui::vbox(8);
