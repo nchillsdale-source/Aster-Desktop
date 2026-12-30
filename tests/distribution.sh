@@ -4,6 +4,7 @@
 set -euo pipefail
 unset CDPATH
 cd -P -- "${BASH_SOURCE[0]%/*}/.."
+bash tests/check-private-bus.sh
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # The path and the expected desktop entries contain a literal dollar sign.
@@ -13,7 +14,9 @@ mkdir -p "$tree"/{scripts,assets,dist} "$work"/{home,bin}
 cp run lumen aster-mcp LICENSE.txt "$tree/"
 cp scripts/{launchers,stage-session,doctor,start-aster,compositor-settings,session-environment,update-session,session-idle,session-lock} "$tree/scripts/"
 cp -R packaging "$tree/"
-mkdir "$tree/compositor"
+mkdir -p "$tree/compositor" "$tree/locker/swaylock-1.8.6"
+cp locker/swaylock-1.8.6/LICENSE "$tree/locker/swaylock-1.8.6/"
+cp locker/LICENSE.wayland "$tree/locker/"
 cp -R compositor/licenses "$tree/compositor/"
 cp -R assets/{cosmic,icons,aster.svg,lumen.svg,lock-screen.png,shortcuts.ron} "$tree/assets/"
 cd "$work"
@@ -50,6 +53,7 @@ printf '%s\n' "$@"
 APP
 chmod +x "$tree/dist/aster-desktop"
 cp "$tree/dist/aster-desktop" "$tree/dist/aster-comp"
+cp "$tree/dist/aster-desktop" "$tree/dist/aster-swaylock"
 [[ $("${clean[@]}" "$tree/aster-mcp" --nested) == $'--mcp\n--nested' ]]
 [[ $("${clean[@]}" "${display[@]}" "$tree/run" --agents) == --agents ]]
 [[ $("${clean[@]}" "${display[@]}" "$tree/run" --mcp) == --mcp ]]
@@ -101,6 +105,11 @@ touch "$tree/assets/icons/Aster/.directory" "$tree/packaging/session/aster-priva
 app='login tree/usr/libexec/aster-desktop'
 cmp "$tree/dist/aster-desktop" "$app/dist/aster-desktop"
 cmp "$tree/dist/aster-comp" "login tree/usr/bin/aster-comp"
+cmp "$tree/dist/aster-swaylock" "$app/dist/aster-swaylock"
+cmp "$tree/locker/swaylock-1.8.6/LICENSE" "login tree/usr/share/licenses/aster-desktop/aster-swaylock/LICENSE"
+cmp "$tree/locker/LICENSE.wayland" "login tree/usr/share/licenses/aster-desktop/aster-swaylock/LICENSE.wayland"
+cmp "$tree/packaging/session/50-aster-xwayland.conf" \
+    "login tree/usr/lib/systemd/user/app-org.kde.xwaylandvideobridge@autostart.service.d/50-aster-xwayland.conf"
 [[ -x $app/aster-mcp && -x $app/scripts/doctor && -x $app/scripts/update-session ]]
 [[ -r $app/scripts/session-environment && -r "login tree/usr/share/wayland-sessions/aster-safe.desktop" ]]
 cmp "$tree/compositor/licenses/LICENSE" "login tree/usr/share/licenses/aster-desktop/aster-comp/LICENSE"
