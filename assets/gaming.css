@@ -1,0 +1,30 @@
+/* Passive layer on arbitrary game content. Keep the backing fully opaque:
+ * neither a white frame nor a dark scene should change text contrast. */
+#performance-overlay {
+    color: #f4f5fb;
+    background-color: #161923;
+    border: 1px solid #70819b;
+    border-radius: 11px;
+    padding: 10px 13px;
+}
+#performance-overlay .hud-rate {
+    color: #ffbd96;
+    font-size: 15px;
+    font-weight: bold;
+}
+#performance-overlay .hud-value {
+    color: #f4f5fb;
+    font-size: 13px;
+}
+#performance-overlay .hud-resources {
+    border-top: 1px solid #49536b;
+    margin-top: 4px;
+    padding-top: 6px;
+}
+#performance-overlay .hud-card {
+    color: #c4d1e8;
+    font-size: 12px;
+}
+#gaming-corner:focus {
+    box-shadow: inset 0 0 0 2px #ffbd96;
+}
