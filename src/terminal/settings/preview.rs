@@ -12,7 +12,7 @@ use std::{cell::Cell, rc::Rc};
 
 pub(super) fn sample(
     inner: &Rc<Inner>,
-    family: &gtk::ComboBoxText,
+    family: &ui::preferences::FontPicker,
     size: &gtk::Scale,
     opacity: &gtk::Scale,
 ) -> gtk::Overlay {
@@ -44,7 +44,7 @@ pub(super) fn sample(
         line.set_attributes(Some(&attrs));
     });
     font();
-    family.connect_changed(glib::clone!(@strong font => move |_| font()));
+    family.on_reflect(font.clone());
     size.connect_value_changed(move |_| font());
     opacity
         .connect_value_changed(glib::clone!(@weak background => move |_| background.queue_draw()));
