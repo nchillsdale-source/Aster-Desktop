@@ -1,4 +1,9 @@
 use super::*;
+use pointer::{event, point_at, send};
+
+fn point(x: i32) {
+    point_at(x, 500);
+}
 
 /// Use the real divider and the compositor's pointer. A programmatic
 /// set_position() alone cannot tell whether GTK delivered the release to
@@ -6,21 +11,6 @@ use super::*;
 #[test]
 #[ignore = "scripts/test-wayland preview_user_width"]
 fn preview_user_width() {
-    fn event(action: u8) {
-        let pipe = std::env::var("ASTER_TEST_PULSE").unwrap();
-        assert_eq!(pipe, "/case/fixture/runtime/shift");
-        fs::write(pipe, [action]).unwrap();
-        pump(90);
-    }
-    fn point(x: i32) {
-        assert!((0..1600).contains(&x));
-        fs::write(
-            "/case/fixture/runtime/aster-window-point",
-            format!("{x} 500"),
-        )
-        .unwrap();
-        event(b':');
-    }
     fn drag(browser: &Browser, grow: i32) {
         let window = browser.window.upgrade().unwrap();
         window.fullscreen();
@@ -153,4 +143,207 @@ fn preview_user_width() {
     window.close();
     pump(150);
     assert_eq!(Preferences::load().preview_width, large);
+}
+
+#[test]
+#[ignore = "scripts/test-wayland sidebar_user_width"]
+fn sidebar_user_width() {
+    let folder = sample_at("/case/fixture/lumen-places-divider", "Photos");
+    gtk::init().unwrap();
+    styles();
+    let bookmark = folder.join("Recording sessions and camera originals");
+    fs::create_dir(&bookmark).unwrap();
+    let prefs = Preferences {
+        width: 1340,
+        height: 725,
+        favorites: vec![bookmark.clone()],
+        ..Preferences::default()
+    };
+    config::save("lumen", &prefs).unwrap();
+    let browser = Browser::open(None, folder.clone());
+    ready(&browser);
+    let window = browser.window.upgrade().unwrap();
+    window.fullscreen();
+    pump(480);
+    assert_eq!(
+        (window.allocated_width(), window.allocated_height()),
+        (1600, 1000)
+    );
+    let side = &browser.view.sidebar;
+    let initial = side.allocated_width();
+    let preview = browser.preview.root.allocated_width();
+    let drag_to = |desired| {
+        let (edge, _) = side
+            .translate_coordinates(&window, side.allocated_width(), 0)
+            .unwrap();
+        let (files, _) = browser
+            .view
+            .body
+            .translate_coordinates(&window, 0, 0)
+            .unwrap();
+        let x = (edge + files) / 2;
+        let delta = desired - side.allocated_width();
+        point(x);
+        event(b'b');
+        point(x + delta / 2);
+        pointer::move_to(x + delta, 500);
+        batch::fixture::until(|| side.allocated_width() == desired);
+        send(b'u');
+        pump(20);
+    };
+    let wide = initial + 158;
+    drag_to(wide);
+    pump(200);
+    assert_eq!(browser.preview.root.allocated_width(), preview);
+    capture(&browser, "places-expanded");
+    browser.new_tab(folder.join("docs"));
+    ready(&browser);
+    browser.switch(0);
+    ready(&browser);
+    assert_eq!(side.allocated_width(), wide);
+    browser.view.toggle.clicked();
+    pump(100);
+    assert!(!side.is_visible());
+    browser.view.toggle.clicked();
+    pump(200);
+    assert_eq!(side.allocated_width(), wide);
+    browser.view.grid.clicked();
+    pump(150);
+    assert_eq!(side.allocated_width(), wide);
+    // Closing during the final drag's debounce must not lose the change.
+    let saved = wide - 60;
+    drag_to(saved);
+    assert_eq!(config::load::<Option<i32>>("lumen-sidebar"), Some(wide));
+    window.close();
+    pump(100);
+    assert!(browser.closed.get());
+    assert_eq!(config::load::<Option<i32>>("lumen-sidebar"), Some(saved));
+    let reopened = Browser::open(None, folder);
+    ready(&reopened);
+    assert_eq!(reopened.view.sidebar.allocated_width(), saved);
+    assert_eq!(reopened.preview.root.allocated_width(), preview);
+    assert_eq!(Preferences::load().favorites, [bookmark]);
+    // Enter resize mode from a hidden sidebar and use the real keyboard.
+    reopened.view.toggle.clicked();
+    pump(150);
+    assert!(!reopened.view.sidebar.is_visible());
+    event(b'?');
+    assert!(reopened.view.sidebar.is_mapped());
+    assert!(reopened.view.places_split.has_focus());
+    capture(&reopened, "places-keyboard");
+    event(b'+');
+    let wider = reopened.view.sidebar.allocated_width();
+    assert!(wider > saved);
+    event(b'-');
+    assert_eq!(reopened.view.sidebar.allocated_width(), saved);
+    event(b'+');
+    event(b'r');
+    pump(180);
+    assert!(!reopened.view.places_split.has_focus());
+    assert_eq!(config::load::<Option<i32>>("lumen-sidebar"), Some(wider));
+    assert_eq!(reopened.preview.root.allocated_width(), preview);
+    reopened.window.upgrade().unwrap().close();
+    pump(100);
+}
+
+#[test]
+#[ignore = "scripts/test-wayland sidebar_width_settings"]
+fn sidebar_width_settings() {
+    use batch::fixture::{init, open, until};
+    use gdk::{keys::constants as key, ModifierType as M};
+    let root = init();
+    let path = config::directory().join("lumen-sidebar.json");
+    let saved = || config::load::<Option<i32>>("lumen-sidebar");
+    let mut prefs = Preferences {
+        width: 1360,
+        height: 725,
+        preview_width: 333,
+        ..Preferences::default()
+    };
+    config::save("lumen", &prefs).unwrap();
+    let full = open(root.path());
+    let places = &full.view.sidebar;
+    let preview = &full.preview.root;
+    let settings = gtk::Window::new(gtk::WindowType::Toplevel);
+    settings.add(&dividers::panel());
+    settings.show_all();
+    pump(170);
+    let spin: gtk::SpinButton = named(&settings, "lumen-sidebar-width")
+        .unwrap()
+        .downcast()
+        .unwrap();
+    let reset: gtk::Button = named(&settings, "lumen-sidebar-reset")
+        .unwrap()
+        .downcast()
+        .unwrap();
+    let error = named(&settings, "lumen-sidebar-error").unwrap();
+    assert!(!path.exists(), "opening Settings must not save a width");
+    assert_eq!(places.allocated_width(), 188);
+    assert_eq!(spin.value_as_int(), 188);
+    spin.set_value(680.);
+    until(|| places.allocated_width() == 680);
+    assert_eq!(preview.allocated_width(), 333);
+    assert_eq!(saved(), Some(680));
+
+    // Both windows use the same preference but keep their own usable file area.
+    prefs.width = 615;
+    config::save("lumen", &prefs).unwrap();
+    let compact = open(root.path());
+    let narrow = &compact.view.sidebar;
+    let window = compact.window.upgrade().unwrap();
+    assert!(narrow.is_mapped() && !compact.preview.root.is_visible());
+    assert!((dividers::MIN..680).contains(&narrow.allocated_width()));
+    assert!(compact.view.body.allocated_width() >= 238);
+    compact.view.toggle.clicked();
+    pump(120);
+    assert!(!narrow.is_visible());
+    config::save("lumen-sidebar", &720).unwrap();
+    until(|| spin.value_as_int() == 720 && places.allocated_width() == 720);
+    compact.view.toggle.clicked();
+    pump(200);
+    assert!(narrow.allocated_width() < 720);
+    assert_eq!(saved(), Some(720));
+    window.fullscreen();
+    until(|| narrow.allocated_width() == 720);
+    assert!(compact.key(key::F3, M::empty()));
+    ready(&compact.peer().unwrap());
+    assert!(compact.key(key::F9, M::empty()));
+    pump(240);
+    assert!(narrow.is_mapped() && narrow.allocated_width() < 720);
+    assert!(compact.view.body.allocated_width() >= 238);
+    assert!(compact.key(key::F9, M::SHIFT_MASK));
+    assert!(compact.view.places_split.is_focus());
+    assert!(!compact.key(key::Delete, M::empty()));
+    compact.frame.columns.set_position(350);
+    until(|| !narrow.is_visible());
+    assert!(!compact.view.places_split.is_focus());
+    compact.frame.columns.set_position(750);
+    until(|| narrow.is_mapped() && narrow.allocated_width() > 400);
+    assert!(compact.key(key::F9, M::SHIFT_MASK));
+    assert!(compact.view.places_split.is_focus());
+    assert!(compact.key(key::F3, M::empty()));
+    until(|| narrow.allocated_width() == 720);
+    window.unfullscreen();
+    pump(440);
+    assert!(narrow.allocated_width() < 720);
+    window.close();
+    until(|| compact.closed.get());
+    assert_eq!(saved(), Some(720));
+
+    // Fail one atomic save. Both open controls must keep the last good value.
+    let blocked = path.with_added_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir(&blocked).unwrap();
+    spin.set_value(300.);
+    assert!(error.is_visible());
+    assert_eq!(spin.value_as_int(), 720);
+    assert_eq!(saved(), Some(720));
+    fs::remove_dir(blocked).unwrap();
+    reset.clicked();
+    until(|| places.allocated_width() == 188);
+    assert!(!error.is_visible());
+    assert_eq!(saved(), Some(188));
+    assert_eq!(preview.allocated_width(), 333);
+    full.window.upgrade().unwrap().close();
+    settings.close();
+    pump(120);
 }
