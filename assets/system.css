@@ -53,3 +53,17 @@
 .session-action { padding: 9px 12px; background: #252a35; border-radius: 9px; }
 .session-action:hover { background: #343b49; }
 .session-action:disabled .pref-help { color: #a5aec1; }
+
+/* Native radio buttons retain the accessible selection and focus state. */
+#system-monitor .monitor-tabs {
+    border-radius: 10px;
+    padding: 3px;
+    background-color: rgba(225,234,255,.045);
+}
+#system-monitor .monitor-tabs .status-tab {
+    padding: 7px 8px;
+    border-radius: 8px;
+    min-height: 22px;
+    font-size: 13px;
+    font-weight: 600;
+}
