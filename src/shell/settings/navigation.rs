@@ -13,13 +13,55 @@ pub(super) struct SavedInput {
 /// every breakpoint discarded the current tab stop and scroll position.
 pub(super) struct Index {
     grid: gtk::Grid,
+    left: gtk::Box,
     cards: Vec<(gtk::Box, gtk::Box)>,
 }
 
 impl Index {
+    fn compact(&self, compact: bool) {
+        // Keep both text lines and the full target on short screens.
+        let gap = if compact { 5 } else { 9 };
+        self.grid.set_row_spacing(gap);
+        self.left.set_spacing(gap as i32);
+        for (_, links) in self.cards.iter().take(self.cards.len() - 1) {
+            links.set_spacing(if compact { 0 } else { 1 });
+        }
+    }
+
     fn arrange(&self, columns: i32) {
+        // The left column's most useful split is 9 + 3 links. The other
+        // columns break at 4 + 6 and 5 + 5. One vertical box keeps GTK
+        // from expanding all three columns to the longest group.
+        let wide = columns == 3;
+        let focused = self
+            .grid
+            .toplevel()
+            .and_then(|w| w.downcast::<gtk::Window>().ok())
+            .and_then(|window| window.focused_widget())
+            .filter(|w| w.is_ancestor(&self.grid));
+        if wide && self.left.parent().is_none() {
+            self.grid.attach(&self.left, 0, 0, 1, 2);
+            self.left.show();
+        }
         for (i, (card, links)) in self.cards.iter().enumerate() {
-            let (col, row) = (i as i32 % columns, i as i32 / columns);
+            if matches!(GROUPS[i].id, "desktop" | "connections") {
+                if wide {
+                    if card.parent().is_none_or(|p| p != self.left) {
+                        if card.parent().is_some() {
+                            self.grid.remove(card);
+                        }
+                        self.left.pack_start(card, true, true, 0);
+                    }
+                    continue;
+                }
+                if card.parent().is_some_and(|p| p == self.left) {
+                    self.left.remove(card);
+                }
+            }
+            let (col, row) = match (wide, GROUPS[i].id) {
+                (true, "input") => (2, 0),
+                _ => (i as i32 % columns, i as i32 / columns),
+            };
             let last = i == self.cards.len() - 1;
             let span = if last && col == 0 { columns } else { 1 };
             if last {
@@ -46,6 +88,12 @@ impl Index {
                 self.grid.child_set_property(card, "top-attach", &row);
                 self.grid.child_set_property(card, "width", &span);
             }
+        }
+        if !wide && self.left.parent().is_some() {
+            self.grid.remove(&self.left);
+        }
+        if let Some(target) = focused.filter(|w| w.is_mapped() && !w.is_focus()) {
+            target.grab_focus();
         }
     }
 }
@@ -284,7 +332,15 @@ impl Browser {
             }
             Link::Index | Link::Result => {
                 row.set_tooltip_text(Some(tr(item.summary)));
-                let summary = ui::label(tr(item.summary), "pref-help");
+                // The System group shares one row on wide screens. Keep
+                // complete descriptions in search, tooltips and AT-SPI.
+                let caption = match (&mode, item.section) {
+                    (Link::Index, Help) => "Guide and setup",
+                    (Link::Index, System) => "Tasks and graphs",
+                    (Link::Index, Updates) => "RPM and Safe Mode",
+                    _ => item.summary,
+                };
+                let summary = ui::label(tr(caption), "pref-help");
                 summary.set_ellipsize(pango::EllipsizeMode::End);
                 text.add(&summary);
             }
@@ -344,28 +400,52 @@ impl Browser {
             title.add(&ui::label(tr(group.label), "index-group"));
             card.add(&title);
             let list = ui::vbox(1);
-            for item in ENTRIES.iter().filter(|e| e.group == i) {
-                list.add(&self.link(item, Link::Index));
+            let mut entries = ENTRIES.iter().filter(|e| e.group == i);
+            if group.id == "system" {
+                // Pairs stay vertical on small screens. Across the bottom
+                // they make three readable columns instead of six clipped
+                // labels, preserving keyboard order and accessible text.
+                while let Some(first) = entries.next() {
+                    let pair = ui::vbox(0);
+                    pair.add(&self.link(first, Link::Index));
+                    if let Some(second) = entries.next() {
+                        pair.add(&self.link(second, Link::Index));
+                    }
+                    list.add(&pair);
+                }
+            } else {
+                for item in entries {
+                    list.add(&self.link(item, Link::Index));
+                }
             }
             card.add(&list);
             cards.push((card, list));
         }
         let view = ui::scroll(&grid);
-        let index = Index { grid, cards };
+        let index = Index {
+            grid,
+            left: ui::vbox(9),
+            cards,
+        };
         index.arrange(self.columns.get() as i32);
         self.home.replace(Some(index));
         view.set_widget_name("settings-index");
         // On laptop-size screens the title of the last group used to be
         // visible while every System link was below the fold. Reclaim
-        // vertical padding only. Fonts, focus and hit targets stay legible.
+        // vertical space using a compact pair of text lines. Accessibility
+        // scaling still applies, and longer pages can scroll.
         // The viewport's height is independent of the scrollable grid.
-        view.connect_size_allocate(|view, rect| {
+        view.connect_size_allocate(glib::clone!(@weak self as browser => move |view, rect| {
             let style = view.style_context();
-            // The tallest cards now contain six and five links respectively.
-            for (class, height) in [("short-index", 690), ("compact-index", 595)] {
+            for (class, height) in [("short-index", 735), ("compact-index", 640)] {
                 let needed = rect.height() < height;
                 if needed == style.has_class(class) {
                     continue;
+                }
+                if class == "compact-index" {
+                    if let Some(index) = browser.home.borrow().as_ref() {
+                        index.compact(needed);
+                    }
                 }
                 if needed {
                     style.add_class(class);
@@ -373,7 +453,7 @@ impl Browser {
                     style.remove_class(class);
                 }
             }
-        });
+        }));
         self.detail.pack_start(&view, true, true, 0);
         self.detail.show_all();
     }
