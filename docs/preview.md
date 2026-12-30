@@ -2,15 +2,35 @@
 
 [Project home](../README.md) · [User guides](README.md) · [Test report](verification.md) · [Offline gallery](../Preview.html)
 
-## Current source
+## Alpha 3
 
-**Aster Desktop 1.0 Alpha 2** runs as a window in Plasma, as a nested compositor or as a [separate Wayland login](packaging.md). [Jump to the video](#desktop-walkthrough) or [browse 81 screenshots](#screenshots). To try the searchable gallery, extract the desktop ZIP and open [Preview.html](../Preview.html).
+[Explore the new features](../README.md#new-in-alpha-3) · [Browse the screenshots](#screenshots) · [Watch the earlier Alpha 2 tour](#desktop-walkthrough)
+
+[![Lumen’s drawing tools above Cindergrove with a white arrow pointing toward the moon](media/lumen-drawing.png)](media/lumen-screen-capture.webm)
+
+[Watch Lumen in Screen Capture](media/lumen-screen-capture.webm) · [Timed descriptions](media/lumen-screen-capture.vtt) · [Record your own clip](portals.md#record-a-video)
+
+Aster recorded this silent 20-second WebM directly from a 1440 × 900 area of a 3440 × 1440 virtual desktop. Watch the Places divider move, a drag select five files and a freehand arrow take shape in the larger preview.
+
+The [offline gallery](../Preview.html) includes **101 screenshots and four videos** across the Aster releases. Extract the desktop ZIP and open `Preview.html` in a browser. Search for **Alpha 3** to find the new items. Choose a step below the clip to jump to it, or use the left and right arrow keys outside the player to browse.
+
+| [Start by app type](launcher.md#browse-apps) | [Choose desktop tools](widgets.md#desktop-tools) |
+| --- | --- |
+| [![The Categories view of Start, with twelve games in the Games folder](media/start-categories.png)](media/start-categories.png) | [![Add a Widget offers a calculator, checklist, timer and converter alongside existing widgets](media/widgets-gallery.png)](media/widgets-gallery.png) |
+
+- **Desktop tools** · [See the four widgets together](media/widget-tools.png) and compare the [standard](media/calculator-basic.png) and [scientific](media/calculator-scientific.png) keypads. [Start’s A–Z view](media/start-initials.png) lists accented initials separately.
+- **Lock screen** · [Choose a background](media/lock-screen-settings.png) independent of the desktop. The [touch and swipe prompts](media/lock-prompts.png) show simulated requests in a virtual machine. [How unlocking works](lock-screen.md#unlocking)
+- **Lumen** · [Resize Places](media/lumen-sidebar.png), [select multiple files](media/lumen-multiselect.png), [review an AppImage](media/lumen-appimage-review.png), [extract an archive](media/lumen-menu-extract.png) and [mark up a picture](media/lumen-drawing.png). A [bottom-edge menu](media/lumen-menu-bottom.png) opens above the pointer.
+- **Screen Capture** · Press Print Screen to [choose Screenshot, Record Video or PiP](media/screen-capture.png). You can [mark up a screenshot](media/screenshot-markup.png) before saving.
+- **Panel and performance** · Search the [font picker](media/panel-font-picker.png), compare [tray icons](media/tray-indicators.png) and inspect [System Monitor history](media/monitor-history.png) or a [performance check](media/monitor-diagnostics.png).
+
+## Setup and window effects
 
 [![Lumen bending and becoming translucent while being dragged across Aster Desktop](media/effects-frame.png)](media/aster-effects.mp4)
 
 [Watch Window Effects in Lumen](media/aster-effects.mp4) · [Chapter descriptions](media/aster-effects.vtt) · [Rendering details](compositor.md#how-window-effects-are-rendered)
 
-This 14-second silent recording shows a live nested Wayland session using an NVIDIA GeForce RTX 4090. For visibility, the demo uses **87% Strength**, **37% Damping**, **74% Drag Opacity** and **380 ms Duration**. To try it, open **Aster Settings → Desktop → Desktop Effects**, choose **Zoom** for Minimize and **Spring** for Maximize. Choose [Use Defaults](windows.md#desktop-effects) to restore the gentler settings. The [Window Renderer line](media/desktop-effects.png) below **Enable Desktop Effects** shows which renderer is active.
+This 14-second silent recording from Alpha 2 shows a live nested Wayland session using an NVIDIA GeForce RTX 4090. For visibility, the demo uses **87% Strength**, **37% Damping**, **74% Drag Opacity** and **380 ms Duration**. To try it, open **Aster Settings → Desktop → Desktop Effects**, choose **Zoom** for Minimize and **Spring** for Maximize. Choose [Use Defaults](windows.md#desktop-effects) to restore the gentler settings. The [Window Renderer line](media/desktop-effects.png) below **Enable Desktop Effects** shows which renderer is active.
 
 | [Quick Setup](settings.md#help-and-quick-setup) | [Desktop Menu](widgets.md) |
 | --- | --- |
@@ -24,7 +44,7 @@ This 14-second silent recording shows a live nested Wayland session using an NVI
 
 ## Desktop walkthrough
 
-Watch the **66-second highlights** below. [Download the full 9:29 tour](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-alpha.2/Aster-Desktop-1.0-Alpha-2.mp4) or open [the smaller offline copy](media/aster-desktop.mp4). Both versions use the same [text track](media/aster-desktop.vtt). In the extracted [gallery](../Preview.html#tour), choose any chapter to move the player to that section.
+These videos show **Alpha 2**. Start with the **66-second highlights** below. [Download the full 9:29 tour](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-alpha.2/Aster-Desktop-1.0-Alpha-2.mp4) or open [the smaller offline copy](media/aster-desktop.mp4). Both versions use the same [text track](media/aster-desktop.vtt). In the extracted [gallery](../Preview.html#tour), choose any chapter to move the player to that section.
 
 https://github.com/user-attachments/assets/0f0ae51a-a349-4d5d-8851-bb17dbe46335
 
@@ -56,7 +76,7 @@ https://github.com/user-attachments/assets/4d8a96c6-3a88-49d5-896c-ec0aa5cc9f35
 
 [Download the wallpaper reel](media/aster-wallpapers.mp4) · [Pick a wallpaper](wallpapers.md) · [Create an animation](svg-animation.md)
 
-Four eight-second scenes run at 3440 × 1440, 60 frames per second. This silent reel was rendered from the bundled SVG layers. [Live rendering measurements](verification.md#wallpaper-motion) are separate.
+This earlier silent reel shows four of the bundled SVG scenes at 3440 × 1440 and 60 frames per second. Each runs for eight seconds. [Live rendering measurements](verification.md#wallpaper-motion) are separate.
 
 | Start | Scene |
 | --- | --- |
@@ -69,7 +89,7 @@ Four eight-second scenes run at 3440 × 1440, 60 frames per second. This silent 
 
 Choose an image to see it at full size. For keyboard navigation, extract the repository and open [Preview.html](../Preview.html) in your browser. It works offline.
 
-These images come from the virtual login and isolated Wayland tests on KWin and Aster. [Quick Setup and desktop effects](#current-source) are shown above. Project names, files, network devices, calendar entries and AI replies are examples.
+These images come from the virtual login and isolated Wayland tests on KWin and Aster. See [Alpha 3 additions](#alpha-3) and [Quick Setup and desktop effects](#setup-and-window-effects) above. Some earlier screenshots show older controls. Project names, files, network devices, calendar entries and AI replies are examples.
 
 ### On the desktop
 
