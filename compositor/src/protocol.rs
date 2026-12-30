@@ -121,6 +121,54 @@ pub struct LiveSlot {
     pub slot: Slot,
 }
 
+/// Reusable regions share the layout coordinate system. Requiring at
+/// least five percent on each axis keeps every region easy to target.
+pub const MAX_ZONES: usize = 9;
+pub const MIN_ZONE: i32 = UNIT / 20;
+pub type Region = [i32; 4];
+
+pub fn valid_zones(zones: &[Region]) -> bool {
+    zones.len() <= MAX_ZONES
+        && zones.iter().enumerate().all(|(i, &[x, y, w, h])| {
+            (0..UNIT).contains(&x)
+                && (0..UNIT).contains(&y)
+                && (MIN_ZONE..=UNIT - x).contains(&w)
+                && (MIN_ZONE..=UNIT - y).contains(&h)
+                && !zones[..i].contains(&[x, y, w, h])
+        })
+}
+
+/// Only compositor-local instances can be linked or pinned. A tab
+/// switch or a closed/reopened window invalidates an old selection.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowInfo {
+    pub instance: u64,
+    pub app: String,
+    pub output: String,
+    pub group: u64,
+    pub tabs: u16,
+    pub pin: u8,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Tool {
+    List,
+    Zones(Vec<Region>),
+    Snap(u64, Region),
+    SnapFocused(u8),
+    Link(u64, u64),
+    Unlink(u64),
+    AddTab(u64, u64),
+    Separate(u64),
+    Pin(u64, u8),
+    TogglePin,
+    NextTab,
+    PreviousTab,
+    Undo,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
@@ -128,20 +176,63 @@ pub enum Request {
     Effects(Effects),
     Mouse(Mouse),
     WindowRenderer,
+    FrameProbe {
+        id: u64,
+        finish: bool,
+    },
+    /// An independent, short-lived presentation counter for one connector.
+    /// None releases the overlay immediately, even during a display change.
+    DisplayProbe(Option<String>),
     Inventory,
     Place(u64, Key, Zone),
     Restore(Vec<Slot>),
+    Manage(Tool),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Configured,
-    Mouse { connected: bool, complete: bool },
+    Mouse {
+        connected: bool,
+        complete: bool,
+    },
     WindowRenderer(WindowRenderer),
+    Frames(FrameStats),
+    DisplayTiming(DisplayTiming),
     Windows(Vec<LiveSlot>),
+    Roster {
+        windows: Vec<WindowInfo>,
+        undo: bool,
+    },
     Moved(usize),
+    Pinned(bool),
+    // The overlay may need to stop polling even if a different locker
+    // bypassed the normal shell action. No frame data accompanies this.
+    DisplayLocked,
     Unavailable,
+}
+
+/// Aggregate work on presented frames only. No window identities, pixels,
+/// keyboard events, or application content cross this boundary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameStats {
+    pub frames: u32,
+    pub over_budget: u32,
+    pub longest_us: u32,
+    pub adaptive: u32,
+}
+
+/// Presentation pace includes the visible gap between frames. Diagnostics
+/// reports drawing work separately, excluding intentional refresh waits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisplayTiming {
+    pub frames: u32,
+    pub elapsed_us: u32,
+    pub average_us: u32,
+    pub longest_us: u32,
 }
 
 /// This is a read-only snapshot of the compositor, distinct from the
