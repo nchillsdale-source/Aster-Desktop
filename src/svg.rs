@@ -36,6 +36,17 @@ pub const SUNSPOKE: &str = include_str!("../assets/wallpapers/sunspoke.svg");
 pub const OVERTONE: &str = include_str!("../assets/wallpapers/overtone.svg");
 pub const UMBRA: &str = include_str!("../assets/wallpapers/umbra.svg");
 
+/// Flatten the first frame of a bundled scene in a worker. The locker
+/// receives only pixels and never loads a user-supplied vector document.
+pub(crate) fn lock_snapshot(xml: &'static str, size: (i32, i32)) -> Result<Vec<u8>, String> {
+    let frame = Scene::load(xml)?
+        .render(0.0, size, Fit::Cover)?
+        .into_inner();
+    let mut png = Vec::new();
+    frame.write_to_png(&mut png).map_err(|e| e.to_string())?;
+    Ok(png)
+}
+
 /// A gallery selection is a compile-time document. Only an explicit import
 /// or the workspace's stored copy can request a read from the filesystem.
 pub enum Input {
