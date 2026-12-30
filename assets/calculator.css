@@ -1,0 +1,32 @@
+/* The keypad fills the card at all three sizes. Keep each row reachable
+ * with the keyboard and reserve the accent color for the result action. */
+.calculator entry { min-height: 24px; padding: 3px 8px; }
+.calculator .calc-result { min-height: 36px; font-size: 23px; font-weight: 600; color: #f5f7ff; }
+.calculator .calc-result.calc-error { font-size: 13px; color: #ffbd9f; }
+.calculator button.icon-button { padding: 5px; }
+.calculator button.calc-key {
+    padding: 2px;
+    min-width: 22px;
+    min-height: 24px;
+    color: #eff2ff;
+    background-color: rgba(213,226,255,.1);
+    font-size: 13px;
+}
+.calculator button.calc-function, .calculator .calc-tools button.calc-key {
+    font-size: 12px;
+    color: #cedcff;
+}
+.calculator .calc-tools button.calc-key { background-color: transparent; }
+.calculator button.calc-number, .calculator button.calc-equals,
+.calculator button.calc-op { font-size: 16px; font-weight: 600; }
+.calculator button.calc-op { color: #ffcbaf; background-color: rgba(255,180,129,.13); }
+.calculator button.calc-clear { color: #ffcab6; }
+.calculator button.calc-key:hover { background-color: rgba(214,224,255,.22); }
+.calculator button.calc-key:active, .calculator button.calc-active,
+.calculator .calc-tools button:checked { background-color: #47597d; color: white; }
+.calculator button.calc-key:disabled { color: #9ea6ba; }
+.calculator button.calc-equals { background-color: #ffb58c; color: #271912; }
+.calculator button.calc-equals:hover { background-color: #ffd0b7; color: #271912; }
+.calculator button.calc-key:focus { box-shadow: inset 0 0 0 2px #ffbd99; }
+.calculator button.calc-equals:focus { box-shadow: inset 0 0 0 2px #302019; }
+.calculator .calc-history-line { padding: 6px; }
