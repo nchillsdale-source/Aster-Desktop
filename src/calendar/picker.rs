@@ -76,6 +76,7 @@ impl View {
         header.pack_end(&today, false, false, 0);
         page.add(&header);
         let month = gtk::ComboBoxText::new();
+        ui::accessible_name(&month, tr("Choose Month"));
         for number in 1..=12 {
             month.append_text(
                 &Day {
@@ -89,6 +90,7 @@ impl View {
         year.set_numeric(true);
         year.set_width_chars(4);
         year.set_widget_name("calendar-pick-year");
+        ui::accessible_name(&year, tr("Choose Year"));
         let picker = Rc::new(Picker {
             selected: Cell::new(initial),
             days: DayGrid::new(),
