@@ -1,5 +1,8 @@
 //! Aster's small form controls keep the same spacing, focus order and
 //! accessibility in the Settings page and in standalone tool windows.
+mod font;
+pub(crate) use font::FontPicker;
+
 use super::*;
 use std::{
     cell::RefCell,
