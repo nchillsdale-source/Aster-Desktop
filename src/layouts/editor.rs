@@ -5,7 +5,7 @@ use super::{
     config::{self, Config},
     xkb, Result, Scope,
 };
-use crate::ui;
+use crate::{locale::tr, ui};
 use glib::clone;
 use gtk::prelude::*;
 use std::{
@@ -36,8 +36,8 @@ pub(super) fn build(
         badge: ui::label("", "layout-state"),
         switch_help: ui::paragraph("", "pref-help"),
         toggle: gtk::ComboBoxText::new(),
-        save: ui::button("Apply Layouts", "primary"),
-        reset: ui::button("Reset Draft", "secondary"),
+        save: ui::button(tr("Apply Layouts"), "primary"),
+        reset: ui::button(tr("Reset Draft"), "secondary"),
         notice: ui::paragraph("", "pref-help"),
         search: gtk::SearchEntry::new(),
         choices: ui::vbox(3),
@@ -58,7 +58,7 @@ pub(super) fn build(
     };
     header.pack_start(
         &ui::paragraph(
-            intro,
+            tr(intro),
             if error.is_some() {
                 "warning"
             } else {
@@ -78,13 +78,20 @@ pub(super) fn build(
     let available = ui::preferences::group("");
     let title = ui::hbox(9);
     title.add(&ui::icon("aster-language", 22));
-    title.pack_start(&ui::label("Available Layouts", "pref-title"), true, true, 0);
+    title.pack_start(
+        &ui::label(tr("Available Layouts"), "pref-title"),
+        true,
+        true,
+        0,
+    );
     title.add(&editor.pager);
     available.add(&title);
     editor
         .search
-        .set_placeholder_text(Some("Search by language, code or variant"));
+        .set_placeholder_text(Some(tr("Search by language, code or variant")));
+    ui::accessible_name(&editor.search, tr("Search by language, code or variant"));
     editor.search.set_widget_name("layout-search");
+    editor.search.style_context().add_class("aster-search");
     editor.search.set_max_length(96);
     editor
         .search
@@ -129,13 +136,25 @@ fn clear(row: &gtk::Box) {
     }
 }
 
+fn next_focus(row: &gtk::Box, preferred: &str) -> Option<gtk::Widget> {
+    row.children()
+        .into_iter()
+        .filter(|w| w.is::<gtk::Button>() && w.is_sensitive())
+        .min_by_key(|w| w.widget_name() != preferred)
+}
+
 impl Editor {
     fn form(self: &Rc<Self>, root: &gtk::Box) {
         let block = ui::preferences::group("");
         block.set_spacing(10);
         let heading = ui::hbox(9);
         heading.add(&ui::icon("aster-keyboard", 22));
-        heading.pack_start(&ui::label("Selected Layouts", "pref-title"), true, true, 0);
+        heading.pack_start(
+            &ui::label(tr("Selected Layouts"), "pref-title"),
+            true,
+            true,
+            0,
+        );
         self.badge.set_widget_name("layout-state");
         heading.add(&self.badge);
         block.add(&heading);
@@ -143,13 +162,14 @@ impl Editor {
         block.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let line = ui::hbox(10);
         let shortcut = ui::vbox(3);
-        shortcut.add(&ui::label("Switch Layouts", "pref-title"));
+        shortcut.add(&ui::label(tr("Switch Layouts"), "pref-title"));
         shortcut.add(&self.switch_help);
         line.pack_start(&shortcut, true, true, 0);
         self.toggle.set_widget_name("layout-toggle");
+        ui::accessible_name(&self.toggle, tr("Switch Layouts"));
         self.toggle.set_valign(gtk::Align::Center);
         for &(code, label) in &self.catalog.switches {
-            self.toggle.append(Some(code), label);
+            self.toggle.append(Some(code), tr(label));
         }
         self.toggle.set_active_id(Some(&self.draft.borrow().toggle));
         self.toggle
@@ -173,6 +193,7 @@ impl Editor {
                 editor.groups();
                 editor.results();
                 editor.status("Draft reset. The saved layout is unchanged.",false);
+                editor.search.grab_focus();
             }));
         self.save
             .connect_clicked(clone!(@weak self as editor => move |b| {
@@ -200,11 +221,11 @@ impl Editor {
         let baseline = self.baseline.borrow();
         let changed = self.editable && *draft != baseline.0;
         self.refresh.set_sensitive(enabled && !changed);
-        self.refresh.set_tooltip_text(Some(if changed {
+        self.refresh.set_tooltip_text(Some(tr(if changed {
             "Apply or reset the draft before refreshing"
         } else {
             "Reload installed layouts and saved settings"
-        }));
+        })));
         let state = if self.busy.get() {
             "Checking"
         } else if changed {
@@ -214,13 +235,17 @@ impl Editor {
         } else {
             "Suggested"
         };
-        self.badge
-            .set_text(&format!("{state} · {} of {MAX}", draft.groups.len()));
-        self.switch_help.set_text(if draft.groups.len() > 1 {
+        self.badge.set_text(&format!(
+            "{} · {} {} {MAX}",
+            tr(state),
+            draft.groups.len(),
+            tr("of")
+        ));
+        self.switch_help.set_text(tr(if draft.groups.len() > 1 {
             "Use this shortcut in any app."
         } else {
             "Add a second layout to enable a shortcut."
-        });
+        }));
         self.toggle.set_sensitive(enabled && draft.groups.len() > 1);
         self.reset.set_sensitive(enabled && changed);
         // Saving a single US group is meaningful when the inherited host
@@ -232,7 +257,7 @@ impl Editor {
     }
 
     fn status(&self, message: &str, warning: bool) {
-        self.notice.set_text(message);
+        self.notice.set_text(tr(message));
         let style = self.notice.style_context();
         if warning {
             style.add_class("warning");
@@ -281,8 +306,10 @@ impl Editor {
                 ),
                 (0, "user-trash-symbolic", "Remove", draft.groups.len() > 1),
             ] {
-                let button =
-                    ui::icon_button(icon, &format!("{label} · {}", self.catalog.names[key]));
+                let button = ui::icon_button(
+                    icon,
+                    &format!("{} · {}", tr(label), self.catalog.names[key]),
+                );
                 let op = match delta {
                     -1 => "up",
                     1 => "down",
@@ -292,12 +319,19 @@ impl Editor {
                 button.set_sensitive(allowed);
                 button.connect_clicked(clone!(@weak self as editor => move |b| {
                     if !b.is_mapped() || !b.is_sensitive(){return;}
-                    {
+                    let target = {
                         let mut draft=editor.draft.borrow_mut();
-                        if delta==0 {draft.groups.remove(index);}
-                        else {draft.groups.swap(index,index.saturating_add_signed(delta));}
-                    }
+                        if delta == 0 {
+                            draft.groups.remove(index);
+                            index.min(draft.groups.len().saturating_sub(1))
+                        } else {
+                            let dest = index.saturating_add_signed(delta);
+                            draft.groups.swap(index, dest);
+                            dest
+                        }
+                    };
                     editor.changed();
+                    editor.focus_row(target, op);
                 }));
                 row.add(&button);
             }
@@ -312,6 +346,23 @@ impl Editor {
         self.groups();
         self.results();
         self.dirty();
+    }
+
+    // Rebuilding a row removes GTK's focus widget. Follow the moved item
+    // or the nearest remaining row, with a safe fallback for a single layout.
+    fn focus_row(&self, target: usize, op: &str) {
+        let id = format!("layout-edit-{target}-{op}");
+        let button = self
+            .groups
+            .children()
+            .get(target)
+            .and_then(|w| w.downcast_ref::<gtk::Box>())
+            .and_then(|row| next_focus(row, &id));
+        if let Some(button) = button {
+            button.grab_focus();
+        } else {
+            self.search.grab_focus();
+        }
     }
 
     fn results(self: &Rc<Self>) {
@@ -329,22 +380,24 @@ impl Editor {
             row.add(&ui::short(&key.tag(), "layout-code", 18));
             if self.editable {
                 let present = draft.groups.contains(key);
-                let add = ui::button(if present { "Added" } else { "Add" }, "layout-add");
+                let label = tr(if present { "Added" } else { "Add" });
+                let add = ui::button(label, "layout-add");
                 add.set_sensitive(!present && draft.groups.len() < MAX);
                 add.set_widget_name(&if key.variant.is_empty() {
                     format!("layout-add-{}", key.code)
                 } else {
                     format!("layout-add-{}-{}", key.code, key.variant)
                 });
-                add.set_tooltip_text(Some(&format!("Add {title}")));
-                if let Some(a) = add.accessible() {
-                    a.set_name(&format!("Add {title}"));
-                }
+                let name = format!("{label} {title}");
+                add.set_tooltip_text(Some(&name));
+                ui::accessible_name(&add, &name);
                 let key = key.clone();
                 add.connect_clicked(clone!(@weak self as editor => move |b| {
                     if !b.is_mapped() || !b.is_sensitive() {return;}
                     editor.draft.borrow_mut().groups.push(key.clone());
                     editor.changed();
+                    editor.search.grab_focus();
+                    editor.search.select_region(0, -1);
                 }));
                 row.add(&add);
             } else {
@@ -355,14 +408,15 @@ impl Editor {
         }
         if items.is_empty() {
             self.choices
-                .add(&ui::label("No matching keyboard layouts.", "muted"));
+                .add(&ui::label(tr("No matching keyboard layouts."), "muted"));
         }
         if pages > 1 {
             let info = ui::label(
                 &format!(
-                    "{}–{} of {}",
+                    "{}–{} {} {}",
                     start + 1,
                     (start + PAGE).min(items.len()),
+                    tr("of"),
                     items.len()
                 ),
                 "pref-help",
@@ -372,11 +426,21 @@ impl Editor {
                 (-1, "go-previous-symbolic", "Previous Layouts", page > 0),
                 (1, "go-next-symbolic", "Next Layouts", page + 1 < pages),
             ] {
-                let button = ui::icon_button(icon, label);
+                let button = ui::icon_button(icon, tr(label));
+                let id = if delta < 0 {
+                    "layout-previous"
+                } else {
+                    "layout-next"
+                };
+                button.set_widget_name(id);
                 button.set_sensitive(available);
                 button.connect_clicked(clone!(@weak self as editor => move |b| {
                     if b.is_mapped() && b.is_sensitive(){
-                        editor.page.set(page.saturating_add_signed(delta));editor.results();
+                        editor.page.set(page.saturating_add_signed(delta));
+                        editor.results();
+                        if let Some(next) = next_focus(&editor.pager, id) {
+                            next.grab_focus();
+                        }
                     }
                 }));
                 self.pager.add(&button);
