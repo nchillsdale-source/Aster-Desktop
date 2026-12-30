@@ -112,7 +112,7 @@ tar --no-same-owner -C "$src" -xzf "$stage/source/vendor-1.12.0.tar.gz"
 install -Dm644 "$stage/source/vendor-config-1.12.0.toml" "$src/.cargo/config.toml"
 patch --directory="$src" --batch --forward --fuzz=0 -p1 < compositor/aster-comp.patch
 install -Dm644 compositor/src/aster.rs "$src/src/shell/aster.rs"
-install -Dm644 -t "$src/src/shell/aster" compositor/src/{geometry,motion,mouse,placement,pointer,protocol,recall,reopen,smoothing}.rs
+install -Dm644 -t "$src/src/shell/aster" compositor/src/{frame_reads,geometry,motion,mouse,performance,placement,pointer,protocol,recall,reopen,smoothing,tools}.rs
 install -Dm644 compositor/src/transition.rs "$src/src/shell/layout/transition.rs"
 install -Dm644 compositor/src/wobble.rs "$src/src/shell/element/wobble.rs"
 
