@@ -57,11 +57,6 @@ impl Panel {
             }
             panel.refresh();
         }));
-        self.revealer.connect_child_revealed_notify(
-            glib::clone!(@weak self as panel => move |revealer| {
-                flag(&panel.root, "hidden-edge", !revealer.reveals_child());
-            }),
-        );
         shell.desktop_area().connect_size_allocate(
             glib::clone!(@weak self as panel => move |_, allocation| {
                 if panel.width.replace(allocation.width()) != allocation.width() {
@@ -240,23 +235,16 @@ impl Panel {
             0
         };
         if delay == 0 {
-            self.reveal(show);
+            self.revealer.set_reveal_child(show);
             return;
         }
         let timer = glib::timeout_add_local_once(
             Duration::from_millis(delay as u64),
             glib::clone!(@weak self as panel => move || {
                 panel.pending.take();
-                panel.reveal(show);
+                panel.revealer.set_reveal_child(show);
             }),
         );
         self.pending.replace(Some((show, timer)));
-    }
-
-    fn reveal(&self, show: bool) {
-        if show {
-            flag(&self.root, "hidden-edge", false);
-        }
-        self.revealer.set_reveal_child(show);
     }
 }
