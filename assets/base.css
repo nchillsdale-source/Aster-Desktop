@@ -49,6 +49,9 @@ entry, .field {
     border: 1px solid rgba(255,255,255,.105);
     caret-color: #ffb38b;
 }
+/* GTK 3's gray placeholder needs a darker surface than ordinary entries.
+ * Keep the same inset, border width and keyboard focus treatment. */
+entry.aster-search { background-color: #10141b; border-color: #69748a; }
 entry:focus, .field:focus { border-color: rgba(255,179,139,.8); }
 entry selection, textview selection { color: white; background: #775543; }
 separator { background: rgba(235,240,255,.12); min-width: 1px; min-height: 1px; }
