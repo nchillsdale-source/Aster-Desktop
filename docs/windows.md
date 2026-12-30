@@ -17,6 +17,32 @@ Use a tool’s title bar or press **Alt+F9** to minimize, **Alt+F10** to maximiz
 
 Minimizing **Agent Center** keeps the draft but clears a pending [Project Actions review](usage.md#approvals-and-recovery). Review the change again before applying it or running a command. Actions already approved and started continue.
 
+## Snap Zones
+
+In an Aster login or a nested session, press **Super+Z** to open **Settings → Desktop → Snap Zones**. The default **Wide Center** layout is meant for an ultrawide monitor. At 3440 × 1440 and 100% scale, the side windows each get 860 pixels and the center gets 1720, before app size limits or space reserved at a side. Aster fits the zones to the usable area of each screen.
+
+1. Select **Wide Center**, **Three Columns**, **Two Columns** or **Four Corners**. **Super+Alt+Z** cycles through these and your saved layouts.
+2. Hold **Shift** as you drag a window. Release the pointer when the preview covers the intended zone. With the keyboard, focus a window and press **Super+Alt+1** through **9** for a numbered zone. Ordinary edge and corner snapping has its own switch in **Window Management**.
+3. To make a layout, drag a zone to move it, drag its lower-right handle to resize, or Shift-drag inside the editor to draw another. Alternatively choose **Add Zone** and edit **Left**, **Top**, **Width** and **Height** as percentages. Select a zone by number when zones overlap. The later zone wins where they overlap.
+4. Enter a name and choose **Save Layout**. The four built-ins remain available. Save up to eight custom layouts per profile, each with up to nine distinct zones. Each zone must cover at least 5% of each axis. Use **Reset Edits** to return to the saved version.
+
+Turning off **Use Custom Snap Zones** disables Shift-drag and the numbered shortcuts. You can still use **Window Tools → Move Window** to apply a zone once.
+
+## Window Tools
+
+Open **Settings → Desktop → Window Tools** with **Super+Alt+W**. Select a restored window on the current desktop. Aster uses the app name, with numbers for matching windows. The list shows up to 32 eligible frames on active outputs. Use **Refresh** after opening, closing or switching tabs. Restore a maximized or minimized window before arranging it. Dismiss blocking dialogs first.
+
+| To do this | Use these controls |
+| --- | --- |
+| Keep windows side by side | Choose another window on the same display and select **Group Windows**. Drag a title bar to move them together. Minimize or restore a member to bring the group along. Each member keeps its own size. **Ungroup** releases the group. |
+| Share one frame across applications | Select two windows and choose **Add as Tab**. Click the tab strip or press **Super+Alt+Left** or **Super+Alt+Right** to cycle. **Separate Tabs** restores the original positions when available. Unlink grouped windows and unpin the second window first. |
+| Keep a reference visible | Select **Always on Top**, set opacity from 30% to 100%, and choose **Set Opacity**. **Super+Ctrl+T** toggles the focused window. A pinned window stays above other floating windows. Its dialogs appear above it. Fullscreen apps and the lock screen take precedence. |
+| Undo a rearrangement | Press **Super+Ctrl+Z** or select **Desktop Undo**. Each step goes back one move, resize, snap or layout restore. A group drag is one step. |
+
+Groups, tabs, pins and up to 32 prior arrangements stay in the current session. Undo follows the live window or tabbed frame and skips closed, unavailable or relocated windows. It never launches an application, edits its contents or changes a saved layout. To reuse a size and position after closing an app, leave **Remember Window Positions and Sizes** on.
+
+For hover previews, see [Taskbar & Dock](taskbar.md#window-controls-in-aster). To keep just part of a window visible, see [Picture-in-Picture](portals.md#picture-in-picture). [Desktop design references](desktop-patterns.md) explain the controls and their origins.
+
 ## Remember window positions and sizes
 
 Under **Desktop → Windows**, **Remember Window Positions and Sizes** starts on. Move a window, resize it, close it and open the app again. Aster reuses the last position and size, including across Aster logins. A snapped or maximized window reopens in that state. Restoring a maximized window brings back its previous size.
@@ -99,5 +125,7 @@ Choose **Saved Layouts**. Enter a short, unique name such as **Code review** and
 Native Wayland is the default. For a trusted application that requires X11, install Fedora’s optional `xorg-x11-server-Xwayland` package and enable **Aster Settings → Apps & Tools → App Compatibility → Enable XWayland**. Restart the nested desktop or sign out and back in. The status at the top of the page describes the current session. In the plain preview the host desktop controls X11.
 
 X11 clients share a server and may see each other’s input and windows. Keep this option off unless needed. A missing server or failure during startup leaves native Wayland available. [Safe mode](updates.md#safe-mode) always starts without XWayland.
+
+KDE’s XWayland Video Bridge provides screen sharing for compatible X11 clients. Games that need X11 use XWayland itself. Aster skips the bridge when there is no usable local X display. When the bridge runs, its hidden capture surface stays out of the taskbar and workspace.
 
 See the [Aster compositor](compositor.md) for the build, attribution and private window interface, and [Project Workspaces](workspaces.md) for assigning apps to projects.
