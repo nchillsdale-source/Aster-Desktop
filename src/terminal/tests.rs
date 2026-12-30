@@ -361,7 +361,7 @@ fn live_tabs() {
         .collect::<Vec<_>>();
     let picker = controls
         .iter()
-        .find_map(|w| w.downcast_ref::<gtk::ComboBoxText>())
+        .find_map(|w| w.downcast_ref::<gtk::MenuButton>())
         .unwrap();
     let sliders = controls
         .iter()
@@ -370,19 +370,22 @@ fn live_tabs() {
     assert_eq!(sliders.len(), 6);
     for control in controls
         .iter()
-        .filter(|w| w.is::<gtk::ComboBoxText>() || w.is::<gtk::Scale>())
+        .filter(|w| w.is::<gtk::MenuButton>() || w.is::<gtk::Scale>())
     {
         let accessible = control.accessible().unwrap();
         assert!(accessible.name().is_some_and(|text|!text.is_empty()) ||
             accessible.ref_relation_set().is_some_and(|relations|relations.contains(gtk::atk::RelationType::LabelledBy)),
             "missing accessible label for {}", control.widget_name());
     }
-    assert_eq!(picker.active_id().as_deref(), Some("Monospace"));
+    assert_eq!(picker.tooltip_text().as_deref(), Some("Monospace"));
     assert_eq!(sliders[0].widget_name(), "terminal-font-size");
     assert_eq!(sliders[1].widget_name(), "terminal-opacity");
     check_appearance(inner, 100);
-    picker.set_active(Some(1));
-    let family = picker.active_id().unwrap().to_string();
+    let family = preferences::choose_font(picker);
+    assert!(
+        layout.is_mapped(),
+        "font selection leaves the terminal gear open"
+    );
     assert_ne!(family, "Monospace");
     sliders[0].set_value(16.);
     sliders[1].set_value(0.);
