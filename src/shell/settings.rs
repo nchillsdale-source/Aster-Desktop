@@ -6,18 +6,19 @@ mod effects;
 mod mouse;
 mod navigation;
 mod startup;
+pub(crate) mod startup_apps;
 mod tools;
 mod verify;
 pub(super) mod windows;
 
 use super::*;
 use crate::locale::tr;
-pub(super) use catalog::ENTRIES;
+pub(super) use catalog::{keyword, ENTRIES};
 use catalog::{Entry, Section::*};
 
 pub(super) type Destination = Option<&'static Entry>;
 
-fn toggle(id: &str, label: &str, description: &str) -> (gtk::CheckButton, gtk::Label) {
+pub(super) fn toggle(id: &str, label: &str, description: &str) -> (gtk::CheckButton, gtk::Label) {
     let button = gtk::CheckButton::new();
     button.set_widget_name(id);
     button.style_context().add_class("pref-check");
@@ -112,6 +113,7 @@ impl Shell {
             a.set_name(tr("Search settings"));
         }
         search.style_context().add_class("settings-find");
+        search.style_context().add_class("aster-search");
         self.settings_search.set(Some(&search));
         title.pack_start(&search, true, true, 0);
 
@@ -233,11 +235,13 @@ impl Browser {
             Panel => shell.taskbar().preferences(None),
             Start => shell.launcher.preferences(None),
             Wallpaper => shell.board.wallpaper_preferences(),
+            LockScreen => shell.lock_screen_preferences(),
             Graphics => shell.board.graphics_preferences(),
             Widgets => shell.board.widget_preferences(),
             Accessibility => crate::accessibility::panel(&shell.board, shell.taskbar()),
             Language => crate::locale::panel(),
             DefaultApps => crate::default_apps::panel(),
+            StartupApps => startup_apps::page(&shell),
             Lumen => crate::lumen::thumbnail_settings::panel(),
             Terminal => shell.terminal.preferences().upcast(),
             Mouse => mouse::panel(),
@@ -245,8 +249,11 @@ impl Browser {
             Clipboard => clipboard(&shell),
             ProjectApps => shell.project_apps(),
             System => crate::tray::system::monitor(&shell, None),
+            Gaming => shell.gaming_panel(),
             Displays => crate::displays::panel(shell.nested),
-            Portals => crate::portals::panel(),
+            Portals => crate::portals::panel(
+                glib::clone!(@weak shell => move |mode| shell.open_capture(mode)),
+            ),
             Session => shell.lock_preferences(),
             Backups => crate::backups::panel(),
             Layouts => crate::layouts::panel(shell.nested).upcast(),
@@ -260,6 +267,8 @@ impl Browser {
                 .clone(),
             Mcp => shell.bridge.preferences(),
             Windows => windows::panel(),
+            SnapZones => windows::zones::panel(),
+            WindowTools => windows::organize::panel(&shell),
             Effects => effects::panel(&shell),
             Compatibility => startup::compatibility(shell.nested),
             Updates => startup::updates(),
@@ -269,7 +278,10 @@ impl Browser {
         };
         // These pages already scroll their dynamic bodies and keep their
         // action rows fixed. The others must also fit a 760 × 560 desktop.
-        if matches!(item.section, Workspace | Mcp | Keyboard | Displays | System) {
+        if matches!(
+            item.section,
+            Workspace | Mcp | Keyboard | Displays | System | StartupApps
+        ) {
             self.detail.pack_start(&content, true, true, 0);
         } else {
             // Reserve breathing room *inside* the viewport, where it
