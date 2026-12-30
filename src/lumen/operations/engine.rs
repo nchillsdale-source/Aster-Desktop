@@ -108,7 +108,7 @@ pub(super) fn invisible(c: char) -> bool {
 
 /// A typed name is exactly one component. Even "name/" or "name/." must
 /// fail, since Path::file_name alone would silently normalize them.
-pub(super) fn name_error(name: &str) -> Option<&'static str> {
+pub(in crate::lumen) fn name_error(name: &str) -> Option<&'static str> {
     if name.trim().is_empty() {
         Some("Enter a name.")
     } else if matches!(name, "." | "..") || name.contains('/') || name.chars().any(invisible) {
@@ -120,7 +120,7 @@ pub(super) fn name_error(name: &str) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(in crate::lumen) struct Stamp {
     pub id: (u64, u64),
     changed: (i64, i64),
@@ -214,11 +214,7 @@ fn source_path(input: &Path) -> Result<PathBuf> {
 }
 
 fn active(path: &Path, bins: &super::TrashPaths) -> Result<()> {
-    // Also exclude Trash/info and its siblings from ordinary transfers.
-    if [&bins.configured, &bins.physical]
-        .iter()
-        .any(|bin| bin.parent().is_some_and(|root| path.starts_with(root)))
-    {
+    if bins.reserved(path) {
         Err(failed("Use Restore for items in Trash."))
     } else {
         Ok(())
@@ -265,6 +261,13 @@ pub(super) fn plan(
 }
 
 impl Item {
+    /// A reviewed directory may gain ordinary children without changing
+    /// its identity. Replacing it or redirecting the path invalidates review.
+    pub fn targets(&self, directory: &Path, expected: Stamp) -> bool {
+        self.target.as_deref().and_then(Path::parent) == Some(directory)
+            && self.parent.is_some_and(|parent| expected.id == parent.id)
+    }
+
     pub fn matches_name_prompt(&self, before: Stamp) -> bool {
         if self.action.creating() {
             before.id == self.original.id
@@ -489,7 +492,7 @@ fn numbered(path: &Path, index: usize) -> Result<PathBuf> {
 /// check-then-rename race, including when the target is a dangling link.
 /// Failure on a filesystem without support is safer than falling back to
 /// an overwriting rename.
-pub(super) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
+pub(in crate::lumen) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
     let source = CString::new(source.as_os_str().as_bytes())?;
     let target = CString::new(target.as_os_str().as_bytes())?;
     // SAFETY: both C strings are owned, NUL-terminated, valid for this call,
@@ -508,4 +511,26 @@ pub(super) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+#[test]
+fn reviewed_destination_survives_edits_but_not_replacement_or_redirection() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("item");
+    let target = root.path().join("target");
+    let original = root.path().join("original");
+    fs::write(&source, b"source").unwrap();
+    fs::create_dir(&target).unwrap();
+    let expected = Stamp::new(&fs::metadata(&target).unwrap());
+    let bins = super::TrashPaths::load();
+    let prepare = || Item::prepare(Action::Copy, &source, Some(&target), &bins).unwrap();
+    fs::write(target.join("another item"), b"existing").unwrap();
+    assert!(prepare().targets(&target, expected));
+    fs::rename(&target, &original).unwrap();
+    fs::create_dir(&target).unwrap();
+    assert!(!prepare().targets(&target, expected));
+    fs::remove_dir(&target).unwrap();
+    symlink(&original, &target).unwrap();
+    assert!(!prepare().targets(&target, expected));
 }
