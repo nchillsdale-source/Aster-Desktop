@@ -4,7 +4,7 @@ Name:           aster-desktop
 Version:        %{aster_version}
 Release:        1%{?dist}
 Summary:        Aster Wayland desktop session and Lumen file browser
-License:        GPL-3.0-only
+License:        GPL-3.0-only AND MIT
 Source0:        aster-session.tar
 ExclusiveArch:  x86_64
 
@@ -12,7 +12,7 @@ ExclusiveArch:  x86_64
 # scripts, optional library loading and compositor use these other packages
 # without references visible to the ELF dependency generator.
 Requires:       bash, coreutils, grep, sed
-Requires:       systemd, systemd-pam, dbus, dbus-common, dbus-tools, glib2
+Requires:       systemd, systemd-pam, dbus, dbus-common, dbus-tools, glib2 >= 2.66
 Requires:       swayidle, swaylock, polkit, libseat
 Requires:       rpm >= 6.1
 Suggests:       xorg-x11-server-Xwayland, xrdb
@@ -26,6 +26,10 @@ Recommends:     xdg-desktop-portal, xdg-desktop-portal-gtk, xdg-desktop-portal-c
 Recommends:     mesa-dri-drivers, mesa-libEGL, libglvnd-gles
 Recommends:     pipewire, pipewire-pulseaudio, wireplumber, gvfs, bubblewrap
 Suggests:       poppler-utils, ffmpeg-free, pulseaudio-utils
+# Lumen uses the standard library in a Bubblewrap reader for ZIP and TAR.
+Recommends:     python3
+# Only requested connections need these optional network bridges.
+Suggests:       kio-fuse, kio-extras, gvfs-fuse, gvfs-smb
 # Hardware-dependent helpers have their own desktop autostart, so let users
 # opt in on machines that need them. Do not start duplicate agents in Plasma.
 Suggests:       NetworkManager-wifi, network-manager-applet, bluez, blueman
@@ -60,6 +64,8 @@ cp -a usr "%{buildroot}/"
 %{_bindir}/aster-comp
 %{_prefix}/lib/systemd/user/aster-session.target
 %{_prefix}/lib/systemd/user/aster-*.service
+%dir %{_prefix}/lib/systemd/user/app-org.kde.xwaylandvideobridge@autostart.service.d
+%{_prefix}/lib/systemd/user/app-org.kde.xwaylandvideobridge@autostart.service.d/50-aster-xwayland.conf
 %{_datadir}/wayland-sessions/aster.desktop
 %{_datadir}/wayland-sessions/aster-safe.desktop
 %{_datadir}/applications/io.asterdesktop.Lumen.desktop
@@ -71,3 +77,4 @@ cp -a usr "%{buildroot}/"
 %dir %{_datadir}/licenses/%{name}
 %license %{_datadir}/licenses/%{name}/LICENSE.txt
 %license %{_datadir}/licenses/%{name}/aster-comp
+%license %{_datadir}/licenses/%{name}/aster-swaylock
