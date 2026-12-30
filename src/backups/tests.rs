@@ -56,6 +56,7 @@ fn exported_projection_excludes_data_and_roundtrips_selected_groups() {
         "calendar",
         "tray",
         "templates",
+        "lumen-folder-views",
         "assistant-model",
     ] {
         write(&profile, name, json!({"data":"private"}));
@@ -255,6 +256,57 @@ fn portable_panel_appearance_and_tray_settings_upgrade_complete_v1_files() {
 }
 
 #[test]
+fn start_views_upgrade_complete_v1_menus_without_exporting_apps() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "launcher",
+        json!({
+            "group_by": "category", "open_favorites": false,
+            "pins":["private"], "favorites":["private"]
+        }),
+    );
+    let current = recovery::collect(root, &[Group::Menu]).unwrap();
+    assert_eq!(current.settings["launcher"]["group_by"], "category");
+    assert!(!serde_json::to_string(&current).unwrap().contains("private"));
+    let mut legacy = serde_json::to_value(&current).unwrap();
+    legacy["settings"]["launcher"]
+        .as_object_mut()
+        .unwrap()
+        .remove("group_by");
+    let upgraded = serde_json::from_value::<Snapshot>(legacy.clone()).unwrap();
+    upgraded.validate().unwrap();
+    assert!(upgraded.settings["launcher"]["group_by"].is_null());
+    Plan::queue(root, upgraded).unwrap();
+    recovery::start(root).unwrap();
+    assert_eq!(
+        read(root, "launcher"),
+        json!({
+            "open_favorites": false, "pins":["private"], "favorites":["private"]
+        })
+    );
+    Plan::queue(root, Plan::load(root).unwrap().undo.unwrap()).unwrap();
+    recovery::start(root).unwrap();
+    assert_eq!(
+        recovery::collect(root, &[Group::Menu]).unwrap().settings,
+        current.settings
+    );
+    legacy["settings"]["launcher"]["group_by"] = json!("private");
+    assert!(serde_json::from_value::<Snapshot>(legacy.clone())
+        .unwrap()
+        .validate()
+        .is_err());
+    let fields = legacy["settings"]["launcher"].as_object_mut().unwrap();
+    fields.remove("group_by");
+    fields.remove("grid");
+    assert!(serde_json::from_value::<Snapshot>(legacy)
+        .unwrap()
+        .validate()
+        .is_err());
+}
+
+#[test]
 fn unknown_incomplete_malformed_or_executable_values_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let snapshot = recovery::collect(dir.path(), &GROUPS).unwrap();
@@ -374,7 +426,7 @@ fn failed_second_write_reverts_the_first_and_preserves_previous_undo() {
     // Prevent atomic creation for the second document only. This is
     // deterministic even when a test runs with elevated privileges.
     Plan::queue(root, original).unwrap();
-    let collision = root.join(format!("launcher.{}.tmp", std::process::id()));
+    let collision = root.join(format!("launcher.json.{}.tmp", std::process::id()));
     fs::write(&collision, "unrelated").unwrap();
     assert!(recovery::start(root).is_err());
     assert_eq!(fs::read_to_string(collision).unwrap(), "unrelated");
@@ -625,4 +677,47 @@ fn mouse_backup_contains_only_the_six_portable_controls() {
         .unwrap()
         .insert("scroll_speed".into(), json!(0));
     assert!(mouse.validate().is_err());
+}
+
+#[test]
+fn lock_screen_exports_only_the_layout_preference() {
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    write(
+        source.path(),
+        "lock-screen",
+        json!({"show_layout":false,"picture":"private","fingerprint":"private"}),
+    );
+    fs::write(
+        source.path().join("lock-screen.png"),
+        b"private still image",
+    )
+    .unwrap();
+    fs::write(target.path().join("lock-screen.png"), b"target still image").unwrap();
+    let snapshot = recovery::collect(source.path(), &[Group::LockScreen]).unwrap();
+    snapshot.validate().unwrap();
+    assert_eq!(
+        serde_json::to_value(&snapshot.settings["lock-screen"]).unwrap(),
+        json!({"show_layout":false})
+    );
+    Plan::queue(target.path(), snapshot.clone()).unwrap();
+    recovery::start(target.path()).unwrap();
+    assert_eq!(read(target.path(), "lock-screen")["show_layout"], false);
+    assert_eq!(
+        fs::read(target.path().join("lock-screen.png")).unwrap(),
+        b"target still image"
+    );
+    for (key, val) in [
+        ("show_layout", json!(1)),
+        ("picture", json!("private")),
+        ("fingerprint", json!(true)),
+    ] {
+        let mut invalid = snapshot.clone();
+        invalid
+            .settings
+            .get_mut("lock-screen")
+            .unwrap()
+            .insert(key.into(), val);
+        assert!(invalid.validate().is_err());
+    }
 }
