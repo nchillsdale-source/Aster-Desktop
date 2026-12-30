@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md) · [Build from source](development.md#run-and-rebuild) · [Screenshot gallery](preview.md)
 
-This guide covers **1.0 Alpha 2**, including Quick Setup, Desktop Effects, five Lumen views and the new AI tools.
+Use this guide to set up **Aster Desktop 1.0 Alpha 3**, find everyday shortcuts and try the [new desktop tools](widgets.md#desktop-tools).
 
 ## Choose a session
 
@@ -31,11 +31,21 @@ Open **Aster Settings** from Start, the sliders on the taskbar, **Quick Launcher
 
 [![Aster Settings on a Plasma preview](media/aster-settings.png)](media/aster-settings.png)
 
-The [Settings guide](settings.md#where-things-live) maps 32 pages to seven groups. Try **Desktop → Desktop Effects** for window motion, **Apps & Tools → Lumen** for file views, **Projects & AI → AI Tools** for troubleshooting and handoff or **System → Updates & Recovery** for safe startup.
+The [Settings guide](settings.md#where-things-live) maps the searchable pages to seven groups. Try **Desktop → Desktop Effects** for window motion, **Apps & Tools → Lumen** for file views, **Projects & AI → AI Tools** for troubleshooting and handoff or **System → Updates & Recovery** for safe startup.
+
+## Capture the desktop
+
+In an Aster login, **Print Screen** opens [Screen Capture](portals.md). Choose a screen, area or window. Select **PiP** to keep a [live region](portals.md#picture-in-picture) visible. Draw on a screenshot before **Copy** or **Save As…**. To record a silent clip, select **Record Video**. Press **Print Screen** again or use the stop button on the panel to save the WebM in **Videos → Screencasts**.
 
 ## Browse files with Lumen
 
-Press **Super+E** or **Ctrl+Alt+E** to open the current project folder or Home. **Ctrl+1** through **Ctrl+5** select **Details**, **Icons**, **Compact**, **Tiles** and **Gallery** in order. Choose [View Options…](lumen.md#choose-a-file-view) on the toolbar or in the **F10** menu to change size and spacing for each layout. Press **F4** and drag the divider to set the preview width.
+Press **Super+E** or **Ctrl+Alt+E** to open the current project folder or Home. **Ctrl+1** through **Ctrl+5** select **Details**, **Icons**, **Compact**, **Tiles** and **Gallery** in order. Lumen remembers your choice for each folder. Choose [View Options…](lumen.md#choose-a-file-view) in the **F10** menu to change size and spacing for each layout.
+
+Use **F9** for [Places](lumen.md#resize-the-places-sidebar) and **F4** for Preview. Drag each divider to set its width. Lumen remembers both widths when you reopen it. Under **Devices**, mounted local drives show free space and capacity.
+
+Drag from empty space to [select multiple files](lumen.md#select-multiple-files). To mark up a picture, select it, click **Open Larger Preview** on the image and choose [Edit → Draw](lumen.md#edit-an-image). Use **Ctrl+Z** to undo a stroke and **Save As…** to make a copy.
+
+Press **F8** for [File Tools](lumen.md#file-tools). Try **F3** to split the window, open a destination and press **F6** to return to the source. Select files, then choose **F8 → Copy to Other Pane**. To gather items from several folders, press **Ctrl+Shift+A** in each and **Ctrl+Shift+S** at the destination to open the File Shelf.
 
 **Show File Thumbnails** is on by default. Lumen uses installed local decoders for visible images, video frames, first PDF pages and embedded audio covers. Files without a supported preview keep their usual icons. Change the setting in **Aster Settings → Apps & Tools → Lumen** or **F10 → Show File Thumbnails** in Lumen. This setting is independent of Agent Center’s **File Previews** permission. [Thumbnail limits and required helpers](lumen.md#show-file-thumbnails)
 
@@ -55,8 +65,9 @@ A request is one short line. Each approval applies once and Aster checks the wor
 ## Make it yours
 
 - **Taskbar** — Right-click an empty part of the bar, open **Aster Settings → Desktop → Taskbar & Dock** or press **Ctrl+Alt+P**. Choose **Taskbar** or **Dock**. In **Behavior**, select **Auto-Hide** or **Hide When Covered**, then move to the configured edge to bring it back. Each layout remembers its own look. In `./run`, [Show Launched Apps](taskbar.md#apps-in-the-plasma-preview) is on by default. Use Plasma to switch host windows, or launch apps inside `./run --nested` for Aster window controls. [Taskbar settings](taskbar.md)
-- **Start** — Click the Aster symbol. Pin apps to the bar, drag to reorder them, or click a star for Favorites. Right-click the Aster symbol to change the grid, density, accent, search position and launch behavior. [Start Menu and Quick Launcher](launcher.md)
-- **Widgets** — Right-click blank wallpaper and choose **Widgets → Create Widget**. Give it a name and insert `{cpu}`, `{ram}` or `{time}`. Check **Save a Reusable Template**. Drag a widget by its header or clock face. [Widget guide](widgets.md) · [Examples](../examples/templates.json)
+- **Start** — Click the Aster symbol. Browse by app type with **Categories** or by first letter with **A–Z**. Pin apps to the bar, drag to reorder them, or click a star for Favorites. Right-click the Aster symbol to choose the opening view, grid, density, accent, search position and launch behavior. [Start Menu and Quick Launcher](launcher.md)
+- **Widgets** — Right-click blank wallpaper and choose **Widgets**. Pick [Calculator](widgets.md#calculator), Checklist, Focus Timer or Unit Converter, or choose **Create Widget** to make a custom card. Give the custom card a name and insert `{cpu}`, `{ram}` or `{time}`. Check **Save a Reusable Template**. Drag a widget by its header or clock face. [Widget guide](widgets.md) · [Examples](../examples/templates.json)
+- **Lock Screen** — Open **Aster Settings → Desktop → Lock Screen** to change the background or keyboard layout indicator for the next lock. [Fingerprint prompts and unlocking](lock-screen.md)
 - **Wallpaper** — Right-click blank wallpaper and choose **Wallpaper**. Pick **Northlight** or import an animated SVG with **Choose SVG…**. Try **Sync** and **Smooth Motion Between Frames**. The live fps counter appears next to **Animated SVG**. [Playback and authoring](wallpapers.md)
 - **Windows** — Open [Desktop Effects](windows.md#desktop-effects) to adjust wobble, drag opacity and minimize or maximize animations. The windowed preview animates built-in Aster tools. Try `./run --nested` to see the effects on applications too.
 - **Terminal** — Press **F12**. An attached drawer has tabs below the shell. Drag empty space in the tab strip down to detach it or back to the top edge to reattach. The sliders open font, size, opacity and position controls. Hiding the drawer keeps shells running. [Terminal controls](terminal.md)
@@ -96,6 +107,13 @@ Use the gear beside a workspace to rename it or change access, then choose **Sav
 | [System Monitor and Tasks](tray.md#system-monitor) | Monitor icon in the tray, or **Ctrl+Alt+S** and search for **system info** |
 | Window Overview and window switching | **Super+Tab**, **Alt+Tab** or **Alt+Shift+Tab** |
 | Move or maximize an app in Aster | **Super+Shift+Arrow** or **Super+M** |
+| Edit [Snap Zones](windows.md#snap-zones) or switch layouts | **Super+Z** or **Super+Alt+Z** |
+| Move the focused window into a zone | **Super+Alt+1** through **9** or **Shift** while dragging |
+| Open [Window Tools](windows.md#window-tools) for grouping, tabs or pins | **Super+Alt+W** |
+| Previous or next window tab | **Super+Alt+Left** or **Super+Alt+Right** |
+| Toggle Always on Top | **Super+Ctrl+T** |
+| Undo a window arrangement | **Super+Ctrl+Z** |
+| Toggle [Gaming Mode](gaming.md) or the performance overlay | **Super+Shift+G** or **Super+Shift+O** |
 | Tile an Aster tool left or right, or restore its layout | **Super+Left**, **Super+Right** or **Super+Down** |
 | Minimize, maximize or close an Aster tool | **Alt+F9**, **Alt+F10** or **Alt+F4** |
 | Open the Aster User Guide or Lumen help | **F1** in the corresponding window |
@@ -107,7 +125,7 @@ Use the gear beside a workspace to rename it or change access, then choose **Sav
 | Dismiss the active popup | **Escape** |
 | Toggle focused shortcut capture in the preview | **Ctrl+Alt+K** |
 | Lock or open session controls in the dedicated login | **Super+L** or **Ctrl+Alt+Delete** |
-| Request a screenshot in the dedicated login | **Print Screen** |
+| [Take a screenshot or record video](portals.md) in an Aster login | **Print Screen** opens the chooser or stops an active recording |
 
 In the nested desktop and login, [compositor shortcuts](../assets/shortcuts.ron) such as **Ctrl+Alt+J** work from managed apps. For a host app outside Aster, copy the error, switch to Aster and press **Ctrl+Alt+J**, or run `./run --troubleshoot` and paste. In the drawer, **Ctrl+Shift+W** closes a tab and **Ctrl+Shift+V** pastes. In Plasma, the host desktop or Yakuake can intercept a shortcut. Use the alternate keys or panel buttons. Shortcut capture depends on the host compositor and applies only while focused.
 
