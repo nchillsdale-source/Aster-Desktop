@@ -83,12 +83,18 @@ For simple custom widgets, start with [examples/templates.json](../examples/temp
 ./dev cargo fmt --all -- --check
 ./dev cargo clippy --locked --all-targets -- -D warnings
 ./dev cargo test --locked --all-targets
+scripts/build-locker --offline
+tests/lock-screen.sh
 scripts/test-wayland
 scripts/test-wayland --nested
 scripts/test-wayland release
 scripts/test-wayland --nested release
 python3 tests/wayland/mcp.py
 ```
+
+The [lock helper](lock-screen.md) builds from the pinned source in `locker/`. See [packaging](packaging.md) for dependencies. Its display tests use synthetic prompts. Run login and unlock checks in a disposable guest.
+
+On Fedora with enforcing SELinux, a runner that already has `NoNewPrivs` may be unable to start a private D-Bus daemon. The graphical and distribution harnesses check before launching and return 77 in that case. Use a disposable VM with its own test user and bus. Leave the host session, authentication and SELinux settings alone.
 
 The normal Cargo run skips tests that need a private compositor or installed model. The Wayland harness runs each graphical test in a fresh process on a private KWin display, optionally with aster-comp inside it. Bubblewrap isolates the display, clipboard, home, D-Bus, input and network. Rendering uses Mesa software. The AI workflow uses `/usr/bin/curl` against a Python fixture on the sandbox's own loopback interface. No host Ollama service or model is needed. See [test dependencies](tray.md#wayland-test-harness).
 
@@ -98,7 +104,11 @@ For a focused check use `scripts/test-wayland project_workspaces` or `scripts/te
 | --- | --- |
 | `tasks::tests::launches`, `task_overflow`, `task_strip` | Process and service lifetimes, handoffs, pins, grouping, popup dismissal and scrolling |
 | `shortcut_drag`, `taskbar_and_dock` | Pointer and keyboard feedback, saved positions, tray actions and preview settings |
+| `--nested overlay_input_after_rebind` | Recreate the menu layer on the same display, click through to a maximized app, dismiss Start and click the app again |
 | `private_thumbnails`, `thumbnail_lifecycle`, `lumen_thumbnail_preferences` | Isolated media decoding, preview cancellation and the shared Settings switch |
+| `lumen::tests::workbench` | Dual panes, color tags, server confirmation, disconnected drives, File Tools settings and larger Spanish labels |
+| `lumen_file_shelf`, `lumen_shelf_dismissal`, `lumen_batch_preview` | Shelf lifetime, clipboard isolation, transfer validation and batch previews |
+| `lumen_file_inspection`, `archive_window` | File verification, disk usage, duplicate comparison and isolated ZIP extraction |
 | `empty_recycle_bin`, `private_wayland_roundtrip`, `file_roundtrip` | Home bin review, conflict checks and restores in disposable folders |
 | `tool_no_op_activation`, `desktop_menu_stack`, `window_overview_clients` | Keyboard input after no-op activation, layers and independent native windows |
 | `welcome::`, `synchronized_wallpaper_editors` | First launch, compact and accessible layouts, updates and focus across open editors |
