@@ -95,7 +95,7 @@ impl View {
         main.add(
             &view
                 .days
-                .build(clone!(@weak view=>move |day,focus|view.select(day,focus))),
+                .build(clone!(@weak view=>move |day,_|view.select(day,true))),
         );
         main.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         main.add(&view.alerts);
@@ -602,6 +602,7 @@ impl View {
         year.set_numeric(true);
         year.set_value(f64::from(selected.year));
         year.set_widget_name("calendar-year");
+        ui::accessible_name(&year, tr("Choose Year"));
         page.add(&year);
         let months = gtk::Grid::new();
         months.set_column_spacing(7);
