@@ -2,18 +2,23 @@
 //! Aster Desktop additions to cosmic-comp, 2026-12-26.
 //! Commands run on the compositor event loop. A single parked worker
 //! handles placement writes without delaying input or rendering.
+pub(crate) mod frame_reads;
 mod geometry;
 mod motion;
 mod mouse;
+pub(crate) mod performance;
 mod placement;
 pub(crate) mod pointer;
 mod protocol;
 mod recall;
 mod reopen;
 mod smoothing;
+mod tools;
 
 pub use self::placement::Snap;
+pub(super) use self::protocol::MAX_WINDOWS;
 pub(super) use self::recall::Recall;
+pub(super) use self::tools::{Arrangement, WindowTools};
 
 /// The render path can run on another thread (KMS). Copy a small snapshot,
 /// never a reference to mutable shell state or a guard held across drawing.
@@ -136,10 +141,33 @@ pub(crate) fn install(common: &Common) -> Result<()> {
                     let reply = {
                         let mut shell = state.common.shell.write();
                         if shell.session_lock.is_some() {
-                            Reply::Unavailable
+                            if matches!(request, Request::DisplayProbe(_)) {
+                                Reply::DisplayLocked
+                            } else {
+                                Reply::Unavailable
+                            }
                         } else if let Request::Mouse(mouse) = request {
                             drop(shell);
                             pointer::configure(state, mouse)
+                        } else if let Request::DisplayProbe(output) = request {
+                            let valid = output.as_ref().is_none_or(|name| {
+                                protocol::valid_id(name)
+                                    && shell.outputs().any(|o| o.name() == *name)
+                            });
+                            drop(shell);
+                            if valid && matches!(&state.backend, crate::state::BackendData::Kms(_))
+                            {
+                                performance::sample_display(output)
+                            } else {
+                                Reply::Unavailable
+                            }
+                        } else if let Request::FrameProbe { id, finish } = request {
+                            drop(shell);
+                            if matches!(&state.backend, crate::state::BackendData::Kms(_)) {
+                                performance::sample(id, finish)
+                            } else {
+                                Reply::Unavailable
+                            }
                         } else if matches!(request, Request::WindowRenderer) {
                             // Layout and renderer snapshots are independent.
                             drop(shell);
@@ -148,6 +176,13 @@ pub(crate) fn install(common: &Common) -> Result<()> {
                             shell.aster_request(request)
                         }
                     };
+                    if matches!(&reply, Reply::Moved(count) if *count > 0)
+                        || matches!(&reply, Reply::Pinned(_))
+                    {
+                        for output in state.common.shell.read().outputs() {
+                            state.backend.schedule_render(output);
+                        }
+                    }
                     if let Ok(reply) = serde_json::to_vec(&reply)
                         && reply.len() <= PACKET_BYTES
                     {
