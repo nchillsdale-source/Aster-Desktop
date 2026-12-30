@@ -23,6 +23,9 @@ pub(super) struct Temperature {
 }
 
 pub(super) struct Gpu {
+    // A model name can be shared by several cards. Match successive samples
+    // by bus address even if nvidia-smi changes its order or times out.
+    pub slot: String,
     pub name: String,
     pub busy: Option<u8>,
     pub vram: Option<Capacity>,
@@ -168,6 +171,7 @@ fn nvidia_card(line: &str) -> Option<(&str, Gpu)> {
     Some((
         slot,
         Gpu {
+            slot: slot.to_ascii_lowercase(),
             name: name(fields.next()?)?,
             busy,
             vram: vram(used, total, 1 << 20),
@@ -176,7 +180,7 @@ fn nvidia_card(line: &str) -> Option<(&str, Gpu)> {
     ))
 }
 
-fn drm_card(device: &Path) -> Option<Gpu> {
+fn drm_card(device: &Path, slot: String) -> Option<Gpu> {
     let vendor = text(&device.join("vendor"), 16)?;
     let fallback = match vendor.as_str() {
         "0x1002" => "AMD graphics",
@@ -199,6 +203,7 @@ fn drm_card(device: &Path) -> Option<Gpu> {
     let temp = entries(&device.join("hwmon"), 8)
         .find_map(|hw| millidegrees(&hw.join("temp1_input"), "GPU"));
     Some(Gpu {
+        slot,
         name,
         busy,
         vram,
@@ -224,18 +229,15 @@ fn sample(class: &Path, smi: &str) -> Hardware {
         }
         let device = card.join("device");
         let event = text(&device.join("uevent"), 4096).unwrap_or_default();
-        if let Some(slot) = event
+        let slot = event
             .lines()
             .find_map(|line| line.strip_prefix("PCI_SLOT_NAME="))
-        {
-            if slots
-                .iter()
-                .any(|id| id.eq_ignore_ascii_case(slot.trim_start_matches('0')))
-            {
-                continue;
-            }
+            .map(|id| id.trim_start_matches('0').to_ascii_lowercase())
+            .unwrap_or_else(|| card.to_string_lossy().into_owned());
+        if slots.iter().any(|id| id.eq_ignore_ascii_case(&slot)) {
+            continue;
         }
-        if let Some(gpu) = drm_card(&device) {
+        if let Some(gpu) = drm_card(&device, slot) {
             gpus.push(gpu);
         }
     }
