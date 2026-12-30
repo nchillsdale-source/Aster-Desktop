@@ -6,7 +6,7 @@ The monitor icon and the bell open separate panels. You can show, hide and reord
 
 ## Notifications
 
-Click the bell or press **Ctrl+Alt+N**. The inbox opens with keyboard focus on **Close**. Opening System Monitor leaves the unread count intact.
+Click the bell or press **Ctrl+Alt+N**. The inbox opens with keyboard focus on **Close**. It grows as messages arrive and shrinks as you dismiss them. Long histories scroll beneath the controls. Opening System Monitor leaves the unread count intact.
 
 - Banners appear on the right, above a bottom taskbar or Dock and below a top one. They leave space for the panel to reappear when it is hidden.
 - **Notifications** marks messages read while the inbox is open. Use **×** to dismiss one or **Clear All** to empty the inbox. Aster keeps up to 32 messages in memory for this session. Transient messages disappear on expiry.
@@ -16,7 +16,7 @@ Click the bell or press **Ctrl+Alt+N**. The inbox opens with keyboard focus on *
 
 ## System Monitor
 
-Click the monitor icon or open **Aster Settings → System → System Monitor**. You can search Settings for **system info**, **GPU memory use**, **temperature** or **task manager**. Use the arrow keys on **Overview** and **Tasks** to switch tabs. The tray overview also has shortcuts to Network, Bluetooth, Sound, Power and Screen Sharing.
+Click the monitor icon or open **Aster Settings → System → System Monitor**. You can search Settings for **system info**, **GPU memory use**, **temperature** or **task manager**. Focus a tab and use **Left** or **Right** to move between **Overview**, **Tasks**, **History** and **Diagnostics**. **Home** and **End** select the first and last tabs. The tray overview also has shortcuts to Network, Bluetooth, Sound, Power and Screen Sharing.
 
 ### Overview
 
@@ -34,17 +34,26 @@ Save your work first. Select a task, choose **End Task…** and check both the n
 
 ### Memory and sound
 
+Choose **App Mixer** in System Monitor’s **Overview** to open [Sound Settings](devices.md#app-mixer). Adjust one app’s volume, mute its playback or move it to another output.
+
 **Memory by App** groups resident RAM by short Linux process name. Ollama is highlighted when detected. The initial five groups expand with **Show More**, up to 64 groups from the first 4,096 visible processes. Aster reads process names and resident counts without inspecting command lines or environment variables. Shared pages can count more than once, similar names can merge and GPU memory is excluded. Bars compare groups with the largest group.
 
 **Shared Output → Load Controls** queries the desktop’s default audio output through a local `pactl` or `wpctl` connection when available. Move the slider and press **Set** to apply 0–100% equally to all channels. **Mute** and **Unmute** take effect immediately. **These changes can affect Plasma and other apps even in nested mode.**
 
 Aster checks the default output, level and mute state again before sending a change to that device. If any of them changed, reload the controls and review the current settings. Closing the tray cancels pending local work. The audio service may already have accepted a change.
 
+### History and diagnostics
+
+Use [History](system-history.md) to compare CPU, memory and available graphics and temperature readings over one, five, fifteen or sixty minutes. Sampling pauses when the last History view closes unless you opt into background recording for this session.
+
+Start a [performance check](system-diagnostics.md) in **Diagnostics**, switch to the slow app and repeat the action. Return after ten seconds to compare frame draws, interface delays and the busiest processes. The result stays in memory until cleared, replaced or the shell exits.
+
 ## Clipboard
 
 Click the clipboard icon or press **Ctrl+Shift+V** while Aster has focus. In the terminal drawer that shortcut pastes into the terminal. Use the tray icon there to browse history.
 
 - Type to narrow the list. Click a result or press **Enter** to copy the first match and close the popup. Paste in the destination application as usual.
+- Use **Tab** to move to a specific result or its remove button. A new copy leaves focus on the same item. Removing the focused item returns you to the search field.
 - Use **×** beside one item to forget it. The clear button removes the entire Aster history. The current system clipboard and Klipper history are independent.
 - Pause before handling sensitive data. Resume with the play button. **Aster Settings → Clipboard & Trash → Keep Clipboard History** controls the same preference. Pausing leaves existing entries intact. Only the preference is saved in `tray.json` in the [profile root](usage.md#files-and-limitations).
 - On KDE, **Plasma History** asks [Klipper](https://github.com/KDE/plasma-workspace/blob/master/klipper/klipper.h) to show its own menu. This helps with copies made while Aster lacked focus. The button never downloads, edits or clears the Klipper database.
@@ -84,7 +93,7 @@ The file monitor listens for changes in `$XDG_DATA_HOME/Trash/files`, normally `
 | `src/tray.rs` | Tray services and shared popup layout |
 | `src/shell/status.rs` | Inbox selection, device tab and temporary banners |
 | `src/tray/notifications.rs` and `notifications/` | Session inbox, reminders and nested D-Bus service |
-| `src/tray/system.rs` and `system/` | Device and memory snapshots, optional audio controls |
+| `src/tray/system.rs` and `system/` | Snapshots, tasks, history, performance checks and optional audio controls |
 | `src/devices/audio.rs` and `audio/quick.rs` | Shared audio worker and default output checks |
 | `src/tray/clipboard.rs` | Asynchronous selection handling, search, recall and pause |
 | `src/tray/clipboard/history.rs` | Limits, de-duplication and display text |
