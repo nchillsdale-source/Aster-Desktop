@@ -55,6 +55,24 @@ fn choose_february(shell: &Shell, year: i32) {
     click(shell, "calendar-month-2");
 }
 
+fn only_day_stop(shell: &Shell, date: &str) {
+    let grid = named(shell, "calendar-grid").unwrap();
+    let stops: Vec<_> = tree(&grid)
+        .into_iter()
+        .filter(|w| w.can_focus() && w.is_mapped() && w.is_sensitive())
+        .collect();
+    assert_eq!(stops.len(), 1, "one Tab stop for the entire calendar");
+    let selected = day(shell, date);
+    assert_eq!(&stops[0], selected.upcast_ref::<gtk::Widget>());
+    assert!(selected.is_focus());
+    assert!(selected
+        .accessible()
+        .unwrap()
+        .name()
+        .unwrap()
+        .contains("Selected"));
+}
+
 fn fit(shell: &Shell) {
     let popup = shell.popup.borrow();
     let surface = &popup.as_ref().unwrap().surface;
@@ -78,6 +96,19 @@ fn calendar_vacation() {
     shell.taskbar().set_hours24(true);
     click(&shell, "Calendar");
     choose_february(&shell, 2027);
+    // A click gives the new selection keyboard focus. Crossing the
+    // month boundary must move that focus to the correct reused cell.
+    click(&shell, "calendar-day-2027-02-28");
+    only_day_stop(&shell, "2027-02-28");
+    send_key(&shell, key::Right);
+    only_day_stop(&shell, "2027-03-01");
+    send_key(&shell, key::Page_Up);
+    only_day_stop(&shell, "2027-02-01");
+    let calendar = named(&shell, "calendar").unwrap();
+    assert!(calendar.child_focus(gtk::DirectionType::TabForward));
+    assert!(button(&shell, "calendar-all").is_focus());
+    assert!(calendar.child_focus(gtk::DirectionType::TabBackward));
+    only_day_stop(&shell, "2027-02-01");
     click(&shell, "calendar-add-event");
     entry(&shell, "calendar-title").set_text("Winter vacation");
     click(&shell, "calendar-color-lagoon");
@@ -86,6 +117,9 @@ fn calendar_vacation() {
     click(&shell, "calendar-all-day");
     assert!(named(&shell, "calendar-time").is_none());
     click(&shell, "calendar-end-date-pick");
+    only_day_stop(&shell, "2027-02-01");
+    send_key(&shell, key::Down);
+    only_day_stop(&shell, "2027-02-08");
     press(&shell, Mod::empty(), key::Escape);
     assert_eq!(entry(&shell, "calendar-title").text(), "Winter vacation");
     click(&shell, "calendar-end-date-pick");
