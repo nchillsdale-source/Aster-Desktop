@@ -77,46 +77,31 @@ fn slider(
 
 /// Ask GTK for local fixed-width fonts only when settings are opened.
 /// The generic family stays first and works even without any installed list.
-fn font_picker(body: &gtk::Box, selected: &str, embedded: bool) -> gtk::ComboBoxText {
-    let picker = gtk::ComboBoxText::new();
-    picker.set_widget_name("terminal-font-family");
-    picker.set_tooltip_text(Some(tr("Monospace Font")));
-    for cell in picker.cells() {
-        if let Ok(text) = cell.downcast::<gtk::CellRendererText>() {
-            text.set_ellipsize(pango::EllipsizeMode::End);
-            text.set_max_width_chars(22);
-        }
-    }
-    let mut families: Vec<_> = body
-        .pango_context()
-        .list_families()
-        .into_iter()
-        .filter(|family| family.is_monospace())
-        .map(|family| family.name())
-        .filter(|name| !name.eq_ignore_ascii_case(DEFAULT_FAMILY))
-        .collect();
-    families.sort_unstable();
-    families.dedup();
-    picker.append(Some(DEFAULT_FAMILY), DEFAULT_FAMILY);
-    for name in families {
-        picker.append(Some(&name), &name);
-    }
-    if !picker.set_active_id(Some(selected)) {
-        // A font can disappear between sessions. Preserve the user's saved
-        // choice and identify Pango's fallback until they select another.
-        picker.append(Some(selected), &format!("{selected} ({})", tr("fallback")));
-        picker.set_active_id(Some(selected));
-    }
+fn font_picker(body: &gtk::Box, inner: &Rc<Inner>, embedded: bool) -> pref::FontPicker {
+    let picker = pref::FontPicker::new(
+        "terminal",
+        tr("Monospace Font"),
+        (DEFAULT_FAMILY, DEFAULT_FAMILY),
+        |family, name| {
+            family.is_monospace()
+                && !name.trim().is_empty()
+                && name.len() <= 256
+                && !name.contains(char::is_control)
+        },
+        |selected| format!("{selected} ({})", tr("fallback")),
+        glib::clone!(@weak inner => move |family| inner.preview(|s| s.font_family=family)),
+    );
+    picker.reflect(&inner.appearance.borrow().font_family);
     if embedded {
         let line = ui::hbox(8);
         let title = ui::label(tr("Font"), "pref-caption");
         title.set_width_request(100);
-        title.set_mnemonic_widget(Some(&picker));
+        title.set_mnemonic_widget(Some(&picker.button));
         line.add(&title);
-        line.pack_start(&picker, true, true, 0);
+        line.pack_start(&picker.button, true, true, 0);
         body.add(&line);
     } else {
-        row(body, tr("Font"), &picker);
+        row(body, tr("Font"), &picker.button);
     }
     picker
 }
@@ -189,13 +174,7 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
         form
     };
     let current = inner.appearance.borrow().clone();
-    let picker = font_picker(&appearance, &current.font_family, embedded);
-    let weak = Rc::downgrade(inner);
-    picker.connect_changed(move |picker| {
-        if let (Some(inner), Some(family)) = (weak.upgrade(), picker.active_id()) {
-            inner.preview(|s| s.font_family = family.to_string());
-        }
-    });
+    let picker = font_picker(&appearance, inner, embedded);
     let weak = Rc::downgrade(inner);
     let size = slider(
         &appearance,
@@ -314,7 +293,7 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
     // Set the controls instead of the model directly. The same handlers
     // update the numeric labels, drawer geometry and any existing tabs.
     let refresh: Rc<Form> = Rc::new(move |appearance: &Appearance, geometry: Geometry| {
-        picker.set_active_id(Some(&appearance.font_family));
+        picker.reflect(&appearance.font_family);
         size.set_value(appearance.font_size.into());
         opacity.set_value(appearance.opacity.into());
         width.set_value(geometry.width.into());
@@ -323,7 +302,11 @@ pub(super) fn controls(inner: &Rc<Inner>, popup: Option<&gtk::Popover>) -> gtk::
         vertical.set_value(geometry.vertical.into());
     });
     let defaults = refresh.clone();
-    reset.connect_clicked(move |_| defaults(&Appearance::default(), Geometry::default()));
+    reset.connect_clicked(glib::clone!(@weak inner => move |_| {
+        let appearance=Appearance::default();
+        inner.preview(|s| s.font_family=appearance.font_family.clone());
+        defaults(&appearance,Geometry::default());
+    }));
 
     if let Some(popup) = popup {
         let done = gtk::Button::with_label(tr("Done"));
