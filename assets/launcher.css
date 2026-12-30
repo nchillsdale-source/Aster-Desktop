@@ -14,6 +14,20 @@ button.launch-app {
     padding: 3px 10px;
     font-weight: 500;
 }
+/* Tabs and Back occupy the same space. A visible underline and selection
+ * bar distinguish the active view and item independently of the tint. */
+button.launch-tab.launch-view { padding: 4px 7px; min-height: 26px; min-width: 30px; }
+button.launch-view.launch-active { box-shadow: inset 0 -2px #c6cfde; }
+button.launch-view:focus, button.launch-app:focus {
+    outline: 2px solid #e0e8fb;
+    outline-offset: -3px;
+}
+.launch-active button.launch-app { box-shadow: inset 3px 0 #c6cfde; }
+button.launch-folder { padding: 4px 9px; background-color: rgba(255,255,255,.04); }
+button.launch-folder:hover { background-color: rgba(255,255,255,.11); }
+.launch-folder-count { font-size: 13px; color: #cad1de; }
+.launch-folder-title { font-weight: 600; }
+.launch-letter { font-size: 17px; font-weight: 600; }
 button.launch-tile { padding: 3px 4px; font-size: 12px; }
 button.launch-star {
     padding: 5px;
@@ -28,6 +42,11 @@ button.launch-star:hover { color: #f6f6f7; }
 .launch-tones button#Mint:not(:checked) { color: #88e1c0; }
 .launch-tones button#Lilac:not(:checked) { color: #c5b0ff; }
 #start-preferences .launch-error { color: #ffaaa0; }
+#start-preferences .pref-segments button:checked:focus {
+    box-shadow: inset 0 0 0 2px #251c1a;
+    outline: 1px solid #f6f6f7;
+    outline-offset: -1px;
+}
 
 .launch-apricot .launch-active button.launch-app,
 .launch-apricot button.launch-tab.launch-active { background-color: rgba(255,179,139,.15); }
@@ -60,7 +79,7 @@ button.launch-star:hover { color: #f6f6f7; }
 .launch-lilac button.primary { background-color: #c5b0ff; }
 .launch-lilac entry.launch-search:focus { border-color: #c5b0ff; caret-color: #c5b0ff; }
 
-button.launch-pin { padding: 5px; margin: 2px; color: #737e91; }
+button.launch-pin { padding: 5px; margin: 2px; color: #99a7bd; }
 button.launch-pin:hover { color: #f6f6f7; }
 button.app-action { padding: 8px 10px; min-height: 0; }
 .app-action-label { font-size: 13px; }
