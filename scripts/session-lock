@@ -8,29 +8,62 @@ hint() {
         /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetLockedHint b "$1" || :
 }
 
-# The package ships a single inert background rendered from our SVG.
-# Authentication and every keystroke stay with swaylock and PAM. Losing
-# the illustration must never prevent the solid-color lock fallback.
-art=/usr/libexec/aster-desktop/assets/lock-screen.png
+# Accept only the supervisor's local mktemp directory. swaylock expands
+# --image arguments, so user filenames and settings never enter argv.
+app=/usr/libexec/aster-desktop
+art=$app/assets/lock-screen.png
+layout=(--show-keyboard-layout)
+export ASTER_LOCK_LANG=en
+dir=${ASTER_LOCK_DIR:-}
+if [[ $dir =~ ^/run/user/$UID/aster\.session\.[a-zA-Z0-9]{8}$ && -d $dir && -O $dir && ! -L $dir ]]; then
+    image=$dir/lock-screen.png
+    if [[ -f $image && -O $image && -r $image && ! -L $image ]] &&
+        size=$(/usr/bin/stat -c %s -- "$image") && (( size > 0 && size <= 33554432 )); then
+        art=$image
+    fi
+    if [[ -f $dir/lock-hide-layout && ! -L $dir/lock-hide-layout ]]; then layout=(--hide-keyboard-layout); fi
+    if [[ -f $dir/lock-spanish && ! -L $dir/lock-spanish ]]; then ASTER_LOCK_LANG=es; fi
+fi
 background=()
-if [[ -r $art ]]; then
+if [[ -r $art && -f $art && ! -L $art ]]; then
     background=(--image "$art" --scaling fill)
 fi
 
 # Use a dedicated pipe. Diagnostic output must never count as the newline
-# which swaylock sends after ext_session_lock_v1.locked. Failure or EOF
-# makes the service fail, so Aster's explicit suspend action will stop.
-exec 3< <(exec /usr/bin/swaylock -C /dev/null --ready-fd 3 \
-    --color 151823 "${background[@]}" --indicator-caps-lock --show-keyboard-layout \
-    --ring-color ffb78e --inside-color 1d212b --line-color 151823 \
-    --key-hl-color 9bccff --separator-color 151823 --text-color f4f5fb \
-    --ring-wrong-color fb8891 --inside-wrong-color 39232c --text-wrong-color f4f5fb \
-    --indicator-radius 66 --indicator-thickness 5 --font-size 16 3>&1 >&2)
-locker=$!
-IFS= read -r -t 3 acknowledgement <&3
-exec 3<&-
-[[ -z $acknowledgement ]]
-kill -0 "$locker"
+# sent after ext_session_lock_v1.locked. No acknowledgement, no suspend.
+start_locker() {
+    exec 3< <(exec "$1" -C /dev/null --ready-fd 3 \
+        --color 151823 "${background[@]}" --indicator-caps-lock "${layout[@]}" \
+        --ring-color ffb78e --inside-color 1d212b --line-color 151823 \
+        --key-hl-color 9bccff --separator-color 151823 --text-color f4f5fb \
+        --ring-ver-color ffb78e --line-ver-color 151823 --inside-ver-color 1d212b --text-ver-color f4f5fb \
+        --ring-wrong-color fb8891 --inside-wrong-color 39232c --text-wrong-color f4f5fb \
+        --indicator-radius 66 --indicator-thickness 5 --font-size 16 3>&1 >&2)
+    locker=$!
+    local acknowledgement
+    if ! IFS= read -r -t 3 acknowledgement <&3; then
+        exec 3<&-
+        return 1
+    fi
+    exec 3<&-
+    [[ -z $acknowledgement ]] && kill -0 "$locker"
+}
+
+# Both builds use Fedora's swaylock PAM service. Keep the system binary
+# available if the bundled one is absent, damaged or fails to start. Never
+# launch two concurrent lockers or treat a timeout as a successful lock.
+helper=$app/dist/aster-swaylock
+if [[ -x $helper && -f $helper && ! -L $helper ]] &&
+    [[ $(/usr/bin/stat -c %u:%a -- "$helper") == 0:755 ]]; then
+    if ! start_locker "$helper"; then
+        if kill -0 "$locker" 2>/dev/null; then exit 1; fi
+        wait "$locker" || :
+        background=()
+        start_locker /usr/bin/swaylock
+    fi
+else
+    start_locker /usr/bin/swaylock
+fi
 # Stop any pending Aster screenshot or test stream. A missing shell or
 # a busy session bus never holds up screen locking or launches a new app.
 /usr/bin/busctl --user --auto-start=no --timeout=300ms call io.asterdesktop.Shell \
