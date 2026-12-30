@@ -29,7 +29,7 @@
     color: #ffbd96;
     box-shadow: inset 0 0 0 1px rgba(255,179,139,.73);
 }
-.calendar-panel button.calendar-day:focus { box-shadow: inset 0 0 0 1px #a7c9ff; }
+.calendar-panel button.calendar-day:focus { box-shadow: inset 0 0 0 2px #a7c9ff; }
 .calendar-panel button.calendar-day.chosen {
     color: #271e1f;
     background: #ffb38b;
@@ -37,7 +37,9 @@
     font-weight: 700;
 }
 .calendar-panel button.calendar-day.chosen:hover { background: #ffc4a6; }
-.calendar-panel button.calendar-day.chosen:focus { box-shadow: inset 0 0 0 2px #ffd8c2; }
+.calendar-panel button.calendar-day.chosen:focus {
+    box-shadow: inset 0 0 0 1px #ffdfce, inset 0 0 0 3px #301d19;
+}
 .calendar-panel .event { color: #9abff9; }
 .calendar-panel .alarm { color: #ffbd96; }
 .calendar-panel .task { color: #8dd7c0; }
@@ -65,7 +67,7 @@
 
 .calendar-panel button.calendar-swatch {
     padding: 0;
-    min-width: 23px;
+    min-width: 24px;
     min-height: 28px;
     border-radius: 7px;
 }
@@ -75,6 +77,11 @@
     font-family: monospace;
 }
 .calendar-panel entry.calendar-hex.invalid { border-color: #ff8aae; }
+.calendar-panel checkbutton check {
+    background: #222731;
+    border: 1px solid #8c98b0;
+    box-shadow: none;
+}
 .calendar-panel checkbutton check:checked {
     background-image: none;
     background-color: #ffb38b;
