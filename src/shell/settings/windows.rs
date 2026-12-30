@@ -7,9 +7,15 @@
 mod geometry;
 #[path = "../../../compositor/src/mouse.rs"]
 mod mouse;
+pub(in crate::shell::settings) mod organize;
 pub(super) use mouse::Mouse;
 #[path = "../../../compositor/src/protocol.rs"]
 mod protocol;
+pub(in crate::shell) use protocol::DisplayTiming;
+pub(crate) use protocol::FrameStats;
+#[cfg(test)]
+#[path = "../../../compositor/src/performance.rs"]
+mod performance;
 #[cfg(test)]
 #[path = "../../../compositor/src/reopen.rs"]
 mod reopen;
@@ -18,10 +24,37 @@ mod service;
 #[path = "../../../compositor/src/smoothing.rs"]
 mod smoothing;
 mod tiles;
+pub(in crate::shell::settings) mod zones;
+
+pub(crate) fn frame_probe(id: u64, finish: bool) -> Option<FrameStats> {
+    Endpoint::current()?.frame_probe(id, finish)
+}
+
+pub(in crate::shell) struct DisplayLocked;
+
+/// A separate lease keeps the HUD independent of the Diagnostics worker.
+/// The compositor validates the connector and refuses samples while locked.
+pub(in crate::shell) fn display_probe(
+    output: Option<String>,
+    done: impl FnOnce(Result<Option<DisplayTiming>, DisplayLocked>) + 'static,
+) {
+    let Some(endpoint) = Endpoint::current() else {
+        return done(Ok(None));
+    };
+    endpoint.request(Request::DisplayProbe(output), move |reply| {
+        done(match reply {
+            Reply::DisplayTiming(timing) => Ok(Some(timing)),
+            Reply::DisplayLocked => Err(DisplayLocked),
+            _ => Ok(None),
+        });
+    });
+}
 
 #[cfg(test)]
 pub(in crate::shell) mod test_peer {
-    pub(in crate::shell) use super::protocol::{LiveSlot, Options, Reply, Request, Rule, Zone};
+    pub(in crate::shell) use super::protocol::{
+        LiveSlot, Options, Reply, Request, Rule, Tool, WindowInfo, Zone,
+    };
 
     pub(in crate::shell) fn request(request: Request, done: impl FnOnce(Reply) + 'static) {
         super::Endpoint::current().unwrap().request(request, done);
@@ -77,6 +110,7 @@ pub(in crate::shell) fn configure() {
     REMEMBER.set(prefs.options.remember);
     if let Some(endpoint) = Endpoint::current() {
         endpoint.configure(&prefs.options);
+        zones::Profiles::load().publish(&endpoint);
         if crate::session::standalone() {
             endpoint.configure_mouse(super::mouse::load());
         }
