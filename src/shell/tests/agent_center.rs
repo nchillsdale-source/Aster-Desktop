@@ -360,7 +360,7 @@ fn workflow() {
     // Block the atomic writer in this disposable profile. The user must
     // still see the saved task and have a way to retry deleting it.
     click(&shell, "agent-job-1");
-    let blocker = history.with_extension(format!("{}.tmp", std::process::id()));
+    let blocker = history.with_added_extension(format!("{}.tmp", std::process::id()));
     fs::create_dir(&blocker).unwrap();
     click(&shell, "agent-remove-result");
     assert!(named(&shell, "agent-notice").is_some());
@@ -413,7 +413,7 @@ fn workflow() {
         if n == 5 {
             let chat = config::directory_for(id).join("assistant-history.json");
             let saved = fs::read(&chat).unwrap();
-            let blocker = chat.with_extension(format!("{}.tmp", std::process::id()));
+            let blocker = chat.with_added_extension(format!("{}.tmp", std::process::id()));
             fs::create_dir(&blocker).unwrap();
             click(&shell, "Clear This Chat");
             assert!(named(&shell, "assistant-reply-heading").is_some());
