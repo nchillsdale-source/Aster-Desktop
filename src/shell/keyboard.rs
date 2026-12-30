@@ -11,7 +11,7 @@ const LOGIN: Section = (
     &[
         ("Lock Screen", "Super+L"),
         ("Power Menu", "Ctrl+Alt+Delete"),
-        ("Request a Screenshot", "Print"),
+        ("Screen Capture or Stop Recording", "Print"),
     ],
 );
 
@@ -27,6 +27,14 @@ const APPLICATIONS: Section = (
         ("Move Up", "Super+Shift+↑"),
         ("Move Down", "Super+Shift+↓"),
         ("Maximize or Restore", "Super+M"),
+        ("Window Tools", "Super+Alt+W"),
+        ("Previous Window Tab", "Super+Alt+←"),
+        ("Next Window Tab", "Super+Alt+→"),
+        ("Snap Zones", "Super+Z"),
+        ("Next Zone Layout", "Super+Alt+Z"),
+        ("Move to Zone", "Super+Alt+1–9"),
+        ("Always on Top", "Super+Ctrl+T"),
+        ("Desktop Undo", "Super+Ctrl+Z"),
     ],
 );
 
@@ -40,6 +48,8 @@ const GROUPS: &[Section] = &[
             ("Window Overview", "Super+Tab"),
             ("Quick Launcher", "Super+A  /  Ctrl+Space"),
             ("Command Palette", "Ctrl+Shift+P  /  Super+Shift+P"),
+            ("Gaming Mode", "Super+Shift+G"),
+            ("Performance Overlay", "Super+Shift+O"),
             ("Lumen Files", "Super+E  /  Ctrl+Alt+E"),
             ("Start App Menu", "Shift+F10  /  Menu"),
             ("Find Applications in Start", "Ctrl+F"),
@@ -273,6 +283,7 @@ impl Shell {
         }));
         let input = gtk::SearchEntry::new();
         input.set_widget_name("shortcut-search");
+        input.style_context().add_class("aster-search");
         input.set_placeholder_text(Some(tr("Find an action or key combination")));
         self.shortcut_search[slot].set(Some(&input));
         if standalone {
