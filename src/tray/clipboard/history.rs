@@ -5,6 +5,7 @@
 //! the original data intact for paste, including URI list comments, text
 //! whitespace and compressed PNG bytes.
 
+use crate::locale::tr;
 use std::{collections::VecDeque, rc::Rc};
 
 pub const TEXT_LIMIT: usize = 256 * 1024;
@@ -58,7 +59,10 @@ impl Clip {
                             })
                         })
             }
-            Self::Png(_) => "png image".contains(lowercase_query),
+            Self::Png(_) => {
+                "png image".contains(lowercase_query)
+                    || tr("PNG image").to_lowercase().contains(lowercase_query)
+            }
         }
     }
 
@@ -70,7 +74,7 @@ impl Clip {
         match self {
             Self::Text(s) => {
                 let title = if s.trim().is_empty() {
-                    "Whitespace".to_owned()
+                    tr("Whitespace").to_owned()
                 } else {
                     preview(s.trim_start())
                 };
@@ -83,7 +87,7 @@ impl Clip {
                 (
                     "text-x-generic-symbolic",
                     title,
-                    format!("Text  ·  {count} {unit}"),
+                    format!("{}  ·  {count} {}", tr("Text"), tr(unit)),
                 )
             }
             Self::Uris(s) => {
@@ -96,16 +100,16 @@ impl Clip {
                     .unwrap_or_else(|| preview(first));
                 let count = 1 + uris.count();
                 let subtitle = if count == 1 {
-                    "File or link".to_owned()
+                    tr("File or link").to_owned()
                 } else {
-                    format!("{count} items")
+                    tr("{count} items").replace("{count}", &count.to_string())
                 };
                 ("folder-symbolic", title, subtitle)
             }
             Self::Png(png) => (
                 "image-x-generic-symbolic",
-                "PNG image".to_owned(),
-                format!("Image  ·  {} KiB", png.len().div_ceil(1024)),
+                tr("PNG image").to_owned(),
+                format!("{}  ·  {} KiB", tr("Image"), png.len().div_ceil(1024)),
             ),
         }
     }
