@@ -31,7 +31,10 @@ impl Saved {
         valid_id(&self.app)
             && !self.app.contains('/')
             && valid_id(&self.output)
-            && self.snapped != Some(Zone::Center)
+            // The existing non-directional zone plus an explicit rectangle
+            // identifies a freeform snap. Older readers can skip this one
+            // entry while keeping every other saved window.
+            && (self.snapped != Some(Zone::Center) || self.adjusted)
             && (!self.adjusted || self.snapped.is_some())
             && (0..UNIT).contains(&x)
             && (0..UNIT).contains(&y)
@@ -167,6 +170,13 @@ mod tests {
         let json = serde_json::to_string(&custom).unwrap();
         assert_eq!(serde_json::from_str::<Saved>(&json).unwrap(), custom);
         assert!(custom.valid());
+        custom.snapped = Some(Zone::Center);
+        let json = serde_json::to_string(&custom).unwrap();
+        assert_eq!(serde_json::from_str::<Saved>(&json).unwrap(), custom);
+        assert!(custom.valid());
+        custom.adjusted = false;
+        assert!(!custom.valid());
+        custom.adjusted = true;
         custom.snapped = None;
         assert!(!custom.valid());
     }
