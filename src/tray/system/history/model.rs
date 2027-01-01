@@ -2,11 +2,10 @@
 //! separately so a missing GPU or one delayed query doesn't invent zeroes.
 use super::super::{
     hardware::{self, Hardware},
-    readings::{self, Capacity},
+    readings::{self, Capacity, Cpu},
 };
 use std::{
     collections::VecDeque,
-    path::Path,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -25,7 +24,7 @@ pub(super) struct Frame {
     pub sensors: Option<Hardware>,
 }
 
-pub(super) type Baseline = Option<(SystemTime, String)>;
+pub(super) type Baseline = Option<(SystemTime, Cpu)>;
 
 /// Runs on one GIO worker at a time. Never walk tasks or read user files.
 pub(super) fn read(epoch: u64, previous: Baseline, sensors: bool) -> (Frame, Baseline) {
@@ -42,13 +41,12 @@ pub(super) fn read(epoch: u64, previous: Baseline, sensors: bool) -> (Frame, Bas
             None,
         );
     }
-    let counters = || readings::text(Path::new("/proc/stat"), 512);
     let start = Instant::now();
     let before = previous
         .filter(|(time, _)| time.elapsed().is_ok_and(|age| age < STEP * 2))
         .map(|(_, raw)| raw);
     let first = before.is_none();
-    let before = before.or_else(counters);
+    let before = before.or_else(Cpu::sample);
     let sensors = sensors.then(hardware::read);
     // Prime the very first point without touching the GTK thread. All
     // subsequent deltas use the previous tick, including short CPU spikes.
@@ -57,12 +55,9 @@ pub(super) fn read(epoch: u64, previous: Baseline, sensors: bool) -> (Frame, Bas
             std::thread::sleep(wait);
         }
     }
-    let current = counters();
-    let cpu = before
-        .zip(current.as_ref())
-        .and_then(|(a, b)| readings::cpu(&a, b));
-    let ram =
-        readings::text(Path::new("/proc/meminfo"), 2048).and_then(|raw| readings::memory(&raw));
+    let current = Cpu::sample();
+    let cpu = current.zip(before).and_then(|(now, old)| now.usage(old));
+    let ram = readings::memory_sample();
     let at = SystemTime::now();
     (
         Frame {
