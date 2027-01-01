@@ -119,9 +119,5 @@ fn row(symbol: &str, title: &str, subtitle: &str) -> Row {
 /// Only put short, single-line, plain-text previews in Pango layouts.
 /// Never change the underlying value being copied or restored.
 fn preview(value: &str) -> String {
-    value
-        .chars()
-        .take(128)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
+    crate::text::preview(value, 128)
 }
