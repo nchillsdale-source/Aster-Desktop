@@ -1,7 +1,7 @@
 //! Send only the chosen RGBA pixels to one fixed encoder. A seekable output
 //! descriptor lets FFmpeg finalize WebM duration and cues without giving the
 //! subprocess a filename. The socket limits outstanding data to a few pages.
-use super::{check, Output, FAILED, FFMPEG, NEEDS, STALLED};
+use super::{check, Options, Output, Quality, FAILED, FFMPEG, NEEDS, STALLED};
 use std::{
     io::{ErrorKind, Write},
     os::{fd::OwnedFd, unix::net::UnixStream},
@@ -14,6 +14,21 @@ use std::{
 const WRITE_LIMIT: Duration = Duration::from_secs(4);
 const DRAIN_LIMIT: Duration = Duration::from_secs(8);
 
+impl Quality {
+    /// VP8 constrained quality uses both a target bitrate and a quality
+    /// level (lower is sharper). Keep the original encoder settings for
+    /// Balanced. Budget for the encoded pixels, not the whole desktop.
+    fn encoding(self, width: u32, height: u32, fps: u32) -> (u64, u8) {
+        let rate =
+            (u64::from(width) * u64::from(height) * u64::from(fps) / 9).clamp(800_000, 32_000_000);
+        match self {
+            Self::SmallerFile => (rate / 3, 32),
+            Self::Balanced => (rate, 13),
+            Self::HighDetail => (rate * 2, 7),
+        }
+    }
+}
+
 pub(super) struct Encoder {
     pub fps: u32,
     child: Child,
@@ -21,15 +36,23 @@ pub(super) struct Encoder {
 }
 
 impl Encoder {
-    pub fn new(output: &Output, width: u32, height: u32, fps: u32) -> Result<Self, &'static str> {
+    pub fn new(
+        output: &Output,
+        width: u32,
+        height: u32,
+        options: Options,
+    ) -> Result<Self, &'static str> {
         let (input, reader) = UnixStream::pair().map_err(|_| FAILED)?;
         input
             .set_write_timeout(Some(Duration::from_millis(40)))
             .map_err(|_| FAILED)?;
-        let rate =
-            (u64::from(width) * u64::from(height) * u64::from(fps) / 9).clamp(800_000, 32_000_000);
+        let options = options.normalized();
+        let fps = options.fps;
+        let (w, h) = options.dimensions(width, height);
+        let (rate, crf) = options.quality.encoding(w, h, fps);
         let threads = thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 6));
-        let child = Command::new(FFMPEG)
+        let mut command = Command::new(FFMPEG);
+        command
             .env_clear()
             .current_dir("/")
             .stdin(OwnedFd::from(reader))
@@ -57,7 +80,13 @@ impl Encoder {
                 "-map_metadata",
                 "-1",
             ])
-            .args(["-an", "-sn", "-dn", "-c:v", "libvpx", "-pix_fmt", "yuv420p"])
+            .args(["-an", "-sn", "-dn", "-c:v", "libvpx", "-pix_fmt", "yuv420p"]);
+        // The input header and frame bytes still describe the native crop.
+        // Never resample the whole screen before the privacy boundary.
+        if (w, h) != (width, height) {
+            command.args(["-vf", &format!("scale={w}:{h}:flags=bicubic,setsar=1")]);
+        }
+        let child = command
             .args(["-threads", &threads.to_string(), "-lag-in-frames", "0"])
             .args([
                 "-deadline",
@@ -67,7 +96,7 @@ impl Encoder {
                 "-g",
                 &(2 * fps).to_string(),
             ])
-            .args(["-b:v", &rate.to_string(), "-crf", "13"])
+            .args(["-b:v", &rate.to_string(), "-crf", &crf.to_string()])
             .args(["-fps_mode", "passthrough", "-enc_time_base:v", "1:1000"])
             .args(["-f", "webm", "-fd", "1", "fd:"])
             .spawn()
@@ -223,6 +252,23 @@ mod tests {
     use super::super::CANCELED;
     use super::*;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn quality_changes_both_vp8_controls_and_preserves_the_default() {
+        use Quality::*;
+        assert_eq!(Balanced.encoding(3440, 1440, 30), (16_512_000, 13));
+        assert_eq!(Balanced.encoding(8, 8, 15), (800_000, 13));
+        assert_eq!(Balanced.encoding(7680, 4320, 60), (32_000_000, 13));
+        for (w, h) in [(1, 1), (1920, 1080), (3440, 1440), (16383, 16383)] {
+            for fps in Options::RATES {
+                let (small, a) = SmallerFile.encoding(w, h, fps);
+                let (normal, b) = Balanced.encoding(w, h, fps);
+                let (high, c) = HighDetail.encoding(w, h, fps);
+                assert!(small < normal && normal < high);
+                assert!(a > b && b > c);
+            }
+        }
+    }
 
     #[test]
     fn discard_interrupts_a_blocked_encoder_write() {
