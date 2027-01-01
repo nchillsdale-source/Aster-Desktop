@@ -176,6 +176,7 @@ fn check_scaled_preferences(spanish: bool) {
     assert!(accessibility::reduce_motion());
     click(&shell, "settings-home");
     pump(100);
+    super::settings::check_index_order(&shell, spanish);
     screenshot(&shell, &format!("{prefix}-home"));
     let mut clipped = Vec::new();
     for entry in crate::shell::settings::ENTRIES {
