@@ -28,6 +28,8 @@ Aster displays GPU names, load, used and total video memory, and CPU and GPU tem
 
 Search by task name or PID. Select a column heading to sort by name, PID, CPU or memory. Press **Enter** in the search field to select the exact PID when present, or the first match. The list samples your processes on opening and on **Refresh**. It scans up to 4,096 process entries and marks a partial list. A reading of 100% CPU represents one logical processor. Resident memory can include pages shared with other processes.
 
+If you came from a [performance report](system-diagnostics.md), select **Refresh** and verify the current name and PID. The report records a past sample.
+
 A full Aster login allows **End Task…** for eligible tasks owned by your account. Preview sessions are read-only. Aster protects its own session and requires a verifiable process identity. If session protection cannot be verified, the list remains available in read-only mode.
 
 Save your work first. Select a task, choose **End Task…** and check both the name and the PID. **Cancel** starts focused. **Escape** or switching away cancels the pending confirmation. Confirming **End Task** asks that process to exit with `SIGTERM`. An app can lose unsaved work or ignore the signal. Aster rechecks the process and uses its kernel handle to avoid targeting a reused PID. Use **Refresh** to check again.
@@ -55,8 +57,10 @@ Click the clipboard icon or press **Ctrl+Shift+V** while Aster has focus. In the
 - Type to narrow the list. Click a result or press **Enter** to copy the first match and close the popup. Paste in the destination application as usual.
 - Use **Tab** to move to a specific result or its remove button. A new copy leaves focus on the same item. Removing the focused item returns you to the search field.
 - Use **×** beside one item to forget it. The clear button removes the entire Aster history. The current system clipboard and Klipper history are independent.
-- Pause before handling sensitive data. Resume with the play button. **Aster Settings → Clipboard & Trash → Keep Clipboard History** controls the same preference. Pausing leaves existing entries intact. Only the preference is saved in `tray.json` in the [profile root](usage.md#files-and-limitations).
+- Pause before handling sensitive data. Resume with the play button. **Settings → Apps & Tools → Clipboard & Trash → Keep Clipboard History** stays in sync with the tray, even when Settings is already open. Pausing leaves existing entries intact. Only the preference is saved in `tray.json` in the [profile root](usage.md#files-and-limitations).
 - On KDE, **Plasma History** asks [Klipper](https://github.com/KDE/plasma-workspace/blob/master/klipper/klipper.h) to show its own menu. This helps with copies made while Aster lacked focus. The button never downloads, edits or clears the Klipper database.
+
+Long clipboard previews can be shortened, and invisible control characters can appear as spaces. Selecting a result copies the original entry.
 
 Aster receives ordinary clipboard offers from GTK while the Wayland compositor makes them available. Switching back from another application can expose just the most recent copy. Aster does not watch mouse selections, poll another process or request privileged clipboard access. An isolated nested compositor may have a different clipboard from its parent desktop.
 
