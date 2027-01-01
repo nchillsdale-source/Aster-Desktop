@@ -126,14 +126,24 @@ fn gpu_composite_and_fallback() {
     });
     if !hardware {
         let fallback = area(
-            |_, _| Sample::Layers(Rc::default(), Vec::new()),
+            |_, _| Sample::Layers(Rc::default(), Rc::default()),
             report.clone(),
+            |cr, _, _| {
+                cr.set_source_rgb(0., 1., 0.);
+                cr.paint().unwrap();
+            },
         );
         window.add(&fallback);
         window.show_all();
         wait_until(|| !failures.borrow().is_empty());
         let reason = failures.borrow_mut().pop().unwrap();
         eprintln!("Production fallback: {reason}");
+        // Keep the rejected area mounted, as it is before the player's
+        // deferred switch to the CPU widget. Its first draw must be useful.
+        window.check_resize();
+        let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, 8, 8).unwrap();
+        fallback.draw(&cairo::Context::new(&image).unwrap());
+        assert_eq!(image.data().unwrap()[..4], 0xff00ff00_u32.to_ne_bytes());
         if fallback.error().is_some() {
             // Headless builds with no GL still exercise the fallback.
             assert!(probe_graphics(&window).is_err());
@@ -191,9 +201,10 @@ fn gpu_composite_and_fallback() {
     };
     let images = Rc::new(RefCell::new(Rc::new(vec![base.clone(), overlay])));
     let accelerated = build(
-        glib::clone!(@strong images => move |w, h| Sample::Layers(images.borrow().clone(), sample_frame(w, h))),
+        glib::clone!(@strong images => move |w, h| Sample::Layers(images.borrow().clone(), sample_frame(w, h).into())),
         report.clone(),
         !hardware,
+        |_, _, _| {},
     );
     window.add(&accelerated);
     window.show_all();
@@ -430,6 +441,7 @@ fn check_frame_uploads(window: &gtk::Window, hardware: bool) {
             if let State::Failed(message) = state { failure.replace(Some(message)); }
         }),
         !hardware,
+        |_, _, _| {},
     );
     window.add(&area);
     area.show();
@@ -472,7 +484,10 @@ fn check_live_toggle(window: &gtk::Window, hardware: bool) {
         );
         let scene = Arc::new(Scene::load(&xml).unwrap());
         let prepared = Prepared {
-            pixels: crate::svg::Pixels::Frame(scene.render(0., (8, 8), Fit::Cover).unwrap()),
+            pixels: crate::svg::Pixels::Frame(
+                scene.render(0., (8, 8), Fit::Cover).unwrap(),
+                Fit::Cover,
+            ),
             scene,
             original: None,
         };
