@@ -18,6 +18,10 @@ Press **Ctrl+Alt+S** and open **Devices → Displays**. The page follows the com
 
 The taskbar lists windows from every visible workspace. A fullscreen window on another display won't hide the panel. For a window that spans two displays, Aster checks its [position on the panel's own display](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/wayland/protocols/toplevel_info.rs#L601-L638).
 
+### Give each display a background
+
+Use **Desktop → Wallpaper → Wallpaper for** to select a connector and pick a scene. You can put [Daybreak on one display and a still image on another](wallpapers.md#choose-a-display). Changing **Primary Desktop** moves the panel and leaves these choices attached to their connectors. If you move a monitor to a different port, check the selector in each workspace. **Use default** removes that connector’s override.
+
 ## Variable refresh rate and Adaptive Sync
 
 In an Aster login, search Settings for **VRR** or **Adaptive Sync**. Select a display and look for **Adaptive Sync (VRR)** below **Scale**. **Refresh Rate** selects a display mode such as 240 Hz. Variable refresh lets a compatible monitor adjust when it refreshes to match incoming frames. The page shows the selected policy. The actual refresh rate can vary while you use the desktop.
