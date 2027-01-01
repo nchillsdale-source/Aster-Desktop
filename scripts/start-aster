@@ -81,7 +81,9 @@ if [[ $mode == safe ]]; then
 fi
 aster_compositor_options "$mode"
 config="$profile/aster-desktop/compositor"
-"$base/scripts/compositor-settings" "$config" login
+[[ ! -L $profile/aster-desktop ]] || refuse "The Aster profile is a symbolic link."
+"$base/scripts/compositor-settings" "$config" login ||
+    refuse "Could not prepare private compositor settings. Check the profile directories or use Safe Mode."
 
 # Do not pass the shell as an aster-comp child. That would enable kiosk mode,
 # preventing global keys, session locking and normal desktop management.
@@ -94,6 +96,7 @@ COSMIC_BACKEND=kms XDG_CONFIG_HOME="$config" XDG_STATE_HOME="$state/aster-deskto
 compositor=$!
 client=
 imported=no
+qt_import=()
 
 # An already reaped child's PID might be reused. Only signal a direct
 # child that still belongs to this supervisor, including on escalation.
@@ -135,11 +138,12 @@ cleanup_session() {
             # D-Bus can replace variables but cannot unset them. Erase
             # stale display addresses on the bus, then remove the entries
             # entirely from the user manager.
+            aster_qt_logout
             timeout 3s dbus-update-activation-environment WAYLAND_DISPLAY= DISPLAY= XAUTHORITY= \
-                XDG_SESSION_DESKTOP= XDG_SESSION_TYPE= XDG_CURRENT_DESKTOP= || :
+                XDG_SESSION_DESKTOP= XDG_SESSION_TYPE= XDG_CURRENT_DESKTOP= "${qt_clear[@]}" || :
             timeout --kill-after=1s 3s systemctl --user unset-environment \
                 WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY XAUTHORITY XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
-                XDG_CURRENT_DESKTOP ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR || :
+                XDG_CURRENT_DESKTOP ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR "${qt_import[@]}" "${qt_clear[@]}" || :
         else
             timeout --kill-after=1s 8s systemctl --user stop aster-session.target || :
             timeout 3s systemctl --user unset-environment ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR || :
@@ -164,10 +168,11 @@ aster_read_displays "$compositor" "$ASTER_SESSION_DIR" "$mode" || refuse "No val
 ASTER_IDLE_CONFIG_HOME="$profile" ASTER_LOCK_DIR="$ASTER_SESSION_DIR" \
     systemctl --user import-environment ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR
 imported=yes
+aster_qt_login "$mode"
 # Prevent services activated by a lingering user manager from inheriting
 # another desktop's display or Xauthority when native Wayland is selected.
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY "DISPLAY=${DISPLAY:-}" XAUTHORITY= \
-    XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
+    XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "${qt_import[@]}"
 systemctl --user unset-environment XAUTHORITY WAYLAND_SOCKET
 if [[ -z ${DISPLAY:-} ]]; then systemctl --user unset-environment DISPLAY; fi
 systemctl --user start aster-session.target
