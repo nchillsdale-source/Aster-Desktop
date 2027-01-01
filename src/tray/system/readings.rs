@@ -40,7 +40,7 @@ pub(super) struct App {
     pub bytes: u64,
 }
 
-pub(super) struct Capacity {
+pub(crate) struct Capacity {
     pub total: u64,
     pub available: u64,
 }
@@ -72,7 +72,14 @@ pub(super) fn text(path: &Path, bytes: u64) -> Option<String> {
         .take(bytes)
         .read_to_string(&mut data)
         .ok()?;
-    Some(data.trim().into())
+    // Most kernel files end in one newline. Reuse the read buffer instead
+    // of allocating a second string for each process and sensor file.
+    data.truncate(data.trim_end().len());
+    let leading = data.len() - data.trim_start().len();
+    if leading > 0 {
+        data.drain(..leading);
+    }
+    Some(data)
 }
 
 fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
@@ -81,7 +88,7 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         .map(str::trim)
 }
 
-pub(super) fn memory(info: &str) -> Option<Capacity> {
+fn memory(info: &str) -> Option<Capacity> {
     let kib = |key| {
         field(info, key)?
             .split_whitespace()
@@ -93,7 +100,11 @@ pub(super) fn memory(info: &str) -> Option<Capacity> {
     Capacity::new(kib("MemTotal:")?, kib("MemAvailable:")?)
 }
 
-fn storage() -> Option<Capacity> {
+pub(crate) fn memory_sample() -> Option<Capacity> {
+    text(Path::new("/proc/meminfo"), 2048).and_then(|info| memory(&info))
+}
+
+pub(crate) fn storage() -> Option<Capacity> {
     let mut value = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: the path is a terminated literal and statvfs initializes
     // value on success. Use blocks available to the current user.
@@ -108,10 +119,22 @@ fn storage() -> Option<Capacity> {
     )
 }
 
-pub(super) fn cpu(old: &str, new: &str) -> Option<u8> {
+/// The desktop monitor, History, the HUD and Overview all use the same
+/// aggregate and delta rules. Keep only the two counters between samples.
+#[derive(Clone, Copy)]
+pub(crate) struct Cpu {
+    total: u64,
+    idle: u64,
+}
+
+impl Cpu {
+    pub(crate) fn sample() -> Option<Self> {
+        text(Path::new("/proc/stat"), 512).and_then(|line| Self::parse(&line))
+    }
+
     // The first eight counters include guest time via user/nice. Ignore
     // the explicit guest counters and treat idle plus IO wait as idle.
-    let parse = |line: &str| {
+    fn parse(line: &str) -> Option<Self> {
         let mut fields = line.lines().next()?.split_whitespace();
         if fields.next()? != "cpu" {
             return None;
@@ -120,26 +143,29 @@ pub(super) fn cpu(old: &str, new: &str) -> Option<u8> {
         for v in &mut values {
             *v = fields.next()?.parse().ok()?;
         }
-        Some((
-            values.into_iter().try_fold(0u64, u64::checked_add)?,
-            values[3].checked_add(values[4])?,
-        ))
-    };
-    let (old_total, old_idle) = parse(old)?;
-    let (new_total, new_idle) = parse(new)?;
-    let total = new_total.checked_sub(old_total)?;
-    let busy = total.checked_sub(new_idle.checked_sub(old_idle)?)?;
-    (total != 0).then(|| (busy as f64 * 100. / total as f64).round() as u8)
+        Some(Self {
+            total: values.into_iter().try_fold(0u64, u64::checked_add)?,
+            idle: values[3].checked_add(values[4])?,
+        })
+    }
+
+    pub(crate) fn usage(self, previous: Self) -> Option<u8> {
+        let total = self.total.checked_sub(previous.total)?;
+        let busy = total.checked_sub(self.idle.checked_sub(previous.idle)?)?;
+        (total != 0).then(|| (busy as f64 * 100. / total as f64).round() as u8)
+    }
+}
+
+/// Process labels are untrusted. Apply the same plain-text rules in
+/// the overview, task list and performance reports.
+pub(super) fn displayable(name: &str) -> bool {
+    !name.trim().is_empty() && !name.chars().any(|c| {
+        c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    })
 }
 
 fn process_name(name: String) -> Option<String> {
-    // comm is untrusted and often truncated. Suppress controls and
-    // bidirectional overrides, and keep the process label plain text.
-    if name.is_empty()
-        || name.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-    {
+    if !displayable(&name) {
         return None;
     }
     if name.eq_ignore_ascii_case("ollama") || name.starts_with("ollama_llama") {
@@ -263,7 +289,7 @@ pub(super) fn snapshot() -> Snapshot {
     if cfg!(test) || std::env::var_os("ASTER_TEST_MODE").is_some() {
         return fixture();
     }
-    let before = text(Path::new("/proc/stat"), 512);
+    let before = Cpu::sample();
     let began = Instant::now();
     let system = text(Path::new("/etc/os-release"), 8192)
         .and_then(|s| field(&s, "PRETTY_NAME=").map(|name| name.trim_matches('"').to_owned()))
@@ -276,7 +302,7 @@ pub(super) fn snapshot() -> Snapshot {
                 .map(|(_, value)| value.trim().to_owned())
         })
         .unwrap_or_else(|| format!("{} processor", std::env::consts::ARCH));
-    let ram = text(Path::new("/proc/meminfo"), 2048).and_then(|s| memory(&s));
+    let ram = memory_sample();
     // SAFETY: sysconf queries process-independent kernel constants only.
     let (page, processors) = unsafe {
         (
@@ -296,9 +322,9 @@ pub(super) fn snapshot() -> Snapshot {
     if let Some(remaining) = Duration::from_millis(160).checked_sub(began.elapsed()) {
         std::thread::sleep(remaining);
     }
-    let cpu = before
-        .zip(text(Path::new("/proc/stat"), 512))
-        .and_then(|(a, b)| cpu(&a, &b));
+    let cpu = Cpu::sample()
+        .zip(before)
+        .and_then(|(now, old)| now.usage(old));
     Snapshot {
         system,
         chip,
@@ -385,10 +411,14 @@ mod tests {
 
     #[test]
     fn linux_counters_use_available_memory_io_wait_and_guest_time_once() {
-        let a = "cpu 40 0 20 30 10 0 0 0 5 0";
-        let b = "cpu 50 0 30 100 20 0 0 0 12 0";
-        assert_eq!(cpu(a, b), Some(20));
-        assert!(cpu(a, a).is_none() && cpu(b, a).is_none());
+        let a = Cpu::parse("cpu 40 0 20 30 10 0 0 0 5 0").unwrap();
+        let b = Cpu::parse("cpu 50 0 30 100 20 0 0 0 12 0").unwrap();
+        assert_eq!(b.usage(a), Some(20));
+        assert!(a.usage(a).is_none() && a.usage(b).is_none());
+        assert!(Cpu::parse("cpu 18446744073709551615 1 0 0 0 0 0 0").is_none());
+        assert!(Cpu::parse("cpu 0 0 0 0 0 0 0").is_none());
+        let reset = Cpu::parse("cpu 1 0 0 140 0 0 0 0").unwrap();
+        assert!(reset.usage(a).is_none());
         let ram = memory("MemTotal: 4096 kB\nMemFree: 11 kB\nMemAvailable: 1024 kB").unwrap();
         assert_eq!(ram.total, 4 * MIB);
         assert_eq!(ram.fraction(), 0.75);
@@ -410,6 +440,10 @@ mod tests {
         fake(3, "ignored\nprocess", 500);
         fake(4, "Editor", 200);
         fake(5, "Editor", 120);
+        fake(7, "Editor\u{200f}", 600);
+        fake(8, "Editor\u{2060}", 700);
+        fake(9, "Editor\u{061c}", 800);
+        fs::write(data.path().join("4/comm"), "  Editor  \n").unwrap();
         fs::create_dir(data.path().join("6")).unwrap();
         for i in 10..90 {
             fake(i, &format!("Other{i}"), i as u64);
