@@ -54,27 +54,31 @@ fn verify(frame: &Frame, swapped: bool) {
     assert_eq!(right(h * 3 / 4), [255, 255, 0, 255]);
 }
 
-// Take a fresh capture across all four color patches. Normal sources
-// must return tightly packed cropped rows, other transforms must defer
-// the same rectangle until after orientation.
+/// Test the actual file reader without opening a real screen or display.
+pub(in crate::portals) fn sample_region(frame: Frame, region: Region) -> Result<Frame> {
+    use std::os::unix::fs::FileExt;
+    let file = tempfile::tempfile().unwrap();
+    file.write_all_at(&frame.rgba, 0).unwrap();
+    buffer::Reader::new(file, (frame.width, frame.height)).read(
+        Transform::Normal,
+        Some(region),
+        Vec::new(),
+        &AtomicBool::new(false),
+        false,
+    )
+}
+
+// Compare packed rows with the same patch on the fully oriented image.
 fn verify_region(id: &str, reference: &Frame, cancel: &AtomicBool) {
     let mut stream = open(id, false, cancel).unwrap();
     let size = (reference.width, reference.height);
     let (x, y) = (size.0 / 2 - 3, size.1 / 2 - 2);
     let region = ((x, y, 7, 5), size);
-    let (image, remaining) = stream.next_region(cancel, region).unwrap();
+    let image = stream.next_reuse(cancel, Vec::new(), Some(region)).unwrap();
     assert!(!stream.unchanged());
-    let (left, top) = if stream.previous == Some(Transform::Normal) {
-        assert_eq!(remaining, None);
-        assert_eq!((image.width, image.height, image.rgba.len()), (7, 5, 140));
-        (0, 0)
-    } else {
-        assert_eq!(remaining, Some(region));
-        assert_eq!((image.width, image.height), size);
-        (x, y)
-    };
+    assert_eq!((image.width, image.height, image.rgba.len()), (7, 5, 140));
     for row in 0..5 {
-        let start = (4 * ((top + row) * image.width + left)) as usize;
+        let start = (4 * row * image.width) as usize;
         let expected = (4 * ((y + row) * reference.width + x)) as usize;
         assert_eq!(
             &image.rgba[start..start + 28],
@@ -146,7 +150,7 @@ fn capture_native_sources() {
     verify_region(&display.id, &first, &cancel);
     verify_region(&target.id, &first, &cancel);
     let began = Instant::now();
-    let spare = desktop.next_reuse(&cancel, first.rgba).unwrap();
+    let spare = desktop.next_reuse(&cancel, first.rgba, None).unwrap();
     assert!(began.elapsed() < Duration::from_secs(1));
     verify(&spare, false);
     let mut stream = open(&target.id, true, &cancel).unwrap();
@@ -159,7 +163,7 @@ fn capture_native_sources() {
     let mut storage = spare.rgba;
     let until = Instant::now() + Duration::from_secs(3);
     loop {
-        let frame = desktop.next_reuse(&cancel, storage).unwrap();
+        let frame = desktop.next_reuse(&cancel, storage, None).unwrap();
         if !desktop.unchanged() && frame.rgba[4 * (frame.width as usize * 250 + 400) + 2] > 200 {
             verify(&frame, true);
             break;
