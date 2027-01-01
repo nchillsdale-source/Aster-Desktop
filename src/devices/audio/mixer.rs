@@ -243,13 +243,24 @@ fn parse(sinks: &Value, inputs: &Value) -> Result<Snapshot> {
     Ok(result)
 }
 
+fn list(job: &Job, what: &str) -> Result<Value> {
+    let text = run(job, Tool::Pulse, &["--format=json", "list", what]).map_err(|_| UNAVAILABLE)?;
+    serde_json::from_str(&text).map_err(|_| UNAVAILABLE)
+}
+
 fn read(job: &Job) -> Result<Snapshot> {
-    let list = |what| {
-        let text =
-            run(job, Tool::Pulse, &["--format=json", "list", what]).map_err(|_| UNAVAILABLE)?;
-        serde_json::from_str::<Value>(&text).map_err(|_| UNAVAILABLE)
-    };
-    parse(&list("sinks")?, &list("sink-inputs")?)
+    // Keep stream identity checks immediately before any possible write.
+    parse(&list(job, "sinks")?, &list(job, "sink-inputs")?)
+}
+
+fn poll(job: &Job) -> Result<Snapshot> {
+    // No playback means no routing controls. Skip the second pactl process
+    // on idle refreshes. A write always does its own full preflight above.
+    let inputs = list(job, "sink-inputs")?;
+    if inputs.as_array().ok_or(UNAVAILABLE)?.is_empty() {
+        return Ok(Snapshot::default());
+    }
+    parse(&list(job, "sinks")?, &inputs)
 }
 
 impl Request {
