@@ -73,7 +73,7 @@ fn check(
     id: &str,
     title: &'static str,
     help: &'static str,
-) {
+) -> impl Fn(Options) + Clone + 'static {
     let toggle = gtk::CheckButton::with_label(tr(title));
     toggle.set_widget_name(&format!("settings-lumen-{id}"));
     toggle.style_context().add_class("pref-check");
@@ -92,27 +92,39 @@ fn check(
     group.add(&toggle);
     group.add(&hint);
     let syncing = Rc::new(Cell::new(false));
-    let reflect = glib::clone!(@weak toggle,@strong syncing=>move ||{
+    let reflect = glib::clone!(@weak toggle,@strong syncing=>move |mut prefs: Options|{
         syncing.set(true);
-        toggle.set_active(*setting.value(&mut options()));
+        toggle.set_active(*setting.value(&mut prefs));
         syncing.set(false);
     });
-    let observer = Rc::new(Cell::new(None));
     toggle.connect_toggled(glib::clone!(@strong reflect,@weak error=>move|button|{
         if syncing.get() || !button.is_mapped() || !button.is_sensitive(){return;}
         let mut settings=options();
         *setting.value(&mut settings)=button.is_active();
         if config::save(KEY,&settings).is_err(){
-            reflect();
+            reflect(options());
             error.set_text(tr("Could not save Lumen settings."));
             error.show();
         } else {error.hide();}
     }));
-    toggle.connect_map(glib::clone!(@strong observer=>move |_|{
+    reflect
+}
+
+// All controls in a group read the same document. Keep one monitor while
+// the group is mapped and apply a single snapshot to every toggle.
+fn watch(group: &gtk::Box, checks: Vec<impl Fn(Options) + Clone + 'static>) {
+    let reflect = move || {
+        let prefs = options();
+        for check in &checks {
+            check(prefs);
+        }
+    };
+    let observer = Rc::new(Cell::new(None));
+    group.connect_map(glib::clone!(@strong observer=>move |_|{
         observer.set(thumbnail_settings::observe(KEY,reflect.clone()));
         reflect();
     }));
-    toggle.connect_unmap(move |_| {
+    group.connect_unmap(move |_| {
         if let Some(monitor) = observer.take() {
             monitor.cancel();
         }
@@ -160,6 +172,7 @@ impl Browser {
             browser.view.table.set_rubber_banding(prefs.drag_select);
             browser.show_drive_space(prefs.drive_space);
             browser.show_folder_sizes(prefs.folder_sizes);
+            browser.show_tags(prefs.tags);
             if browser.remember_views.replace(prefs.remember_views) != prefs.remember_views {
                 browser.restore_view();
             }
@@ -195,11 +208,12 @@ pub(super) fn view_memory(group: &gtk::Box) {
     if let Some(info) = error.accessible() {
         info.set_role(gtk::atk::Role::Alert);
     }
-    check(
+    let reflect = check(
         group, &error, Setting::RememberViews, "remember-views",
         "Remember Each Folder’s View",
         "Save layout, icon size and spacing for each folder. Turn this off to use one view everywhere without losing saved choices.",
     );
+    watch(group, vec![reflect]);
     group.add(&error);
 }
 
@@ -210,64 +224,55 @@ pub(super) fn panel() -> gtk::Box {
     if let Some(info) = error.accessible() {
         info.set_role(gtk::atk::Role::Alert);
     }
-    check(
-        &group,
-        &error,
+    let mut checks = Vec::new();
+    let mut add = |setting, id, title, help| {
+        checks.push(check(&group, &error, setting, id, title, help));
+    };
+    add(
         Setting::Split,
         "split",
         "Start in Split View",
         "Open new windows with two folders. Press F3 to toggle split view and F6 to switch panes.",
     );
-    check(
-        &group,
-        &error,
+    add(
         Setting::DriveSpace,
         "drive-space",
         "Show Drive Space",
         "Show available and total space for mounted local drives under Devices.",
     );
-    check(
-        &group,
-        &error,
+    add(
         Setting::FolderSizes,
         "folder-sizes",
         "Show Folder Sizes",
         "Show totals in Details and Tiles, including hidden files and subfolders on local drives. Reuse totals until contents change.",
     );
-    check(
-        &group,
-        &error,
+    add(
         Setting::DragSelect,
         "drag-select",
         "Drag to Select Files",
         "Drag across empty space to select several files. Drag a selected item to move or copy the group.",
     );
-    check(
-        &group,
-        &error,
+    add(
         Setting::EditImages,
         "edit-images",
         "Enable Image Editing",
         "Edit and draw on PNG or JPEG images in the larger preview. Save the still image from a Motion Photo or Ultra HDR JPEG as a copy.",
     );
-    check(&group,&error,Setting::Archives,"archives","Browse Archives on Open",
+    add(Setting::Archives,"archives","Browse Archives on Open",
         "Open supported ZIP and TAR files in Lumen. Open With still lets you choose another application.");
-    check(
-        &group,
-        &error,
+    add(
         Setting::AppImages,
         "appimages",
         "Review AppImages on Open",
         "Ask before running an AppImage. Turn this off to use Open With instead. Run AppImage… always asks for confirmation.",
     );
-    check(
-        &group,
-        &error,
+    add(
         Setting::Tags,
         "tags",
         "Show Color Tags",
         "Show tag symbols beside file and folder names. Turning this off keeps your saved tags.",
     );
+    watch(&group, checks);
     group.add(&ui::paragraph(tr("Press F8 in Lumen to browse archives, rename files in batches, compare checksums, find duplicates or explore disk usage. Collect items from different folders on the file shelf."),"pref-help"));
     let actions = gtk::Grid::new();
     actions.set_column_homogeneous(true);
