@@ -1,11 +1,12 @@
 //! Each feature owns a small, independently versionable JSON file. The terminal,
 //! menu and widget editor never rewrite each other's settings or clipboard data.
+pub(crate) mod export;
 pub(crate) mod setup;
 
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     os::{
         fd::AsRawFd,
         unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -135,27 +136,73 @@ pub fn load_for<T: DeserializeOwned + Default>(id: u64, name: &str) -> T {
 }
 
 fn regular(path: &Path) -> io::Result<File> {
+    regular_with_len(path).map(|(file, _)| file)
+}
+
+fn regular_with_len(path: &Path) -> io::Result<(File, u64)> {
     // Opening a FIFO on the GTK thread could block startup indefinitely.
     let file = File::options()
         .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
         .open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(io::Error::other("Expected a regular settings file."));
     }
-    Ok(file)
+    Ok((file, metadata.len()))
 }
 
 pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
-    serde_json::from_reader(io::BufReader::new(regular(path)?)).map_err(io::Error::other)
+    read_limited(path, u64::MAX)
 }
 
-pub(crate) fn open_wallpaper(id: u64) -> io::Result<File> {
-    with_file(id, "wallpaper.svg", false, regular)
+/// Parse normal preferences directly from a contiguous slice. Keep the
+/// original streaming path for large histories without a size cap.
+pub(crate) fn read_limited<T: DeserializeOwned>(path: &Path, limit: u64) -> io::Result<T> {
+    const SLICE_LIMIT: u64 = 2 * 1024 * 1024;
+    let (file, len) = regular_with_len(path)?;
+    if len > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    if len > SLICE_LIMIT && limit == u64::MAX {
+        return serde_json::from_reader(io::BufReader::new(file)).map_err(io::Error::other);
+    }
+    // Profiles are replaced atomically. Check one extra byte on bounded
+    // reads to reject files that grow after the size check.
+    let mut input = file.take(len + 1);
+    let value = if len <= SLICE_LIMIT {
+        let mut bytes = Vec::with_capacity(len as usize + 1);
+        input.read_to_end(&mut bytes)?;
+        serde_json::from_slice(&bytes)
+    } else {
+        serde_json::from_reader(io::BufReader::new(&mut input))
+    }
+    .map_err(io::Error::other)?;
+    if input.limit() != 1 {
+        return Err(io::Error::other("Settings changed while reading."));
+    }
+    Ok(value)
 }
 
-pub(crate) fn save_wallpaper(id: u64, bytes: &[u8]) -> io::Result<()> {
-    with_file(id, "wallpaper.svg", true, |path| write_bytes(path, bytes))
+/// A display name from the compositor or a saved profile is never a
+/// filename component. Keep the original shared import in wallpaper.svg.
+fn wallpaper_file(connector: Option<&str>) -> String {
+    let Some(connector) = connector else {
+        return "wallpaper.svg".into();
+    };
+    let key = glib::compute_checksum_for_data(glib::ChecksumType::Sha256, connector.as_bytes())
+        .expect("GLib supports SHA-256");
+    format!("wallpaper-{key}.svg")
+}
+
+pub(crate) fn open_wallpaper(id: u64, connector: Option<&str>) -> io::Result<File> {
+    with_file(id, &wallpaper_file(connector), false, regular)
+}
+
+pub(crate) fn save_wallpaper(id: u64, connector: Option<&str>, bytes: &[u8]) -> io::Result<()> {
+    with_file(id, &wallpaper_file(connector), true, |path| {
+        write_bytes(path, bytes)
+    })
 }
 
 pub fn save<T: Serialize + ?Sized>(name: &str, value: &T) -> io::Result<()> {
@@ -219,6 +266,37 @@ pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn settings_parse_exact_payloads_and_reject_trailing_or_redirected_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("test.json");
+        let link = dir.path().join("linked.json");
+        symlink(&source, &link).unwrap();
+        for size in [0, 1024, 2 * 1024 * 1024 - 2, 2 * 1024 * 1024 + 1] {
+            let value = "a".repeat(size);
+            let mut json = serde_json::to_vec(&value).unwrap();
+            let len = json.len() as u64;
+            fs::write(&source, &json).unwrap();
+            assert_eq!(read_limited::<String>(&source, len).unwrap(), value);
+            assert!(read_limited::<String>(&source, len - 1).is_err());
+            assert!(read::<String>(&link).is_err());
+            json.extend_from_slice(b"\nfalse");
+            fs::write(&source, json).unwrap();
+            assert!(read::<String>(&source).is_err());
+        }
+    }
+
+    #[test]
+    fn wallpaper_copy_is_scoped_to_the_exact_connector() {
+        assert_eq!(wallpaper_file(None), "wallpaper.svg");
+        assert_ne!(wallpaper_file(Some("DP-1")), wallpaper_file(Some("DP-2")));
+        for name in ["../../outside", "/tmp/file", "🌄"] {
+            let file = wallpaper_file(Some(name));
+            assert_eq!(Path::new(&file).components().count(), 1);
+            assert!(file.starts_with("wallpaper-") && file.ends_with(".svg"));
+        }
+    }
 
     #[test]
     fn project_storage_pins_real_directories_below_the_config_root() {
