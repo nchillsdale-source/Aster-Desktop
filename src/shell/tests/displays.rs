@@ -65,8 +65,17 @@ fn preview_scale(shell: &Shell, percent: &str) -> gtk::Window {
         _ => panic!("unknown scale"),
     };
     combo.set_active(Some(index));
-    pump(85);
-    assert!(button(shell, "display-apply").is_sensitive());
+    // The selection is applied in an idle callback after GTK closes the
+    // combo menu. A software-rendered scale change can occupy several
+    // frames before that callback runs. Wait for this exact draft.
+    until(&format!("enable Apply for {percent}"), || {
+        named(shell, "display-scale")
+            .and_then(|w| w.downcast::<gtk::ComboBoxText>().ok())
+            .and_then(|c| c.active_text())
+            .as_deref()
+            == Some(percent)
+            && named(shell, "display-apply").is_some_and(|b| b.is_sensitive())
+    });
     click(shell, "display-apply");
     until("confirmation", || prompt(shell).is_some());
     pump(175);
