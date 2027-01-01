@@ -49,7 +49,7 @@ struct Selection {
     area: bool,
     cursor: bool,
     delay: u32,
-    fps: u32,
+    video: recording::Options,
 }
 
 pub(super) struct Tool {
@@ -355,6 +355,7 @@ impl Tool {
             &self.chooser.window,
             frame,
             choice.mode,
+            choice.video,
             move |frame, bounds| {
                 let Some(tool) = owner.upgrade().filter(|t| t.phase.get() == Phase::Select) else {
                     return;
@@ -425,10 +426,9 @@ impl Tool {
         let request = recording::Request {
             source: choice.id,
             cursor: choice.cursor,
-            fps: choice.fps,
+            options: choice.video,
             folder: destination(true),
-            crop: region.map(|(rect, _)| rect),
-            source_size: region.map(|(_, size)| size),
+            region,
         };
         let stop = self.stop.clone();
         let discard = self.discard.clone();
