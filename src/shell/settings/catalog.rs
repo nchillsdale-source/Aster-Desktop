@@ -5,6 +5,7 @@
 pub(super) enum Section {
     Panel,
     Start,
+    ThemeStudio,
     Wallpaper,
     LockScreen,
     Widgets,
@@ -101,6 +102,31 @@ pub(in crate::shell) struct Entry {
 
 use Section::*;
 
+impl Entry {
+    /// Shorter labels keep the sidebar and index legible on a laptop.
+    /// Search also recognizes them, including translated versions.
+    pub(super) fn sidebar_label(&self) -> &'static str {
+        match self.section {
+            Windows => "Windows",
+            Effects => "Effects",
+            Compatibility => "Compatibility",
+            Updates => "Updates",
+            _ => self.label,
+        }
+    }
+
+    pub(super) fn index_summary(&self) -> &'static str {
+        match self.section {
+            WindowTools => "Groups, tabs, pins and undo",
+            Wallpaper => "Dynamic scenes by display",
+            Help => "Guide and setup",
+            System => "Tasks and graphs",
+            Updates => "RPM and Safe Mode",
+            _ => self.summary,
+        }
+    }
+}
+
 #[rustfmt::skip]
 pub(in crate::shell) const ENTRIES: &[Entry] = &[
     Entry { section: Panel, id: "panel", label: "Taskbar & Dock", group: 0, icon: "aster-taskbar",
@@ -109,9 +135,12 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
     Entry { section: Start, id: "start", label: "Start Menu", group: 0, icon: "aster-start",
         summary: "App views, folders and menu layout", scope: "This Workspace", effect: "Applies Immediately",
         terms: "apps launcher list grid compact spacing favorite search accent color pin open to default view views by app type folders app folders grouped categories alphabetical a z a–z a-z first letter letters index all apps favorites orden alfabético por tipo de aplicación carpetas categorías favoritas letras vista inicio primera letra todas las aplicaciones" },
+    Entry { section: ThemeStudio, id: "theme-studio", label: "Theme Studio", group: 0, icon: "aster-theme",
+        summary: "Colors, glass and window decorations", scope: "This Profile", effect: "Apply to use",
+        terms: "theme studio themes appearance theme editor import export share save presets base accent color colour colours palette position efectos de cristal acento color de fondo importar exportar guardar tint glass glass effects frosted blur background blur transparency reflection reflections shadows shadow window decorations window controls title bar height titlebar button style placement buttons classic left right round colored corners radius minimize maximize close apariencia estudio de temas tema colores cristal vidrio desenfoque transparencia reflejos sombras decoraciones de ventana barra de título titulo altura de la barra estilo clásico redondo botones izquierda derecha cerrar maximizar minimizar esquinas radio" },
     Entry { section: Wallpaper, id: "wallpaper", label: "Wallpaper", group: 0, icon: "aster-wallpaper",
-        summary: "Background, motion and speed", scope: "This Workspace", effect: "Applies Immediately",
-        terms: "animated background svg motion smooth animation frames fps refresh rate dusk night plain northlight emberfall tidelight starveil jellylight cindergrove prismflow sunspoke overtone umbra still cartoon cartoony abstract glass future futuristic hyper realistic sci-fi space ocean alpine mountains cat fondo animado abstracto espacio pantalla pausa pause scale" },
+        summary: "Dynamic scenes and per-display backgrounds", scope: "This Workspace", effect: "Applies Immediately",
+        terms: "dynamic wallpapers per monitor per display backgrounds monitor wallpaper display wallpaper multiple screens connector output changing skies lighting time of day weather sunrise sunset night sky clouds rain fog snow scenery daybreak breakwater daylight fondo pantalla monitor pantallas fondos dinámicos dinámico dinamico clima iluminación iluminacion atardecer amanecer nieve lluvia animated background svg motion smooth animation frames fps refresh rate dusk night plain northlight emberfall tidelight starveil jellylight cindergrove prismflow sunspoke overtone umbra still cartoon cartoony abstract glass future futuristic hyper realistic sci-fi space ocean alpine mountains cat fondo animado abstracto espacio pantalla pausa pause scale" },
     Entry { section: LockScreen, id: "lock-screen", label: "Lock Screen", group: 0, icon: "aster-lock",
         summary: "Wallpaper and unlock prompts", scope: "Aster Login", effect: "Next lock",
         terms: "background wallpaper picture image photo screen lock unlock fingerprint finger print scanner reader swipe touch password keyboard layout security biometric huella digital escáner lector biométrico bloqueo desbloqueo pantalla fondo imagen foto contraseña teclado" },
@@ -129,7 +158,7 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         terms: "window groups link move together minimize restore combine window tabs tabbed frame stack separate pin pinned always on top desktop undo last position resize group herramientas grupos pestañas de ventanas fijar siempre encima deshacer escritorio" },
     Entry { section: Effects, id: "effects", label: "Desktop Effects", group: 0, icon: "aster-effects",
         summary: "Wobbly windows, opacity and animations", scope: "This Profile", effect: "Applies Immediately",
-        terms: "window renderer gpu opengl es cairo software rendering renderizador de ventanas window effects wobble wobbly windows strength damping bounce spring drag dragging and drop moving opacity transparency transparent minimize maximize restore restoring minimized unminimize zoom fade slide transition duration speed animations motion efectos de escritorio al ventanas gelatinosas elásticas elasticas arrastrar mover opacidad transparencia intensidad amortiguación amortiguacion rebote minimizar maximizar restaurar minimizadas fundido deslizar duración duracion animaciones" },
+        terms: "workspace workspaces workspace transitions project switching switcher alt tab alt+tab alt+shift+tab window switching transition transitions animations animated espacios de trabajo proyectos cambio cambiar animación animacion transiciones alternar ventanas window renderer gpu opengl es cairo software rendering renderizador de ventanas window effects wobble wobbly windows strength damping bounce spring drag dragging and drop moving opacity transparency transparent minimize maximize restore restoring minimized unminimize zoom fade slide transition duration speed animations motion efectos de escritorio al ventanas gelatinosas elásticas elasticas arrastrar mover opacidad transparencia intensidad amortiguación amortiguacion rebote minimizar maximizar restaurar minimizadas fundido deslizar duración duracion animaciones" },
     Entry { section: Displays, id: "displays", label: "Displays", group: 1, icon: "aster-displays",
         summary: "Layout, scale and refresh rate", scope: "Aster Session", effect: "Try Before Keeping",
         terms: "monitor display layout output arrangement fractional scale resolution rotation rotate orientation orientación rotación rotacion girar pantalla escala resolución resolucion frecuencia refresh hz primary vrr variable refresh rate adaptive sync adaptivesync freesync g sync gsync display flicker flickering screen static parpadeo interferencias frecuencia de actualización variable sincronización adaptativa" },
@@ -150,7 +179,7 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         terms: "bluetooth pair nearby wireless connect headphones devices" },
     Entry { section: Portals, id: "portals", label: "Screen Sharing", group: 2, icon: "aster-share",
         summary: "Screenshots, video recording and sharing", scope: "Aster Session", effect: "",
-        terms: "screen share cast capture picture in picture pip floating view float live video area imagen en imagen vista flotante screenshot screenshots print screen printscreen snip area window region draw annotate markup mark up pen arrow rectangle crop record video recording recorder screencast screencasts webm fps frame rate pointer mouse cursor timer delay permission privacy portal wayland pipewire captura capturas pantalla imprimir grabar grabación grabacion vídeo video dibujar recortar anotar lápiz lapiz puntero cursor retardo" },
+        terms: "screen share cast capture picture in picture pip floating view float live video area imagen en imagen vista flotante screenshot screenshots print screen printscreen snip area window region draw annotate markup mark up pen arrow rectangle crop record video recording recorder screencast screencasts webm recording quality video quality smaller file balanced high detail compression bitrate output resolution recording scale 100% 75% 50% fps frame rate 15 24 30 60 fps 60fps calidad de grabación calidad de grabacion calidad de vídeo calidad de video escala de grabación resolución resolucion fotogramas por segundo compresión compresion tamaño detalle pointer mouse cursor timer delay permission privacy portal wayland pipewire captura capturas pantalla imprimir grabar grabación grabacion vídeo video dibujar recortar anotar lápiz lapiz puntero cursor retardo" },
     Entry { section: Mouse, id: "mouse", label: "Mouse", group: 3, icon: "aster-mouse",
         summary: "Pointer speed, buttons and scrolling", scope: "Aster Session", effect: "",
         terms: "mouse mice pointer cursor movement speed sensitivity acceleration accelerate adaptive flat smoothing smooth jitter swap buttons primary secondary left right handed click reverse natural scrolling scroll wheel trackball ratón raton puntero velocidad aceleración aceleracion sensibilidad suavizado invertir intercambiar botones derecho izquierdo zurdo clic desplazamiento rueda" },
@@ -168,7 +197,7 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         terms: "spanish english region localization idioma español time date first day of week 12 24 hour format calendar event alarm task AM PM schedule calendario alarma hora" },
     Entry { section: DefaultApps, id: "default-apps", label: "Default Apps", group: 4, icon: "aster-apps",
         summary: "Web links, mail, files and folders", scope: "Your Account", effect: "",
-        terms: "applications browser email text PDF open with file associations video audio image mime editor manager preferred programs default" },
+        terms: "applications browser email text PDF open with file associations video audio image mime editor manager preferred programs default file manager show in folder reveal download downloads brave mostrar en carpeta descargas gestor de archivos" },
     Entry { section: StartupApps, id: "startup-apps", label: "Startup Manager", group: 4, icon: "aster-startup",
         summary: "Apps that open at sign-in", scope: "Aster Login", effect: "Next Sign-In",
         terms: "startup applications app launch programs automatically autostart auto start enable disable on boot login sign in sign-in session open at logon manage inicio automático arranque aplicaciones al iniciar sesión programas" },
@@ -218,8 +247,34 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         summary: "Packages and safe mode", scope: "This Profile", effect: "",
         terms: "signed updates releases rpm safe start mode recovery rollback downgrade package signature key upgrade version" },
 ];
-/// Search only this public catalog. Never probe a radio, read a project,
-/// create the matching controls, or open a file while the user is typing.
+
+/// Settings supports English and Spanish independently of the host locale.
+/// Fold case and vowel accents at the primary sort level. Spanish ñ follows
+/// n (including names starting with "nz") and precedes o.
+pub(super) fn alphabetic_key(label: &str) -> Vec<u32> {
+    glib::normalize(glib::casefold(label), glib::NormalizeMode::DefaultCompose)
+        .chars()
+        .map(|ch| {
+            let base = match ch {
+                'á' => 'a',
+                'é' => 'e',
+                'í' => 'i',
+                'ó' => 'o',
+                'ú' | 'ü' => 'u',
+                'ñ' => 'n',
+                _ => ch,
+            };
+            u32::from(base) * 2 + u32::from(ch == 'ñ')
+        })
+        .collect()
+}
+
+pub(super) fn groups() -> Vec<(usize, &'static Group)> {
+    let mut groups: Vec<_> = GROUPS.iter().enumerate().collect();
+    groups.sort_by_cached_key(|(_, group)| alphabetic_key(crate::locale::tr(group.label)));
+    groups
+}
+
 fn tokens(text: &str) -> String {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -240,36 +295,85 @@ pub(in crate::shell) fn keyword(terms: &str, word: &str) -> bool {
     })
 }
 
+struct SearchText {
+    entry: &'static Entry,
+    label: String,
+    alias: String,
+    summary: String,
+    group: String,
+}
+
+impl SearchText {
+    fn new(entry: &'static Entry) -> Self {
+        // Keep English discoverable for people following setup guides even
+        // while the locale is different. Only static interface text is translated.
+        let searchable = |value: &str| {
+            let local = crate::locale::tr(value);
+            if local == value {
+                tokens(value)
+            } else {
+                tokens(&format!("{local} {value}"))
+            }
+        };
+        let mut summary = searchable(entry.summary);
+        if entry.index_summary() != entry.summary {
+            summary.push(' ');
+            summary.push_str(&searchable(entry.index_summary()));
+        }
+        Self {
+            entry,
+            label: searchable(entry.label),
+            alias: if entry.sidebar_label() != entry.label {
+                searchable(entry.sidebar_label())
+            } else {
+                String::new()
+            },
+            summary,
+            group: searchable(GROUPS[entry.group].label),
+        }
+    }
+}
+
+/// Search only static interface text. Build it once per language, so a
+/// live language change also works in an already-open Settings window.
+fn index() -> &'static [SearchText] {
+    use std::sync::OnceLock;
+    static ENGLISH: OnceLock<Vec<SearchText>> = OnceLock::new();
+    static SPANISH: OnceLock<Vec<SearchText>> = OnceLock::new();
+    let cache = if crate::locale::spanish() {
+        &SPANISH
+    } else {
+        &ENGLISH
+    };
+    cache.get_or_init(|| ENTRIES.iter().map(SearchText::new).collect())
+}
+
+/// Never probe a radio, read a project, create the matching controls,
+/// or open a file while the user is typing.
 pub(super) fn results(query: &str) -> Vec<&'static Entry> {
     let mut words = tokens(query);
+    if words.is_empty() {
+        return Vec::new();
+    }
     // A–Z is the name of one view. Single-letter matches otherwise make
     // unrelated page titles (e.g. Snap Zones) outrank the view itself.
     if words == "a z" {
         words = "alphabetical".to_owned();
     }
-    // Keep English discoverable for people following setup guides even
-    // while the locale is different. Only static interface text is translated.
-    let searchable = |value: &str| {
-        let local = crate::locale::tr(value);
-        if local == value {
-            tokens(value)
-        } else {
-            tokens(&format!("{local} {value}"))
-        }
-    };
     let mut ranked = Vec::new();
-    if words.is_empty() {
-        return Vec::new();
-    }
-    for entry in ENTRIES {
-        let label = searchable(entry.label);
-        let summary = searchable(entry.summary);
-        let group = searchable(GROUPS[entry.group].label);
+    for SearchText {
+        entry,
+        label,
+        alias,
+        summary,
+        group,
+    } in index()
+    {
         let mut rank = 0;
         let matches = words.split_whitespace().all(|word| {
-            let weight = if label.starts_with(word) {
+            let weight = if label.starts_with(word) || alias.starts_with(word) {
                 12
-            } else if label.contains(word) {
+            } else if label.contains(word) || alias.contains(word) {
                 9
             } else if summary.contains(word) {
                 6
@@ -289,9 +393,11 @@ pub(super) fn results(query: &str) -> Vec<&'static Entry> {
             if words.contains(' ') && entry.terms.contains(&words) {
                 rank += 5;
             }
-            ranked.push((rank, entry));
+            ranked.push((rank, *entry));
         }
     }
+    // The static catalog breaks relevance ties. For instance, GPU
+    // temperature should still prefer System Monitor over Gaming.
     ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     ranked.into_iter().map(|(_, entry)| entry).collect()
 }
@@ -299,6 +405,47 @@ pub(super) fn results(query: &str) -> Vec<&'static Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alphabetical_navigation_obeys_ui_labels_and_spanish_accents() {
+        let mut labels = [
+            "Páginas",
+            "Ñandú",
+            "Énfasis",
+            "Aplicación",
+            "Nube",
+            "óptica",
+            "entorno",
+            "pantalla",
+        ];
+        labels.sort_by_cached_key(|s| alphabetic_key(s));
+        assert_eq!(
+            labels,
+            [
+                "Aplicación",
+                "Énfasis",
+                "entorno",
+                "Nube",
+                "Ñandú",
+                "óptica",
+                "Páginas",
+                "pantalla"
+            ]
+        );
+        assert_eq!(alphabetic_key("U\u{308}NICO"), alphabetic_key("único"));
+        assert_eq!(
+            groups().into_iter().map(|(_, g)| g.id).collect::<Vec<_>>(),
+            [
+                "apps",
+                "connections",
+                "desktop",
+                "devices",
+                "input",
+                "projects",
+                "system"
+            ]
+        );
+    }
 
     #[test]
     fn every_page_is_reachable_by_id_and_title() {
@@ -314,12 +461,44 @@ mod tests {
     }
 
     #[test]
+    fn visible_short_forms_are_searchable() {
+        for entry in ENTRIES {
+            for query in [entry.sidebar_label(), entry.index_summary()] {
+                assert!(
+                    results(query).iter().any(|hit| hit.id == entry.id),
+                    "{query} missed {}",
+                    entry.id
+                );
+            }
+        }
+        assert_eq!(results("Windows")[0].id, "windows");
+        assert_eq!(results("Dynamic scenes by display")[0].id, "wallpaper");
+    }
+
+    #[test]
     fn matches_purpose_and_spelling_across_categories() {
         for (query, target) in [
             ("auTo-hide", "panel"),
             ("rotación", "displays"),
             ("show launched apps", "panel"),
             ("dock font", "panel"),
+            ("theme studio", "theme-studio"),
+            ("color de acento", "theme-studio"),
+            ("efectos de cristal", "theme-studio"),
+            ("button position", "theme-studio"),
+            ("base color", "theme-studio"),
+            ("importar tema", "theme-studio"),
+            ("glass effects", "theme-studio"),
+            ("blur", "theme-studio"),
+            ("corner radius", "theme-studio"),
+            ("title bar height", "theme-studio"),
+            ("decoraciones de ventana", "theme-studio"),
+            ("dynamic wallpapers", "wallpaper"),
+            ("per-monitor wallpaper", "wallpaper"),
+            ("fondos dinámicos", "wallpaper"),
+            ("workspace transitions", "effects"),
+            ("Alt+Tab animations", "effects"),
+            ("Alt+Shift+Tab", "effects"),
             ("lock screen", "lock-screen"),
             ("fingerprint scanner", "lock-screen"),
             ("lock wallpaper", "lock-screen"),
@@ -371,6 +550,11 @@ mod tests {
             ("drag to select", "lumen"),
             ("print screen", "portals"),
             ("screen recording", "portals"),
+            ("video recording quality", "portals"),
+            ("recording scale", "portals"),
+            ("60 fps", "portals"),
+            ("calidad de grabación", "portals"),
+            ("escala de grabación", "portals"),
             ("mark up screenshots", "portals"),
             ("grabar pantalla", "portals"),
             ("multiple selection", "lumen"),
@@ -442,6 +626,10 @@ mod tests {
             ("batch rename", "lumen"),
             ("disk usage", "lumen"),
             ("find duplicates", "lumen"),
+            ("show in folder", "default-apps"),
+            ("Brave downloads", "default-apps"),
+            ("descargas", "default-apps"),
+            ("file manager", "default-apps"),
             ("file shelf", "lumen"),
             ("color tags", "lumen"),
             ("extract zip", "lumen"),
@@ -516,6 +704,9 @@ mod tests {
                 "{query}"
             );
         }
+        assert!(results("mostrar en carpeta")
+            .iter()
+            .any(|e| e.id == "default-apps"));
         assert!(results(" ! ").is_empty());
         assert_eq!(
             results("lumen")
