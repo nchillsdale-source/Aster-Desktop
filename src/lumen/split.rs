@@ -162,7 +162,7 @@ impl Browser {
         let other = self.peer().unwrap_or_else(|| {
             let other = Self::make_pane(
                 &window,
-                self.folder(),
+                Place::at(self.folder()),
                 self.prefs.borrow().clone(),
                 self.frame.clone(),
                 self.operations.clone(),
@@ -175,6 +175,14 @@ impl Browser {
         });
         let opening = !self.is_split();
         self.frame.divided.set(opening);
+        // Only the outside footer corners meet the window frame. A
+        // single pane can be either child, with its sibling hidden.
+        let columns = self.frame.columns.style_context();
+        if opening {
+            columns.add_class("split");
+        } else {
+            columns.remove_class("split");
+        }
         view::state(&self.frame.dual, opening);
         let title = if opening {
             tr("Close Other Pane · F3")
