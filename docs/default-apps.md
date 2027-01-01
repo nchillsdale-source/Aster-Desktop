@@ -24,6 +24,14 @@ For example, to open PNGs in a different viewer while keeping your current JPEG 
 
 Choosing a browser leaves saved HTML associations alone. Changing folders affects external requests to open a directory. Opening a folder inside Lumen still navigates within that window.
 
+## Show in folder
+
+When Lumen is the default **File Manager** in an Aster login, **Show in folder** in Brave and other apps opens the containing folder and selects the download. You can use the same command with Lumen closed. To change the handler, look for **Show in folder** in Settings and review **File Manager**.
+
+Try it with a completed download. In Brave, open Downloads with **Ctrl+J**, then choose **Show in folder**. Aster opens the containing directory and highlights the item. If the requested file is hidden, Lumen can select it without revealing unrelated hidden files.
+
+Apps send this request through a shared service called `org.freedesktop.FileManager1`. Aster releases it when another file manager becomes the default or you sign out. If another file manager already holds the service, it can keep handling requests until it exits. Running the Aster preview or opening Lumen on another desktop leaves that desktop’s service alone.
+
 ## Missing apps or changes
 
 - Click **Refresh** after installing an app or changing preferences elsewhere. Aster uses [GIO’s recommended handlers](https://docs.gtk.org/gio/type_func.AppInfo.get_recommended_for_type.html) and checks for a visible, installed desktop entry that declares the type and accepts the correct file or URI argument. Hidden entries and arbitrary commands are excluded. An installed `io.asterdesktop.Lumen.desktop` is also eligible before the MIME cache refreshes.
