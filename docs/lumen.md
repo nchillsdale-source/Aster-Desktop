@@ -4,6 +4,8 @@ Lumen is Aster’s file manager for Wayland. Click **Files**, right-click empty 
 
 In the windowed preview, focus Aster first. If Plasma handles **Super+E**, use **Ctrl+Alt+E** or the Files button. In nested Aster, the compositor handles both shortcuts.
 
+In an Aster login, choose **Show in folder** beside a browser download to open its folder and select the file in Lumen. This follows your [File Manager setting](default-apps.md#show-in-folder). If a request spans several pages, use **Ctrl+Tab** to switch between them. If the download is a hidden file, Lumen shows that item without changing your **Hidden Files** preference.
+
 ## Open a standalone window
 
 From the Aster directory in a Wayland session, run any of these commands.
@@ -238,6 +240,8 @@ If isolation, a codec or a helper is missing, the affected preview may show file
 
 **Motion Photos and Ultra HDR JPEGs.** When Lumen recognizes an embedded video or HDR gain map, **Edit** opens the full-resolution still. Look for **Still photo** beside the dimensions. Both **Ctrl+S** and **Ctrl+Shift+S** open **Save As…**. The new PNG or JPEG contains your edits. The motion clip, HDR data and camera metadata stay in the original.
 
+If replacing the original could change who can read the image, Lumen asks you to use **Save As…**. This includes files with extra access permissions and folders that assign them to new files. Check the copy’s permissions before sharing it.
+
 Lumen saves at the edited image dimensions even when the picture is zoomed out. **Saving removes metadata and recompresses JPEGs.** Use a copy if you want to keep the original camera data or quality.
 
 Editing supports 8-bit still images in PNG and JPEG files up to 64 MiB, 24 million pixels and 16,384 pixels per side. Animated images and sequences of separate photos are unsupported. To hide the editor, turn off **Enable Image Editing** in [File Tools settings](settings.md#set-lumen-defaults).
@@ -247,6 +251,8 @@ Editing supports 8-bit still images in PNG and JPEG files up to 64 MiB, 24 milli
 1. Select items, then **Copy** or **Cut**. Open the destination and press **Ctrl+V** to paste in the current folder. To target a folder without opening it, right-click it and choose **Paste into Folder**.
 2. Drops from other apps can copy files. For a move, use Cut and Paste. Review the paths for a cut from another app or a move dragged between Lumen views. A changed Lumen cut item must be selected again.
 3. If a name is taken, **Keep Both** adds a number, **Skip** leaves that item alone and **Cancel** stops the batch. You can apply a choice to remaining conflicts. Each window runs one batch at a time. Cancelling leaves completed items in place. Check **Details** for individual problems.
+
+If a selected item or its destination changes while you work, Lumen may stop the operation. Press **F5**, check the names and select the items again. This check covers Rename, Trash, creating files and folders, Paste destinations and drags between loaded Lumen views. Other apps provide file paths, so Lumen cannot check what their original selection looked like.
 
 Lumen accepts local file lists from KDE and GNOME, up to 16,384 entries and 4 MiB of list data. **Copy Path** copies text. Plain file URI lists without a cut marker request a copy. Recursive copies preserve links themselves and refuse special files and mounted subtrees.
 
