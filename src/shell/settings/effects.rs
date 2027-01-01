@@ -3,7 +3,7 @@
 //! becoming a stream of file writes and compositor requests.
 use crate::{
     accessibility,
-    effects::{self, Effects, Maximize, Minimize},
+    effects::{self, Effects, Maximize, Minimize, SwitchStyle, Switching},
     locale::tr,
     shell::Shell,
     ui::{self, preferences as pref},
@@ -16,6 +16,14 @@ use std::{
 };
 
 const RESTORE_HINT: &str = "Restoring from the taskbar or Dock uses the Maximize effect.";
+const SWITCH_HINT: &str =
+    "Animate project wallpapers and the Alt+Tab indicator. Gaming Mode pauses both.";
+const STYLES: [(SwitchStyle, &str); 4] = [
+    (SwitchStyle::Off, "Off"),
+    (SwitchStyle::Zoom, "Zoom"),
+    (SwitchStyle::Fade, "Fade"),
+    (SwitchStyle::Slide, "Slide"),
+];
 
 struct Controls {
     enabled: gtk::CheckButton,
@@ -27,25 +35,32 @@ struct Controls {
     minimize: Vec<(Minimize, gtk::RadioButton)>,
     maximize: Vec<(Maximize, gtk::RadioButton)>,
     duration: gtk::Scale,
+    switches: gtk::Box,
+    workspace: Vec<(SwitchStyle, gtk::RadioButton)>,
+    alt_tab: Vec<(SwitchStyle, gtk::RadioButton)>,
+    switch_duration: gtk::Scale,
     reset: gtk::Button,
     warning: gtk::Label,
     draft: Cell<Effects>,
+    switching: Cell<Switching>,
     pending: RefCell<Option<glib::SourceId>>,
 }
 
 impl Controls {
     /// The saved choices and the effective settings differ during Reduce
     /// Motion. Show what will resume when that preference is turned off.
-    fn reflect(&self, value: Effects) {
+    fn reflect(&self, value: Effects, switching: Switching) {
         // Set the model first. Signals emitted while updating the controls
         // then see an unchanged value and cannot trigger another save.
         self.draft.set(value);
+        self.switching.set(switching);
         self.enabled.set_active(value.enabled);
         self.wobble.set_active(value.wobble);
         self.strength.set_value(value.strength.into());
         self.damping.set_value(value.damping.into());
         self.opacity.set_value(value.opacity.into());
         self.duration.set_value(value.duration_ms.into());
+        self.switch_duration.set_value(switching.duration_ms.into());
         for (style, button) in &self.minimize {
             if *style == value.minimize {
                 button.set_active(true);
@@ -56,6 +71,16 @@ impl Controls {
                 button.set_active(true);
             }
         }
+        for (options, selected) in [
+            (&self.workspace, switching.workspace),
+            (&self.alt_tab, switching.alt_tab),
+        ] {
+            for (style, button) in options {
+                if *style == selected {
+                    button.set_active(true);
+                }
+            }
+        }
 
         let motion = value.enabled && !accessibility::reduce_motion();
         self.opacity.set_sensitive(value.enabled);
@@ -63,9 +88,12 @@ impl Controls {
         self.strength.set_sensitive(motion && value.wobble);
         self.damping.set_sensitive(motion && value.wobble);
         self.animations.set_sensitive(motion);
+        self.switches.set_sensitive(motion);
+        self.switch_duration.set_sensitive(switching.animated());
         self.duration
             .set_sensitive(value.minimize != Minimize::Off || value.maximize != Maximize::Off);
-        self.reset.set_sensitive(value != Effects::default());
+        self.reset
+            .set_sensitive(value != Effects::default() || switching != Switching::default());
     }
 
     fn status(&self, saved: bool) {
@@ -85,18 +113,31 @@ impl Controls {
             id.remove();
         }
         let next = self.draft.get();
-        let saved = next == effects::preferences() || effects::save(next);
-        self.reflect(effects::preferences());
+        let saved = effects::save_choices(next, self.switching.get());
+        self.reflect(effects::preferences(), effects::switching());
         self.status(saved);
     }
 
     fn edit(self: &Rc<Self>, slider: bool, change: impl FnOnce(&mut Effects)) {
         let mut next = self.draft.get();
         change(&mut next);
-        if next == self.draft.get() || !self.enabled.is_mapped() {
+        self.update(slider, next, self.switching.get());
+    }
+
+    fn edit_switching(self: &Rc<Self>, slider: bool, change: impl FnOnce(&mut Switching)) {
+        let mut next = self.switching.get();
+        change(&mut next);
+        self.update(slider, self.draft.get(), next);
+    }
+
+    fn update(self: &Rc<Self>, slider: bool, next: Effects, switching: Switching) {
+        if (next == self.draft.get() && switching == self.switching.get())
+            || !self.enabled.is_mapped()
+        {
             return;
         }
         self.draft.set(next);
+        self.switching.set(switching);
         if !slider {
             // Selecting a style or pressing Reset commits any edits together.
             self.commit();
@@ -163,7 +204,7 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     let tip = if shell.nested {
         "Try dragging, minimizing or maximizing this window."
     } else {
-        "Try dragging this window. In the windowed preview, effects apply only to Aster tools."
+        "This preview animates Aster tools and project wallpapers. Your desktop handles Alt+Tab."
     };
     let (enabled, help) = super::toggle("effects-enabled", "Enable Desktop Effects", tip);
     top.pack_start(&enabled, true, true, 0);
@@ -216,6 +257,8 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     let drag = group("While Dragging", opaque);
     let animations = group("Window Animations", RESTORE_HINT);
     let value = effects::preferences();
+    let switches = group("Switching", SWITCH_HINT);
+    let switching = effects::switching();
     let form = Rc::new_cyclic(|weak: &Weak<Controls>| {
         let slider = |group: &gtk::Box,
                       id: &str,
@@ -303,6 +346,26 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
         );
         page.add(&drag);
         page.add(&animations);
+        let workspace = styles(&switches, "Workspace", "workspace", STYLES);
+        let alt_tab = styles(&switches, "Alt+Tab", "alt-tab", STYLES);
+        let weak = weak.clone();
+        let switch_duration = pref::slider(
+            &switches,
+            tr("Duration"),
+            80..=500,
+            10,
+            switching.duration_ms.into(),
+            " ms",
+            move |ms| {
+                if let Some(form) = weak.upgrade() {
+                    form.edit_switching(true, |prefs| prefs.duration_ms = ms as u16);
+                }
+            },
+        );
+        switch_duration.set_widget_name("effects-switch-duration");
+        switch_duration.set_height_request(44);
+        ui::accessible_name(&switch_duration, tr("Switching duration"));
+        page.add(&switches);
         Controls {
             enabled,
             wobble,
@@ -313,9 +376,14 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
             minimize,
             maximize,
             duration,
+            switches,
+            workspace,
+            alt_tab,
+            switch_duration,
             reset,
             warning,
             draft: Cell::new(value),
+            switching: Cell::new(switching),
             pending: RefCell::default(),
         }
     });
@@ -337,14 +405,24 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
             if b.is_active() { form.edit(false, |p| p.maximize = style); }
         }));
     }
+    for &(style, ref button) in &form.workspace {
+        button.connect_toggled(glib::clone!(@weak form => move |b| {
+            if b.is_active() { form.edit_switching(false, |prefs| prefs.workspace = style); }
+        }));
+    }
+    for &(style, ref button) in &form.alt_tab {
+        button.connect_toggled(glib::clone!(@weak form => move |b| {
+            if b.is_active() { form.edit_switching(false, |prefs| prefs.alt_tab = style); }
+        }));
+    }
     form.reset
         .connect_clicked(glib::clone!(@weak form => move |_| {
-            form.edit(false, |p| *p = Effects::default());
+            form.update(false, Effects::default(), Switching::default());
         }));
     // The page owns this controller. Every control and deferred callback
     // points back weakly, including while Settings is minimized or closed.
     page.connect_map(glib::clone!(@weak form => move |_| {
-        form.reflect(effects::preferences());
+        form.reflect(effects::preferences(), effects::switching());
         form.status(true);
     }));
     accessibility::observe_motion(
@@ -364,7 +442,7 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
             }
             // A slider write may be pending. Keep the draft, and only change
             // which controls are available under the current policy.
-            form.reflect(form.draft.get());
+            form.reflect(form.draft.get(), form.switching.get());
         }),
     );
     page.connect_unmap(move |_| {
