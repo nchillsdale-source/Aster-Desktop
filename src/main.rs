@@ -2,6 +2,7 @@
 //! Commands sent to an existing instance reuse its widgets and terminal tabs.
 mod accessibility;
 mod agents;
+mod appearance;
 mod assistant;
 mod backups;
 mod calendar;
@@ -28,6 +29,7 @@ mod shortcuts;
 mod svg;
 mod tasks;
 mod terminal;
+mod text;
 mod tray;
 mod ui;
 mod widgets;
@@ -58,6 +60,8 @@ const STYLE: &str = concat!(
     include_str!("../assets/settings.css"),
     "\n",
     include_str!("../assets/panel.css"),
+    "\n",
+    include_str!("../assets/theme-studio.css"),
     "\n",
     include_str!("../assets/tasks.css"),
     "\n",
@@ -124,14 +128,14 @@ pub(crate) fn launch_view(
 
 fn create_shell(app: &gtk::Application) -> Rc<Shell> {
     lumen::keep_folder_cache(app);
+    lumen::file_manager::install(app);
     install_styles();
     let window: gtk::Window = gtk::ApplicationWindow::new(app).upcast();
     window.set_title("Aster Desktop");
     ui::window::native_size(&window, (1280, 800), (760, 560));
     let nested = std::env::var_os("ASTER_NESTED").is_some();
     if !nested {
-        let header = ui::window::native("Aster Desktop", "aster-logo", false);
-        window.set_titlebar(Some(&header));
+        ui::window::preview_titlebar(&window);
     }
     let shell = Shell::build(&window, nested);
     displays::watch_resume(&window);
@@ -215,8 +219,8 @@ fn main() -> glib::ExitCode {
         // connecting. It owns display rollback even if the GUI goes away.
         return crate::displays::preview_worker();
     }
-    if arg == "--files" || arg == "--lumen-tool" {
-        return lumen::run(arg == "--lumen-tool");
+    if matches!(arg.as_str(), "--files" | "--lumen-tool" | "--lumen-request") {
+        return lumen::run(&arg);
     }
     if arg == "--mcp" {
         // Do not initialize GTK, connect to Wayland or start a desktop
@@ -343,6 +347,7 @@ fn main() -> glib::ExitCode {
                         }
                         "screenshot" => shell.capture_screen(),
                         "stop-capture" => {
+                            shell.end_transitions();
                             shell.hide_performance_overlay();
                             portals::stop();
                         }
