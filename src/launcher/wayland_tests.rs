@@ -108,6 +108,14 @@ fn exercise(home: &Path) {
     let launcher = Launcher::new();
     let apps = launcher.catalog.snapshot();
     assert_eq!(apps.len(), 24, "NoDisplay and host apps must be excluded");
+    let indexed_app = apps.by_id("fixture-10.desktop").unwrap();
+    assert!(std::ptr::eq(
+        apps.for_window("FIXTURE-10").unwrap(),
+        indexed_app
+    ));
+    assert!(apps.by_id("fixture-10").is_none());
+    assert!(apps.by_id("FIXTURE-10.desktop").is_none());
+    assert!(apps.for_window("hidden").is_none());
     // The names starting with "Fixture 1" come before the other matches
     // "Fixture 01" and "Fixture 21". Retain order within each rank even
     // when the caller restricts the list to favorites.
@@ -129,7 +137,12 @@ fn exercise(home: &Path) {
 
     assert!(Rc::ptr_eq(&apps, &launcher.catalog.snapshot()));
     gio::AppInfoMonitor::get().emit_by_name::<()>("changed", &[]);
-    assert!(!Rc::ptr_eq(&apps, &launcher.catalog.snapshot()));
+    let updated = launcher.catalog.snapshot();
+    assert!(!Rc::ptr_eq(&apps, &updated));
+    assert!(!std::ptr::eq(
+        updated.for_window("fixture-10").unwrap(),
+        indexed_app
+    ));
 
     let closed = Rc::new(Cell::new(0));
     let close = Rc::new(glib::clone!(@strong closed => move || closed.set(closed.get() + 1)));
@@ -242,9 +255,49 @@ fn exercise(home: &Path) {
     }
     window.remove(&quick);
     settings_navigation(&launcher, &window);
-    window.close();
     workspace_round_trip(&launcher);
     folders::check(home);
+    stale_menu(home, &launcher, &window);
+    window.close();
+}
+
+fn stale_menu(home: &Path, launcher: &Launcher, window: &gtk::OffscreenWindow) {
+    let closed = Rc::new(Cell::new(0));
+    let view = launcher.quick(Rc::new(glib::clone!(@strong closed => move || {
+        closed.set(closed.get() + 1);
+    })));
+    show(window, &view);
+    let search = entry(&view);
+    let apps = home.join("data/applications");
+    search.set_text("fixture 23");
+    assert_eq!(selected(&view), "Fixture 23");
+    fs::remove_file(apps.join("fixture-23.desktop")).unwrap();
+    search.emit_activate();
+    assert_eq!(closed.get(), 0, "a removed app must not launch");
+    assert!(widgets(&view)
+        .iter()
+        .any(|widget| widget
+            .downcast_ref::<gtk::Label>()
+            .is_some_and(|label| label
+                .text()
+                .contains(crate::locale::tr("This app is no longer available.")))));
+
+    search.set_text("fixture 22");
+    assert_eq!(selected(&view), "Fixture 22");
+    let path = apps.join("fixture-22.desktop");
+    let command = fs::read_to_string(&path).unwrap();
+    fs::write(&path, command.replace("launched-22", "updated-22")).unwrap();
+    search.emit_activate();
+    assert_eq!(closed.get(), 1);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !home.join("updated-22").is_file() {
+        assert!(Instant::now() < deadline, "the new command did not run");
+        gtk::main_iteration_do(false);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!home.join("launched-22").exists());
+    assert!(!home.join("launched-23").exists());
+    window.remove(&view);
 }
 
 fn retired_rows(launcher: &Launcher, window: &gtk::OffscreenWindow) {
