@@ -166,9 +166,15 @@ impl Player {
         enabled: bool,
         report: impl Fn(&str) + 'static,
     ) -> Rc<Self> {
-        let (cache, frames) = match prepared.pixels {
-            Pixels::Layers(layers) => (Some(layers.into_cache()), None),
-            Pixels::Frame(first) => (None, Some(Frames::new(first.into_inner()))),
+        let (cache, frames, dirty) = match prepared.pixels {
+            Pixels::Layers(layers) => (Some(layers.into_cache()), None, false),
+            // Another editor may change fit while the worker is drawing.
+            // Recheck a baked bitmap on first map, even at the same size.
+            Pixels::Frame(first, fit) => (
+                None,
+                Some(Frames::new(first.into_inner())),
+                fit != playback.fit,
+            ),
         };
         let player = Rc::new(Self {
             view: gtk::Stack::new(),
@@ -186,7 +192,7 @@ impl Player {
             last_tick: Cell::new(0),
             period: Cell::new(1. / 60.),
             busy: Cell::new(false),
-            dirty: Cell::new(false),
+            dirty: Cell::new(dirty),
             failed: Cell::new(false),
             tick: RefCell::new(None),
             report: Box::new(report),
@@ -195,16 +201,7 @@ impl Player {
         player.view.set_hexpand(true);
         player.view.set_vexpand(true);
         player.cpu.connect_draw(glib::clone!(@weak player => @default-return glib::Propagation::Proceed, move |area,cr| {
-            let (w,h) = (area.allocated_width(),area.allocated_height());
-            let time = player.displayed.get();
-            let result = if let Some(cache) = &player.cache {
-                cache.borrow().paint(cr, time, w, h, player.playback.get().fit)
-            } else if let Some(frames) = &*player.frames.borrow() {
-                frames.paint(cr,w,h,time)
-            } else {Ok(())};
-            if let Err(err) = result {
-                if !player.failed.replace(true) { eprintln!("SVG drawing failed: {err}"); }
-            }
+            player.draw_cairo(cr, area.allocated_width(), area.allocated_height());
             glib::Propagation::Stop
         }));
         player.view.add(&player.cpu);
@@ -228,11 +225,39 @@ impl Player {
         player
     }
 
+    fn draw_cairo(&self, cr: &cairo::Context, width: i32, height: i32) {
+        if let Err(err) = self.paint_frame(cr, width, height) {
+            if !self.failed.replace(true) {
+                eprintln!("SVG drawing failed: {err}");
+            }
+        }
+    }
+
+    /// Also used for the outgoing workspace backdrop. Hardware players
+    /// already have CPU copies of the layers for context recovery. Reuse
+    /// them at the displayed timestamp without a readback from OpenGL.
+    pub(crate) fn paint_frame(
+        &self,
+        cr: &cairo::Context,
+        width: i32,
+        height: i32,
+    ) -> Result<(), cairo::Error> {
+        let time = self.displayed.get();
+        if let Some(cache) = &self.cache {
+            cache
+                .borrow()
+                .paint(cr, time, width, height, self.playback.get().fit)
+        } else if let Some(frames) = &*self.frames.borrow() {
+            frames.paint(cr, width, height, time)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Reuse validated scene data on another monitor. No screen capture,
     /// XML reparsing or per-monitor access to the original file is needed.
-    pub(crate) fn snapshot(&self) -> gtk::DrawingArea {
+    pub(crate) fn snapshot(&self, fit: super::Fit) -> crate::landscape::Backdrop {
         let scene = self.scene.clone();
-        let fit = self.playback.get().fit;
         let time = self.displayed.get();
         crate::landscape::snapshot(move |size| scene.render(time, size, fit).ok())
     }
@@ -267,7 +292,7 @@ impl Player {
         }
         self.graphics.replace(GraphicsStatus::waiting());
         let area = gpu::area(
-            glib::clone!(@weak self as player => @default-return gpu::Sample::Layers(Rc::default(), Vec::new()), move |w, h| {
+            glib::clone!(@weak self as player => @default-return gpu::Sample::Layers(Rc::default(), Rc::default()), move |w, h| {
                 let time = player.displayed.get();
                 if let Some(cache) = &player.cache {
                     let cache = cache.borrow();
@@ -309,6 +334,7 @@ impl Player {
                     gpu::State::Failed(reason) => player.fallback(reason),
                 }
             }),
+            glib::clone!(@weak self as player => move |cr, w, h| player.draw_cairo(cr, w, h)),
         );
         self.accelerated.set(Some(&area));
         self.view.add(&area);
@@ -737,12 +763,16 @@ fn wallpaper_frame_resize_coalesces_before_rasterizing() {
         );
         let scene = Arc::new(Scene::load(&source).unwrap());
         let prepared = Prepared {
-            pixels: Pixels::Frame(scene.render(0., (240, 160), Fit::Cover).unwrap()),
+            pixels: Pixels::Frame(
+                scene.render(0., (240, 160), Fit::Cover).unwrap(),
+                Fit::Cover,
+            ),
             scene,
             original: None,
         };
         let paused = Playback {
             paused: true,
+            fit: Fit::Contain,
             ..Playback::default()
         };
         let player = Player::new(prepared, paused, false, |message| panic!("{message}"));
@@ -770,6 +800,7 @@ fn wallpaper_frame_resize_coalesces_before_rasterizing() {
         };
         wait(&settled);
         let original = cached();
+        assert!(original.1 > 1, "the prepared fit was superseded before map");
         let (x, y) = original.0;
         for delta in 1..90 {
             let size = (x + delta, y);
@@ -824,7 +855,10 @@ fn wallpaper_pause_retains_static_and_blended_pixels() {
         );
         let scene = Arc::new(Scene::load(&xml).unwrap());
         let prepared = Prepared {
-            pixels: Pixels::Frame(scene.render(0., (360, 200), Fit::Cover).unwrap()),
+            pixels: Pixels::Frame(
+                scene.render(0., (360, 200), Fit::Cover).unwrap(),
+                Fit::Cover,
+            ),
             scene,
             original: None,
         };
