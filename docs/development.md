@@ -17,7 +17,7 @@ Try `./run --project .` to open this checkout, then `./run --agents` to use Agen
 
 ### Requirements
 
-The release target is **Fedora 45 x86-64**, with GTK 3.24, VTE 0.72 or newer (GTK 3, ABI 2.91), Wayland, GLib, Cairo, Pango and a current Rust toolchain. The [quick start](../README.md#try-it-on-plasma) lists the Fedora packages. Run `scripts/doctor --dev` for a read-only prerequisite check. Cargo downloads the locked dependencies on first use. With them cached, set `CARGO_NET_OFFLINE=true` to refuse network fetches.
+The release target is **Fedora 45 x86-64**, with GTK 3.24, VTE 0.72 or newer (GTK 3, ABI 2.91), Wayland, GLib, Cairo, Pango 1.50 or newer and a current Rust toolchain. The [quick start](../README.md#try-it-on-plasma) lists the Fedora packages. Run `scripts/doctor --dev` for a read-only prerequisite check. Cargo downloads the locked dependencies on first use. With them cached, set `CARGO_NET_OFFLINE=true` to refuse network fetches.
 
 - `./dev` prefers system development files. On Fedora it can also derive local pkg-config metadata for the installed GTK libraries. The generated files under `build/` stay local.
 - Animated playback loads librsvg on demand and tries GTK’s OpenGL context through libepoxy. Cairo covers software fallback. See [wallpaper playback](wallpapers.md) for GPU and timing controls.
