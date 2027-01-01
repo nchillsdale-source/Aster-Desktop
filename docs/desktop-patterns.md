@@ -2,6 +2,8 @@
 
 A useful test for these controls is an ultrawide desktop with a game in the middle, a browser on the left and chat on the right. You can arrange the windows, reduce interruptions and keep an eye on a download without giving up your mouse or keyboard to another app.
 
+To try this on two screens, [choose a wallpaper for each display](wallpapers.md#choose-a-display) and put the [taskbar](taskbar.md) on your preferred [primary desktop](displays.md#change-the-layout). Set window switching to **Off** under **Desktop Effects → Switching** if you prefer an immediate, static [Alt+Tab indicator](overview.md). [Gaming Mode](gaming.md) pauses switching animations and glass blur automatically while active.
+
 ## Arrange windows
 
 | Feature | Where the idea comes from | How to use it in Aster |
