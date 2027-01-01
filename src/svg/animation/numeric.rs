@@ -240,16 +240,26 @@ impl Numbers {
         Ok(())
     }
 
+    pub(super) fn interpolate<'a>(
+        &'a self,
+        next: &'a Self,
+        fraction: f64,
+    ) -> impl Iterator<Item = f64> + 'a {
+        self.data
+            .iter()
+            .zip(&next.data)
+            .map(move |(from, to)| from + (to - from) * fraction)
+    }
+
     pub(super) fn render(&self, next: &Self, fraction: f64, output: &mut String) {
-        let mut values = self.data.iter().zip(&next.data);
+        let mut values = self.interpolate(next, fraction);
         for ch in self.shape.chars() {
             if !matches!(ch, '@' | '!') {
                 output.push(ch);
                 continue;
             }
             // Each marker was created together with exactly one component.
-            let (from, to) = values.next().expect("validated numeric template");
-            let value = from + (to - from) * fraction;
+            let value = values.next().expect("validated numeric template");
             if ch == '!' {
                 // SVG interpolates arc flags as booleans, treating any
                 // nonzero intermediate value as true.
@@ -261,9 +271,13 @@ impl Numbers {
     }
 }
 
+pub(super) fn rounded(value: f64) -> f64 {
+    (value * 1e8).round() / 1e8
+}
+
 pub(super) fn decimal(value: f64, output: &mut String) {
     // Bound the decimal expansion of tiny values and avoid -0 in path data.
-    let rounded = (value * 1e8).round() / 1e8;
+    let rounded = rounded(value);
     if rounded == 0.0 {
         output.push('0');
     } else {
