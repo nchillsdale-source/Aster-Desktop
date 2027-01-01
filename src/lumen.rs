@@ -8,6 +8,7 @@ mod associations;
 mod batch;
 mod devices;
 mod dividers;
+pub(crate) mod file_manager;
 mod folder_sizes;
 mod icons;
 mod input;
@@ -91,26 +92,33 @@ pub(crate) fn open_bin() -> Result<gio::Subprocess, glib::Error> {
     crate::launch_view("--files", &operations::trash_root())
 }
 
-pub(crate) fn run(tool: bool) -> glib::ExitCode {
-    // The file manager and the programs it opens have no use for AI keys.
-    for name in ["CODEX_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"] {
-        std::env::remove_var(name);
+fn launch_uris(mode: &str) -> Option<Vec<String>> {
+    if mode == "--lumen-request" {
+        return file_manager::read_request();
     }
     let mut args = std::env::args_os().skip(2);
     let path = args.next().map_or_else(glib::home_dir, PathBuf::from);
     if path.as_os_str().is_empty() || args.next().is_some() {
         eprintln!("Usage: ./lumen [FOLDER]");
-        return glib::ExitCode::FAILURE;
+        return None;
     }
     // Percent-encoded file URIs preserve non-UTF-8 bytes and the caller's
     // working directory over GApplication's cross-process activation.
-    let uri = if tool {
-        let Some(uri) = path.to_str().and_then(settings::shortcut) else {
-            return glib::ExitCode::FAILURE;
-        };
-        glib::GString::from(uri)
+    let uri = if mode == "--lumen-tool" {
+        settings::shortcut(path.to_str()?)?
     } else {
-        gio::File::for_path(path).uri()
+        gio::File::for_path(path).uri().into()
+    };
+    Some(vec![uri])
+}
+
+pub(crate) fn run(mode: &str) -> glib::ExitCode {
+    // The file manager and the programs it opens have no use for AI keys.
+    for name in ["CODEX_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"] {
+        std::env::remove_var(name);
+    }
+    let Some(mut args) = launch_uris(mode) else {
+        return glib::ExitCode::FAILURE;
     };
     glib::set_application_name("Lumen");
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::HANDLES_OPEN);
@@ -124,6 +132,9 @@ pub(crate) fn run(tool: bool) -> glib::ExitCode {
         Browser::open(Some(app), glib::home_dir());
     });
     app.connect_open(|app, files, _| {
+        if file_manager::open(app, files) {
+            return;
+        }
         for file in files {
             if let Some(path) = file.path() {
                 Browser::open(Some(app), path);
@@ -134,7 +145,8 @@ pub(crate) fn run(tool: bool) -> glib::ExitCode {
     });
     // GTK 3 derives its Wayland app_id from the program name. Match
     // the desktop file so Overview and the taskbar resolve the same icon.
-    app.run_with_args(&[APP_ID, uri.as_str()])
+    args.insert(0, APP_ID.into());
+    app.run_with_args(&args)
 }
 
 /// Drive every selection and operation from the active tab's model. Handler
@@ -189,13 +201,17 @@ struct Browser {
 
 impl Browser {
     fn open(application: Option<&gtk::Application>, folder: PathBuf) -> Rc<Self> {
+        Self::open_at(application, Place::at(folder))
+    }
+
+    fn open_at(application: Option<&gtk::Application>, place: Place) -> Rc<Self> {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_application(application);
         let prefs = Preferences::load();
         let frame = Rc::new(view::Frame::new(&window, &prefs));
         let operations = Operations::new(&window);
         frame.root.pack_start(&operations.widget(), false, true, 0);
-        let this = Self::make_pane(&window, folder, prefs, frame, operations, false);
+        let this = Self::make_pane(&window, place, prefs, frame, operations, false);
         this.connect_frame(&window);
         window.connect_delete_event(glib::clone!(@weak this => @default-return glib::Propagation::Proceed, move |window, _| {
             if !this.operations.can_close() {
@@ -225,7 +241,7 @@ impl Browser {
 
     fn make_pane(
         window: &gtk::Window,
-        folder: PathBuf,
+        place: Place,
         prefs: Preferences,
         frame: Rc<view::Frame>,
         operations: Rc<Operations>,
@@ -255,7 +271,7 @@ impl Browser {
             views_watch: RefCell::default(),
             tools_watch: RefCell::default(),
             active: Cell::new(0),
-            tabs: RefCell::new(vec![Tab::new(folder)]),
+            tabs: RefCell::new(vec![Tab::from_place(place)]),
             listing: RefCell::default(),
             loaded: Cell::new(false),
             tags: tags::State::default(),
