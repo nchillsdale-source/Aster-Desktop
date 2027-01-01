@@ -94,6 +94,7 @@ impl Browser {
             Scan {
                 folder: place.folder.clone(),
                 hidden: prefs.hidden,
+                revealed: place.revealed.clone(),
                 order: prefs.order,
                 descending: prefs.descending,
                 query: place.query.clone(),
@@ -134,11 +135,15 @@ impl Browser {
                     if !place.within(&bin) {
                         browser.restore_folder_sizes(place, &mut listing);
                     }
+                    let extra = file_manager::other_pages(place, &listing);
                     let position = place
                         .selected
                         .first()
                         .and_then(|first| listing.entries.iter().position(|e| &e.path == first));
                     browser.page.set(position.map_or(place.page, |i| i / PAGE));
+                    let refresh_controls = refresh_controls || !extra.is_empty();
+                    let available = navigation::MAX_TABS.saturating_sub(tabs.len());
+                    tabs.extend(extra.into_iter().take(available));
                     drop(tabs);
                     browser.listing.replace(listing);
                     browser.loaded.set(true);
@@ -358,21 +363,10 @@ impl Browser {
             glib::idle_add_local_once(
                 glib::clone!(@weak adjustment => move || adjustment.set_value(scroll)),
             );
+        } else if let Some(path) = cursor {
+            self.scroll_to_selection(path, grid, adjustment);
         } else {
             adjustment.set_value(0.);
-            if let Some(first) = cursor {
-                if grid {
-                    view.icons.scroll_to_path(first, false, 0., 0.);
-                } else {
-                    view.table.scroll_to_cell(
-                        Some(first),
-                        gtk::TreeViewColumn::NONE,
-                        false,
-                        0.,
-                        0.,
-                    );
-                }
-            }
         }
         drop(tabs);
         drop(prefs);
@@ -381,6 +375,40 @@ impl Browser {
         self.update_bin_action();
         self.selection_changed();
         self.schedule_visible_rows();
+    }
+
+    /// The model, paging controls and preview can change size on successive
+    /// frames. Starting GTK's scroll during layout can cancel it or move
+    /// the selected icon to another row. Navigation invalidates the row
+    /// reference and a new selection takes priority over a pending scroll.
+    fn scroll_to_selection(
+        self: &Rc<Self>,
+        path: &gtk::TreePath,
+        grid: bool,
+        adjustment: gtk::Adjustment,
+    ) {
+        let Some(row) = gtk::TreeRowReference::new(&self.view.model, path) else {
+            return;
+        };
+        let owner = Rc::downgrade(self);
+        let previous = Cell::new(None);
+        self.view.root.add_tick_callback(move |_, _| {
+            let (Some(browser), Some(path)) = (owner.upgrade(), row.path()) else {
+                return glib::ControlFlow::Break;
+            };
+            let size = (adjustment.upper(), adjustment.page_size());
+            if previous.replace(Some(size)) != Some(size) {
+                return glib::ControlFlow::Continue;
+            }
+            let view = &browser.view;
+            if grid && view.icons.path_is_selected(&path) {
+                view.icons.scroll_to_path(&path, false, 0., 0.);
+            } else if !grid && view.table.selection().path_is_selected(&path) {
+                view.table
+                    .scroll_to_cell(Some(&path), gtk::TreeViewColumn::NONE, false, 0., 0.);
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     /// Both features share GTK's visible range and scroll notifications,
@@ -453,10 +481,9 @@ impl Browser {
             .collect()
     }
 
-    /// Capture the exact selected rows, including links, without a second
-    /// filesystem read on GTK's thread. A stale menu cannot cut a file
-    /// that is no longer on the displayed page.
-    pub(super) fn cut(&self, paths: Vec<PathBuf>) {
+    /// Cut and drag export paths in GTK selection order, including links.
+    /// Capture their stamps from the displayed page without any file I/O.
+    pub(super) fn transfer_rows(&self, paths: &[PathBuf]) -> (Vec<PathBuf>, operations::Cut) {
         let requested = paths.iter().collect::<HashSet<_>>();
         let snapshot = self
             .listing
@@ -469,6 +496,11 @@ impl Browser {
             .map(|entry| (self.physical(&entry.path), entry.stamp))
             .collect();
         let actual = paths.iter().map(|p| self.physical(p)).collect();
+        (actual, snapshot)
+    }
+
+    pub(super) fn cut(&self, paths: Vec<PathBuf>) {
+        let (actual, snapshot) = self.transfer_rows(&paths);
         self.operations.cut(actual, snapshot);
     }
 
