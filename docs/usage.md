@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md) · [Build from source](development.md#run-and-rebuild) · [Screenshot gallery](preview.md)
 
-Use this guide to set up **Aster Desktop 1.0 Alpha 3**, find everyday shortcuts and try the [new desktop tools](widgets.md#desktop-tools).
+Set up **Aster Desktop 1.0 Alpha 4**, find keyboard shortcuts or follow the [short appearance walkthrough](preview.md#alpha-4). For a quick lookup, jump to [keyboard shortcuts](#shortcuts).
 
 ## Choose a session
 
@@ -23,23 +23,33 @@ On the first normal desktop launch with a new profile, **Quick Setup** previews 
 
 The desktop is for widgets. Right-click empty wallpaper or press **Menu** or **Shift+F10** with the desktop focused. Choose **Lumen**, **Terminal**, **Project Workspaces**, **Widgets**, **Wallpaper**, **Desktop Effects**, **Aster Settings** or **Aster User Guide**. Use **↑** and **↓** to move, **Enter** to open or **Esc** to dismiss. Clicking the desktop leaves movable tools open.
 
-Press **F1** in the Aster shell or run `./run --guide` for the [offline guide](aster-guide.md). **Ctrl+F** searches whole topics by name or shortcut. Try “Wi-Fi” or “Super+A”. In Lumen, **F1** opens its own [keyboard reference](lumen.md#keyboard-reference).
+Press **F1** in the Aster shell or run `./run --guide` for the [offline guide](aster-guide.md). **Ctrl+F** searches whole topics by name or shortcut. Try “recording”, “Brave”, “glass”, “Wi-Fi” or “Super+A”. In Lumen, **F1** opens its own [keyboard reference](lumen.md#keyboard-reference).
 
 ## Aster Settings
 
 Open **Aster Settings** from Start, the sliders on the taskbar, **Quick Launcher**, **Ctrl+Alt+S** or `./run --settings`. **Ctrl+F** focuses search. Try “terminal opacity”, “thumbnails”, “auto-hide”, “wallpaper” or “permissions”. Press Enter to open the first match. Escape cancels the current picker or clears a search first, then closes Settings.
 
-[![Aster Settings on a Plasma preview](media/aster-settings.png)](media/aster-settings.png)
+[![Settings lists categories and pages in alphabetical order](media/settings-alphabetical.png)](media/settings-alphabetical.png)
 
 The [Settings guide](settings.md#where-things-live) maps the searchable pages to seven groups. Try **Desktop → Desktop Effects** for window motion, **Apps & Tools → Lumen** for file views, **Projects & AI → AI Tools** for troubleshooting and handoff or **System → Updates & Recovery** for safe startup.
 
+## Try a new look
+
+1. Open **Settings → Desktop → Theme Studio**. Preview **Orchid** and adjust the accent. Choose **Apply** to use the design across workspaces, or **Revert** to discard the draft. [Glass and window controls](appearance.md) are on the same page.
+2. Under **Desktop → Wallpaper**, choose **Workspace default** or a specific display, then select **Breakwater**. Choose **Local time** or try **Sunset**. Use **Use default** to remove a [display override](wallpapers.md#choose-a-display).
+3. Open **Desktop Effects → Switching**. Choose separate styles for **Workspace** and **Alt+Tab**. Try **Ctrl+Alt+Left/Right** with two projects and **Alt+Tab** with two windows in an Aster session. Set either style to **Off** for an immediate switch.
+
 ## Capture the desktop
 
-In an Aster login, **Print Screen** opens [Screen Capture](portals.md). Choose a screen, area or window. Select **PiP** to keep a [live region](portals.md#picture-in-picture) visible. Draw on a screenshot before **Copy** or **Save As…**. To record a silent clip, select **Record Video**. Press **Print Screen** again or use the stop button on the panel to save the WebM in **Videos → Screencasts**.
+In an Aster login, **Print Screen** opens [Screen Capture](portals.md). Choose a screen, area or window. Select **PiP** to keep a [live region](portals.md#picture-in-picture) visible. Draw on a screenshot before **Copy** or **Save As…**.
+
+To record a silent clip, select **Record Video**. [Set the quality, scale and frame rate](portals.md#record-a-video) before you start. For fine text, try **High detail** and **100%**. Choose defaults under **Connections → Screen Sharing**. Press **Print Screen** again or use the stop button on the panel to save the WebM in **Videos → Screencasts**.
 
 ## Browse files with Lumen
 
 Press **Super+E** or **Ctrl+Alt+E** to open the current project folder or Home. **Ctrl+1** through **Ctrl+5** select **Details**, **Icons**, **Compact**, **Tiles** and **Gallery** in order. Lumen remembers your choice for each folder. Choose [View Options…](lumen.md#choose-a-file-view) in the **F10** menu to change size and spacing for each layout.
+
+Want **Show in folder** in Brave to select a download in Lumen? In your Aster login, open **Settings → Apps & Tools → Default Apps → File Manager** and select Lumen. If another app keeps responding, see [how folder requests work](default-apps.md#show-in-folder).
 
 Use **F9** for [Places](lumen.md#resize-the-places-sidebar) and **F4** for Preview. Drag each divider to set its width. Lumen remembers both widths when you reopen it. Under **Devices**, mounted local drives show free space and capacity.
 
