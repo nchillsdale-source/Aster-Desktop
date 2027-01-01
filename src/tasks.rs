@@ -10,7 +10,7 @@ mod projects;
 mod tests;
 
 use crate::{
-    launcher::{App, Change, Launcher, Observer},
+    launcher::{Change, Launcher, Observer},
     ui,
     windows::Windows,
 };
@@ -21,16 +21,6 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     rc::{Rc, Weak},
 };
-
-/// Match taskbar and overview icons through the same desktop-file rules.
-/// A client-supplied identifier is never used as a file or icon path.
-pub(crate) fn resolve_app(apps: &[App], app_id: &str) -> Option<String> {
-    model::resolve(
-        app_id,
-        apps.iter()
-            .map(|app| (app.id.as_str(), app.startup_class.as_deref())),
-    )
-}
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 struct Style {
@@ -400,15 +390,13 @@ impl Tasks {
             // window of the same app from a different Aster project.
             let visible = self.visible_windows(&live);
             let mut items = model::arrange(pins, visible, self.style.get().group, |app_id| {
-                resolve_app(&apps, app_id)
+                apps.for_window(app_id).map(|app| app.id.clone())
             });
             if let Some(preview) = preview {
                 preview.append(&mut items);
             }
             for item in items {
-                let app = apps
-                    .iter()
-                    .find(|app| item.desktop_id.as_deref() == Some(&app.id));
+                let app = item.desktop_id.as_deref().and_then(|id| apps.by_id(id));
                 let tile = button::Tile::new(self, item, app);
                 self.content.add(&tile.cell);
                 tiles.push(tile);
