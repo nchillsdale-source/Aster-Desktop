@@ -353,7 +353,8 @@ impl Chat {
                 log.add(&message);
             } else {
                 let copy = ui::icon_button("edit-copy-symbolic", tr("Copy Reply as Markdown"));
-                let source = crate::guidance::visible_text(&row.content).to_owned();
+                let (reply, source) =
+                    crate::guidance::reply(&row.content, self.shell.upgrade().as_ref());
                 copy.connect_clicked(move |button| {
                     button.clipboard(&gdk::SELECTION_CLIPBOARD).set_text(&source);
                     button.set_tooltip_text(Some(tr("Copied")));
@@ -363,10 +364,7 @@ impl Chat {
                 heading.add(&copy);
                 heading.set_widget_name("assistant-reply-heading");
                 newest = Some(heading);
-                log.add(&crate::guidance::reply(
-                    &row.content,
-                    self.shell.upgrade().as_ref(),
-                ));
+                log.add(&reply);
             }
         }
         scroll.add(&log);
