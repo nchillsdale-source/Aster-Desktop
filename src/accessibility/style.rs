@@ -14,7 +14,9 @@ const CONTRAST: &str = include_str!("../../assets/contrast.css");
 struct Style {
     base: gtk::CssProvider,
     lumen: Option<gtk::CssProvider>,
+    chrome: gtk::CssProvider,
     contrast: gtk::CssProvider,
+    _appearance: Option<gio::FileMonitor>,
     _monitor: Option<gio::FileMonitor>,
 }
 
@@ -67,7 +69,11 @@ fn watch_lumen() -> Option<gio::FileMonitor> {
     monitor.connect_changed(move |_, _, _, _| {
         if let Ok(next) = crate::config::read(&path) {
             if CURRENT.get() != next {
+                let contrast = CURRENT.get().contrast;
                 apply(next);
+                if contrast != next.contrast {
+                    crate::appearance::sync_compositor();
+                }
             }
         }
     });
@@ -90,7 +96,9 @@ pub(crate) fn install(lumen: bool) {
             let style = Style {
                 base: provider(0),
                 lumen: lumen.then(|| provider(1)),
-                contrast: provider(2),
+                chrome: provider(2),
+                contrast: provider(3),
+                _appearance: crate::appearance::initialize(lumen),
                 _monitor: if lumen { watch_lumen() } else { None },
             };
             let prefs = crate::config::load::<Preferences>("accessibility");
@@ -110,18 +118,31 @@ pub(super) fn apply(next: Preferences) {
     });
 }
 
+pub(crate) fn restyle() {
+    THEME.with(|state| {
+        if let Some(style) = state.get() {
+            style.update(None, CURRENT.get());
+        }
+    });
+}
+
 impl Style {
     fn update(&self, previous: Option<Preferences>, next: Preferences) {
-        if previous.is_none_or(|p| p.size != next.size) {
+        if previous.is_none_or(|p| p.size != next.size || p.contrast != next.contrast) {
             let scale = next.size.percent();
+            let themed = crate::appearance::palette(crate::STYLE, next.contrast);
             self.base
-                .load_from_data(scale_css(crate::STYLE, scale).as_bytes())
+                .load_from_data(scale_css(&themed, scale).as_bytes())
                 .expect("bundled shell CSS must parse");
             if let Some(provider) = &self.lumen {
+                let themed = crate::appearance::palette(LUMEN, next.contrast);
                 provider
-                    .load_from_data(scale_css(LUMEN, scale).as_bytes())
+                    .load_from_data(scale_css(&themed, scale).as_bytes())
                     .expect("bundled Lumen CSS must parse");
             }
+            self.chrome
+                .load_from_data(crate::appearance::chrome(next.contrast).as_bytes())
+                .expect("generated Aster styles must parse");
         }
         if previous.is_some_and(|p| p.contrast) != next.contrast {
             let css = if next.contrast { CONTRAST } else { "" };
