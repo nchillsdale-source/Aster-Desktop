@@ -435,6 +435,28 @@ fn lumen_tool_preferences() {
         "preference changes affect only new windows"
     );
     capture_window(&window, "tool-settings");
+    // A single file watch feeds all eight controls. External changes must
+    // update every toggle without writing the old settings back.
+    let custom = settings::options();
+    let defaults = settings::Options::default();
+    config::save(settings::KEY, &defaults).unwrap();
+    until(|| {
+        !split.is_active()
+            && drive_space.is_active()
+            && folder_sizes.is_active()
+            && drag_select.is_active()
+            && edit_images.is_active()
+            && !archives.is_active()
+            && appimages.is_active()
+            && tags.is_active()
+    });
+    assert_eq!(settings::options(), defaults);
+    settings.hide();
+    until(|| !settings.is_mapped());
+    config::save(settings::KEY, &custom).unwrap();
+    settings.show();
+    until(|| settings.is_mapped() && split.is_active() && !tags.is_active());
+    assert_eq!(settings::options(), custom);
     window.close();
     pump(120);
     browser.edit_location();
