@@ -14,6 +14,11 @@
     padding: 8px 9px;
     border-radius: 7px;
 }
+#aster-capture .capture-video .capture-scopes button {
+    padding-top: 6px;
+    padding-bottom: 6px;
+}
+#aster-capture .capture-video-label { font-size: 13px; color: #d6dce9; }
 #aster-capture .capture-scopes button {
     background: #20242f;
     border: 1px solid #383e4e;
@@ -32,7 +37,7 @@
 #aster-capture combobox button, #capture-preferences combobox button {
     min-height: 22px;
     background: #252a35;
-    border: 1px solid #414858;
+    border: 1px solid #717e94;
     padding: 5px 9px;
     border-radius: 7px;
 }
