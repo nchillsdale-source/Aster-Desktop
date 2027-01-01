@@ -3,7 +3,11 @@
 //! against its original target, never a mutable index into a list of names.
 use super::{audio, bluetooth, network, power};
 use gio::prelude::*;
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    os::fd::{AsRawFd, BorrowedFd},
+    time::{Duration, Instant},
+};
 
 pub(super) type Result<T> = std::result::Result<T, &'static str>;
 pub(super) const STALE: &str = "This device changed. Review its current settings and try again.";
@@ -68,12 +72,45 @@ impl Job {
     }
 
     pub fn pause(&self, ms: u64) -> Result<()> {
-        let end = Instant::now() + Duration::from_millis(ms);
-        while let Some(left) = end.checked_duration_since(Instant::now()) {
-            self.remaining()?;
-            std::thread::sleep(left.min(Duration::from_millis(50)));
+        self.wait_until(Instant::now() + Duration::from_millis(ms), None)
+    }
+
+    /// Sleep until the next radio check or until an audio helper is ready.
+    /// A page change wakes the worker even during a long discovery delay.
+    pub fn wait_until(&self, end: Instant, input: Option<BorrowedFd<'_>>) -> Result<()> {
+        let event = |fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            let budget = self.remaining()?;
+            let Some(left) = end.checked_duration_since(Instant::now()) else {
+                return Ok(());
+            };
+            let cancel = self.cancel.fd();
+            let mut fds = [event(cancel), event(input.map_or(-1, |fd| fd.as_raw_fd()))];
+            let mut wait = left.min(budget);
+            if cancel < 0 {
+                // If GIO cannot allocate a wakeup fd, still bound cancellation.
+                wait = wait.min(Duration::from_millis(50));
+            }
+            let ms = wait.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
+            // SAFETY: both pollfd entries are live until poll returns. A
+            // negative descriptor is ignored. Balance every GIO acquisition.
+            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
+            let error = (ready < 0).then(io::Error::last_os_error);
+            if cancel >= 0 {
+                self.cancel.release_fd();
+            }
+            if fds[0].revents != 0 || error.is_some_and(|e| e.kind() != io::ErrorKind::Interrupted)
+            {
+                return Err(TIMEOUT);
+            }
+            if fds[1].revents != 0 {
+                return self.remaining().map(|_| ());
+            }
         }
-        Ok(())
     }
 }
 
@@ -255,8 +292,5 @@ pub(super) struct Control {
 /// Device names can originate from nearby radios. Display bounded plain
 /// text, strip line breaks and reject directional formatting characters.
 pub(super) fn clean(name: &str) -> String {
-    name.chars()
-        .take(96)
-        .map(|c| if c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}') { '�' } else { c })
-        .collect::<String>().trim().to_owned()
+    crate::text::external_label(name, 96)
 }
