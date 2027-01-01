@@ -112,7 +112,7 @@ pub(in crate::agents) fn check_text(text: &str) -> Result<(), String> {
     if text.chars().any(|c| {
         c.is_control() && !matches!(c, '\n' | '\r' | '\t')
             || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-    }) || text.replace("\r\n", "").contains('\r') {
+    }) || text.match_indices('\r').any(|(i, _)| text.as_bytes().get(i + 1) != Some(&b'\n')) {
         return Err("Remove invisible controls or standalone carriage returns before review.".into());
     }
     if context::suspicious(text) {
@@ -148,8 +148,10 @@ impl Snapshot {
                 if edit {
                     security_label(&pinned)?;
                 }
-                let text = files::read(&parent, name)?;
+                let (text, _) = files::read_pinned(&pinned, &meta)?;
                 check_text(&text)?;
+                // This final path lookup is intentional. The name must
+                // still refer to the exact file whose bytes we reviewed.
                 let after = files::metadata(&parent, name).map_err(|_| STALE)?;
                 if stamp != Stamp::new(&after) {
                     return Err(STALE.into());
