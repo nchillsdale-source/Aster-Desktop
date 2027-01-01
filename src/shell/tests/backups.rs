@@ -58,6 +58,8 @@ fn portable_preferences() {
         "taskbar",
         "agents-window",
         "desktop-effects",
+        "switching-effects",
+        "appearance",
         "mouse",
         "lumen-views",
         "lock-screen",
