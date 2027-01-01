@@ -1,7 +1,6 @@
 //! Convert SVG transform lists into forward matrices for cached artwork.
-//! Accept commas, exponents and compact signed coordinates in addition to
-//! the sampler's unitless numbers. A fixed argument buffer avoids a fresh
-//! allocation on every frame.
+//! The animation parser already validated the shape and numeric components.
+//! Only fill the fixed-size argument buffer and compose the matrix here.
 //!
 //! An unsupported transform returns `None` so the player can fall back to
 //! vector rendering. A zero scale is a valid frame with no visible area.
@@ -12,24 +11,19 @@ use cairo::Matrix;
 /// a local point is scaled first, then translated. Cairo's translate, rotate
 /// and scale methods already append transforms in this order. For explicit
 /// matrices, multiply applies its first argument to the point first.
-pub(super) fn parse(text: &str) -> Option<Matrix> {
-    let mut input = text.trim();
-    let mut result = Matrix::identity();
-    if input == "none" {
-        return Some(result);
-    }
-    while !input.is_empty() {
-        let (name, rest) = input.split_once('(')?;
-        let (mut args, tail) = rest.split_once(')')?;
+pub(super) fn compose(
+    mut result: Matrix,
+    shape: &str,
+    mut components: impl Iterator<Item = f64>,
+) -> Option<Matrix> {
+    for part in shape.split_terminator(')') {
+        let (name, args) = part.trim_start().split_once('(')?;
         let mut values = [0.; 6];
-        let mut count = 0;
-        args = args.trim();
-        while !args.is_empty() {
-            *values.get_mut(count)? = number(&mut args)?;
-            count += 1;
-            args = separator(args)?;
+        let count = args.matches('@').count();
+        for value in values.get_mut(..count)? {
+            *value = components.next()?;
         }
-        match (name.trim(), &values[..count]) {
+        match (name, &values[..count]) {
             ("translate", &[x]) => result.translate(x, 0.),
             ("translate", &[x, y]) => result.translate(x, y),
             ("scale", &[s]) => result.scale(s, s),
@@ -58,7 +52,6 @@ pub(super) fn parse(text: &str) -> Option<Matrix> {
             }
             _ => return None,
         }
-        input = separator(tail)?;
     }
     // An otherwise valid series of scales can still overflow when composed.
     // A zero scale is valid SVG. Callers should skip singular frames before
@@ -76,46 +69,10 @@ pub(super) fn parse(text: &str) -> Option<Matrix> {
     .then_some(result)
 }
 
-fn separator(text: &str) -> Option<&str> {
-    let rest = text.trim_start();
-    if let Some(after) = rest.strip_prefix(',') {
-        let next = after.trim_start();
-        return (!next.is_empty()).then_some(next);
-    }
-    Some(rest)
-}
-
-/// A sign starts another coordinate unless it follows an exponent. Let Rust
-/// validate the resulting numeric token, including a missing exponent digit.
-fn number(input: &mut &str) -> Option<f64> {
-    let bytes = input.as_bytes();
-    let mut end = usize::from(input.starts_with(['+', '-']));
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
-    if bytes.get(end) == Some(&b'.') {
-        end += 1;
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-    }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        end += 1;
-        if matches!(bytes.get(end), Some(b'+' | b'-')) {
-            end += 1;
-        }
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-    }
-    let value = input[..end].parse::<f64>().ok()?;
-    *input = &input[end..];
-    (value.is_finite() && value.abs() <= 1e9).then_some(value)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::animation::base_transform as parse;
+    use cairo::Matrix;
 
     fn maps(text: &str, point: (f64, f64), expected: (f64, f64)) {
         let actual = parse(text).unwrap().transform_point(point.0, point.1);
