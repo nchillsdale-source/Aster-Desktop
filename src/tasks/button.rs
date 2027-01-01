@@ -339,11 +339,7 @@ impl Target {
             }
             return;
         }
-        let apps = strip.launcher.apps();
-        let Some(app) = apps.iter().find(|app| app.id == *id) else {
-            return;
-        };
-        if let Err(error) = strip.launcher.launch(app, &button.display(), &[]) {
+        if let Err(error) = strip.launcher.launch_id(id, &button.display()) {
             let menu = actions::popup(&strip.root, button);
             let body = ui::vbox(6);
             let message = ui::label(
