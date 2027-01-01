@@ -2,7 +2,7 @@
 //! Listing compositor IDs does not request thumbnails or save any pixels.
 use super::{
     frames::Source,
-    preferences::{self, Preferences, DELAYS},
+    preferences::{self, Preferences, VideoControls, DELAYS},
     *,
 };
 use glib::Propagation;
@@ -10,11 +10,14 @@ use glib::Propagation;
 pub(super) struct Chooser {
     pub window: gtk::Window,
     pub loading: Cell<bool>,
+    body: gtk::Box,
     modes: Vec<gtk::RadioButton>,
     scopes: Vec<gtk::RadioButton>,
     list: RefCell<Vec<Source>>,
     sources: gtk::ComboBoxText,
     reload: gtk::Button,
+    video_row: gtk::Box,
+    video: VideoControls,
     options: gtk::Stack,
     crop: gtk::CheckButton,
     pointer: gtk::CheckButton,
@@ -81,11 +84,10 @@ impl Chooser {
         window.set_resizable(false);
         window.set_skip_taskbar_hint(true);
         ui::accessible_name(&window, title);
-        let header = ui::window::native(title, "aster-capture", true);
-        header.show_all();
-        window.set_titlebar(Some(&header));
+        ui::window::native(&window, title, "aster-capture", true).show_all();
         let body = ui::vbox(13);
-        body.set_border_width(17);
+        body.set_margin_start(17);
+        body.set_margin_end(17);
         let modes = switches(
             &body,
             "capture-modes",
@@ -123,6 +125,24 @@ impl Chooser {
         source_row.pack_start(&sources, true, true, 0);
         source_row.add(&reload);
         body.add(&source_row);
+        let video = VideoControls::new(prefs.video);
+        let video_row = ui::hbox(9);
+        for (caption, combo) in [
+            ("Quality", &video.quality),
+            ("Scale", &video.scale),
+            ("Frame rate", &video.rate),
+        ] {
+            let column = ui::vbox(3);
+            let label = ui::label(tr(caption), "capture-video-label");
+            label.set_mnemonic_widget(Some(combo));
+            column.add(&label);
+            column.add(combo);
+            video_row.pack_start(&column, true, true, 0);
+        }
+        video_row.show_all();
+        video_row.set_no_show_all(true);
+        video_row.set_visible(mode == Mode::Video);
+        body.add(&video_row);
         let options = ui::hbox(8);
         let pointer = gtk::CheckButton::with_label(tr("Include pointer"));
         pointer.set_widget_name("capture-pointer");
@@ -157,7 +177,6 @@ impl Chooser {
         info.set_xalign(0.5);
         info.set_justify(gtk::Justification::Center);
         info.set_max_width_chars(48);
-        info.set_height_request(44);
         body.add(&info);
         let start = ui::button("", "primary");
         start.set_widget_name("capture-start");
@@ -167,12 +186,15 @@ impl Chooser {
         ui::window::native_size(&window, (420, -1), (416, -1));
         Self {
             window,
+            body,
             loading: Cell::default(),
             modes,
             scopes,
             list: RefCell::default(),
             sources,
             reload,
+            video_row,
+            video,
             options: details,
             crop,
             pointer,
@@ -228,6 +250,9 @@ impl Chooser {
         }));
         self.crop
             .connect_toggled(glib::clone!(@weak tool =>move |_|tool.chooser.update()));
+        self.video
+            .scale
+            .connect_changed(glib::clone!(@weak tool => move |_| tool.chooser.update()));
         self.sources
             .connect_changed(glib::clone!(@weak tool => move |combo| {
                 combo.set_tooltip_text(combo.active_text().as_deref());
@@ -239,8 +264,8 @@ impl Chooser {
             .connect_clicked(glib::clone!(@weak tool =>move |button|{
                 if button.is_sensitive() && button.is_mapped(){tool.confirm();}
             }));
-        self.window.show_all();
         self.update();
+        self.window.show_all();
         self.window.present();
         self.modes[self.mode() as usize].grab_focus();
         self.start.grab_default();
@@ -287,10 +312,37 @@ impl Chooser {
         self.reload.grab_focus();
     }
 
+    // Display dimensions come from the output list. Don't open a stream
+    // just to estimate a window size or a selection that hasn't been made.
+    fn display_size(&self) -> Option<(u32, u32)> {
+        if !self.scopes[0].is_active() {
+            return None;
+        }
+        let id = self.sources.active_id()?;
+        let (w, h) = self
+            .list
+            .borrow()
+            .iter()
+            .find(|s| s.id == id.as_str())?
+            .size?;
+        Some(self.video.selected()?.dimensions(w, h))
+    }
+
     pub(super) fn update(&self) {
         let video = self.mode() == Mode::Video;
         let picture = self.mode() == Mode::Picture;
         let window = self.scopes[2].is_active();
+        self.video_row.set_visible(video);
+        self.body.set_spacing(if video { 7 } else { 13 });
+        let margin = if video { 12 } else { 17 };
+        self.body.set_margin_top(margin);
+        self.body.set_margin_bottom(margin);
+        self.info.set_height_request(if video { -1 } else { 44 });
+        if video {
+            self.body.style_context().add_class("capture-video");
+        } else {
+            self.body.style_context().remove_class("capture-video");
+        }
         self.scopes[0].set_sensitive(!picture);
         self.options
             .set_visible_child_name(match (picture, window) {
@@ -313,6 +365,7 @@ impl Chooser {
         self.start.set_label(tr(start));
         self.start
             .set_sensitive(!loading && !missing && !no_encoder && (!picture || window || area));
+        let mut output_size = None;
         let message = if loading {
             "Finding screens and windows…"
         } else if let Some(error) = self.error.get() {
@@ -328,7 +381,8 @@ impl Chooser {
         } else if picture {
             "Picture-in-Picture shows whatever appears in the selected area. Leave space beside it for the floating view."
         } else if video {
-            "Silent WebM · Press Print again to stop and save."
+            output_size = self.display_size();
+            "Silent WebM · Print to stop and save"
         } else {
             "Review and mark up before saving or copying."
         };
@@ -338,7 +392,11 @@ impl Chooser {
         } else {
             style.remove_class("capture-error");
         }
-        self.info.set_text(tr(message));
+        if let Some((w, h)) = output_size {
+            self.info.set_text(&format!("{w} × {h} · {}", tr(message)));
+        } else {
+            self.info.set_text(tr(message));
+        }
     }
 
     pub(super) fn selection(&self) -> Option<Selection> {
@@ -355,7 +413,11 @@ impl Chooser {
             } else {
                 *DELAYS.get(self.delay.active()? as usize)?
             },
-            fps: self.prefs.get().fps,
+            video: if self.mode() == Mode::Video {
+                self.video.selected()?
+            } else {
+                self.prefs.get().video
+            },
         })
     }
 }
