@@ -320,28 +320,17 @@ impl Center {
     }
 
     pub fn count(&self, project: Option<u64>) -> usize {
-        let matches = |key: Key| project.is_none_or(|id| id == key.project);
-        let running = self
-            .active
-            .borrow()
-            .as_ref()
-            .is_some_and(|(key, _)| matches(*key));
+        if let Some(id) = project {
+            let (running, queued) = self.queue(id);
+            return running + queued;
+        }
         let actions = self
             .desks
             .borrow()
-            .iter()
-            .filter(|(id, desk)| {
-                project.is_none_or(|selected| selected == **id)
-                    && desk.actions.borrow().running.is_some()
-            })
+            .values()
+            .filter(|desk| desk.actions.borrow().running.is_some())
             .count();
-        self.waiting
-            .borrow()
-            .iter()
-            .filter(|p| matches(p.key))
-            .count()
-            + usize::from(running)
-            + actions
+        self.waiting.borrow().len() + usize::from(self.active.borrow().is_some()) + actions
     }
 
     pub fn forget(&self, id: u64) {
