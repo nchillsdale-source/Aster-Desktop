@@ -5,73 +5,52 @@
 //! Expand known template fields from these readings so adding a second
 //! monitor card doesn't trigger another pass over the same kernel counters.
 
-use gio::prelude::*;
-use std::{
-    fs,
-    io::{BufRead, BufReader},
-};
+use super::Workspace;
+use crate::tray::system::{memory_sample, storage, Cpu};
+use std::{cell::Cell, rc::Rc};
 
-#[derive(Clone, Copy, Default, Debug)]
-struct Cpu {
-    idle: u64,
-    total: u64,
+/// A custom card only asks for the fields it actually contains. The
+/// workspace combines these requests once when its cards are built.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) struct Sources {
+    cpu: bool,
+    ram: bool,
+    disk: bool,
 }
 
-impl Cpu {
-    fn parse(stat: &str) -> Option<Self> {
-        let mut line = stat.lines().next()?.split_whitespace();
-        if line.next()? != "cpu" {
-            return None;
-        }
-        // Linux accounts guest time in user/nice already. The first eight
-        // columns run from user to steal, so summing more would double count.
-        let mut fields = [0u64; 8];
-        for field in &mut fields {
-            *field = line.next()?.parse().ok()?;
-        }
-        Some(Self {
-            idle: fields[3] + fields[4],
-            total: fields.iter().sum(),
-        })
-    }
-
-    fn usage(self, previous: Self) -> Option<u8> {
-        percentage(
-            self.total.checked_sub(previous.total)?,
-            self.idle.checked_sub(previous.idle)?,
-        )
-    }
-}
-
-fn percentage(total: u64, available: u64) -> Option<u8> {
-    (total > 0)
-        .then(|| (100. * total.saturating_sub(available) as f64 / total as f64).round() as u8)
-}
-
-fn memory(info: &str) -> Option<u8> {
-    let field = |prefix| {
-        info.lines().find_map(|line| {
-            line.strip_prefix(prefix)?
-                .split_whitespace()
-                .next()?
-                .parse::<u64>()
-                .ok()
-        })
+impl Sources {
+    pub const ALL: Self = Self {
+        cpu: true,
+        ram: true,
+        disk: true,
     };
-    percentage(field("MemTotal:")?, field("MemAvailable:")?)
+
+    pub fn for_template(text: &str) -> Self {
+        Self {
+            cpu: text.contains(FIELDS[3].1),
+            ram: text.contains(FIELDS[4].1),
+            disk: text.contains(FIELDS[5].1),
+        }
+    }
+
+    pub fn combine(self, other: Self) -> Self {
+        Self {
+            cpu: self.cpu || other.cpu,
+            ram: self.ram || other.ram,
+            disk: self.disk || other.disk,
+        }
+    }
+
+    pub fn interval(self) -> Option<u32> {
+        if self.cpu || self.ram {
+            Some(3)
+        } else {
+            self.disk.then_some(60)
+        }
+    }
 }
 
-fn disk() -> Option<u8> {
-    let info = gio::File::for_path("/")
-        .query_filesystem_info("filesystem::size,filesystem::free", gio::Cancellable::NONE)
-        .ok()?;
-    percentage(
-        info.attribute_uint64("filesystem::size"),
-        info.attribute_uint64("filesystem::free"),
-    )
-}
-
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Readings {
     last_cpu: Option<Cpu>,
     pub values: [Option<u8>; 3],
@@ -80,40 +59,101 @@ pub(super) struct Readings {
 
 impl Readings {
     /// A delta spanning a film or a long fullscreen game is not a live
-    /// CPU percentage. Start a new interval on return and refresh the
-    /// disk reading too, since the minute counter was suspended.
+    /// CPU percentage. Start a new interval on return.
     pub fn skip_interval(&mut self) {
         self.last_cpu = None;
+        self.values[0] = None;
         self.disk_age = 0;
     }
 
-    pub fn update(&mut self) {
-        // The first line holds the aggregate. Do not copy all per-core
-        // and interrupt counters into a String every time a widget ticks.
-        let next = fs::File::open("/proc/stat").ok().and_then(|file| {
-            let mut line = String::new();
-            BufReader::with_capacity(256, file)
-                .read_line(&mut line)
-                .ok()?;
-            Cpu::parse(&line)
-        });
-        self.values[0] = next
-            .zip(self.last_cpu)
-            .and_then(|(now, then)| now.usage(then));
-        self.last_cpu = next;
-        self.values[1] = fs::read_to_string("/proc/meminfo")
-            .ok()
-            .as_deref()
-            .and_then(memory);
-        // File system capacity changes slowly. Poll it only once a minute.
-        if self.disk_age == 0 {
-            self.values[2] = disk();
+    fn update(mut self, sources: Sources) -> Self {
+        if sources.cpu {
+            let next = Cpu::sample();
+            self.values[0] = next
+                .zip(self.last_cpu)
+                .and_then(|(now, then)| now.usage(then));
+            self.last_cpu = next;
         }
-        self.disk_age = (self.disk_age + 1) % 20;
+        if sources.ram {
+            self.values[1] = memory_sample().map(|ram| (100. * ram.fraction()).round() as u8);
+        }
+        if sources.disk {
+            if self.disk_age == 0 {
+                self.values[2] = storage().map(|disk| (100. * disk.fraction()).round() as u8);
+            }
+            // A disk-only subscription is already on a minute cadence.
+            if sources.cpu || sources.ram {
+                self.disk_age = (self.disk_age + 1) % 20;
+            }
+        }
+        self
     }
 
     pub fn format(&self, index: usize) -> String {
         self.values[index].map_or_else(|| "–".to_string(), |v| format!("{v}%"))
+    }
+}
+
+/// The workspace owns the only strong reference between callbacks. A
+/// completed worker cannot update a different visit, even for the same ID.
+pub(super) struct Sampler {
+    pub sources: Sources,
+    seconds: u32,
+    timer: Cell<Option<glib::SourceId>>,
+}
+
+impl Drop for Sampler {
+    fn drop(&mut self) {
+        if let Some(id) = self.timer.take() {
+            id.remove();
+        }
+    }
+}
+
+impl Sampler {
+    pub fn start(board: &Rc<Workspace>, sources: Sources) -> Option<Rc<Self>> {
+        let seconds = sources.interval()?;
+        let sampler = Rc::new(Self {
+            sources,
+            seconds,
+            timer: Cell::default(),
+        });
+        sampler.read(board);
+        Some(sampler)
+    }
+
+    fn read(self: &Rc<Self>, board: &Rc<Workspace>) {
+        let previous = *board.metrics.borrow();
+        let sources = self.sources;
+        let weak = Rc::downgrade(self);
+        let workspace = Rc::downgrade(board);
+        glib::MainContext::default().spawn_local(async move {
+            // A switch or unmap can retire this request before its
+            // first turn on the main context.
+            if weak.strong_count() == 0 {
+                return;
+            }
+            let result = gio::spawn_blocking(move || previous.update(sources)).await;
+            let (Some(sampler), Some(board)) = (weak.upgrade(), workspace.upgrade()) else {
+                return;
+            };
+            let metrics = result.unwrap_or_default();
+            board.metrics.replace(metrics);
+            for view in board.views.borrow().iter() {
+                if view.sources.interval().is_some() {
+                    (view.refresh)(&metrics);
+                }
+            }
+            // Schedule after completion. Even a slow filesystem query
+            // cannot overlap another tick or block keyboard input.
+            let id = glib::timeout_add_seconds_local_once(sampler.seconds, move || {
+                if let (Some(sampler), Some(board)) = (weak.upgrade(), workspace.upgrade()) {
+                    sampler.timer.take();
+                    sampler.read(&board);
+                }
+            });
+            sampler.timer.set(Some(id));
+        });
     }
 }
 
@@ -155,21 +195,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accurate_linux_deltas_exclude_guest_and_count_iowait_as_idle() {
-        let old = Cpu::parse("cpu 40 0 20 30 10 0 0 0 5 0").unwrap();
-        let new = Cpu::parse("cpu 50 0 30 100 20 0 0 0 8 0").unwrap();
-        assert_eq!(new.usage(old), Some(20));
-        assert_eq!(old.usage(new), None);
-        assert_eq!(old.usage(old), None);
-        assert_eq!(memory("MemTotal: 8000 kB\nMemAvailable: 2000 kB"), Some(75));
-        assert_eq!(memory("MemTotal: 0 kB"), None);
+    fn custom_cards_combine_only_requested_counters() {
+        let fields = Sources::for_template;
+        for text in ["", "{RAM}", "{clock} {date} {time} {day}", "Disk and RAM"] {
+            assert_eq!(fields(text).interval(), None);
+        }
+        let disk = fields("{disk} {disk}");
+        let ram = fields("{ram}");
+        let cpu = fields("{cpu}");
+        assert_eq!(disk.interval(), Some(60));
+        assert_eq!(ram.interval(), Some(3));
+        assert_eq!(cpu.interval(), Some(3));
+        assert!(!ram.cpu && !ram.disk);
+        assert!(!cpu.ram && !cpu.disk);
+        assert_eq!(cpu.combine(disk).combine(ram), Sources::ALL);
+        assert_eq!(Sources::ALL.interval(), Some(3));
         let mut counters = Readings {
-            last_cpu: Some(new),
+            values: [Some(47), Some(81), None],
             disk_age: 5,
             ..Default::default()
         };
         counters.skip_interval();
-        assert!(counters.last_cpu.is_none());
+        assert_eq!(counters.values, [None, Some(81), None]);
         assert_eq!(counters.disk_age, 0);
     }
 
