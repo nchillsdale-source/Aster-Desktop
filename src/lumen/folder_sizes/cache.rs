@@ -10,7 +10,7 @@ use gtk::prelude::WidgetExt;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     hash::{DefaultHasher, Hash, Hasher},
     os::fd::{AsRawFd, OwnedFd},
@@ -37,6 +37,15 @@ impl Key {
         Self {
             stamp,
             at: hash.finish(),
+        }
+    }
+
+    fn listed(place: &Place, entry: &super::Entry) -> Self {
+        // A normal (non-alias) listing already owns the physical paths.
+        if place.resolved.is_none() {
+            Self::new(entry.stamp, &entry.path)
+        } else {
+            Self::new(entry.stamp, &place.physical(&entry.path))
         }
     }
 }
@@ -124,6 +133,9 @@ impl Recording {
 #[derive(Default)]
 struct Index {
     entries: HashMap<Key, Saved>,
+    // A size sort can insert tens of thousands of totals. Keep the oldest
+    // one ready for eviction without scanning every cached row on GTK.
+    usage: BTreeMap<u64, Key>,
     clock: u64,
     watches: usize,
     pending: Vec<Registrations>,
@@ -134,6 +146,7 @@ struct Index {
 impl Index {
     fn remove(&mut self, key: Key) {
         if let Some(old) = self.entries.remove(&key) {
+            self.usage.remove(&old.used);
             self.watches -= old.ids.len();
             self.retired.extend(old.ids);
         }
@@ -142,14 +155,15 @@ impl Index {
     fn insert(&mut self, mut row: Saved) {
         self.remove(row.key);
         while self.entries.len() >= MAX_TOTALS || self.watches + row.ids.len() > MAX_WATCHES {
-            let Some(old) = self.entries.values().min_by_key(|r| r.used) else {
+            let Some((_, &old)) = self.usage.first_key_value() else {
                 return;
             };
-            self.remove(old.key);
+            self.remove(old);
         }
         self.clock += 1;
         row.used = self.clock;
         self.watches += row.ids.len();
+        self.usage.insert(row.used, row.key);
         self.entries.insert(row.key, row);
     }
 
@@ -158,10 +172,12 @@ impl Index {
             return;
         }
         for e in listing.entries.iter_mut().take_while(|e| e.folder) {
-            let key = Key::new(e.stamp, &place.physical(&e.path));
+            let key = Key::listed(place, e);
             if let Some(hit) = self.entries.get_mut(&key) {
+                self.usage.remove(&hit.used);
                 self.clock += 1;
                 hit.used = self.clock;
+                self.usage.insert(hit.used, key);
                 e.folder_size = Some(Total::Bytes(hit.bytes));
             }
         }
@@ -313,7 +329,7 @@ impl Browser {
                 .entries
                 .iter()
                 .take_while(|e| e.folder)
-                .map(|e| Key::new(e.stamp, &place.physical(&e.path)));
+                .map(|e| Key::listed(place, e));
             if super::session::resuming() {
                 REFRESHED.with_borrow_mut(|pending| {
                     let remaining = (MAX_TOTALS + 1).saturating_sub(pending.len());
@@ -440,8 +456,11 @@ pub(super) fn snapshot() -> Option<(OwnedFd, Vec<u8>)> {
         return None;
     }
     index.seal(&cache.queue)?;
-    let mut rows: Vec<_> = index.entries.values().collect();
-    rows.sort_unstable_by_key(|r| r.used);
+    let rows: Vec<_> = index
+        .usage
+        .values()
+        .map(|key| &index.entries[key])
+        .collect();
     Some((
         cache.queue.try_clone().ok()?,
         serde_json::to_vec(&rows).ok()?,
