@@ -1,6 +1,6 @@
 //! A live view only while Sound is mapped. Preserve unchanged rows so
 //! refreshes never move the keyboard cursor or erase another app's draft.
-use super::{read, App, Change, Job, Key, Output, Request, Snapshot, FAILED};
+use super::{poll, read, App, Change, Job, Key, Output, Request, Snapshot, FAILED};
 use crate::{devices::model::Session, locale::tr, ui};
 use glib::clone;
 use gtk::prelude::*;
@@ -192,7 +192,7 @@ impl Mixer {
                     Ok(snapshot) => (Ok(snapshot), None),
                     Err(reason) => (read(&job), Some(reason)),
                 },
-                None => (read(&job), None),
+                None => (poll(&job), None),
             })
             .ok()
         });
@@ -252,8 +252,22 @@ impl Mixer {
     }
 
     fn render(self: &Rc<Self>, snapshot: Snapshot, target: Option<(Key, Option<Focus>)>) {
+        // A passive snapshot commonly repeats exactly. Preserve draft
+        // controls without touching GTK or constructing duplicate captions.
+        let same_outputs = **self.outputs.borrow() == snapshot.outputs;
+        if target.is_none()
+            && same_outputs
+            && self
+                .items
+                .borrow()
+                .iter()
+                .map(|(app, _)| app)
+                .eq(&snapshot.apps)
+        {
+            return;
+        }
         let outputs = Rc::new(snapshot.outputs);
-        let old_outputs = self.outputs.replace(outputs.clone());
+        self.outputs.replace(outputs.clone());
         let mut old = self.items.take();
         let mut current = Vec::new();
         let focused = self.rows.focus_child();
@@ -275,7 +289,7 @@ impl Mixer {
             // legitimately show the previous level or a different output.
             let row = if let Some(i) = old.iter().position(|(prior, _)| {
                 *prior == app
-                    && old_outputs == outputs
+                    && same_outputs
                     && !target.as_ref().is_some_and(|(key, _)| *key == app.key)
             }) {
                 old.swap_remove(i).1
