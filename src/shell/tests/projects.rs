@@ -811,3 +811,186 @@ fn workspace_history_failure() {
     assert_eq!(fs::read(&tasks).unwrap(), b"[]\n");
     saved_project(&shell);
 }
+
+#[test]
+#[ignore = "private virtual Wayland display via scripts/test-wayland"]
+fn workspace_shortcut_bursts() {
+    let shell = private_shell("workspace-shortcut-bursts");
+    let add = |name: &str| {
+        let path = glib::home_dir().join(name);
+        fs::create_dir_all(&path).unwrap();
+        shell.open_project(&path, name).unwrap();
+        shell.project().id
+    };
+    let first = add("Design");
+    let archived = add("Archive");
+    let last = add("Studio");
+    shell.archive_workspace(archived).unwrap();
+    shell.switch_workspace(0).unwrap();
+    let shortcut = |k: gdk::keys::Key| {
+        let mut event = gdk::Event::new(gdk::EventType::KeyPress)
+            .downcast::<gdk::EventKey>()
+            .unwrap();
+        event.as_mut().keyval = *k;
+        event.as_mut().state = (Mod::CONTROL_MASK | Mod::MOD1_MASK).bits();
+        assert!(shell.key(&shell.focus_host(), &event));
+    };
+    let layers = || {
+        shell
+            .board
+            .canvas
+            .children()
+            .into_iter()
+            .filter(|w| w.widget_name() == "workspace-transition")
+            .count()
+    };
+    // Include reversals before GTK has allocated or drawn a new wallpaper.
+    // Every step should be effective immediately with at most one overlay.
+    for _ in 0..3 {
+        for (key, expected) in [
+            (key::Right, first),
+            (key::Left, 0),
+            (key::Left, last),
+            (key::Right, 0),
+        ] {
+            shortcut(key);
+            assert_eq!(shell.project().id, expected);
+            assert!(layers() <= 1);
+        }
+        pump(45);
+    }
+    shortcut(key::Left);
+    assert_eq!(shell.project().id, last);
+    assert!(shell.pending_handoff.get().is_some());
+    shell.yield_to_application();
+    assert!(shell.pending_handoff.get().is_none());
+    shortcut(key::Left);
+    assert_eq!(shell.project().id, first);
+    assert!(shell.pending_handoff.get().is_some());
+    shell.end_transitions();
+    assert!(shell.pending_handoff.get().is_none());
+    assert_eq!(layers(), 0);
+    pump(100);
+    assert!(shell.workspace_registry().find(archived).unwrap().archived);
+    saved_project(&shell);
+    shortcut(key::Right);
+    until("final shortcut settled", || {
+        layers() == 0 && shell.pending_handoff.get().is_none()
+    });
+    assert_eq!(shell.project().id, last);
+    saved_project(&shell);
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "private virtual Wayland display via scripts/test-wayland"]
+fn workspace_transitions() {
+    use crate::effects::{self, SwitchStyle, Switching};
+
+    let shell = private_shell("workspace-transitions");
+    let path = glib::home_dir().join("Design");
+    fs::create_dir_all(&path).unwrap();
+    let choose = |workspace| {
+        assert!(effects::save_choices(
+            effects::preferences(),
+            Switching {
+                workspace,
+                duration_ms: 500,
+                ..Switching::default()
+            }
+        ));
+    };
+    let layers = || {
+        shell
+            .board
+            .canvas
+            .children()
+            .into_iter()
+            .filter(|w| w.widget_name() == "workspace-transition")
+            .collect::<Vec<_>>()
+    };
+    let layer = || {
+        let active = layers();
+        assert_eq!(active.len(), 1);
+        let view = active[0].clone();
+        assert!(!view.can_focus() && shell.board.canvas.is_overlay_pass_through(&view));
+        assert_ne!(shell.board.canvas.child().unwrap(), view);
+        view
+    };
+
+    choose(SwitchStyle::Slide);
+    shell.open_project(&path, "Design").unwrap();
+    let id = shell.project().id;
+    assert_ne!(id, 0);
+    let first = layer();
+    shell.switch_workspace(id).unwrap();
+    assert_eq!(
+        layer(),
+        first,
+        "selecting the current project restarted animation"
+    );
+    screenshot(&shell, "workspace-slide");
+    shell.cycle(false);
+    assert_eq!(shell.project().id, 0);
+    assert!(
+        first.parent().is_none(),
+        "rapid switching left an old layer above Home"
+    );
+    let second = layer();
+    shell.cycle(true);
+    assert_eq!(shell.project().id, id);
+    assert!(second.parent().is_none());
+    let _ = layer();
+    until("slide retired", || layers().is_empty());
+
+    choose(SwitchStyle::Zoom);
+    shell.cycle(true);
+    let _ = layer();
+    screenshot(&shell, "workspace-zoom");
+    shell.toggle_gaming_mode();
+    assert!(shell.gaming_active());
+    until("gaming interrupted motion", || layers().is_empty());
+    shell.cycle(false);
+    assert!(layers().is_empty());
+    assert_eq!(effects::switching().workspace, SwitchStyle::Zoom);
+    shell.toggle_gaming_mode();
+
+    // An animated project wallpaper gives its last frame to the switch,
+    // but the old player and its animation clock must be released.
+    shell.board.use_preset("Northlight").unwrap();
+    let playing = || {
+        shell
+            .board
+            .animation_state()
+            .is_some_and(|(t, running)| running && t > 0.)
+    };
+    until("animated workspace", playing);
+    let previous = Rc::downgrade(&shell.board.wallpaper_player(&shell.board.canvas).unwrap());
+    choose(SwitchStyle::Slide);
+    shell.cycle(false);
+    assert_eq!(shell.project().id, 0);
+    let _ = layer();
+    screenshot(&shell, "workspace-animated");
+    until("retired player and frame", || {
+        previous.upgrade().is_none() && layers().is_empty()
+    });
+
+    choose(SwitchStyle::Fade);
+    shell.cycle(false);
+    let _ = layer();
+    until("restored player", playing);
+    until("incoming fade completed", || layers().is_empty());
+    choose(SwitchStyle::Off);
+    shell.cycle(false);
+    assert!(layers().is_empty());
+
+    choose(SwitchStyle::Zoom);
+    shell.show_setting("accessibility");
+    pump(130);
+    click(&shell, "access-motion");
+    assert!(crate::accessibility::reduce_motion());
+    shell.cycle(true);
+    assert!(layers().is_empty());
+    saved_project(&shell);
+    shell.window.close();
+}
