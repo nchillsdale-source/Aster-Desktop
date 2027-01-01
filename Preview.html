@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>Aster Desktop 1.0 Alpha 3 · Preview Gallery</title>
+  <title>Aster Desktop 1.0 Alpha 4 · Preview Gallery</title>
   <link rel="icon" href="assets/aster.svg">
   <style>
     :root {
@@ -127,7 +127,7 @@
   <aside>
     <div class="brand">
       <img src="assets/aster.svg" width="40" height="40" alt="">
-      <div><strong>Aster Desktop</strong><small>Alpha 3 · Preview Gallery</small></div>
+      <div><strong>Aster Desktop</strong><small>Alpha 4 · Preview Gallery</small></div>
       <button type="button" id="toggle" aria-controls="library" aria-expanded="false">Browse</button>
     </div>
     <nav id="library" aria-label="Gallery">
@@ -135,6 +135,15 @@
         <input id="find" type="search" placeholder="Find a preview" aria-label="Find a preview" autocomplete="off">
         <output id="matches" for="find" aria-live="polite"></output>
       </div>
+      <section>
+        <h2>Alpha 4 · Appearance and recording</h2>
+        <a href="docs/media/aster-appearance.mp4" data-slide="aster-appearance" data-caption="Preview Orchid, adjust glass and title buttons, switch windows with Alt+Tab and change the lighting on Breakwater. The demo is silent.">Appearance in 34 seconds</a>
+        <a href="docs/media/settings-alphabetical.png" data-slide="settings-alphabetical" data-caption="Seven groups and their pages appear alphabetically in Settings. Press Ctrl+F to search.">Find a setting</a>
+        <a href="docs/media/theme-studio.png" data-slide="theme-studio" data-caption="A sample window shows the selected design above the accent choices and controls to save, import or export a theme.">Theme Studio</a>
+        <a href="docs/media/display-scenes.png" data-slide="display-scenes" data-caption="Daybreak is selected for the second display. Use default restores the workspace wallpaper for that screen.">Wallpaper for each display</a>
+        <a href="docs/media/switching.png" data-slide="switching" data-caption="Desktop Effects offers separate animations for workspaces and Alt+Tab, with one duration for both.">Workspace and Alt+Tab transitions</a>
+        <a href="docs/media/recording-quality.png" data-slide="recording-quality" data-caption="Record Video shows Balanced quality, 100% scale, a 30 fps limit and the expected frame size above Start Recording.">Recording quality</a>
+      </section>
       <section>
         <h2>Alpha 3 · Screen recording</h2>
         <a href="docs/media/lumen-screen-capture.webm" data-slide="lumen-screen-capture" data-caption="Aster recorded this silent clip with Screen Capture. Resize Places, select five files and draw an arrow on a picture in Lumen.">Lumen in 20 seconds</a>
@@ -278,8 +287,8 @@
   <main id="viewer" tabindex="-1">
     <header>
       <div aria-live="polite" aria-atomic="true">
-        <p class="eyebrow" id="group">Alpha 3 · Screen recording</p>
-        <h1 id="title">Lumen in 20 seconds</h1>
+        <p class="eyebrow" id="group">Alpha 4 · Appearance and recording</p>
+        <h1 id="title">Appearance in 34 seconds</h1>
       </div>
       <div class="arrows" hidden>
         <span id="counter"></span>
@@ -293,7 +302,12 @@
     </header>
     <figure>
       <div class="stage">
-        <video id="lumen-screen-capture-film" controls playsinline preload="metadata" width="1440" poster="docs/media/lumen-drawing.png"
+        <video id="aster-appearance-film" controls playsinline preload="metadata" width="3440" poster="docs/media/theme-studio.png"
+               aria-label="Silent demonstration of Theme Studio, Alt+Tab and workspace wallpapers" src="docs/media/aster-appearance.mp4">
+          <track kind="chapters" src="docs/media/aster-appearance.vtt" srclang="en" label="Appearance and switching">
+          <a href="docs/media/aster-appearance.mp4">Open the appearance video</a>
+        </video>
+        <video id="lumen-screen-capture-film" controls playsinline preload="none" hidden width="1440" poster="docs/media/lumen-drawing.png"
                aria-label="Silent recording of selecting files and drawing in Lumen" src="docs/media/lumen-screen-capture.webm">
           <track kind="chapters" src="docs/media/lumen-screen-capture.vtt" srclang="en" label="Lumen actions">
           <a href="docs/media/lumen-screen-capture.webm">Open the WebM</a>
@@ -315,13 +329,26 @@
         <img id="shot" alt="" hidden>
       </div>
       <figcaption>
-        <p id="caption">Aster recorded this silent clip with Screen Capture. Resize Places, select five files and draw an arrow on a picture in Lumen.</p>
+        <p id="caption">Preview Orchid, adjust glass and title buttons, switch windows with Alt+Tab and change the lighting on Breakwater. The demo is silent.</p>
         <div class="media-links">
-          <a id="original" href="docs/media/lumen-screen-capture.webm">Open WebM</a>
-          <a id="descriptions" href="docs/media/lumen-screen-capture.vtt">Timed descriptions</a>
+          <a id="original" href="docs/media/aster-appearance.mp4">Open MP4</a>
+          <a id="descriptions" href="docs/media/aster-appearance.vtt">Timed descriptions</a>
         </div>
       </figcaption>
     </figure>
+    <details id="aster-appearance-chapters" open hidden>
+      <summary>Jump to a step in the appearance demo</summary>
+      <div class="times">
+        <button type="button" data-time="0"><time datetime="PT0S">0:00</time> Find a setting</button>
+        <button type="button" data-time="4.22"><time datetime="PT4.22S">0:04</time> Preview Orchid</button>
+        <button type="button" data-time="8.05"><time datetime="PT8.05S">0:08</time> Adjust glass blur</button>
+        <button type="button" data-time="10.98"><time datetime="PT10.98S">0:10</time> Move title buttons</button>
+        <button type="button" data-time="14.81"><time datetime="PT14.81S">0:14</time> Switch windows</button>
+        <button type="button" data-time="21.16"><time datetime="PT21.16S">0:21</time> Select Breakwater</button>
+        <button type="button" data-time="24.16"><time datetime="PT24.16S">0:24</time> Preview sunset</button>
+        <button type="button" data-time="28.62"><time datetime="PT28.62S">0:28</time> Switch projects</button>
+      </div>
+    </details>
     <details id="lumen-screen-capture-chapters" open hidden>
       <summary>Jump to a step in Lumen</summary>
       <div class="times">
@@ -384,7 +411,7 @@
   // scripts disabled. With scripts enabled, load only the selected screenshot.
   const byId = id => document.getElementById(id);
   const links = Array.from(document.querySelectorAll('[data-slide]'));
-  const films = ['lumen-screen-capture', 'tour', 'scenes', 'effects'];
+  const films = ['aster-appearance', 'lumen-screen-capture', 'tour', 'scenes', 'effects'];
   const compact = window.matchMedia('(max-width: 56rem)');
   const toggle = byId('toggle');
   const field = byId('find');
@@ -441,7 +468,7 @@
     const openFilm = item.href.endsWith('.webm') ? 'Open WebM' : 'Open MP4';
     byId('original').textContent = isFilm ? openFilm : 'Full size';
     byId('original').href = item.href;
-    document.title = item.textContent + ' · Aster Desktop Alpha 3 Gallery';
+    document.title = item.textContent + ' · Aster Desktop Alpha 4 Gallery';
     // Keep the selected row visible without scrolling the viewer with it.
     if (!compact.matches && !item.hidden) {
       if (document.activeElement.matches('[data-slide]')) {
