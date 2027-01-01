@@ -11,8 +11,7 @@ pub(crate) mod power;
 use gio::prelude::*;
 use std::{
     env, fs,
-    io::Read,
-    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{FileTypeExt, MetadataExt},
     path::Path,
     sync::OnceLock,
 };
@@ -154,22 +153,7 @@ pub(crate) fn idle_minutes() -> u32 {
 /// The watcher must still start if a damaged profile contains a pipe or
 /// an oversized file in place of the one integer written by Settings.
 fn read_idle(path: &Path) -> Option<u32> {
-    const LIMIT: u64 = 64;
-    let file = fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)
-        .ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > LIMIT {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > LIMIT {
-        return None;
-    }
-    serde_json::from_slice::<u32>(&bytes)
+    crate::config::read_limited::<u32>(path, 64)
         .ok()
         .filter(|v| IDLE_MINUTES.contains(v))
 }
@@ -266,6 +250,15 @@ mod tests {
         }
         fs::write(&path, format!("{:65}", 0)).unwrap();
         assert_eq!(read_idle(&path), None);
+        fs::remove_file(&path).unwrap();
+        let other = dir.path().join("other.json");
+        fs::write(&other, "0").unwrap();
+        std::os::unix::fs::symlink(&other, &path).unwrap();
+        assert_eq!(
+            read_idle(&path),
+            None,
+            "a redirected value must not disable locking"
+        );
         fs::remove_file(&path).unwrap();
         let fifo = CString::new(path.as_os_str().as_bytes()).unwrap();
         // SAFETY: the NUL-terminated path lives in this test's temporary directory.
