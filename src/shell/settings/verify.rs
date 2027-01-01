@@ -43,15 +43,7 @@ fn path(text: &str) -> Option<String> {
     // Keep the copied command on one line in the same reading direction
     // the user reviewed. Quoting protects syntax, not rendering.
     let value = file.to_str()?;
-    (file.is_absolute()
-        && !value.chars().any(|c| {
-            c.is_control()
-                || matches!(
-                    c,
-                    '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-                )
-        }))
-    .then(|| value.to_owned())
+    (file.is_absolute() && !value.chars().any(crate::text::invisible)).then(|| value.to_owned())
 }
 
 struct Request {
@@ -516,7 +508,8 @@ printf 'Verified aster-desktop.x86_64  0:0.10.0~alpha.1-1.fc45\nPinned key  %s\n
         let tmp = tempfile::tempdir().unwrap();
         let page = panel_for(Some(fixture(tmp.path())));
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        window.set_default_size(460, 600);
+        const FORM_WIDTH: i32 = 460;
+        window.set_default_size(FORM_WIDTH, 600);
         window.add(&ui::scroll(&page));
         window.show_all();
         let entry = |id| widget::<gtk::Entry>(&page, id).unwrap();
@@ -576,8 +569,10 @@ printf 'Verified aster-desktop.x86_64  0:0.10.0~alpha.1-1.fc45\nPinned key  %s\n
         combo.set_active(Some(1));
         let copy = button("update-copy");
         let command = entry("update-command").text();
-        until(|| copy.allocated_height() > 1);
-        assert!(copy.allocated_width() >= 44 && page.allocated_width() <= 460);
+        // The picker can widen the window. Its last Wayland configure may
+        // arrive after the button is mapped. Measure on the compact page.
+        until(|| copy.allocated_height() > 1 && (2..=FORM_WIDTH).contains(&page.allocated_width()));
+        assert!(copy.allocated_width() >= 44);
         assert!(command.contains(" rollback "));
         assert!(!command.contains("--apply"));
         copy.clicked();
