@@ -34,8 +34,27 @@ pub(crate) fn panel_monitor() -> Option<gdk::Monitor> {
     monitor
 }
 
-/// Changing fit updates the player in place, so the canvas's child-added
-/// signal cannot refresh the other displays. Share its coalesced redraw.
+/// Secondary canvases persist through project switches. Release the borrow
+/// before invoking any callback that might trigger GTK signals.
+pub(crate) fn for_each_background(mut f: impl FnMut(&gtk::Overlay)) {
+    for (_, canvas) in wallpaper_canvases() {
+        f(&canvas);
+    }
+}
+
+/// Only the extra layer windows. The primary canvas belongs to Board.
+pub(crate) fn wallpaper_canvases() -> Vec<(Option<String>, gtk::Overlay)> {
+    let Some(outputs) = CURRENT.with_borrow(Weak::upgrade) else {
+        return Vec::new();
+    };
+    let others = outputs.others.borrow();
+    others
+        .iter()
+        .map(|item| (item.port.clone(), item.canvas.clone()))
+        .collect()
+}
+
+/// Coalesce changes to the shared output snapshots, including fit edits.
 pub(crate) fn refresh_backgrounds() {
     if let Some(outputs) = CURRENT.with_borrow(Weak::upgrade) {
         outputs.queue(true);
@@ -63,19 +82,10 @@ pub(crate) fn set_primary(name: Option<String>) -> Result<(), String> {
 }
 
 struct Background {
+    port: Option<String>,
     monitor: gdk::Monitor,
     window: gtk::Window,
-}
-
-impl Background {
-    fn update(&self, board: &Board) {
-        if let Some(old) = self.window.child() {
-            self.window.remove(&old);
-        }
-        let view = board.extra_background();
-        self.window.add(&view);
-        self.window.show_all();
-    }
+    canvas: gtk::Overlay,
 }
 
 impl Drop for Background {
@@ -83,6 +93,10 @@ impl Drop for Background {
         // GtkWindow retains a reference until close. Hide first so an
         // outgoing backdrop cannot cover a newly moved desktop for a frame.
         self.window.hide();
+        // An animated player may immediately move to the primary canvas.
+        if let Some(child) = self.canvas.child() {
+            self.canvas.remove(&child);
+        }
         self.window.close();
     }
 }
@@ -126,11 +140,6 @@ impl Outputs {
                 .connect_monitors_changed(glib::clone!(@weak this => move |_| this.queue(false)));
             this.signal.replace(Some((screen, id)));
         }
-        // A workspace switch and a completed SVG load both replace the
-        // overlay's main child. Wait until its new player is fully installed.
-        board
-            .canvas
-            .connect_add(glib::clone!(@weak this => move |_, _| this.queue(true)));
         this.reconcile();
         this
     }
@@ -198,9 +207,6 @@ impl Outputs {
                 .find(|(_, monitor)| monitor == &chosen)
                 .and_then(|(id, _)| id.clone()),
         );
-        // A primary switch may move the live wallpaper away from a
-        // fullscreen app without any change to that app's window state.
-        board.update_coverage();
         let redraw = self.redraw.replace(false);
         // GTK may emit signals while moving the main layers. Don't hold a
         // RefCell borrow through a GTK call or leave an outdated background.
@@ -213,14 +219,12 @@ impl Outputs {
                 self.place(window, &chosen);
             }
         }
-        for (_, monitor) in known {
+        for (port, monitor) in known {
             if monitor == chosen {
                 continue;
             }
-            if let Some(previous) = others.iter().find(|entry| entry.monitor == monitor) {
-                if redraw {
-                    previous.update(&board);
-                }
+            if let Some(previous) = others.iter_mut().find(|entry| entry.monitor == monitor) {
+                previous.port = port;
                 continue;
             }
             let window = gtk::Window::new(gtk::WindowType::Toplevel);
@@ -231,11 +235,23 @@ impl Outputs {
             unsafe {
                 (self.api.keyboard)(window.to_glib_none().0, 0);
             }
-            let background = Background { monitor, window };
-            background.update(&board);
-            others.push(background);
+            let canvas = gtk::Overlay::new();
+            window.add(&canvas);
+            others.push(Background {
+                port,
+                monitor,
+                window,
+                canvas,
+            });
         }
+        let windows: Vec<_> = others.iter().map(|b| b.window.clone()).collect();
         self.others.replace(others);
+        board.refresh_outputs(redraw);
+        for window in windows {
+            if !window.is_visible() {
+                window.show_all();
+            }
+        }
     }
 
     pub(super) fn shutdown(&self) {
@@ -288,8 +304,10 @@ fn wallpaper_secondary_fit() {
     }
     let click = |name| find(settings.upcast_ref(), name).unwrap().clicked();
     outputs.others.borrow_mut().push(Background {
+        port: None,
         monitor: outputs.primary.borrow().clone().unwrap(),
         window: gtk::Window::new(gtk::WindowType::Toplevel),
+        canvas: gtk::Overlay::new(),
     });
     let player = board.canvas.child().unwrap();
     click("Pause Animation");
