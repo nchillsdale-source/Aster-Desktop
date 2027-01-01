@@ -1,20 +1,21 @@
 # Aster Desktop guides
 
-[Project home](../README.md) · [Demo and screenshots](preview.md) · [Verified configurations](verification.md)
+[Project home](../README.md) · [Demo and screenshots](preview.md) · [Verified configurations](verification.md) · [Release history](releases.md)
 
 Start with [Using Aster](usage.md) for keyboard shortcuts and everyday tasks. Press **F1** in the shell to search the [Aster User Guide](aster-guide.md) offline. Reopen [Quick Setup](settings.md#help-and-quick-setup) in **Aster Settings → System → Help & Setup**.
 
-**Aster Desktop 1.0 Alpha 3** adds [Snap Zones](windows.md#snap-zones), [desktop tools](widgets.md#desktop-tools), [screen recording](portals.md#record-a-video) and [image editing in Lumen](lumen.md#edit-an-image). Explore the [new features and screenshots](preview.md#alpha-3), then check [what was tested](verification.md#alpha-3) before choosing a session.
+**Aster Desktop 1.0 Alpha 4** brings [Theme Studio](appearance.md), [per-display wallpapers](wallpapers.md#choose-a-display), [window and workspace transitions](windows.md#desktop-effects) and [recording quality controls](portals.md#record-a-video). Watch the [34-second demo](preview.md#alpha-4) or read the [test results and limitations](verification.md#alpha-4).
 
 ## Try the Alpha
 
-Choose a download from the [1.0 Alpha 3 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.3). The [file list](packaging.md#release-files) explains the checksums and offline build inputs.
+Choose a download from the [1.0 Alpha 4 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4). The [file list](packaging.md#release-files) explains the checksums and offline build inputs.
 
 | Goal | First step |
 | --- | --- |
-| Explore without installing | Extract `Aster-Desktop-1.0-Alpha-3.zip` and open [Preview.html](../Preview.html) locally. |
+| Explore without installing | Extract `Aster-Desktop-1.0-Alpha-4.zip` and open [Preview.html](../Preview.html) locally. |
 | Run inside Plasma | On Fedora 45 x86-64, [build a windowed preview](../README.md#try-it-on-plasma). Your current desktop keeps managing applications. |
 | Test a separate login | Read the [installation](packaging.md#try-the-package-in-a-test-machine) and [recovery](packaging.md#recover-a-session) steps first. The Fedora RPM is unsigned. Use a disposable VM and keep a working fallback desktop. |
+| Upgrade a login | [Save your preferences](backups.md) and sign out of Aster before [upgrading from another desktop](updates.md#upgrading-an-unsigned-alpha). |
 
 ## Work on a project
 
@@ -28,13 +29,13 @@ Choose a download from the [1.0 Alpha 3 release](https://github.com/nchillsdale-
 | [Local MCP](mcp-clients.md) | Connect a compatible local client, select the information it can read and disconnect it. |
 | [External clients](client-integrations.md) | Identify the programs Aster can call directly, what leaves the computer and which integrations remain limited. |
 | [Terminal](terminal.md) | Use the drop-down terminal, keep tabs by workspace and adjust placement, opacity and font. |
-| [Lumen](lumen.md) | Browse folders side by side, preview files, [run an AppImage](lumen.md#run-an-appimage) and use [File Tools](lumen.md#file-tools) for the shelf, tags, batch rename, archives, disk scans, checksums and network folders. |
+| [Lumen](lumen.md) | [Reveal downloads](default-apps.md#show-in-folder), browse folders side by side, preview files, [run an AppImage](lumen.md#run-an-appimage) and use [File Tools](lumen.md#file-tools) for the shelf, tags, batch rename, archives, disk scans, checksums and network folders. |
 
 ## Personalize the desktop
 
 | Guide | What you can do |
 | --- | --- |
-| [Aster Settings](settings.md) | Search all seven groups and distinguish session, profile, workspace and computer settings. |
+| [Aster Settings](settings.md) | Browse seven alphabetical groups or search by a page name, sidebar label or task. |
 | [Taskbar and Dock](taskbar.md) | Adjust size, fonts and visibility, hide individual tray icons and reorder pinned shortcuts. |
 | [Start and Quick Launcher](launcher.md) | Browse app folders or initials, organize favorites and choose which view opens first. |
 | [Lock Screen](lock-screen.md) | Pick a separate background and learn when to touch or swipe the fingerprint reader. |
@@ -45,7 +46,8 @@ Choose a download from the [1.0 Alpha 3 release](https://github.com/nchillsdale-
 | [Calendar](calendar.md) | Plan a multi-day event, choose its marker color and manage tasks, alarms and reminders. |
 | [Tray](tray.md) | Inspect notifications, pause interruptions, manage clipboard history and open the bin in Lumen. |
 | [App indicators](indicators.md) | Find supported background applications and use the actions they provide. |
-| [Wallpapers](wallpapers.md) | Choose a scene, adjust playback, check graphics support or import an SVG. |
+| [Theme Studio](appearance.md) | Preview and share colors, glass, shadows and window decorations. |
+| [Wallpapers](wallpapers.md) | Set a scene for each display, follow local time, adjust playback or import an SVG. |
 | [SVG animation](svg-animation.md) and [CSS keyframes](svg-css.md) | Author animations using the supported elements, attributes and timing rules. |
 
 ## Configure a session
@@ -73,6 +75,7 @@ Choose a download from the [1.0 Alpha 3 release](https://github.com/nchillsdale-
 | [Aster compositor](compositor.md) | Upstream source, Aster changes, signed build inputs and offline builds. |
 | [Fedora login](packaging.md) | Download or build the RPM, inspect it, try a separate login and recover a session. |
 | [Verification](verification.md) | Release checks, measured resource use and hardware that still needs testing. |
+| [Window and gaming controls](desktop-patterns.md) | Compare an ultrawide layout, window tools and gaming options with other desktops. |
 | [Upstream references](research.md) | Primary protocol, platform and accessibility documentation behind the implementation. |
 | [Rust modules](../src/README.md) | A file-by-file map of the implementation. |
 | [Tests](../tests/README.md) | Coverage, dependencies and isolation of the integration fixtures. |
