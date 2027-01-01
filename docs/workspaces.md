@@ -8,6 +8,10 @@ Browse opens inside the panel. Select a folder and check the path below the list
 
 Filter by project name or folder path and press **Enter** to select the first match. **Ctrl+Alt+Left** and **Ctrl+Alt+Right** cycle through open workspaces. **Home** keeps your original desktop. **Ctrl+Alt+A** opens Agent Center for the current workspace.
 
+Choose **Settings → Desktop → Effects → Switching → Workspace** for **Slide**, **Fade**, **Zoom** or **Off**. Slide follows the shortcut direction even when you go from the last project back to Home. Each display transitions its own wallpaper. The new widgets are available immediately. Aster keeps only the outgoing artwork in memory for the transition and never captures your windows or notes.
+
+The **Duration** slider in **Switching** applies to workspaces and [Alt+Tab](overview.md) together, from 80 to 500 ms. If you switch again mid-animation, the current picture fades into the new wallpaper in up to 140 ms once the wallpaper is ready. The next regular switch uses your saved style and duration. **Gaming Mode** and **Reduce Motion** pause both effects.
+
 Each project keeps its own [widgets, notes and wallpaper](widgets.md), [Start menu, pins and favorites](launcher.md), launch list, [terminal tabs](terminal.md#project-workspaces), chat and agent tasks. Switching hides the terminal drawer and keeps approved work running. Press **F12** for the current workspace’s tabs. **Super+E** or **Ctrl+Alt+E** opens Lumen at the project folder, or your home directory in Home.
 
 All workspaces in one profile share the taskbar appearance, terminal preferences, reusable widget templates, calendar and session clipboard. Application windows stay open. Every workspace uses the same Linux account and filesystem permissions.
@@ -33,6 +37,8 @@ Press **Ctrl+Alt+S** and select **Projects & AI → Project Apps**, or search fo
 1. Search for an installed app and choose **Add**. Each workspace, including Home, can save up to 12 apps. Changes save immediately.
 2. For a compatible app, select **Send Folder** to pass it the project folder when launched from this list. This starts off. The receiving app decides how to handle the folder and uses its own access permissions.
 3. Click the play button beside one app or choose **Launch All**. Switching projects never starts the list. Removing an entry leaves its windows open.
+
+If an app becomes available, disappears or changes its launch command while this page is open, Aster refreshes the affected list before opening any of the selected apps. Review **Send Folder** for each recipient and click the launch button again.
 
 ### Assign open windows in Aster
 
