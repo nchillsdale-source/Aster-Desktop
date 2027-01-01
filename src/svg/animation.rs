@@ -9,6 +9,8 @@ mod color;
 mod numeric;
 mod timing;
 
+use super::affine;
+use cairo::Matrix;
 use numeric::Numbers;
 use roxmltree::Node;
 use timing::{Clock, Segments};
@@ -27,12 +29,59 @@ pub(super) struct Track {
     prefix: String,
 }
 
+/// Parse the fixed part of a layer once with the same grammar as SMIL.
+pub(super) fn base_transform(input: &str) -> Option<Matrix> {
+    let input = input.trim();
+    if input.is_empty() || input == "none" {
+        return Some(Matrix::identity());
+    }
+    let numbers = Numbers::parse("transform", None, input).ok()?;
+    affine::compose(Matrix::identity(), &numbers.shape, numbers.data.into_iter())
+}
+
 impl Track {
-    pub(super) fn at(&self, seconds: f64) -> Option<String> {
+    fn interval(&self, seconds: f64) -> Option<(&Value, &Value, f64)> {
         let progress = self.clock.progress(seconds)?;
         let (left, blend) = self.segments.position(progress);
         let from = &self.frames[left];
-        let to = self.frames.get(left + 1).unwrap_or(from);
+        // Discrete samples may have a different shape or component count
+        // from their neighbors. Only interpolate continuous intervals.
+        let to = if blend == 0. {
+            from
+        } else {
+            &self.frames[left + 1]
+        };
+        Some((from, to, blend))
+    }
+
+    /// Cached layers use the numeric track directly. Keep the vector
+    /// renderer's decimal precision without formatting or parsing text
+    /// on every display refresh.
+    pub(super) fn matrix_at(&self, seconds: f64, base: Matrix) -> Option<Matrix> {
+        let (Value::Numbers(a), Value::Numbers(b), blend) = self.interval(seconds)? else {
+            return None;
+        };
+        let initial = if self.prefix.is_empty() {
+            Matrix::identity()
+        } else {
+            base
+        };
+        affine::compose(
+            initial,
+            &a.shape,
+            a.interpolate(b, blend).map(numeric::rounded),
+        )
+    }
+
+    pub(super) fn opacity_at(&self, seconds: f64) -> Option<f64> {
+        let (Value::Numbers(a), Value::Numbers(b), blend) = self.interval(seconds)? else {
+            return None;
+        };
+        a.interpolate(b, blend).next().map(numeric::rounded)
+    }
+
+    pub(super) fn at(&self, seconds: f64) -> Option<String> {
+        let (from, to, blend) = self.interval(seconds)?;
         let mut output = self.prefix.clone();
         from.render(to, blend, &mut output);
         Some(output)
@@ -298,7 +347,7 @@ impl Value {
             Self::Keyword(word) => output.push_str(word),
             Self::Numbers(a) => {
                 let b = match next {
-                    Self::Numbers(b) if fraction > 0.0 => b,
+                    Self::Numbers(b) => b,
                     _ => a,
                 };
                 a.render(b, fraction, output);
