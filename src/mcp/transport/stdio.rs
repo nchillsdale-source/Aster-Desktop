@@ -76,7 +76,13 @@ impl Session {
             if self.output.len() + bytes.len() + 1 > MAX_OUTPUT {
                 return Err(io::ErrorKind::BrokenPipe.into());
             }
-            self.output.extend(bytes);
+            // Ordinary request/response pairs have no backlog. Reuse the
+            // encoded response instead of copying a guide or tool catalog.
+            if self.output.is_empty() {
+                self.output = bytes.into();
+            } else {
+                self.output.extend(bytes);
+            }
             self.output.push_back(b'\n');
         }
         Ok(())
