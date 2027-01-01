@@ -2,6 +2,8 @@
 //! own history, selection, search and scroll offset while another is active.
 use super::*;
 
+pub(super) const MAX_TABS: usize = 40;
+
 impl Browser {
     pub(super) fn remember(&self) {
         // Retain the prior selection while its rows are still on the way.
@@ -234,7 +236,7 @@ impl Browser {
     }
 
     pub(super) fn new_tab(self: &Rc<Self>, folder: PathBuf) {
-        if self.tabs.borrow().len() >= 40 {
+        if self.tabs.borrow().len() >= MAX_TABS {
             self.notice(tr("Close a tab before opening another."));
             return;
         }
