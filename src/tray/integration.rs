@@ -99,6 +99,20 @@ fn restore_settings(tray: &Tray, panels: &gtk::Box, popup: &gtk::Widget) {
         .into_iter()
         .find_map(|w| w.downcast::<gtk::CheckButton>().ok())
         .unwrap();
+    // A native Settings window can stay visible behind the tray.
+    // Check both directions without an intervening unmap or reopen.
+    panels.add(&page);
+    page.show_all();
+    until(|| capture.is_mapped());
+    click(popup, "Pause Clipboard History");
+    assert!(!capture.is_active());
+    capture.set_active(true);
+    assert!(button(popup, "Pause Clipboard History").is_mapped());
+    assert_eq!(
+        crate::config::load::<serde_json::Value>("tray")["paused"],
+        false
+    );
+    panels.remove(&page);
     for (action, expected) in [
         ("Pause Clipboard History", false),
         ("Resume Clipboard History", true),
@@ -331,7 +345,7 @@ fn private_wayland_roundtrip() {
     ));
 
     let root = Path::new("/case/fixture/data/Trash");
-    let destination = Path::new("/case/fixture/home/prompt.md");
+    let destination = Path::new("/case/fixture/home/prompt\u{202e}.md");
     let trashed = root.join("files/idea #2?.md");
     fs::create_dir_all(root.join("files")).unwrap();
     fs::create_dir_all(root.join("info")).unwrap();
@@ -367,11 +381,11 @@ fn private_wayland_roundtrip() {
 
     fs::write(
         root.join("info/idea #2?.md.trashinfo"),
-        "[Trash Info]\nPath=/case/fixture/home/prompt.md\nDeletionDate=2026-12-25T12:34:56\n",
+        "[Trash Info]\nPath=/case/fixture/home/prompt%E2%80%AE.md\nDeletionDate=2026-12-25T12:34:56\n",
     )
     .unwrap();
     fs::write(&trashed, "fixture").unwrap();
-    until(|| full.get() && shows(&bin, "prompt.md"));
+    until(|| full.get() && shows(&bin, "prompt�.md"));
     copy_text("first line\n  indented\n");
     copy_text("cargo check --locked");
     until(|| shows(&popup, "cargo check --locked"));
@@ -418,7 +432,16 @@ fn private_wayland_roundtrip() {
     );
     restore_settings(&tray, &panels, &popup);
 
+    let restore = button(&bin, "Restore to Original Folder…")
+        .accessible()
+        .unwrap();
+    assert_eq!(restore.name().as_deref(), Some("Restore prompt�.md"));
+    assert_eq!(restore.description().as_deref(), Some("/case/fixture/home"));
     click(&bin, "Restore to Original Folder…");
+    assert!(shows(&bin, "/case/fixture/home/prompt�.md"));
+    assert!(widgets(&bin)
+        .iter()
+        .any(|w| w.tooltip_text().as_deref() == Some("/case/fixture/home/prompt�.md")));
     assert!(!button(&bin, "Empty Recycle Bin…").is_sensitive());
     let stale = button(&bin, "Restore");
     button(&bin, "Cancel").clicked();
@@ -427,7 +450,7 @@ fn private_wayland_roundtrip() {
         "Cancel must remove the action immediately"
     );
     stale.clicked();
-    until(|| shows(&bin, "prompt.md"));
+    until(|| shows(&bin, "prompt�.md"));
     settle();
     assert!(trashed.is_file() && !destination.exists());
 
@@ -437,7 +460,7 @@ fn private_wayland_roundtrip() {
     let emptying = fs::File::open(root.join("files")).unwrap();
     emptying.try_lock().unwrap();
     click(&bin, "Restore");
-    until(|| shows(&bin, "Recycle Bin is busy. Try again.") && shows(&bin, "prompt.md"));
+    until(|| shows(&bin, "Recycle Bin is busy. Try again.") && shows(&bin, "prompt�.md"));
     assert!(trashed.is_file() && !destination.exists());
     drop(emptying);
 
