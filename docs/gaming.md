@@ -13,6 +13,10 @@ Turn on Gaming Mode manually for windowed or borderless games. The optional **Tu
 
 New notifications remain in the inbox. **Do Not Disturb** is independently editable throughout a game. Any changes to that preference still apply afterwards. Aster also keeps the wallpaper’s own pause preference and **Reduce Motion** setting. Project writes, reminders, lock timers and user tasks keep running. Gaming Mode leaves XWayland, graphics drivers and refresh settings alone.
 
+### When the desktop looks different
+
+Gaming Mode temporarily suspends [background blur](appearance.md#how-the-controls-interact), pauses automatic [wallpaper lighting and weather](wallpapers.md#follow-the-day) and skips workspace and Alt+Tab transitions. Turn it off to see your saved effects again. If motion stays off, check **Settings → Input & Access → Accessibility → Reduce Motion**. Turn off just the [switching effects](windows.md#desktop-effects) to keep a static indicator during regular use.
+
 ## Reading the overlay
 
 Choose a corner in **Gaming**. Use **Frame timing only** to shrink the readout and skip the CPU and GPU sensor worker. Timing updates about once a second. Resource readings update about every two seconds. The overlay stores no history and can run alongside a [System Monitor check](system-diagnostics.md).
