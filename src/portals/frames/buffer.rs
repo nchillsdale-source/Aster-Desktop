@@ -48,9 +48,14 @@ impl Constraints {
 
 pub(super) struct Buffer {
     pub object: WlBuffer,
+    pub reader: Reader,
+}
+
+/// Separating the backing file from the Wayland object lets the same
+/// read path cover screenshots, live views and recordings.
+pub(super) struct Reader {
     file: File,
-    width: i32,
-    height: i32,
+    size: (u32, u32),
     scratch: Vec<u8>,
 }
 
@@ -83,10 +88,7 @@ impl Buffer {
         pool.destroy();
         Ok(Self {
             object,
-            file,
-            width,
-            height,
-            scratch: Vec::new(),
+            reader: Reader::new(file, params.size),
         })
     }
 
@@ -94,111 +96,130 @@ impl Buffer {
         frame.attach_buffer(&self.object);
         // This is the same, unmodified wl_buffer between captures.
         if first {
-            frame.damage_buffer(0, 0, self.width, self.height);
+            let (w, h) = self.reader.size;
+            frame.damage_buffer(0, 0, w as i32, h as i32);
         }
-    }
-
-    pub fn len(&self) -> usize {
-        (self.width * self.height * 4) as usize
-    }
-
-    pub fn frame(&self, transform: Transform, rgba: Vec<u8>) -> Result<Frame> {
-        let (width, height) = dimensions(transform, self.width as u32, self.height as u32)?;
-        Ok(Frame {
-            width,
-            height,
-            rgba,
-        })
-    }
-
-    pub fn read_region(&self, region: Region, cancel: &AtomicBool) -> Result<Frame> {
-        read_region(
-            &self.file,
-            (self.width as u32, self.height as u32),
-            region,
-            cancel,
-        )
-    }
-
-    pub fn read(
-        &mut self,
-        transform: Transform,
-        mut storage: Vec<u8>,
-        cancel: &AtomicBool,
-    ) -> Result<Vec<u8>> {
-        let len = self.len();
-        ensure(&mut storage, len)?;
-        if transform == Transform::Normal {
-            self.file
-                .read_exact_at(&mut storage, 0)
-                .map_err(|_| FAILED)?;
-            normalize_alpha(&mut storage);
-        } else {
-            ensure(&mut self.scratch, len)?;
-            self.file
-                .read_exact_at(&mut self.scratch, 0)
-                .map_err(|_| FAILED)?;
-            orient(
-                &self.scratch,
-                &mut storage,
-                transform,
-                self.width as u32,
-                self.height as u32,
-                cancel,
-            )?;
-        }
-        Ok(storage)
     }
 }
 
-/// The compositor still owns a full-size shared buffer. Read just the
-/// selected byte ranges into a tightly packed private image. In particular
-/// no neighbouring pixels can be sampled when scaling the result.
-fn read_region(
-    file: &File,
-    size: (u32, u32),
-    ((x, y, width, height), original): Region,
-    cancel: &AtomicBool,
-) -> Result<Frame> {
-    check(cancel)?;
-    let (w, h) = size;
-    if size != original
-        || width == 0
-        || height == 0
-        || width > w
-        || height > h
-        || x > w - width
-        || y > h - height
-    {
-        return Err(CHANGED);
-    }
-    // Constraints::layout has already bounded the entire source to 128 MiB.
-    let stride = u64::from(w) * 4;
-    let start = u64::from(y) * stride + u64::from(x) * 4;
-    let row = width as usize * 4;
-    let mut rgba = Vec::new();
-    ensure(&mut rgba, row * height as usize)?;
-    if width == w {
-        file.read_exact_at(&mut rgba, start).map_err(|_| FAILED)?;
-    } else {
-        for (index, dest) in rgba.chunks_exact_mut(row).enumerate() {
-            check(cancel)?;
-            file.read_exact_at(dest, start + stride * index as u64)
-                .map_err(|_| FAILED)?;
+impl Reader {
+    pub fn new(file: File, size: (u32, u32)) -> Self {
+        Self {
+            file,
+            size,
+            scratch: Vec::new(),
         }
     }
-    normalize_alpha(&mut rgba);
-    Ok(Frame {
-        width,
-        height,
-        rgba,
-    })
+
+    /// Pack a selection before it leaves the capture worker. For rotated
+    /// outputs the two opposite corners bound a rectangle in the raw
+    /// buffer. Read and rotate only that rectangle, never its neighbours.
+    pub fn read(
+        &mut self,
+        transform: Transform,
+        region: Option<Region>,
+        mut storage: Vec<u8>,
+        cancel: &AtomicBool,
+        unchanged: bool,
+    ) -> Result<Frame> {
+        check(cancel)?;
+        let (w, h) = self.size;
+        let oriented = dimensions(transform, w, h)?;
+        let ((x, y, width, height), original) =
+            region.unwrap_or(((0, 0, oriented.0, oriented.1), oriented));
+        if original != oriented
+            || width == 0
+            || height == 0
+            || width > oriented.0
+            || height > oriented.1
+            || x > oriented.0 - width
+            || y > oriented.1 - height
+        {
+            return Err(CHANGED);
+        }
+        if !unchanged {
+            // Constraints::layout bounds the source and every selection
+            // within it to 128 MiB. Reuse the encoder's spare allocation.
+            let len = (width * height * 4) as usize;
+            ensure(&mut storage, len)?;
+            if transform == Transform::Normal {
+                read_rows(
+                    &self.file,
+                    w,
+                    (x, y, width),
+                    &mut storage,
+                    cancel,
+                    normalize_alpha,
+                )?;
+            } else {
+                let a = source_point(transform, w, h, x, y)?;
+                let b = source_point(transform, w, h, x + width - 1, y + height - 1)?;
+                let columns = a.0.abs_diff(b.0) + 1;
+                let rows = a.1.abs_diff(b.1) + 1;
+                ensure(&mut self.scratch, len)?;
+                read_rows(
+                    &self.file,
+                    w,
+                    (a.0.min(b.0), a.1.min(b.1), columns),
+                    &mut self.scratch,
+                    cancel,
+                    |_| {}, // orient sets the alpha while copying.
+                )?;
+                orient(
+                    &self.scratch,
+                    &mut storage,
+                    transform,
+                    columns,
+                    rows,
+                    cancel,
+                )?;
+            }
+            check(cancel)?;
+        }
+        Ok(Frame {
+            width,
+            height,
+            rgba: storage,
+        })
+    }
+}
+
+/// Contiguous selections, including whole screens, require one pread.
+/// Otherwise read the selected bytes from each row into packed storage.
+fn read_rows(
+    file: &File,
+    stride: u32,
+    (x, y, columns): (u32, u32, u32),
+    dest: &mut [u8],
+    cancel: &AtomicBool,
+    finish: impl Fn(&mut [u8]),
+) -> Result<()> {
+    let start = (u64::from(y) * u64::from(stride) + u64::from(x)) * 4;
+    if columns == stride {
+        file.read_exact_at(dest, start).map_err(|_| FAILED)?;
+        finish(dest);
+    } else {
+        for (index, row) in dest.chunks_exact_mut(columns as usize * 4).enumerate() {
+            check(cancel)?;
+            file.read_exact_at(row, start + u64::from(stride) * 4 * index as u64)
+                .map_err(|_| FAILED)?;
+            finish(row);
+        }
+    }
+    Ok(())
 }
 
 // Captures are opaque. The X component of XBGR is unspecified,
 // and toplevel alpha has already been premultiplied over black.
 fn normalize_alpha(rgba: &mut [u8]) {
-    for pixel in rgba.as_chunks_mut::<4>().0 {
+    // Work four pixels at a time even in size-optimized builds. A clipped
+    // row can start unaligned and can end with one to three extra pixels.
+    const ALPHA: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+    let (blocks, tail) = rgba.as_chunks_mut::<16>();
+    for block in blocks {
+        *block = (u128::from_le_bytes(*block) | ALPHA).to_le_bytes();
+    }
+    for pixel in tail.as_chunks_mut::<4>().0 {
         pixel[3] = 255;
     }
 }
@@ -220,6 +241,28 @@ pub(super) fn dimensions(transform: Transform, width: u32, height: u32) -> Resul
     }
 }
 
+#[inline]
+fn source_point(
+    transform: Transform,
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+) -> Result<(u32, u32)> {
+    use Transform::*;
+    Ok(match transform {
+        Normal => (x, y),
+        Transform::_90 => (y, height - 1 - x),
+        Transform::_180 => (width - 1 - x, height - 1 - y),
+        Transform::_270 => (width - 1 - y, x),
+        Flipped => (width - 1 - x, y),
+        Flipped90 => (y, x),
+        Flipped180 => (x, height - 1 - y),
+        Flipped270 => (width - 1 - y, height - 1 - x),
+        _ => return Err(UNSUPPORTED),
+    })
+}
+
 /// The frame transform describes what was applied to the captured buffer.
 /// Undo that transform to recover the desktop as seen by the user. Keep
 /// every physical pixel, swapping axes without resampling for quarter turns.
@@ -231,24 +274,13 @@ fn orient(
     height: u32,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    use Transform::*;
     let (w, h) = dimensions(transform, width, height)?;
     let src = input.as_chunks::<4>().0;
     let dest = output.as_chunks_mut::<4>().0;
     for y in 0..h {
         check(cancel)?;
         for x in 0..w {
-            let (u, v) = match transform {
-                Normal => (x, y),
-                Transform::_90 => (y, height - 1 - x),
-                Transform::_180 => (width - 1 - x, height - 1 - y),
-                Transform::_270 => (width - 1 - y, x),
-                Flipped => (width - 1 - x, y),
-                Flipped90 => (y, x),
-                Flipped180 => (x, height - 1 - y),
-                Flipped270 => (width - 1 - y, height - 1 - x),
-                _ => return Err(UNSUPPORTED),
-            };
+            let (u, v) = source_point(transform, width, height, x, y)?;
             let [r, g, b, _] = src[(v * width + u) as usize];
             dest[(y * w + x) as usize] = [r, g, b, 255];
         }
@@ -261,13 +293,85 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_selection_matches_the_full_oriented_frame_and_reuses_storage() {
+        let file = tempfile::tempfile().unwrap();
+        let stop = AtomicBool::new(false);
+        let src = (0..20)
+            .flat_map(|n| [n, n + 1, n + 2, 0])
+            .collect::<Vec<_>>();
+        file.write_all_at(&src, 0).unwrap();
+        let mut reader = Reader::new(file, (5, 4));
+        let mut spare = vec![0; src.len()];
+        let pointer = spare.as_ptr();
+        for transform in [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ] {
+            let full = reader
+                .read(transform, None, Vec::new(), &stop, false)
+                .unwrap();
+            let (w, h) = (full.width, full.height);
+            for y in 0..h {
+                for x in 0..w {
+                    for height in 1..=h - y {
+                        for width in 1..=w - x {
+                            let region = Some(((x, y, width, height), (w, h)));
+                            let patch =
+                                reader.read(transform, region, spare, &stop, false).unwrap();
+                            assert_eq!((patch.width, patch.height), (width, height));
+                            assert_eq!(patch.rgba.as_ptr(), pointer);
+                            assert_eq!(patch.rgba.len(), (width * height * 4) as usize);
+                            for (i, row) in patch.rgba.chunks_exact(width as usize * 4).enumerate()
+                            {
+                                let start = (4 * ((y + i as u32) * w + x)) as usize;
+                                assert_eq!(row, &full.rgba[start..start + row.len()]);
+                            }
+                            spare = patch.rgba;
+                        }
+                    }
+                }
+            }
+        }
+        // A timeout may leave the compositor writing into the buffer.
+        // Even an empty file must return the original spare untouched.
+        reader.file.set_len(0).unwrap();
+        let same = reader
+            .read(
+                Transform::Normal,
+                Some(((0, 0, 3, 2), (5, 4))),
+                spare,
+                &stop,
+                true,
+            )
+            .unwrap();
+        assert_eq!((same.width, same.height), (3, 2));
+        assert_eq!(same.rgba.as_ptr(), pointer);
+        assert_eq!(same.rgba, [0, 1, 2, 255]);
+    }
+
+    #[test]
     fn picture_crop_reads_only_the_selected_row_spans() {
         let file = tempfile::tempfile().unwrap();
         let stop = AtomicBool::new(false);
         let source = (6, 4);
         let image = (0..24).flat_map(|n| [n, 21, 53, 0]).collect::<Vec<u8>>();
         file.write_all_at(&image, 0).unwrap();
-        let crop = |bounds| read_region(&file, source, (bounds, source), &stop);
+        let mut reader = Reader::new(file.try_clone().unwrap(), source);
+        let mut crop = |bounds| {
+            reader.read(
+                Transform::Normal,
+                Some((bounds, source)),
+                Vec::new(),
+                &stop,
+                false,
+            )
+        };
         for (bounds, expected) in [
             ((0, 0, 1, 1), vec![0]),
             ((5, 3, 1, 1), vec![23]),
@@ -300,6 +404,7 @@ mod tests {
         let empty = tempfile::tempfile().unwrap();
         let stop = AtomicBool::new(false);
         let size = (3440, 1440);
+        let mut reader = Reader::new(empty, size);
         for region in [
             ((0, 0, 1, 1), (1440, 3440)),
             ((0, 0, 1, 1), (1920, 1080)),
@@ -312,7 +417,7 @@ mod tests {
             ((1, 1, u32::MAX, u32::MAX), size),
         ] {
             assert!(matches!(
-                read_region(&empty, size, region, &stop),
+                reader.read(Transform::Normal, Some(region), Vec::new(), &stop, false),
                 Err(CHANGED)
             ));
         }
