@@ -13,6 +13,8 @@ Choose a relative path in the file picker to read its preview. Check the exact t
 - Hidden names, common generated and dependency folders, unknown file types, unsafe names and likely credential filenames are skipped. The preview also checks for common credential patterns. These are heuristics. They can miss secrets or reject harmless source code. Aster does not interpret Git ignore rules.
 - **Attach File** keeps a snapshot for the task. The queue sends the copy you reviewed even if the file later changes. To use a newer version, remove the attachment, preview the file again and reattach it.
 
+Aster opens the selected file once for review and reads through that file handle. A replacement with the same name cannot redirect the read to a different file. The contents can still change while a file is open. If a preview no longer matches what you expect, rescan and review it again. [Reviewed edits](#reviewed-file-edits) accept LF and CRLF line endings and reject a lone carriage return.
+
 ## Search Project Files
 
 Use this when you know a symbol or message but need its location. Search reads eligible files in the current project on demand. It works with **Local AI** off and uses no index, shell command or model request.
