@@ -4,6 +4,10 @@ use super::*;
 /// A mapped button can still be empty. Inspect the paint in the center,
 /// excluding focus rings and the outline of the hit target.
 fn title_glyph(button: &gtk::Button, name: &str) -> Vec<bool> {
+    glyph_mask(button, name, false)
+}
+
+fn glyph_mask(button: &gtk::Button, name: &str, dark: bool) -> Vec<bool> {
     let (w, h) = (button.allocated_width(), button.allocated_height());
     assert!(w >= 24 && h >= 24);
     let mut image = cairo::ImageSurface::create(cairo::Format::Rgb24, w, h).unwrap();
@@ -14,13 +18,170 @@ fn title_glyph(button: &gtk::Button, name: &str) -> Vec<bool> {
     for y in h / 2 - 9..h / 2 + 9 {
         for x in w / 2 - 9..w / 2 + 9 {
             let i = y as usize * stride + x as usize * 4;
-            mask.push(data[i + 1] >= 100);
+            mask.push((data[i + 1] >= 100) != dark);
         }
     }
     let lit = mask.iter().filter(|&&pixel| pixel).count();
     eprintln!("title glyph {name} {lit} pixels, button {w} × {h}");
     assert!((6..220).contains(&lit), "missing or solid {name} symbol");
     mask
+}
+
+/// A footer paints over the outer frame. Its outside corners should follow
+/// the selected radius while the two halves meet flush in Split View.
+fn footer_corners(browser: &Browser, expected: [bool; 2]) {
+    let footer = browser
+        .view
+        .root
+        .children()
+        .into_iter()
+        .find(|item| item.style_context().has_class("lumen-footer"))
+        .unwrap();
+    bottom_corners(&footer, expected);
+}
+
+fn bottom_corners(footer: &gtk::Widget, expected: [bool; 2]) {
+    let (w, h) = (footer.allocated_width(), footer.allocated_height());
+    assert!(footer.is_mapped() && w > 40 && h > 20);
+    let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+    footer.draw(&cairo::Context::new(&image).unwrap());
+    let start = ((h - 1) * image.stride()) as usize;
+    let data = image.data().unwrap();
+    let rounded = [0, w - 1].map(|x| {
+        let at = start + x as usize * 4;
+        data[at..at + 4] == [0; 4]
+    });
+    assert_eq!(rounded, expected);
+}
+
+/// Lumen runs separately from the shell. The real file monitor must update
+/// existing headers after atomic writes, without replacing the browser.
+#[test]
+#[ignore = "requires a private Wayland profile"]
+fn lumen_decoration_changes() {
+    use crate::appearance::decorations::{Decorations, Side, Style};
+    let folder = sample_at("/case/fixture/lumen-decorations", "Daybreak");
+    if Path::new("/usr/share/themes/Breeze/gtk-3.0/gtk.css").is_file() {
+        std::env::set_var("GTK_THEME", "Breeze:dark");
+    }
+    gtk::init().unwrap();
+    styles();
+    let browser = Browser::open(None, folder);
+    ready(&browser);
+    let window = browser.window.upgrade().unwrap();
+    let header = window
+        .titlebar()
+        .unwrap()
+        .downcast::<gtk::HeaderBar>()
+        .unwrap();
+    assert!(window.style_context().has_class("aster-decorated"));
+    let update = |side: Side, style: Style, height, radius| {
+        let value = Decorations {
+            height,
+            radius,
+            side,
+            style,
+        };
+        crate::config::save("appearance", &serde_json::json!({
+            "current": { "tone":"midnight", "accent":[255,179,139], "glass":{"enabled":true}, "decorations":value }
+        })).unwrap();
+        let end = Instant::now() + Duration::from_secs(4);
+        while header.decoration_layout().as_deref() != Some(side.layout(false)) {
+            assert!(Instant::now() < end, "Open Lumen header did not update");
+            pump(25);
+        }
+        pump(250);
+        assert_eq!(header.allocated_height(), i32::from(height));
+        assert!(browser.frame.dual.is_mapped() && browser.view.new_tab.is_mapped());
+        let buttons = ["minimize", "maximize", "close"].map(|n| view::title_button(&window, n));
+        let [min, max, close] = buttons
+            .each_ref()
+            .map(|b| b.translate_coordinates(&header, 0, 0).unwrap().0);
+        let tabs = browser
+            .frame
+            .tabs
+            .translate_coordinates(&header, 0, 0)
+            .unwrap()
+            .0;
+        if side == Side::Left {
+            assert!(close < min && min < max && max < tabs);
+        } else {
+            assert!(tabs < min && min < max && max < close);
+        }
+        let [min, max, close] = buttons
+            .each_ref()
+            .map(|b| glyph_mask(b, "decorated", style == Style::Color));
+        assert!(min != max && max != close && min != close);
+    };
+    update(Side::Left, Style::Color, 64, 18);
+    if std::env::var("ASTER_TEST_COMPOSITOR").as_deref() == Ok("cosmic") {
+        let (x, y, w, h) = crate::appearance::blur::frame(&window).expect("Lumen blur");
+        let (hx, hy) = header.translate_coordinates(&window, 0, 0).unwrap();
+        assert_eq!((x, y, w), (hx, hy, header.allocated_width()));
+        let content = window.child().unwrap();
+        assert_eq!(h, header.allocated_height() + content.allocated_height());
+    }
+    ui::capture_widget(&header, "lumen-title-color");
+    footer_corners(&browser, [true, true]);
+    browser.toggle_split();
+    let peer = browser.peer().unwrap();
+    ready(&peer);
+    footer_corners(&browser, [true, false]);
+    footer_corners(&peer, [false, true]);
+    capture(&browser, "decorations-split");
+    let operations = browser.operations.widget();
+    operations.show();
+    pump(180);
+    bottom_corners(&operations, [true, true]);
+    footer_corners(&browser, [false, false]);
+    footer_corners(&peer, [false, false]);
+    operations.hide();
+    browser.toggle_split();
+    pump(200);
+    footer_corners(&browser, [true, true]);
+    // A high-contrast hover darkens the fill, so Color's dark foreground
+    // must become light while the pointer is over the button.
+    crate::config::save("accessibility", &serde_json::json!({"contrast":true})).unwrap();
+    let end = Instant::now() + Duration::from_secs(4);
+    while !crate::accessibility::high_contrast() {
+        assert!(Instant::now() < end, "High contrast did not take effect");
+        pump(25);
+    }
+    assert!(crate::appearance::blur::frame(&window).is_none());
+    let close = view::title_button(&window, "close");
+    close.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+    pump(220);
+    glyph_mask(&close, "hovered high-contrast Close", false);
+    close.unset_state_flags(gtk::StateFlags::PRELIGHT);
+    pump(220);
+    glyph_mask(&close, "color Close", true);
+    let dialog = view::dialog(&window, "Details", "folder", (400, 260), &[]);
+    dialog.show_all();
+    pump(200);
+    let modal = dialog
+        .titlebar()
+        .unwrap()
+        .downcast::<gtk::HeaderBar>()
+        .unwrap();
+    assert_eq!(modal.decoration_layout().as_deref(), Some("close:"));
+    update(Side::Right, Style::Round, 42, 0);
+    footer_corners(&browser, [false, false]);
+    assert_eq!(modal.decoration_layout().as_deref(), Some(":close"));
+    view::title_button(dialog.upcast_ref(), "close").emit_clicked();
+    pump(200);
+    assert!(!dialog.is_mapped());
+    ui::capture_widget(&header, "lumen-title-round");
+    view::title_button(&window, "maximize").emit_clicked();
+    pump(450);
+    assert!(window.is_maximized());
+    update(Side::Left, Style::Classic, 51, 12);
+    footer_corners(&browser, [false, false]);
+    view::title_button(&window, "maximize").emit_clicked();
+    pump(450);
+    assert!(!window.is_maximized());
+    view::title_button(&window, "close").emit_clicked();
+    pump(180);
+    assert!(!window.is_mapped());
 }
 
 pub(super) fn pane_glyphs(browser: &Browser) {
