@@ -95,6 +95,7 @@ fn nudge(
 struct SelectionArea {
     canvas: gtk::DrawingArea,
     size: (u32, u32),
+    video: Option<recording::Options>,
     rect: Cell<Option<Bounds>>,
     hint: gtk::Label,
     bar: gtk::Box,
@@ -114,7 +115,13 @@ impl SelectionArea {
         self.bar.set_visible(rect.is_some() && !dragging);
         self.hint.set_visible(rect.is_none() && !dragging);
         if let Some((x, y, w, h)) = rect {
-            let text = format!("{w} × {h} px");
+            let mut text = format!("{w} × {h} px");
+            if let Some(video) = self.video {
+                let (out_w, out_h) = video.dimensions(w, h);
+                if (w, h) != (out_w, out_h) {
+                    text = format!("{w} × {h} → {out_w} × {out_h} px");
+                }
+            }
             self.pixels.set_text(&text);
             self.pixels
                 .set_tooltip_text(Some(&format!("X {x}   Y {y}")));
@@ -166,6 +173,7 @@ pub(super) fn choose(
     parent: &gtk::Window,
     frame: frames::Frame,
     mode: Mode,
+    video: recording::Options,
     reply: impl FnOnce(Frozen, Option<Bounds>) + 'static,
 ) -> Result<gtk::Window, &'static str> {
     let (width, height) = (frame.width, frame.height);
@@ -230,6 +238,7 @@ pub(super) fn choose(
     bar.set_valign(gtk::Align::End);
     bar.set_margin_bottom(20);
     let pixels = ui::label("", "capture-area-size");
+    pixels.set_widget_name("capture-area-size");
     let reset = ui::icon_button("edit-undo-symbolic", tr("Clear Selection"));
     let back = ui::button(tr("Back"), "secondary");
     let accept = ui::button(
@@ -250,6 +259,7 @@ pub(super) fn choose(
     let view = Rc::new(SelectionArea {
         canvas,
         size: (width, height),
+        video: (mode == Mode::Video).then_some(video),
         rect: Cell::default(),
         hint,
         bar,
