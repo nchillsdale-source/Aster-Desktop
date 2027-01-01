@@ -9,6 +9,7 @@ mod tests;
 use super::frames::{self, Frame};
 use encoder::Encoder;
 use output::Output;
+use serde::{Deserialize, Serialize};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -31,14 +32,64 @@ const CHANGED: &str = "Recording stopped because the capture size changed.";
 const LOST: &str = "Recording stopped because the source became unavailable.";
 const FAILED: &str = "Could not encode the recording. Check FFmpeg and free space.";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Quality {
+    SmallerFile,
+    HighDetail,
+    #[default]
+    #[serde(other)]
+    Balanced,
+}
+
+/// A snapshot of the video controls at confirmation. The scale is a
+/// percentage of the selected pixels, independent of desktop UI scaling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub(super) struct Options {
+    pub quality: Quality,
+    pub scale: u32,
+    pub fps: u32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            quality: Quality::Balanced,
+            scale: 100,
+            fps: 30,
+        }
+    }
+}
+
+impl Options {
+    pub const SCALES: [u32; 3] = [100, 75, 50];
+    pub const RATES: [u32; 4] = [15, 24, 30, 60];
+
+    pub fn normalized(mut self) -> Self {
+        if !Self::SCALES.contains(&self.scale) {
+            self.scale = Self::default().scale;
+        }
+        if !Self::RATES.contains(&self.fps) {
+            self.fps = Self::default().fps;
+        }
+        self
+    }
+
+    pub fn dimensions(self, width: u32, height: u32) -> (u32, u32) {
+        let scale = u64::from(self.normalized().scale);
+        let pixels = |n: u32| ((u64::from(n) * scale + 50) / 100).max(1) as u32;
+        (pixels(width), pixels(height))
+    }
+}
+
 pub(super) struct Request {
     pub source: String,
     pub cursor: bool,
-    pub fps: u32,
+    pub options: Options,
     pub folder: PathBuf,
     /// Pixel coordinates within the captured source, before encoding.
-    pub crop: Option<(u32, u32, u32, u32)>,
-    pub source_size: Option<(u32, u32)>,
+    pub region: Option<frames::Region>,
 }
 
 pub(super) fn available() -> bool {
@@ -59,64 +110,16 @@ fn check(discard: &AtomicBool) -> Result<(), &'static str> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Area {
-    size: (u32, u32),
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-}
-
-impl Area {
-    fn new(request: &Request, frame: &Frame) -> Result<Self, &'static str> {
-        let size = (frame.width, frame.height);
-        if request.source_size.is_some_and(|expected| expected != size) {
-            return Err(RESIZE);
-        }
-        let (x, y, width, height) = request.crop.unwrap_or((0, 0, frame.width, frame.height));
-        // VP8 stores each coded dimension in fourteen bits.
-        if !(1..=16_383).contains(&width)
-            || !(1..=16_383).contains(&height)
-            || x.checked_add(width).is_none_or(|n| n > frame.width)
-            || y.checked_add(height).is_none_or(|n| n > frame.height)
-        {
-            return Err(AREA);
-        }
-        Ok(Self {
-            size,
-            x,
-            y,
-            width,
-            height,
-        })
+/// The capture reader has already checked and packed the selection.
+/// VP8 stores each coded dimension in fourteen bits.
+fn validate(frame: &Frame) -> Result<(), &'static str> {
+    if !(1..=16_383).contains(&frame.width) || !(1..=16_383).contains(&frame.height) {
+        return Err(AREA);
     }
-
-    /// Pack only the selected rows into the front of the reusable capture
-    /// buffer. Pixels outside the selection never reach the subprocess.
-    fn pixels(self, frame: &mut Frame) -> Result<&[u8], &'static str> {
-        if (frame.width, frame.height) != self.size {
-            return Err(CHANGED);
-        }
-        let stride = frame.width as usize * 4;
-        if stride.checked_mul(frame.height as usize) != Some(frame.rgba.len()) {
-            return Err(LOST);
-        }
-        let offset = self.y as usize * stride + self.x as usize * 4;
-        let row = self.width as usize * 4;
-        let len = row * self.height as usize;
-        if stride == row {
-            if offset != 0 {
-                frame.rgba.copy_within(offset..offset + len, 0);
-            }
-        } else {
-            for y in 0..self.height as usize {
-                let start = offset + stride * y;
-                frame.rgba.copy_within(start..start + row, y * row);
-            }
-        }
-        Ok(&frame.rgba[..len])
+    if frame.rgba.len() != (frame.width * frame.height * 4) as usize {
+        return Err(LOST);
     }
+    Ok(())
 }
 
 type Report = (PathBuf, Option<&'static str>);
@@ -134,24 +137,23 @@ pub(super) fn run(
     }
     let output = Output::new(&request.folder)?;
     let mut stream = frames::open(&request.source, request.cursor, &stop)?;
-    let first = stream.next(&stop)?;
-    let area = Area::new(&request, &first)?;
+    let first = stream
+        .next_reuse(&stop, Vec::new(), request.region)
+        .map_err(|error| {
+            if error == frames::CHANGED {
+                RESIZE
+            } else {
+                error
+            }
+        })?;
+    validate(&first)?;
     check(&stop)?;
     check(&discard)?;
-    let fps = request.fps.clamp(1, 60);
-    let mut encoder = Encoder::new(&output, area.width, area.height, fps)?;
-    let reason = capture(
-        &mut encoder,
-        &stop,
-        &discard,
-        first,
-        area,
-        started,
-        |storage| {
-            let frame = stream.next_reuse(&stop, storage)?;
-            Ok((frame, stream.unchanged()))
-        },
-    )?;
+    let mut encoder = Encoder::new(&output, first.width, first.height, request.options)?;
+    let reason = capture(&mut encoder, &stop, &discard, first, started, |storage| {
+        let frame = stream.next_reuse(&stop, storage, request.region)?;
+        Ok((frame, stream.unchanged()))
+    })?;
     // Release the compositor session before waiting for the last packets.
     drop(stream);
     encoder.finish(&discard)?;
@@ -162,18 +164,17 @@ fn capture(
     encoder: &mut Encoder,
     stop: &AtomicBool,
     discard: &AtomicBool,
-    mut frame: Frame,
-    area: Area,
+    frame: Frame,
     started: impl FnOnce(),
     mut next: impl FnMut(Vec<u8>) -> Result<(Frame, bool), &'static str>,
 ) -> Result<Option<&'static str>, &'static str> {
     let period = Duration::from_secs_f64(1. / f64::from(encoder.fps));
-    let pixels = area.width as usize * area.height as usize * 4;
+    let size = (frame.width, frame.height);
     let mut storage = Vec::new();
     let mut last = Duration::ZERO;
     // Retain one completed frame so a stop in the middle of a long, static
     // scene can extend playback to the actual stop time without recapturing.
-    encoder.frame(area.pixels(&mut frame)?, last, discard)?;
+    encoder.frame(&frame.rgba, last, discard)?;
     let mut previous = frame.rgba;
     check(discard)?;
     encoder.running()?;
@@ -197,12 +198,12 @@ fn capture(
         if set(stop) {
             break None;
         }
-        let (mut frame, unchanged) = match captured {
+        let (frame, unchanged) = match captured {
             Ok(pair) => pair,
             Err(frames::CHANGED) => break Some(CHANGED),
             Err(_) => break Some(LOST),
         };
-        if (frame.width, frame.height) != area.size {
+        if (frame.width, frame.height) != size {
             break Some(CHANGED);
         }
         if unchanged {
@@ -214,22 +215,22 @@ fn capture(
         // A pending Wayland response can arrive just before the next
         // request is due. Keep the integer timecodes strictly increasing.
         let elapsed = start.elapsed().max(last + Duration::from_millis(1));
-        let Ok(bytes) = area.pixels(&mut frame) else {
+        if frame.rgba.len() != previous.len() {
             break Some(LOST);
-        };
+        }
         // A compositor may conservatively mark the whole output dirty.
         // This also suppresses damage outside a selected recording area.
-        if bytes == &previous[..pixels] {
+        if frame.rgba == previous {
             storage = frame.rgba;
             continue;
         }
-        encoder.frame(bytes, elapsed, discard)?;
+        encoder.frame(&frame.rgba, elapsed, discard)?;
         last = elapsed;
         storage = std::mem::replace(&mut previous, frame.rgba);
     };
     let end = start.elapsed().saturating_sub(period);
     if end >= last + period / 2 {
-        encoder.frame(&previous[..pixels], end, discard)?;
+        encoder.frame(&previous, end, discard)?;
     }
     Ok(reason)
 }
