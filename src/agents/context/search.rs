@@ -196,11 +196,8 @@ impl Scope {
             partial: self.partial,
             ..Results::default()
         };
-        let needle = if match_case {
-            query.to_owned()
-        } else {
-            query.to_lowercase()
-        };
+        let folded_query = (!match_case).then(|| query.to_lowercase());
+        let needle = folded_query.as_deref().unwrap_or(query);
         'files: for path in self.paths.iter().take(MAX_CHOICES) {
             check(cancelled)?;
             let Ok((text, version)) = read(&root, path) else {
@@ -212,10 +209,15 @@ impl Scope {
             // Fold at most once per file, not once per line. Keep the raw
             // lines for display, preserving whitespace and original case.
             let folded = (!match_case).then(|| text.to_lowercase());
-            let lines = folded.as_deref().unwrap_or(&text).lines();
-            for (index, (line, haystack)) in text.lines().zip(lines).enumerate() {
+            let haystack = folded.as_deref().unwrap_or(&text);
+            // A one-line query cannot straddle line endings. Most files
+            // miss, so skip splitting and searching every line on a miss.
+            if !haystack.contains(needle) {
+                continue;
+            }
+            for (index, (line, candidate)) in text.lines().zip(haystack.lines()).enumerate() {
                 check(cancelled)?;
-                let Some(position) = haystack.find(&needle) else {
+                let Some(position) = candidate.find(needle) else {
                     continue;
                 };
                 // Stop at the first additional match so exactly 40 hits
