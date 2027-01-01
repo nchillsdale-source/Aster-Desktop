@@ -26,18 +26,7 @@ type Rect = (i32, i32, i32, i32);
 /// Keep ordinary RTL names, but prevent a client from adding a second line
 /// or reordering the text that follows its label. Never change lookup IDs.
 pub(crate) fn caption(text: &str) -> String {
-    text.chars()
-        .take(300)
-        .map(|ch| {
-            if ch.is_control()
-                || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-            {
-                ' '
-            } else {
-                ch
-            }
-        })
-        .collect()
+    crate::text::preview(text, 300)
 }
 
 /// COSMIC reports the same spanning window once for each output, using
@@ -81,12 +70,13 @@ impl Task {
     }
 }
 
-/// Moving a window, changing its output, or going fullscreen can cover
-/// the panel and wallpaper without changing any task labels or controls.
+/// Ordered by which listeners need the change. Moving a window can
+/// cover the panel, but only a fullscreen client pauses a wallpaper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Change {
     Unchanged,
     Coverage,
+    Fullscreen,
     Tasks,
 }
 
@@ -116,11 +106,18 @@ fn sync_snapshot<'a>(snapshot: &mut Vec<Task>, visible: impl Iterator<Item = &'a
             || old.fullscreen != task.fullscreen
             || old.outputs != task.outputs
         {
+            // Check both ends of the transition, including a client
+            // moving to a different output while still fullscreen.
+            let placement = if old.fullscreen || task.fullscreen {
+                Change::Fullscreen
+            } else {
+                Change::Coverage
+            };
             old.rect = task.rect;
             old.maximized = task.maximized;
             old.fullscreen = task.fullscreen;
             old.outputs.clone_from(&task.outputs);
-            change = change.max(Change::Coverage);
+            change = change.max(placement);
         }
     }
     if count < snapshot.len() {
@@ -159,8 +156,17 @@ impl Windows {
         self.subscribe(move |_| callback());
     }
 
+    /// Wallpaper and gaming policies depend on fullscreen output membership,
+    /// focus and minimization. Skip ordinary drag and resize events.
+    pub(crate) fn connect_fullscreen_changed(&self, callback: impl Fn() + 'static) {
+        self.subscribe(move |change| {
+            if change >= Change::Fullscreen {
+                callback();
+            }
+        });
+    }
+
     /// The task strip and overview do not consume geometry or coverage.
-    /// Keep full notifications for auto-hide and the wallpaper player.
     pub(crate) fn connect_tasks_changed(&self, callback: impl Fn() + 'static) {
         self.subscribe(move |change| {
             if change == Change::Tasks {
