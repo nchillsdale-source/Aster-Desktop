@@ -82,6 +82,7 @@ impl Choice {
 pub enum Kind {
     Project,
     WindowWallpaper,
+    ThemeFolder,
     // Widget settings size themselves to their content. Workspace panels
     // instead receive their available space directly from the shell.
     Wallpaper {
@@ -102,6 +103,11 @@ pub fn browser(
     on_response: impl Fn(Option<PathBuf>) + 'static,
 ) -> gtk::Box {
     let (title, action, verb) = match kind {
+        Kind::ThemeFolder => (
+            tr("Export Theme to Folder"),
+            gtk::FileChooserAction::SelectFolder,
+            tr("Export"),
+        ),
         Kind::Project => (
             "Choose a Project Folder",
             gtk::FileChooserAction::SelectFolder,
@@ -158,6 +164,8 @@ pub fn browser(
         all.add_pattern("*");
         files.add_filter(all);
         frame.set_size_request(310, 280);
+    } else if matches!(kind, Kind::ThemeFolder) {
+        frame.set_size_request(310, 220);
     } else if !matches!(kind, Kind::Project) {
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("SVG Images"));
