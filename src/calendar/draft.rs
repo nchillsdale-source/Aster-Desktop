@@ -64,10 +64,12 @@ impl Draft {
         item.day = date;
         item.title = fields.title;
         item.notes = fields.notes.unwrap_or_default();
-        if item.title.chars().chain(item.notes.chars()).any(|c| {
-            c.is_control()
-                || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        }) {
+        if item
+            .title
+            .chars()
+            .chain(item.notes.chars())
+            .any(crate::text::invisible)
+        {
             return Err("Use plain, single-line text in calendar drafts.");
         }
         item.minute = fields.time.as_deref().map(minute).transpose()?;
