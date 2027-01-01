@@ -20,13 +20,116 @@ pub(super) use self::protocol::MAX_WINDOWS;
 pub(super) use self::recall::Recall;
 pub(super) use self::tools::{Arrangement, WindowTools};
 
+/// A blur pass needs a second full-size texture. Keep it with Smithay's
+/// per-output effect cache, never in a pool shared by render threads. Bound
+/// the *extra* retained RGBA8 storage across all displays and captures.
+pub(crate) mod blur_scratch {
+    use smithay::backend::renderer::{Texture, gles::GlesTexture};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Fits a 3440 × 1440 capture plus the largest kernel margins.
+    const LIMIT: usize = 32 * 1024 * 1024;
+    static HELD: AtomicUsize = AtomicUsize::new(0);
+
+    fn reserve(held: &AtomicUsize, width: usize, height: usize) -> Option<usize> {
+        let bytes = width.checked_mul(height)?.checked_mul(4)?;
+        // Account only for retained textures. No renderer data or GPU
+        // synchronization depends on the order of these reservations.
+        held.try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            used.checked_add(bytes).filter(|total| *total <= LIMIT)
+        })
+        .ok()?;
+        Some(bytes)
+    }
+
+    pub(crate) struct Scratch {
+        pub(crate) texture: GlesTexture,
+        bytes: usize,
+    }
+
+    impl Scratch {
+        pub(crate) fn new(texture: GlesTexture) -> Self {
+            #[cfg(test)]
+            ALLOCATIONS.with(|n| n.set(n.get() + 1));
+            let bytes =
+                reserve(&HELD, texture.width() as usize, texture.height() as usize).unwrap_or(0);
+            Self { texture, bytes }
+        }
+
+        /// Oversized or over-budget passes still render, using the same
+        /// temporary allocation lifetime as an uncached compositor.
+        pub(crate) fn retain(self) -> Option<Self> {
+            (self.bytes != 0).then_some(self)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            if self.bytes != 0 {
+                HELD.fetch_sub(self.bytes, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        pub(crate) static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn scratch_budget_limits_multiple_outputs_and_rejects_overflow() {
+        let held = AtomicUsize::new(0);
+        let large = reserve(&held, 3740, 1740).unwrap();
+        assert!(reserve(&held, 1920, 1080).is_none());
+        assert!(reserve(&held, usize::MAX, 8).is_none());
+        assert_eq!(held.load(Ordering::Relaxed), large);
+        held.fetch_sub(large, Ordering::Relaxed);
+        assert_eq!(reserve(&held, 4096, 2048), Some(LIMIT));
+        assert!(reserve(&held, 1, 1).is_none());
+    }
+}
+
 /// The render path can run on another thread (KMS). Copy a small snapshot,
 /// never a reference to mutable shell state or a guard held across drawing.
 pub(crate) mod effects {
     pub(crate) use super::motion::*;
+    use super::protocol::Appearance;
     use parking_lot::RwLock;
 
     static SETTINGS: RwLock<Option<Effects>> = RwLock::new(None);
+    static APPEARANCE: RwLock<Option<Appearance>> = RwLock::new(None);
+
+    // Latest profile change wins while locked. A lock never starts
+    // rendering decorations or blur on behalf of an incoming request.
+    static DEFERRED: RwLock<Option<Appearance>> = RwLock::new(None);
+
+    pub(super) fn defer_appearance(value: Appearance) {
+        *DEFERRED.write() = Some(value);
+    }
+
+    pub(crate) fn resume_appearance() {
+        if let Some(value) = DEFERRED.write().take() {
+            set_appearance(value);
+        }
+    }
+
+    pub(super) fn set_appearance(value: Appearance) {
+        *APPEARANCE.write() = Some(value);
+    }
+
+    pub(crate) fn frame_style() -> Option<(u8, Option<u8>)> {
+        APPEARANCE.read().map(|value| (value.radius, value.shadow))
+    }
+
+    // None keeps the upstream policy. Gaming Mode requests zero to
+    // suspend the effect even for an independent Lumen process.
+    pub(crate) fn blur_strength(default: usize) -> usize {
+        APPEARANCE
+            .read()
+            .and_then(|value| value.blur)
+            .map_or(default, usize::from)
+    }
 
     pub(crate) fn current() -> Effects {
         SETTINGS.read().unwrap_or_default()
@@ -141,8 +244,24 @@ pub(crate) fn install(common: &Common) -> Result<()> {
                     let reply = {
                         let mut shell = state.common.shell.write();
                         if shell.session_lock.is_some() {
-                            if matches!(request, Request::DisplayProbe(_)) {
+                            if let Request::Appearance(value) = request
+                                && value.valid()
+                            {
+                                effects::defer_appearance(value);
+                                Reply::Configured
+                            } else if matches!(request, Request::DisplayProbe(_)) {
                                 Reply::DisplayLocked
+                            } else {
+                                Reply::Unavailable
+                            }
+                        } else if let Request::Appearance(value) = request {
+                            if value.valid() {
+                                effects::set_appearance(value);
+                                drop(shell);
+                                for output in state.common.shell.read().outputs() {
+                                    state.backend.schedule_render(output);
+                                }
+                                Reply::Configured
                             } else {
                                 Reply::Unavailable
                             }
