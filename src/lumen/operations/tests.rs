@@ -25,6 +25,74 @@ fn run(item: &Item, keep: bool) -> Result<Output> {
 }
 
 #[test]
+fn rename_and_trash_reject_namesakes_between_listing_and_planning() {
+    let temp = tempfile::tempdir().unwrap();
+    let nested = temp.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    let path = nested.join("photo");
+    fs::write(&path, "reviewed").unwrap();
+    let stamp = Stamp::new(&fs::symlink_metadata(&path).unwrap());
+    let rows = Cut::from([(path.clone(), stamp)]);
+    let check = |expected| {
+        for action in [Action::Rename, Action::Trash] {
+            let plans = plan(
+                action,
+                vec![path.clone()],
+                (action == Action::Rename).then(|| PathBuf::from("new name")),
+                &gio::Cancellable::new(),
+            );
+            assert!(plans[0].item.is_ok());
+            assert_eq!(changed_source(&plans, &rows), expected);
+        }
+    };
+    check(None);
+
+    // A changed physical route is stale even when the same inode can be
+    // reached via a new symlink in a recursive search result's parent.
+    let moved = temp.path().join("moved");
+    fs::rename(&nested, &moved).unwrap();
+    symlink(&moved, &nested).unwrap();
+    assert_eq!(Stamp::new(&fs::symlink_metadata(&path).unwrap()), stamp);
+    check(Some(path.as_path()));
+
+    fs::remove_file(&nested).unwrap();
+    fs::create_dir(&nested).unwrap();
+    fs::write(&path, "replacement").unwrap();
+    let current = Stamp::before_name(Action::Rename, &path).unwrap();
+    assert!(!stamp.matches(Action::Rename, current));
+    check(Some(path.as_path()));
+    assert_eq!(fs::read(path).unwrap(), b"replacement");
+    assert_eq!(fs::read(moved.join("photo")).unwrap(), b"reviewed");
+}
+
+#[test]
+fn creation_and_paste_allow_new_children_but_reject_replaced_destinations() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    let stamp = Stamp::new(&fs::metadata(&folder).unwrap());
+    let source = temp.path().join("source");
+    fs::write(&source, "exists").unwrap();
+    let check = |valid| {
+        for action in [Action::NewFile, Action::NewFolder] {
+            let created = item(action, &folder, Path::new("new"));
+            assert_eq!(created.matches_name_prompt(stamp), valid);
+        }
+        for action in [Action::Copy, Action::Move] {
+            assert_eq!(
+                item(action, &source, &folder).targets(&folder, stamp),
+                valid
+            );
+        }
+    };
+    fs::write(folder.join("unrelated"), "file").unwrap();
+    check(true);
+    fs::rename(&folder, temp.path().join("previous")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    check(false);
+}
+
+#[test]
 fn relocated_trash_rejects_transfers_through_either_address() {
     // GLib caches XDG_DATA_HOME. Use one fresh child instead of changing
     // the process environment under other tests. Only the parent creates
