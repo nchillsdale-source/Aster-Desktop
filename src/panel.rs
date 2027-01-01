@@ -12,7 +12,7 @@ use crate::{
     locale::tr,
     shell::{Page, Shell},
     tasks::Tasks,
-    ui, widgets,
+    ui,
     windows::Windows,
 };
 use gtk::prelude::*;
@@ -171,6 +171,9 @@ impl Panel {
         row.pack_start(&after, true, true, 0);
         row.add(&tray);
         revealer.add(&row);
+        crate::appearance::blur::watch(&row, Some(revealer.upcast_ref()));
+        revealer.connect_child_revealed_notify(|_| crate::appearance::blur::refresh());
+        revealer.connect_reveal_child_notify(|_| crate::appearance::blur::refresh());
         root.add(&revealer);
 
         let mut tools = Vec::new();
@@ -393,11 +396,11 @@ impl Panel {
     }
 
     fn tick(self: &Rc<Self>) {
-        self.update_clock();
         // Share one wake-up with the calendar, including snoozes that
         // expire between minute boundaries. Never poll the clock per frame.
         let delay = glib::DateTime::now_local()
             .map(|now| {
+                self.update_clock(&now);
                 let seconds = self.shell.upgrade().map_or_else(
                     || i64::from((60 - now.second()).max(1)),
                     |shell| shell.calendar_tick(&now),
@@ -416,8 +419,10 @@ impl Panel {
     /// The English widget names are stable IDs for Aster's built-in tools.
     /// Never translate a project's chosen name, even if it matches a tool.
     pub(crate) fn refresh_language(&self, changed: bool) {
-        self.update_clock();
         if !changed {
+            if let Ok(now) = glib::DateTime::now_local() {
+                self.update_clock(&now);
+            }
             return;
         }
         self.clock.set_tooltip_text(Some(tr("Calendar")));
@@ -435,15 +440,14 @@ impl Panel {
         self.style();
     }
 
-    fn update_clock(&self) {
-        let (mut time, day) = widgets::clock_text();
-        if self.hours24() {
-            if let Ok(formatted) = glib::DateTime::now_local().and_then(|now| now.format("%H:%M")) {
-                time = formatted.to_string();
+    fn update_clock(&self, now: &glib::DateTime) {
+        let format = if self.hours24() { "%H:%M" } else { "%-I:%M %p" };
+        for (label, shape) in [(&self.hour, format), (&self.date, "%a, %b %-d")] {
+            let text = crate::locale::date(now, shape);
+            if label.text() != text {
+                label.set_text(&text);
             }
         }
-        self.hour.set_text(&time);
-        self.date.set_text(&day);
     }
 
     /// Recompute label fit and motion without changing either saved layout.
@@ -514,7 +518,13 @@ impl Panel {
         self.revealer
             .set_transition_duration(if settings.animate && motion { 135 } else { 0 });
         flag(&self.row, "at-top", settings.top);
+        let changed = self.row.style_context().has_class("dock") != settings.dock
+            || self.row.style_context().has_class("opaque-panel") != (look.opacity == 100);
         flag(&self.row, "dock", settings.dock);
+        flag(&self.row, "opaque-panel", look.opacity == 100);
+        if changed {
+            crate::appearance::blur::refresh();
+        }
         flag(
             &self.row,
             "compact-height",
@@ -535,11 +545,11 @@ impl Panel {
         flag(&self.row, "narrow", narrow);
         // Apply translucency to the backing color only. Text and glyphs
         // retain full contrast regardless of the wallpaper under the bar.
-        let color = if settings.dock {
-            "29,32,45"
-        } else {
-            "20,23,34"
-        };
+        let (color, opacity) = crate::appearance::panel_fill(
+            settings.dock,
+            look.opacity,
+            crate::accessibility::high_contrast(),
+        );
         let family = if model::family_name(&look.font_family) {
             format!(
                 "font-family: \"{}\", Inter, \"Noto Sans\", sans-serif;",
@@ -555,7 +565,7 @@ impl Panel {
         };
         let css = format!(
             ".desktop-panel {{background-color: rgba({color},{:.2}); {family} {weight} font-size: {}px;}}",
-            look.opacity as f64 / 100.,
+            opacity,
             crate::accessibility::font_pixels(look.font_size)
         );
         let _ = self.tint.load_from_data(css.as_bytes());
@@ -598,7 +608,9 @@ impl Panel {
         self.date.set_visible(settings.date);
         crate::indicators::set_enabled(&self.indicators, settings.indicators);
         self.refresh_tray_visibility();
-        self.update_clock();
+        if let Ok(now) = glib::DateTime::now_local() {
+            self.update_clock(&now);
+        }
         let minimized = if self.restore.get_visible() {
             self.restore.preferred_width().1 + spacing
         } else {
