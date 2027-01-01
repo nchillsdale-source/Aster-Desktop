@@ -11,7 +11,7 @@
 }
 .widget-title { font-size: 14px; font-weight: 600; }
 button.widget-edit { padding: 4px; color: #ced2dc; }
-.peach .tint, .peach.tint { color: #ffb38b; }
+.peach .tint, .peach.tint { color: rgb(255,179,139); }
 .sky .tint, .sky.tint { color: #a1caff; }
 .mint .tint, .mint.tint { color: #90dec8; }
 .lilac .tint, .lilac.tint { color: #d4b5ff; }
