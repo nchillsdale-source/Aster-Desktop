@@ -266,21 +266,36 @@ impl Browser {
             }
             Copy if !paths.is_empty() => op.copy(paths.iter().map(|p| self.physical(p)).collect()),
             Cut if !paths.is_empty() => self.cut(paths),
-            Paste => op.paste(self.physical(&dir)),
+            Paste | NewFile | NewFolder => {
+                let Some(stamp) = self.listing.borrow().folder_stamp else {
+                    self.notice(tr("The destination changed. Choose the folder again."));
+                    return;
+                };
+                let folder = self.physical(&dir);
+                match action {
+                    Paste => op.paste(folder, stamp),
+                    NewFile => op.new_file(folder, stamp),
+                    _ => op.new_folder(folder, stamp),
+                }
+            }
             PasteInto => {
-                if let Some(folder) = one {
-                    op.paste(self.physical(folder));
+                if let Some(entry) = one
+                    .and_then(|path| self.visible_entry(path))
+                    .filter(|entry| entry.folder)
+                {
+                    op.paste(self.physical(&entry.path), entry.stamp);
                 }
             }
-            Rename => {
-                if let Some(p) = one {
-                    op.rename(self.physical(p));
+            Rename | Trash if !paths.is_empty() => {
+                let Some(mut items) = self.captured_items(&paths) else {
+                    self.notice(tr("Selection changed. Refresh the folder and try again."));
+                    return;
+                };
+                if matches!(action, Trash) {
+                    op.trash(items);
+                } else if items.len() == 1 {
+                    op.rename(items.remove(0));
                 }
-            }
-            NewFile => op.new_file(self.physical(&dir)),
-            NewFolder => op.new_folder(self.physical(&dir)),
-            Trash if !paths.is_empty() => {
-                op.trash(paths.iter().map(|p| self.physical(p)).collect())
             }
             Restore if !paths.is_empty() && self.physical(&dir) == operations::trash_root() => {
                 op.restore(paths.iter().map(|p| self.physical(p)).collect())
@@ -298,6 +313,10 @@ impl Browser {
             }
             Properties => self.properties(one.unwrap_or(&dir)),
             Hidden => {
+                self.tabs.borrow_mut()[self.active.get()]
+                    .place
+                    .revealed
+                    .clear();
                 self.prefs.borrow_mut().hidden ^= true;
                 self.save(|prefs, current| prefs.hidden = current.hidden);
                 self.refresh();
@@ -623,7 +642,7 @@ impl Browser {
         dialog.show_all();
     }
 
-    fn properties(&self, path: &Path) {
+    pub(super) fn properties(&self, path: &Path) {
         let body = ui::vbox(11);
         body.set_margin(12);
         let title = ui::paragraph(&basename(path), "title");
