@@ -19,9 +19,7 @@ use glib::{DateTime, TimeZone};
 use model::{Agenda, Day};
 use std::{
     cell::{Cell, RefCell},
-    fs::OpenOptions,
-    io::{self, BufReader, Read},
-    os::unix::fs::OpenOptionsExt,
+    io,
     rc::{Rc, Weak},
 };
 use view::View;
@@ -40,16 +38,7 @@ pub(crate) struct Calendar {
 
 fn load() -> io::Result<Agenda> {
     const LIMIT: u64 = 20 * 1024 * 1024;
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(config::directory().join("calendar.json"))?;
-    let info = file.metadata()?;
-    if !info.is_file() || info.len() > LIMIT {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let data: Agenda =
-        serde_json::from_reader(BufReader::new(file.take(LIMIT + 1))).map_err(io::Error::other)?;
+    let data: Agenda = config::read_limited(&config::directory().join("calendar.json"), LIMIT)?;
     data.check().map_err(io::Error::other)?;
     Ok(data)
 }
@@ -170,10 +159,7 @@ impl Calendar {
         }
         if due || date_changed || clock_changed || was_failed != self.save_failed.get() {
             if let Some(view) = self.open.borrow().upgrade() {
-                view.update(
-                    date_changed || clock_changed,
-                    due || was_failed != self.save_failed.get(),
-                );
+                view.update();
             }
         }
     }
