@@ -152,6 +152,38 @@ pub(crate) fn send_effects(value: effects::Effects) -> bool {
     }
 }
 
+pub(crate) fn send_appearance(blur: Option<u8>, radius: u8, shadow: Option<u8>) {
+    // Coalesce retries. The nonblocking endpoint can be temporarily
+    // busy during login. An older retry must never undo a newer edit.
+    thread_local! {
+        static REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    fn send(value: Appearance, revision: u64, retries: u8) {
+        if REVISION.get() != revision {
+            return;
+        }
+        let Some(endpoint) = Endpoint::current() else {
+            return;
+        };
+        if !endpoint.appearance(value) && retries > 0 {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
+                send(value, revision, retries - 1);
+            });
+        }
+    }
+    let revision = REVISION.get().wrapping_add(1);
+    REVISION.set(revision);
+    send(
+        Appearance {
+            blur,
+            radius,
+            shadow,
+        },
+        revision,
+        3,
+    );
+}
+
 /// Ask the compositor that owns these windows. The wallpaper can run on
 /// another context or be a still image, so its status is not useful here.
 /// A missing or older compositor leaves the rest of Settings functional.
