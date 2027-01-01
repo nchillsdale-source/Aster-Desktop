@@ -86,6 +86,11 @@ pub(super) struct Place {
     // also remember symlink targets while the device is still connected.
     pub resolved: Option<PathBuf>,
     pub selected: Vec<PathBuf>,
+    // Explicitly revealed dotfiles are local to this location. Keep the
+    // global Hidden Files choice and unrelated hidden entries untouched.
+    pub revealed: Vec<PathBuf>,
+    // Only an incoming multi-item reveal may create page tabs.
+    pub pending_reveal: bool,
     pub page: usize,
     pub scroll: f64,
     pub query: String,
@@ -129,8 +134,12 @@ pub(super) struct Tab {
 
 impl Tab {
     pub fn new(folder: PathBuf) -> Self {
+        Self::from_place(Place::at(folder))
+    }
+
+    pub fn from_place(place: Place) -> Self {
         Self {
-            place: Place::at(folder),
+            place,
             back: VecDeque::new(),
             forward: VecDeque::new(),
         }
@@ -203,20 +212,10 @@ pub(super) fn local_uri(uri: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+pub(super) use crate::text::{clean, invisible};
+
 pub(super) fn display(path: &Path) -> String {
-    // Control and bidi override characters must not conceal an extension
-    // or turn one item into two visual rows. Never feed names to set_markup.
-    path.to_string_lossy()
-        .chars()
-        .map(|ch| match ch {
-            '\u{061c}'
-            | '\u{200e}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '�',
-            _ if ch.is_control() => '�',
-            _ => ch,
-        })
-        .collect()
+    clean(&path.to_string_lossy())
 }
 
 pub(super) fn basename(path: &Path) -> String {
@@ -311,6 +310,7 @@ pub(super) struct Listing {
 pub(super) struct Scan {
     pub folder: PathBuf,
     pub hidden: bool,
+    pub revealed: Vec<PathBuf>,
     pub order: Order,
     pub descending: bool,
     pub recursive: bool,
@@ -426,31 +426,54 @@ impl Scan {
                     result.bin_has_items = true;
                 }
                 let name = child.file_name();
-                if !self.hidden && !trash && name.as_bytes().starts_with(b".") {
+                if !self.hidden
+                    && !trash
+                    && name.as_bytes().starts_with(b".")
+                    // ShowItems names the logical address, even when the
+                    // opened folder is a symlink. Never reveal a namesake
+                    // in a subfolder during a later recursive search.
+                    && (self.revealed.is_empty()
+                        || folder != root
+                        || !self.revealed.contains(&self.folder.join(&name)))
+                {
                     continue;
                 }
-                let is_match = terms.is_empty() || {
+                // Deleted files are matched against their original names below.
+                let is_match = trash || terms.is_empty() || {
                     let folded = name.to_string_lossy().to_lowercase();
                     terms.iter().all(|word| folded.contains(word))
                 };
-                if !is_match && !descend && !trash {
-                    continue;
+                if !is_match {
+                    if !descend {
+                        continue;
+                    }
+                    // A miss only needs a directory hint. Most filesystems
+                    // supply it in readdir, saving a stat per rejected file.
+                    // Recheck queued directories and mount IDs before use.
+                    let Ok(kind) = child.file_type() else {
+                        result.skipped += 1;
+                        continue;
+                    };
+                    if !kind.is_dir() {
+                        continue;
+                    }
                 }
-                let Ok(meta) = child.metadata() else {
-                    result.skipped += 1;
-                    continue;
-                };
                 let path = if trash { bin.join(&name) } else { child.path() };
                 // Searching a parent must not make deleted files available
                 // as ordinary files for Open, drag, Copy, or Cut.
                 if descend && (path == bin || path == bins.physical) {
                     continue;
                 }
+                if !is_match {
+                    dirs.push_back(path);
+                    continue;
+                }
+                let Ok(meta) = child.metadata() else {
+                    result.skipped += 1;
+                    continue;
+                };
                 if descend && meta.is_dir() {
                     dirs.push_back(path.clone());
-                }
-                if !is_match && !trash {
-                    continue;
                 }
                 let mut entry = Entry::read(path, &meta, trash);
                 if result.resolved.is_some() {
@@ -468,6 +491,9 @@ impl Scan {
                 }
                 result.entries.push(entry);
             }
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
         }
         result.entries.sort_unstable_by(|a, b| {
             let order = match self.order {
