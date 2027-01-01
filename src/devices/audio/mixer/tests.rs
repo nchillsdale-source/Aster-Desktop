@@ -28,6 +28,23 @@ fn test_job() -> Job {
 }
 
 #[test]
+fn idle_polls_skip_output_discovery_until_playback_returns() {
+    let job = Job::new(gio::Cancellable::new(), Session::default());
+    let fixture = &job.session.fixture;
+    assert!(poll(&job).unwrap().apps.is_empty());
+    {
+        let mut rig = fixture.lock().unwrap();
+        assert_eq!((rig.mixer_reads, rig.sink_reads), (1, 0));
+        rig.streams.push(stream_info(41, "Browser", 68));
+    }
+    let data = poll(&job).unwrap();
+    assert_eq!(data.apps.len(), 1);
+    assert_eq!(data.outputs.len(), 2);
+    let rig = fixture.lock().unwrap();
+    assert_eq!((rig.mixer_reads, rig.sink_reads), (2, 1));
+}
+
+#[test]
 fn apportion_controls_only_to_the_selected_app_and_read_back() {
     let job = test_job();
     let before = read(&job).unwrap();
