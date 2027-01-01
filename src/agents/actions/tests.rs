@@ -38,6 +38,19 @@ fn apply(plan: Plan, root: &Path) -> Result<(String, Option<Plan>), String> {
 }
 
 #[test]
+fn reviewed_text_allows_crlf_but_rejects_bare_carriage_returns() {
+    assert!(check_text("one\r\ntwo\nthree\r\n").is_ok());
+    for text in [
+        "one\rtwo",
+        "one\r\r\n",
+        "one\r\ntwo\r",
+        "one\r\nApi_Key=example",
+    ] {
+        assert!(check_text(text).is_err(), "{text:?}");
+    }
+}
+
+#[test]
 fn only_structured_bounded_candidates_reach_the_editor() {
     for reply in [
         r#"{"path":"a.rs","text":"ok","command":"something"}"#,
