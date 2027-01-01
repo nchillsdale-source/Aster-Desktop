@@ -20,6 +20,8 @@ Use **System Monitor → Diagnostics** when you can reproduce a stutter, a slow 
 
 When readings overlap, the report can identify the busiest process during the second with the most slow draws or, if there were none, the longest interface delay. A coincidence alone cannot establish the cause. Look up the name and process ID (PID) in [Tasks](tray.md#tasks) to check whether the process is still active. Try the same action again after changing one thing, such as pausing a background download.
 
+**To investigate an app**, open [System Monitor → Tasks](tray.md#tasks), refresh the list and match its name and PID. The report is a snapshot. The original process may have exited and a new app can use the same PID. Save work in that app before requesting **End Task…**.
+
 ## Missing readings and privacy
 
 Frame timings require a dedicated Aster login with kernel mode setting (KMS) timing support. In a preview or nested desktop, the shell and process checks still work. An idle display may have no frames to sample. Try moving a window during the check. These measurements cover compositor work and cannot tell you the exact frame rate a game or monitor displayed.
