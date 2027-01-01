@@ -62,6 +62,7 @@ pub(super) struct Browser {
     // Keep one unsaved permissions draft across navigation within this
     // window. Explicit Save is still the only path to committing it.
     workspace: OnceCell<gtk::Widget>,
+    studio: OnceCell<gtk::Widget>,
 }
 
 impl Shell {
@@ -117,7 +118,7 @@ impl Shell {
         self.settings_search.set(Some(&search));
         title.pack_start(&search, true, true, 0);
 
-        let window = ui::vbox(0);
+        let window = navigation::body();
         window.set_widget_name("aster-settings");
         let stack = gtk::Stack::new();
         stack.set_homogeneous(false);
@@ -175,6 +176,7 @@ impl Shell {
             selected: Cell::new(None),
             history: RefCell::default(),
             workspace: OnceCell::new(),
+            studio: OnceCell::new(),
         });
         self.settings_browser.replace(Rc::downgrade(&browser));
         browser.bind(&home, &window, &search);
@@ -234,6 +236,10 @@ impl Browser {
         let content = match item.section {
             Panel => shell.taskbar().preferences(None),
             Start => shell.launcher.preferences(None),
+            ThemeStudio => self
+                .studio
+                .get_or_init(|| crate::appearance::panel(&shell))
+                .clone(),
             Wallpaper => shell.board.wallpaper_preferences(),
             LockScreen => shell.lock_screen_preferences(),
             Graphics => shell.board.graphics_preferences(),
@@ -280,7 +286,7 @@ impl Browser {
         // action rows fixed. The others must also fit a 760 × 560 desktop.
         if matches!(
             item.section,
-            Workspace | Mcp | Keyboard | Displays | System | StartupApps
+            Workspace | Mcp | Keyboard | Displays | System | StartupApps | ThemeStudio
         ) {
             self.detail.pack_start(&content, true, true, 0);
         } else {
