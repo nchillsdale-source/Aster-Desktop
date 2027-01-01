@@ -6,6 +6,7 @@ mod hardware;
 mod history;
 pub(crate) use history::{Readout, SensorReader};
 mod readings;
+pub(crate) use readings::{memory_sample, storage, Cpu};
 mod tasks;
 
 use crate::{locale::tr, ui};
