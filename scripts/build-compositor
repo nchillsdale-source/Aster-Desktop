@@ -114,7 +114,7 @@ patch --directory="$src" --batch --forward --fuzz=0 -p1 < compositor/aster-comp.
 install -Dm644 compositor/src/aster.rs "$src/src/shell/aster.rs"
 install -Dm644 -t "$src/src/shell/aster" compositor/src/{frame_reads,geometry,motion,mouse,performance,placement,pointer,protocol,recall,reopen,smoothing,tools}.rs
 install -Dm644 compositor/src/transition.rs "$src/src/shell/layout/transition.rs"
-install -Dm644 compositor/src/wobble.rs "$src/src/shell/element/wobble.rs"
+install -Dm644 -t "$src/src/shell/element" compositor/src/{wobble,glass_test}.rs
 
 # Development RPMs carry linker names, e.g. libgbm.so -> libgbm.so.1.
 # Resolve the versioned library from the read-only Fedora runtime mount.
