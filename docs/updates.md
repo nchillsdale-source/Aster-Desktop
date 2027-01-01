@@ -1,10 +1,21 @@
 # Signed updates and rollback
 
-Aster Desktop 1.0 Alpha 3 for Fedora 45 x86-64 updates the shell, Lumen, `aster-comp` and the [lock helper](lock-screen.md#what-runs-during-lock) together in one local `aster-desktop` RPM. There is no background service, update feed or built-in release key. You choose the package and the signer you trust. Keep another working desktop available while testing the Aster login.
+Aster Desktop 1.0 Alpha 4 for Fedora 45 x86-64 updates the shell, Lumen, `aster-comp` and the [lock helper](lock-screen.md#what-runs-during-lock) together in one local `aster-desktop` RPM. There is no background service, update feed or built-in release key. You choose the package and the signer you trust. Keep another working desktop available while testing the Aster login.
 
-The [1.0 Alpha 3 trial RPM](packaging.md#release-files) is unsigned. The verifier will refuse that download. Use the steps below for a signed package whose signer you trust. The [local build procedure](packaging.md#build-and-inspect-the-package) and [signing instructions](#sign-a-local-build) describe how to prepare one.
+The [1.0 Alpha 4 trial RPM](packaging.md#release-files) is unsigned. The verifier will refuse that download. Use the steps below for a signed package whose signer you trust. The [local build procedure](packaging.md#build-and-inspect-the-package) and [signing instructions](#sign-a-local-build) describe how to prepare one.
+
+## Upgrading an unsigned alpha
+
+1. [Export preferences](backups.md) and save your work. Keep a copy of the previous trusted RPM. A downgrade replaces program files and leaves profile changes in place.
+2. Sign out of Aster completely. Sign in to Plasma or another desktop before replacing the running shell, compositor and lock helper.
+3. Follow the [checksum and DNF instructions](packaging.md#try-the-package-in-a-test-machine). Verify the exact RPM and review the proposed upgrade. If your policy requires signatures, use a signed build from a trusted source.
+4. Run `/usr/libexec/aster-desktop/scripts/doctor --session` and check `rpm -q aster-desktop`. For this release, expect `aster-desktop-1.0.0~alpha.4-1.fc45.x86_64`. Sign out and choose **Aster**. For a temporary profile, choose **Aster (Safe Mode)**.
+
+If login fails, return to your other desktop and follow [session recovery](packaging.md#recover-a-session).
 
 ## Check a release in Settings
+
+These steps require a **signed** build.
 
 1. Obtain the signed RPM and the signer’s **public** key. Confirm the full primary OpenPGP fingerprint through a separate trusted channel. A fingerprint supplied only alongside the download cannot establish who sent it. Confirm that the signer still controls that key and that it has not been revoked.
 2. In **Aster Settings → System → Updates & Recovery**, open **Verify a Local Package**. Choose the RPM and public key, then enter the fingerprint. Settings accepts groups separated by spaces.
@@ -71,6 +82,23 @@ If the display remains unusable, choose the previous desktop at login. Keep a co
 If a preference prevents startup, try **Aster (Safe Mode)** at login first. For a package rollback, use the working alternative desktop and select your **older** signed RPM, its public key and independently trusted fingerprint. Repeat the preview and apply steps with `action=rollback`. Only this action enables RPM’s downgrade option. Never roll back to a release known to be unsafe.
 
 This changes the package only. It does not restore configuration, projects, system dependencies or data formats. Keep the old release and a trusted copy of the verification helper outside the installation. Aster neither downloads old versions nor saves them automatically. If you have no suitable older artifact or the system package database needs repair, restore your test snapshot.
+
+### Returning from Alpha 4 to Alpha 3
+
+For the unsigned Fedora test builds, sign out of Aster and work from the other desktop. Use an empty directory for the [Alpha 3 RPM and its own checksums](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.3). Confirm the source and digest independently. If your policy requires signatures, follow the signed rollback procedure above.
+
+```sh
+grep -F '  Aster-Desktop-1.0-Alpha-3.fc45.x86_64.rpm' SHA256SUMS | sha256sum --check --strict -
+dnf5 --repo=fedora --repo=updates --assumeno downgrade ./Aster-Desktop-1.0-Alpha-3.fc45.x86_64.rpm
+```
+
+Expect **OK** and a preview of the Aster downgrade. Stop on a mismatch or an unexpected package change. To proceed with a trusted package, review the transaction again before confirming.
+
+```sh
+sudo dnf5 --repo=fedora --repo=updates --setopt=defaultyes=False downgrade ./Aster-Desktop-1.0-Alpha-3.fc45.x86_64.rpm
+```
+
+Check `rpm -q aster-desktop` before signing out. The Alpha 3 package reports `aster-desktop-1.0.0~alpha.3-1.fc45.x86_64`.
 
 ## Sign a local build
 
