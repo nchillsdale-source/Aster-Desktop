@@ -2,8 +2,8 @@
 //! Aster's drag deformation lives entirely in the render tree. The pointer,
 //! surface input regions, client size and eventual drop position stay exact.
 //! All the pieces of a window share one curve in physical output coordinates,
-//! including the decoration and shadow. Draw the existing textures directly:
-//! no framebuffer copy, client readback or extra per-window backing texture.
+//! including the decoration, glass and shadow. Draw client textures directly.
+//! Glass shares a single compositor backdrop capture across all its bands.
 
 use super::{AsGlowRenderer, CosmicMappedRenderElement};
 use crate::shell::aster::effects;
@@ -139,11 +139,11 @@ where
     R: AsGlowRenderer,
     R::TextureId: Send + 'static,
 {
-    let Some(curve) = curve else { return elem };
+    let Some(curve) = curve else {
+        return elem;
+    };
     let rect = elem.geometry(scale);
-    // Backdrop blur captures the scene behind the window. Keep that
-    // independent capture in the compositor's original screen coordinates.
-    if rect.is_empty() || elem.is_framebuffer_effect() {
+    if rect.is_empty() {
         return elem;
     }
     CosmicMappedRenderElement::Bent(Box::new(Bent {
@@ -175,7 +175,8 @@ impl<E: Element> Element for Bent<E> {
         // Expose a logical canvas for Smithay's outer crop/zoom wrappers.
         // The inner element still samples its exact native source rectangle
         // and applies its own Wayland transform when it draws.
-        Source::from_size((self.bounds.size.w as f64, self.bounds.size.h as f64).into())
+        let size = self.bounds.size;
+        Source::from_size((f64::from(size.w), f64::from(size.h)).into())
     }
     fn transform(&self) -> Transform {
         Transform::Normal
@@ -186,6 +187,9 @@ impl<E: Element> Element for Bent<E> {
     fn kind(&self) -> Kind {
         self.inner.kind()
     }
+    fn is_framebuffer_effect(&self) -> bool {
+        self.inner.is_framebuffer_effect()
+    }
     fn damage_since(&self, _: Scale<f64>, _: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         // An elastic edge can move without the client drawing a new frame.
         // The untouched corners are transparent, so don't claim an opaque
@@ -195,6 +199,25 @@ impl<E: Element> Element for Bent<E> {
 }
 
 impl<R: Renderer, E: RenderElement<R>> RenderElement<R> for Bent<E> {
+    fn capture_framebuffer(
+        &self,
+        frame: &mut R::Frame<'_, '_>,
+        src: Source,
+        dst: Rect,
+        cache: &UserDataMap,
+    ) -> Result<(), R::Error> {
+        // Sample the whole visible envelope once. Preserve the source
+        // crop when a window straddles outputs. BlurElement selects each
+        // band's pixels in output coordinates, independently of its mask.
+        let native = self.inner.src();
+        if src == self.src() {
+            return self.inner.capture_framebuffer(frame, native, dst, cache);
+        }
+        let mut crop = src.upscale(native.size / self.src().size);
+        crop.loc += native.loc;
+        self.inner.capture_framebuffer(frame, crop, dst, cache)
+    }
+
     fn draw(
         &self,
         frame: &mut R::Frame<'_, '_>,
@@ -210,8 +233,9 @@ impl<R: Renderer, E: RenderElement<R>> RenderElement<R> for Bent<E> {
         let size = self.bounds.size;
         let sx = f64::from(dst.size.w) / src.size.w;
         let sy = f64::from(dst.size.h) / src.size.h;
-        let x = |v| ((f64::from(v - self.bounds.loc.x) - src.loc.x) * sx).round() as i32;
-        let y = |v| ((f64::from(v - self.bounds.loc.y) - src.loc.y) * sy).round() as i32;
+        let origin = self.bounds.loc;
+        let x = |v| ((f64::from(v - origin.x) - src.loc.x) * sx).round() as i32;
+        let y = |v| ((f64::from(v - origin.y) - src.loc.y) * sy).round() as i32;
         let y0 = y(self.bounds.loc.y);
         let height = y(self.bounds.loc.y + size.h) - y0;
         let mut clips = SmallVec::<[Rect; 4]>::new();
@@ -254,10 +278,14 @@ mod tests {
         renderer::{
             Bind, ExportMem, Offscreen,
             damage::OutputDamageTracker,
-            element::solid::{SolidColorBuffer, SolidColorRenderElement},
+            element::{
+                solid::{SolidColorBuffer, SolidColorRenderElement},
+                utils::CropRenderElement,
+            },
             pixman::PixmanRenderer,
         },
     };
+    use std::cell::Cell;
 
     #[test]
     fn shared_edges_stay_together_at_fractional_scale() {
@@ -292,11 +320,149 @@ mod tests {
         }
     }
 
+    // A framebuffer effect needs one fresh capture below the window, shared
+    // by every curved strip. Exercise Smithay's actual damage/cache dispatch
+    // without needing a display server or a GL context in unit tests.
+    struct Backdrop {
+        id: Id,
+        rect: Rect,
+        captures: Cell<usize>,
+        sample: Cell<Option<(Source, Rect)>>,
+        draws: Cell<usize>,
+    }
+
+    impl Element for Backdrop {
+        fn id(&self) -> &Id {
+            &self.id
+        }
+        fn current_commit(&self) -> CommitCounter {
+            CommitCounter::default()
+        }
+        fn geometry(&self, _: Scale<f64>) -> Rect {
+            self.rect
+        }
+        fn src(&self) -> Source {
+            Source::new((3., 5.).into(), (160., 180.).into())
+        }
+        fn is_framebuffer_effect(&self) -> bool {
+            true
+        }
+    }
+
+    impl<R: Renderer> RenderElement<R> for Backdrop {
+        fn capture_framebuffer(
+            &self,
+            _: &mut R::Frame<'_, '_>,
+            src: Source,
+            dst: Rect,
+            cache: &UserDataMap,
+        ) -> Result<(), R::Error> {
+            self.sample.set(Some((src, dst)));
+            self.captures.set(self.captures.get() + 1);
+            cache
+                .get_or_insert(Cell::<usize>::default)
+                .set(self.captures.get());
+            Ok(())
+        }
+
+        fn draw(
+            &self,
+            _: &mut R::Frame<'_, '_>,
+            src: Source,
+            _: Rect,
+            damage: &[Rect],
+            _: &[Rect],
+            cache: Option<&UserDataMap>,
+        ) -> Result<(), R::Error> {
+            assert_eq!(src, self.src());
+            assert!(!damage.is_empty());
+            let frame = cache.unwrap().get::<Cell<usize>>().unwrap();
+            assert_eq!(frame.get(), self.captures.get());
+            self.draws.set(self.draws.get() + 1);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn bend_keeps_one_backdrop_capture_across_rebounds() {
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut image = renderer
+            .create_buffer(Fourcc::Argb8888, (200, 130).into())
+            .unwrap();
+        let mut fb = renderer.bind(&mut image).unwrap();
+        let mut tracker = OutputDamageTracker::new((200, 130), 1., Transform::Normal);
+        let rect = Rect::new((60, 20).into(), (80, 90).into());
+        let glass = Backdrop {
+            id: Id::new(),
+            rect,
+            captures: Cell::new(0),
+            sample: Cell::new(None),
+            draws: Cell::new(0),
+        };
+        let shifts = [
+            (32., -6.),
+            (32., -6.),
+            (0.2, 0.),
+            (-14., 8.),
+            (-0.1, 0.),
+            (4., -2.),
+            (0., 0.),
+        ];
+        for (index, shift) in shifts.into_iter().enumerate() {
+            let curve = Curve::new(rect, 28, shift, 1.);
+            let bent = curve.map(|curve| Bent {
+                inner: &glass,
+                curve,
+                rect,
+                bounds: curve.bounds(rect),
+            });
+            glass.draws.set(0);
+            if let Some(item) = bent {
+                assert!(item.is_framebuffer_effect());
+                tracker
+                    .render_output(&mut renderer, &mut fb, 1, &[item], [0., 0., 0., 1.])
+                    .unwrap();
+            } else {
+                tracker
+                    .render_output(&mut renderer, &mut fb, 1, &[&glass], [0., 0., 0., 1.])
+                    .unwrap();
+            }
+            assert_eq!(glass.captures.get(), index + 1);
+            assert_eq!(
+                glass.sample.get(),
+                Some((glass.src(), curve.map_or(rect, |c| c.bounds(rect))))
+            );
+            assert!(glass.draws.get() >= 1);
+        }
+
+        // Crop the left half away, as when a client crosses an output
+        // boundary. The blur texture has its own scale and source offset.
+        let curve = Curve::new(rect, 28, (18., 0.), 1.).unwrap();
+        let item = Bent {
+            inner: &glass,
+            curve,
+            rect,
+            bounds: curve.bounds(rect),
+        };
+        let crop = Rect::new((109, 20).into(), (50, 90).into());
+        let cropped = CropRenderElement::from_element(item, 1., crop).unwrap();
+        glass.draws.set(0);
+        tracker
+            .render_output(&mut renderer, &mut fb, 1, &[cropped], [0., 0., 0., 1.])
+            .unwrap();
+        assert_eq!(glass.captures.get(), shifts.len() + 1);
+        assert_eq!(
+            glass.sample.get(),
+            Some((Source::new((83., 5.).into(), (80., 180.).into()), crop))
+        );
+        assert!(glass.draws.get() > 1);
+    }
+
     #[test]
     fn translucent_edges_leave_no_trail_on_a_static_client() {
-        // Paint the same client buffer and commit three times with a
-        // real damage tracker. Color checks catch double blends, missed
-        // damage at the trailing edge and a rigidly translated window.
+        // Keep the same client buffer and commit while drag opacity and
+        // deformation change independently. Every covered pixel must blend
+        // exactly once, including when opacity resets before the last bounce.
         let mut renderer = PixmanRenderer::new().unwrap();
         let mut image = renderer
             .create_buffer(Fourcc::Argb8888, (200, 130).into())
@@ -304,11 +470,27 @@ mod tests {
         let mut fb = renderer.bind(&mut image).unwrap();
         let mut tracker = OutputDamageTracker::new((200, 130), 1., Transform::Normal);
         let surface = SolidColorBuffer::new((80, 90), [1.; 4]);
-        let client =
-            SolidColorRenderElement::from_buffer(&surface, (60, 20), 1., 0.5, Kind::Unspecified);
-        let rect = client.geometry(1.0.into());
         let background = [0., 0., 0., 1.];
-        for shift in [32, -24, 0] {
+        for (shift, alpha) in [
+            (32, 0.5),
+            (-24, 0.5),
+            (0, 0.5),
+            (-18, 0.35),
+            (32, 0.70),
+            (32, 0.92),
+            (32, 1.),
+            (-8, 1.),
+            (0, 1.),
+        ] {
+            let client = SolidColorRenderElement::from_buffer(
+                &surface,
+                (60, 20),
+                1.,
+                alpha,
+                Kind::Unspecified,
+            );
+            let rect = client.geometry(1.0.into());
+            let expected = (alpha * 255.).round() as u32;
             if let Some(curve) = Curve::new(rect, 28, (f64::from(shift), 0.), 1.) {
                 let effect = Bent {
                     inner: &client,
@@ -341,7 +523,7 @@ mod tests {
                 for (x, pixel) in row.chunks_exact(4).enumerate() {
                     let red = (u32::from_ne_bytes(pixel.try_into().unwrap()) >> 16) & 255;
                     if red != 0 {
-                        assert!((126..=129).contains(&red));
+                        assert!(red.abs_diff(expected) <= 1, "alpha {alpha}, red {red}");
                         visible.push(x as i32);
                     }
                 }
@@ -360,3 +542,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "glass_test.rs"]
+mod glass_test;
