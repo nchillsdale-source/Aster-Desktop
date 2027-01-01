@@ -57,7 +57,9 @@ impl Desk {
             if job.status == Status::Completed {
                 // External replies are always inert. Even a well-formed
                 // action tag must remain plain, copyable text.
-                let reply = if let Some(kind) = job.proposal.filter(|_| job.client.is_none()) {
+                let (reply, text) = if let Some(kind) =
+                    job.proposal.filter(|_| job.client.is_none())
+                {
                     // JSON stays untrusted, literal text. The only action
                     // here imports a draft, never a review or a command.
                     if kind.allowed(&self.project.borrow()) {
@@ -68,20 +70,18 @@ impl Desk {
                     }
                     let plain = ui::paragraph(&job.answer, "job-question");
                     plain.set_selectable(true);
-                    plain.upcast()
+                    (plain.upcast(), job.answer.clone())
                 } else if job.client.is_none() {
                     crate::guidance::reply(&job.answer, self.shell().as_ref())
                 } else {
-                    crate::assistant::markdown::reply(&job.answer)
+                    (
+                        crate::assistant::markdown::reply(&job.answer),
+                        job.answer.clone(),
+                    )
                 };
                 reply.set_widget_name("agent-answer");
                 log.add(&reply);
                 let copy = ui::icon_button("edit-copy-symbolic", "Copy Task Result");
-                let text = if job.client.is_some() || job.proposal.is_some() {
-                    job.answer.clone()
-                } else {
-                    crate::guidance::visible_text(&job.answer).to_owned()
-                };
                 self.bind(
                     &copy,
                     glib::clone!(@weak copy => move |_| {
