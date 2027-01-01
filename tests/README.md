@@ -9,11 +9,18 @@ Aster Desktop keeps most Rust assertions beside the code they exercise. This dir
 | Rust tests that run without a display | `./dev cargo test --locked --all-targets` |
 | Graphical tests in a private Wayland window | `scripts/test-wayland` |
 | Graphical tests with the Aster compositor | `scripts/test-wayland --nested` |
+| Settings order, responsive layout and keyboard focus | `scripts/test-wayland central_preferences`, `scripts/test-wayland preferences_keyboard` and `scripts/test-wayland scaled_preferences` |
+| Theme Studio, drafts, compact layouts and file handling | `scripts/test-wayland theme_studio` and `scripts/test-wayland --nested theme_studio` |
+| Native dialog and window opacity, rounded corners and blur bounds | `scripts/test-wayland --nested native_glass_titlebars` |
+| Wallpaper profiles, per-display SVGs and recovery | `scripts/test-wayland widgets::wallpaper::tests` and `scripts/test-wayland gallery_scenes` |
+| Workspace transitions and Alt+Tab | `scripts/test-wayland --nested workspace_transitions`, `scripts/test-wayland --nested workspace_shortcut_bursts` and `scripts/test-wayland --nested window_overview_motion` |
+| Client focus with automatic Session Handoff | `scripts/test-wayland --nested window_overview_clients` |
 | Window position and size on reopen, multiple windows, rules and a missing monitor | `scripts/test-wayland --nested shell::tests::reopen` |
 | Mouse controls, keyboard access, compact layout and save failures | `scripts/test-wayland mouse_preferences` and `scripts/test-wayland --nested mouse_preferences` |
 | Window renderer readout and EGL surface stability | `scripts/test-wayland --gpu --nested desktop_effect_preferences` |
 | Konsole wobble and opacity with an accelerated renderer | `scripts/test-wayland --gpu --nested windows` |
 | Keyboard ownership after switching to the same tool or launching a service | `scripts/test-wayland --nested tool_no_op_activation` |
+| Lumen download selection | Run `scripts/test-wayland lumen_show_in_folder` and repeat with `--nested`. In a disposable Aster login, use Brave’s **Show in folder** with Lumen closed and open. Confirm the correct item is visible, selected and focused. Verify that changing the File Manager default releases the service. |
 | Lumen keyboard targets and bounded cache | Run `scripts/test-wayland lumen_keyboard_cursor` and `scripts/test-wayland thumbnail_cache_reuse`, then repeat with `--nested`. |
 | Lumen File Tools, split view, settings, tags and network handling | `scripts/test-wayland lumen::tests::workbench` on a disposable bus and Wayland seat |
 | Archive browsing, inspection, batch rename and shelf | Use `scripts/test-wayland` with each of `archive_window`, `lumen_file_inspection`, `lumen_batch_preview`, `lumen_file_shelf` and `lumen_shelf_dismissal`. |
@@ -37,6 +44,8 @@ Aster Desktop keeps most Rust assertions beside the code they exercise. This dir
 | [`session/transactions.py`](session/transactions.py) | Drives the interactive updater and checks the RPM database and installed files after approval, cancellation and rollback. Run only through `tests/updates.sh`. |
 
 ## Graphical checks
+
+The [private bus check](check-private-bus.sh) exits with status 77 on a Fedora runner with enforcing SELinux and `NoNewPrivs` set. Run the graphical suite inside a disposable VM in this case. Keep SELinux enabled and use a fresh session bus for the tests.
 
 Use [`scripts/test-wayland`](../scripts/test-wayland) to run these cases. It builds on the host and starts KWin inside Bubblewrap with a temporary home, isolated network, private bus and virtual input devices. The default renderer uses software. The optional `--gpu` flag exposes a render device. For `--nested`, first [build the Aster compositor](../docs/compositor.md) and install GTK Layer Shell. See the [harness dependencies](../docs/tray.md#wayland-test-harness).
 
@@ -68,6 +77,27 @@ Run the keyboard and sizing cases on an isolated Wayland display with their priv
 - Use the offline Aster guest for `live_task_previews`, `capture_picture_in_picture`, `capture_native_sources` and `capture_native_rotation`. Verify lock revokes active output, window and cursor sessions, rejects new requests and allows fresh connections after unlocking.
 - Run `scripts/test-wayland --gpu --nested shell::tests::reopen` for the 3440 × 1440 virtual display or drop `--gpu` for 1600 × 1000. This exercises real tab, group, pin, fullscreen, undo, custom snap and window close lifetimes. A narrow side snap must return at the exact same size after minimize, maximize or reopen.
 - The startup case checks the KDE bridge condition with the packaged fallback and with `xdpyinfo` when present. It verifies visible and transparent windows of the same X11 class, including a previously visible window that remaps as a transparent bridge proxy.
+
+## Appearance and switching
+
+Use a disposable Aster session to check the compositor and shell together. The single-window preview cannot verify the native blur region or a second physical output.
+
+1. Open Settings, maximize and restore, then Tab through Apps & Tools into Connections. Check the order in English and Spanish at 100% and 125% text size. The visible captions should match the accessible button names.
+2. Open Lumen and Settings together. Apply a glass preset, change the button side, then switch windows. Check shadows, borders and blurred edges at fractional scale. High Contrast should keep the controls readable. A rejected theme file must leave the active design intact.
+3. Assign different scenes to two displays. Switch workspaces during an animation, then unplug and reconnect a display. Check that each display returns to its own scene. Try an invalid replacement for a saved SVG during a reconnect and verify that the previous image returns.
+4. Try Alt+Tab, Alt+Shift+Tab and the workspace shortcuts with each switching style. Check immediate focus, rapid reversals, Reduce Motion and Gaming Mode. A paused effect should resume with the same saved choices. Set Slide to 500 ms, choose different scenes in two workspaces and alternate Ctrl+Alt+Right and Ctrl+Alt+Left rapidly. Look for repeated strips on either display. After an even number of steps, both displays should return to the original artwork. Try Alt+Tab immediately after a switch with automatic Session Handoff enabled and check that the chosen client keeps focus.
+
+### Glass while dragging
+
+1. Play **Jellylight** with glass and a visible blur. Turn on **Wobbly Windows**, set Strength to 100% and Damping to 1%, and drag Lumen over a bright part of the scene. Hold still, then release. Repeat with a quick flick. Watch the title bar and the empty part of the folder while the window settles. The scene should keep moving without alternating between sharp and blurred.
+2. Repeat at 35%, 70%, 92% and 100% Drag Opacity. The title bar and body should use the same drag setting and return to their usual appearance once on release. At 100%, dragging should leave their opacity unchanged. Pause Jellylight and release the window partly offscreen. A bright line behind the glass should stay in place while the window flexes.
+3. Try overlapping Settings and Lumen, snapping to an edge, dragging back out and switching windows during a rebound. Minimize and restore from the panel, then maximize and restore. Check each animation style, including Off. On two displays, drag repeatedly across the seam at equal and different scales.
+4. Switch between a still workspace and Jellylight, then reverse mid-transition. Check for black frames, including on software rendering. Reduce Motion should keep drag opacity. Gaming Mode should pause the background and blur. Leaving either mode should restore the saved effects.
+5. Try a Lumen confirmation dialog and the Print Screen chooser over both bright and dark areas. Check both upper corners and the line under the title while dragging and after release. The title should keep the same tint as the body, without square corner patches or a solid black band.
+
+## Qt apps in a disposable Aster login
+
+With Dolphin, the KDE Qt plugin and Breeze colors installed, launch Dolphin from Aster Search. Check its toolbar, labels and file area in a fresh profile and one with saved dark colors. A saved Breeze Light choice should still open light. Check that Aster leaves the original `kdeglobals` intact. Repeat with a lingering user manager and verify after exit that the temporary palette and Aster's Qt defaults are gone. Explicit Qt overrides should survive login and logout.
 
 ## Clients and model replies
 
