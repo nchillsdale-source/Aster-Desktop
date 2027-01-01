@@ -4,7 +4,7 @@
 
 Aster Desktop runs the same Rust and GTK shell in three modes. [`./run`](../run) opens a window on the current Wayland desktop. `./run --nested` starts a private instance of Aster’s `aster-comp` compositor inside that desktop. The [standalone login](../docs/packaging.md) starts `aster-comp` under a session supervisor.
 
-This index follows the current source. See the [verification report](../docs/verification.md) for differences from the published Alpha. The [page catalog](shell/settings/catalog.rs) lists the pages in all seven Settings groups. The [page builder](shell/settings.rs) opens each page on demand. For an integration failure, look up the [shell tests](#integrated-shell-tests) and the [private Wayland harness](../tests/README.md#graphical-checks).
+This index covers the [Alpha 4 source](../docs/verification.md#alpha-4). The [page catalog](shell/settings/catalog.rs) lists the pages in all seven Settings groups. The [page builder](shell/settings.rs) opens each page on demand. For an integration failure, look up the [shell tests](#integrated-shell-tests) and the [private Wayland harness](../tests/README.md#graphical-checks).
 
 - [Shell and Settings](#shell-and-settings)
 - [Projects and AI](#projects-and-ai)
@@ -25,6 +25,8 @@ This index follows the current source. See the [verification report](../docs/ver
 | --- | --- |
 | [`main.rs`](main.rs) | Routes startup requests to the desktop, Lumen or MCP and prevents concurrent writes to the same profile. |
 | [`config.rs`](config.rs) | Loads global and project preferences and replaces saved files atomically. |
+| [`text.rs`](text.rs) | Shares plain text validation, external labels and bounded previews across tools. |
+| [`config/export.rs`](config/export.rs) | Publishes a private theme or backup inside the chosen directory and refuses to overwrite an existing file. |
 | [`config/setup.rs`](config/setup.rs) | Stages Quick Setup changes together, rolls back an incomplete commit and applies the new state only after saving. |
 | [`session.rs`](session.rs) | Distinguishes previews from a verified Aster login and selects normal or safe startup. |
 | [`session/lock_screen.rs`](session/lock_screen.rs) | Prepares a private PNG and the keyboard layout preference for the [lock screen](../docs/lock-screen.md). |
@@ -46,6 +48,7 @@ This index follows the current source. See the [verification report](../docs/ver
 | [`shell/keyboard.rs`](shell/keyboard.rs) | Finds shortcuts by key or action and controls shortcut capture. |
 | [`shell/layout.rs`](shell/layout.rs) | Positions panel popups and fits the terminal drawer to the available space. |
 | [`shell/overview.rs`](shell/overview.rs) | Lists running apps and minimized tools for switching windows. |
+| [`shell/overview/transitions.rs`](shell/overview/transitions.rs) | Animates the Alt+Tab indicator and traces the activated window while leaving pointer events available to the app. |
 | [`shell/palette.rs`](shell/palette.rs) | Searches commands, apps, Settings pages and project workspaces together. |
 | [`shell/stack.rs`](shell/stack.rs) | Keeps tools open across window switches and restores focus when they come forward. |
 | [`shell/desktop.rs`](shell/desktop.rs) | Anchors the desktop context menu at the pointer and supports keyboard navigation. |
@@ -60,16 +63,22 @@ This index follows the current source. See the [verification report](../docs/ver
 | File | Responsibility |
 | --- | --- |
 | [`shell/settings.rs`](shell/settings.rs) | Creates a page’s controls and requests its data only when the page opens. |
-| [`shell/settings/catalog.rs`](shell/settings/catalog.rs) | Shares stable page IDs and search terms between the Settings sidebar, search and command palette. |
+| [`shell/settings/catalog.rs`](shell/settings/catalog.rs) | Shares stable page IDs, translated sort keys and searchable labels across Settings and the command palette. |
 | [`shell/settings/effects.rs`](shell/settings/effects.rs) | Shows the window renderer, edits drag and animation preferences and explains how Reduce Motion affects them. |
 | [`shell/settings/mouse.rs`](shell/settings/mouse.rs) | Edits the mouse profile, coalesces slider changes and reports what the login compositor could apply. |
 | [`shell/settings/tools.rs`](shell/settings/tools.rs) | Builds Help & Setup and AI Tools, including shortcuts into the guide and troubleshooting workflows. |
-| [`shell/settings/navigation.rs`](shell/settings/navigation.rs) | Maintains navigation history and keyboard focus as the available width changes. |
+| [`shell/settings/navigation.rs`](shell/settings/navigation.rs) | Lays out alphabetized groups and pages while preserving history and keyboard focus across resizes. |
+| [`shell/settings/startup_apps.rs`](shell/settings/startup_apps.rs) | Manages the list of applications to open at sign-in. |
+| [`shell/settings/startup_apps/model.rs`](shell/settings/startup_apps/model.rs) | Stores startup entries and checks them against installed applications. |
+| [`shell/settings/startup_apps/login.rs`](shell/settings/startup_apps/login.rs) | Starts eligible apps in a normal login and tracks requests. |
 | [`shell/settings/startup.rs`](shell/settings/startup.rs) | Offers XWayland preferences and a one-time safe start. |
 | [`shell/settings/verify.rs`](shell/settings/verify.rs) | Asks the verification helper to check an RPM against a trusted fingerprint before installation. |
 | [`shell/settings/windows.rs`](shell/settings/windows.rs) | Requests renderer details from the compositor, controls automatic position and size memory, edits per-app placement rules and manages named layouts. |
 | [`shell/settings/windows/service.rs`](shell/settings/windows/service.rs) | Validates layout data and passes placement requests to the compositor’s private socket. |
 | [`shell/settings/windows/tiles.rs`](shell/settings/windows/tiles.rs) | Draws keyboard-accessible diagrams for choosing window positions. |
+| [`shell/settings/windows/organize.rs`](shell/settings/windows/organize.rs) | Uses live window IDs for grouping, tabs and Always on Top. |
+| [`shell/settings/windows/zones.rs`](shell/settings/windows/zones.rs) | Lists Snap Zone layouts and controls the active layout. |
+| [`shell/settings/windows/zones/editor.rs`](shell/settings/windows/zones/editor.rs) | Edits the rectangles in a custom zone layout. |
 
 ### Shared controls, accessibility and language
 
@@ -85,11 +94,45 @@ This index follows the current source. See the [verification report](../docs/ver
 | [`ui/window.rs`](ui/window.rs) | Shares Lumen’s title bar and window controls with Aster tools. |
 | [`accessibility.rs`](accessibility.rs) | Saves text size, high contrast and reduced motion together and preserves previous choices on failure. |
 | [`effects.rs`](effects.rs) | Resolves and saves the shared motion policy and sends it to Aster’s compositor. |
+| [`shell/gaming.rs`](shell/gaming.rs) | Updates the shell, motion and background blur when Gaming Mode changes. |
+| [`shell/gaming/controls.rs`](shell/gaming/controls.rs) | Provides Gaming Mode and performance overlay preferences. |
+| [`shell/gaming/overlay.rs`](shell/gaming/overlay.rs) | Presents the live performance overlay. |
+| [`appearance.rs`](appearance.rs) | Applies themes across Aster and Lumen and publishes the compositor preferences. |
+| [`appearance/model.rs`](appearance/model.rs) | Checks portable theme values, manages saved designs and supplies the six presets. |
+| [`appearance/style.rs`](appearance/style.rs) | Applies the active palette and glass settings to the bundled GTK stylesheets. |
+| [`appearance/blur.rs`](appearance/blur.rs) | Negotiates background blur on mapped Wayland surfaces and clears requests when glass is disabled. |
+| [`appearance/decorations.rs`](appearance/decorations.rs) | Builds the Aster title bar controls and updates their order and appearance. |
+| [`appearance/decorations/editor.rs`](appearance/decorations/editor.rs) | Connects button side, style, height and radius controls to the draft. |
+| [`appearance/decorations/tests.rs`](appearance/decorations/tests.rs) | Checks control order, visible labels and keyboard behavior. |
+| [`appearance/studio.rs`](appearance/studio.rs) | Builds [Theme Studio](../docs/appearance.md) and keeps the draft apart from the applied profile. |
+| [`appearance/studio/colors.rs`](appearance/studio/colors.rs) | Wires the palette, accent swatches and custom hexadecimal color. |
+| [`appearance/studio/glass.rs`](appearance/studio/glass.rs) | Edits transparency, background blur, reflection and shadow. |
+| [`appearance/studio/files.rs`](appearance/studio/files.rs) | Previews imported theme data and handles exporting designs. |
+| [`appearance/preview.rs`](appearance/preview.rs) | Renders the sample wallpaper, glass, accent and window controls locally. |
+| [`appearance/tests.rs`](appearance/tests.rs) | Checks portable theme validation, names, presets, storage and color contrast. |
 | [`accessibility/style.rs`](accessibility/style.rs) | Scales bundled font declarations for Aster and Lumen while retaining control dimensions. |
 | [`locale.rs`](locale.rs) | Manages display language, date order and week start for the current profile. |
+| [`locale/decorations.rs`](locale/decorations.rs) | Translates title bar and window decoration controls into Spanish. |
+| [`locale/scenes.rs`](locale/scenes.rs) | Translates dynamic wallpaper settings and display choices. |
+| [`locale/studio.rs`](locale/studio.rs) | Translates Theme Studio controls, status and error messages. |
+| [`locale/transitions.rs`](locale/transitions.rs) | Translates switching and motion controls. |
 | [`locale/dates.rs`](locale/dates.rs) | Formats dates and clock periods independently of alarm scheduling. |
 | [`locale/spanish.rs`](locale/spanish.rs) | Supplies Spanish labels and guidance for the interface. |
 | [`locale/capture.rs`](locale/capture.rs) | Localizes the Print Screen chooser, recording states and annotation controls. |
+| [`locale/adaptive_sync.rs`](locale/adaptive_sync.rs) | Translates display refresh options and VRR status. |
+| [`locale/appimage.rs`](locale/appimage.rs) | Translates AppImage launch and permission prompts. |
+| [`locale/calculator.rs`](locale/calculator.rs) | Translates calculator actions and errors. |
+| [`locale/devices.rs`](locale/devices.rs) | Translates hardware controls and device messages. |
+| [`locale/diagnostics.rs`](locale/diagnostics.rs) | Translates performance checks and findings. |
+| [`locale/extract.rs`](locale/extract.rs) | Translates archive extraction steps. |
+| [`locale/gaming.rs`](locale/gaming.rs) | Translates Gaming Mode and overlay labels. |
+| [`locale/history.rs`](locale/history.rs) | Translates system history controls and time ranges. |
+| [`locale/launcher.rs`](locale/launcher.rs) | Translates Start views and application groups. |
+| [`locale/settings_forms.rs`](locale/settings_forms.rs) | Translates Settings forms and their actions. |
+| [`locale/startup_apps.rs`](locale/startup_apps.rs) | Translates Startup Manager controls and launch status. |
+| [`locale/tray.rs`](locale/tray.rs) | Translates tray commands and messages. |
+| [`locale/widgets.rs`](locale/widgets.rs) | Translates the widget gallery and desktop tools. |
+| [`locale/window_tools.rs`](locale/window_tools.rs) | Translates window groups, tabs and arrangement controls. |
 
 ### Settings backups
 
@@ -114,6 +157,7 @@ This index follows the current source. See the [verification report](../docs/ver
 | [`workspaces/picker.rs`](workspaces/picker.rs) | Opens folders, switches or archives projects and edits workspace permissions. |
 | [`workspaces/history.rs`](workspaces/history.rs) | Resumes interrupted deletion of saved chats and agent results. |
 | [`shell/projects.rs`](shell/projects.rs) | Saves pending changes before switching widgets, launcher state, terminals and AI sessions together. |
+| [`shell/projects/transition.rs`](shell/projects/transition.rs) | Transitions between workspace wallpapers and shortens or cancels interrupted animations. |
 | [`shell/projects/apps.rs`](shell/projects/apps.rs) | Stores each project’s app list and the decision to pass the folder to each app. |
 
 ### Assistant and desktop guide
@@ -208,8 +252,11 @@ This index follows the current source. See the [verification report](../docs/ver
 | --- | --- |
 | [`launcher.rs`](launcher.rs) | Restores Start preferences, favorites and pins when the active project changes. |
 | [`launcher/catalog.rs`](launcher/catalog.rs) | Discovers installed apps through GIO, caches entries and ranks typed queries. |
+| [`launcher/index.rs`](launcher/index.rs) | Maps desktop IDs and unambiguous aliases to application entries. |
 | [`launcher/folders.rs`](launcher/folders.rs) | Groups local applications by category and first letter for Start. |
 | [`launcher/browser.rs`](launcher/browser.rs) | Pages through search results and announces the keyboard selection. |
+| [`launcher/browser/navigation.rs`](launcher/browser/navigation.rs) | Combines the Start view selector with the current folder breadcrumb. |
+| [`launcher/wayland_tests/folders.rs`](launcher/wayland_tests/folders.rs) | Exercises folder navigation and searching in Start. |
 | [`launcher/actions.rs`](launcher/actions.rs) | Anchors the shared Start and taskbar menus to the selected app. |
 | [`launcher/order.rs`](launcher/order.rs) | Persists one order for built-in tools and pinned apps using distinct identifiers. |
 | [`launcher/pins.rs`](launcher/pins.rs) | Propagates pin changes between Start, the taskbar and Dock. |
@@ -228,6 +275,7 @@ This index follows the current source. See the [verification report](../docs/ver
 | [`panel/icons.rs`](panel/icons.rs) | Draws built-in controls alongside themed application icons. |
 | [`panel/order.rs`](panel/order.rs) | Preserves tray order independently of project shortcuts. |
 | [`panel/preferences.rs`](panel/preferences.rs) | Edits appearance, hiding behavior and the set of visible tray items. |
+| [`panel/preferences/family.rs`](panel/preferences/family.rs) | Presents the panel font family picker. |
 | [`panel/visibility.rs`](panel/visibility.rs) | Responds to pointer entry, screen edges and window overlap to show or hide the panel. |
 | [`tasks.rs`](tasks.rs) | Fits pins and running window groups into a scrollable strip. |
 | [`tasks/model.rs`](tasks/model.rs) | Matches windows to saved pins and keeps ambiguous matches separate. |
@@ -299,8 +347,20 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | [`tray/system.rs`](tray/system.rs) | Takes a resource snapshot when the overview opens or the user requests a refresh. |
 | [`tray/system/readings.rs`](tray/system/readings.rs) | Reads Linux counters and groups resident memory by app. |
 | [`tray/system/hardware.rs`](tray/system/hardware.rs) | Samples GPU load, VRAM and available CPU and GPU temperatures from local providers. |
+| [`tray/system/hardware/tests.rs`](tray/system/hardware/tests.rs) | Tests hardware readings and unavailable sensors. |
+| [`tray/system/diagnostics.rs`](tray/system/diagnostics.rs) | Presents a short performance check and its findings. |
+| [`tray/system/diagnostics/model.rs`](tray/system/diagnostics/model.rs) | Derives findings from frame and resource measurements. |
+| [`tray/system/diagnostics/record.rs`](tray/system/diagnostics/record.rs) | Collects measurements for the current check. |
+| [`tray/system/diagnostics/tests.rs`](tray/system/diagnostics/tests.rs) | Checks performance analysis against controlled input. |
+| [`tray/system/history.rs`](tray/system/history.rs) | Provides time ranges and resource history controls. |
+| [`tray/system/history/chart.rs`](tray/system/history/chart.rs) | Draws resource graphs over the selected interval. |
+| [`tray/system/history/model.rs`](tray/system/history/model.rs) | Maintains sample ranges and shared CPU baselines. |
+| [`tray/system/history/overlay.rs`](tray/system/history/overlay.rs) | Feeds read-only sensor data to the overlay independently of history recording. |
+| [`tray/system/history/record.rs`](tray/system/history/record.rs) | Collects resource samples for the history view. |
+| [`tray/system/history/tests.rs`](tray/system/history/tests.rs) | Verifies history calculations and graph behavior. |
 | [`tray/system/tasks.rs`](tray/system/tasks.rs) | Presents a sortable task list and a foreground-only exit confirmation. |
 | [`tray/system/tasks/process.rs`](tray/system/tasks/process.rs) | Verifies user and process identity, protects session processes and signals the reviewed process by its kernel handle. |
+| [`tray/system/tasks/process/tests.rs`](tray/system/tasks/process/tests.rs) | Exercises process identity checks for task actions. |
 | [`tray/system/audio.rs`](tray/system/audio.rs) | Makes explicit requests to query or change shared volume and mute state. |
 | [`tray/system/tests.rs`](tray/system/tests.rs) | Checks resource readings and sound controls with simulated devices. |
 
@@ -311,6 +371,7 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | [`indicators.rs`](indicators.rs) | Hosts StatusNotifier items in Aster’s own session and leaves the Plasma preview disconnected. |
 | [`indicators/bus.rs`](indicators/bus.rs) | Ties registrations and click requests to the original D-Bus owner. |
 | [`indicators/data.rs`](indicators/data.rs) | Validates item properties and chooses an icon at panel size. |
+| [`indicators/artwork.rs`](indicators/artwork.rs) | Selects bundled tray artwork for recognized applications. |
 | [`indicators/preferences.rs`](indicators/preferences.rs) | Separates saved icon choices from per-registration visibility in Settings. |
 | [`indicators/menu.rs`](indicators/menu.rs) | Fetches application submenus through DBusMenu when opened. |
 | [`indicators/strip.rs`](indicators/strip.rs) | Releases menus and service names as the panel closes. |
@@ -345,6 +406,9 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | [`devices/view.rs`](devices/view.rs) | Cancels scans and outstanding confirmations when the user leaves the page. |
 | [`devices/audio.rs`](devices/audio.rs) | Rechecks mixer identities before changing speakers or microphones. |
 | [`devices/audio/quick.rs`](devices/audio/quick.rs) | Revalidates the chosen output before applying a tray volume change. |
+| [`devices/audio/mixer.rs`](devices/audio/mixer.rs) | Groups playback streams by application and routes mixer requests. |
+| [`devices/audio/mixer/panel.rs`](devices/audio/mixer/panel.rs) | Exposes per-app volume, mute and output choices. |
+| [`devices/audio/mixer/tests.rs`](devices/audio/mixer/tests.rs) | Tests stream discovery, routing and idle polling. |
 | [`devices/network.rs`](devices/network.rs) | Lists NetworkManager access points and verifies the target when joining Wi-Fi. |
 | [`devices/bluetooth.rs`](devices/bluetooth.rs) | Limits discovery to the active page and handles pairing through BlueZ. |
 | [`devices/power.rs`](devices/power.rs) | Reads battery status and controls backlight brightness and power profiles. |
@@ -359,6 +423,10 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | [`displays/confirm.rs`](displays/confirm.rs) | Shows the applied display mode and countdown in a compact confirmation dialog. |
 | [`displays/layout.rs`](displays/layout.rs) | Validates rotations and positions and protects newer layouts during rollback. |
 | [`displays/wire.rs`](displays/wire.rs) | Submits changes against the latest Wayland output serial. |
+| [`displays/adaptive_sync.rs`](displays/adaptive_sync.rs) | Manages per-output Adaptive Sync choices and capabilities. |
+| [`displays/tests/adaptive_sync.rs`](displays/tests/adaptive_sync.rs) | Checks availability and saved VRR settings. |
+| [`displays/wire/tests.rs`](displays/wire/tests.rs) | Exercises display protocol requests and timing. |
+| [`displays/wire/tests/transcript.rs`](displays/wire/tests/transcript.rs) | Provides protocol transcripts for display tests. |
 | [`displays/guard.rs`](displays/guard.rs) | Runs the confirmation deadline in a separate process so a stalled shell can still revert. |
 | [`displays/resume.rs`](displays/resume.rs) | Recommits the active modes after a QEMU guest with virtio-gpu wakes up. |
 | [`displays/protocols.rs`](displays/protocols.rs) | Generates Rust clients for both output management protocols. |
@@ -378,18 +446,22 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | [`layouts/tests.rs`](layouts/tests.rs) | Checks variants, stale settings and four simultaneous groups. |
 | [`portals.rs`](portals.rs) | Ends active capture on lock or logout and stops a sharing test when it expires. |
 | [`portals/capture.rs`](portals/capture.rs) | Owns one confirmed capture at a time, the panel indicator and the lock and cancellation paths. |
-| [`portals/capture/chooser.rs`](portals/capture/chooser.rs) | Lists screens and windows and offers image and video modes, pointer visibility and delay. |
-| [`portals/capture/area.rs`](portals/capture/area.rs) | Maps mouse and keyboard selections onto the original pixels of a frozen display. |
-| [`portals/capture/preferences.rs`](portals/capture/preferences.rs) | Stores delay, recording frame rate and separate pointer defaults in Screen Sharing. |
+| [`portals/capture/chooser.rs`](portals/capture/chooser.rs) | Lists sources, previews the scaled display dimensions and collects options for one capture. |
+| [`portals/capture/area.rs`](portals/capture/area.rs) | Maps mouse and keyboard selections to original display pixels and shows the scaled recording dimensions. |
+| [`portals/capture/preferences.rs`](portals/capture/preferences.rs) | Shares the quality, scale and frame rate controls with the chooser. Saves defaults, delay and pointer options in Screen Sharing. |
+| [`portals/capture/picture.rs`](portals/capture/picture.rs) | Manages the read-only Picture-in-Picture window. |
+| [`portals/capture/picture/layout.rs`](portals/capture/picture/layout.rs) | Fits a floating view around the selected capture region. |
 | [`portals/frames.rs`](portals/frames.rs) | Verifies the Wayland peer and receives image capture events off the GTK thread. |
 | [`portals/frames/sources.rs`](portals/frames/sources.rs) | Resolves the selected output or window again by compositor identity. |
 | [`portals/frames/buffer.rs`](portals/frames/buffer.rs) | Validates shared memory layouts and maps output rotations and reflections. |
+| [`portals/live.rs`](portals/live.rs) | Delivers cropped live frames with one outstanding frame per view. |
+| [`portals/previews.rs`](portals/previews.rs) | Supplies live window thumbnails for task buttons. |
 | [`portals/recording.rs`](portals/recording.rs) | Schedules frames in real time and stops safely when the selected source disappears. |
-| [`portals/recording/encoder.rs`](portals/recording/encoder.rs) | Encodes silent VP8 video on a worker with bounded input and shutdown. |
+| [`portals/recording/encoder.rs`](portals/recording/encoder.rs) | Scales the selected pixels and encodes silent VP8 video with the chosen quality and a bounded input queue. |
 | [`portals/recording/output.rs`](portals/recording/output.rs) | Stages private WebM clips and publishes completed files without replacing existing entries. |
 | [`portals/capture/tests.rs`](portals/capture/tests.rs) | Checks review, lock, cancellation, recording controls and compact layouts. |
 | [`portals/frames/tests.rs`](portals/frames/tests.rs) | Measures pixels, pointer visibility and orientation against real compositor output in a test session. |
-| [`portals/recording/tests.rs`](portals/recording/tests.rs) | Checks encoded clips, elapsed time, stop requests, output failures and source loss. |
+| [`portals/recording/tests.rs`](portals/recording/tests.rs) | Compares decoded detail and file size across presets. Checks crop boundaries, timing, stop requests, output failures and source loss. |
 | [`portals/protocol.rs`](portals/protocol.rs) | Validates screen selections and PipeWire connections on a dedicated session bus connection. |
 | [`portals/view.rs`](portals/view.rs) | Shows portal support and offers screenshot and screen sharing checks. |
 
@@ -407,14 +479,22 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | --- | --- |
 | [`lumen.rs`](lumen.rs) | Starts Lumen as an independent Wayland file manager. |
 | [`lumen/view.rs`](lumen/view.rs) | Assembles the title bar, file views and adjustable preview pane. |
+| [`lumen/menu.rs`](lumen/menu.rs) | Positions context menus inside the available Lumen window area. |
+| [`lumen/file_manager.rs`](lumen/file_manager.rs) | Handles folder, item and properties requests through FileManager1. |
 | [`lumen/views.rs`](lumen/views.rs) | Stores layout, icon size and spacing preferences and switches the active file view. |
 | [`lumen/views/folders.rs`](lumen/views/folders.rs) | Keeps bounded per-folder layout preferences separate from the Lumen defaults. |
 | [`lumen/folder_sizes.rs`](lumen/folder_sizes.rs) | Schedules background folder totals and updates the visible listing. |
 | [`lumen/folder_sizes/cache.rs`](lumen/folder_sizes/cache.rs) | Shares watched directory totals and handles invalidation. |
+| [`lumen/folder_sizes/cache/tests.rs`](lumen/folder_sizes/cache/tests.rs) | Verifies cache eviction order and invalidation. |
 | [`lumen/folder_sizes/session.rs`](lumen/folder_sizes/session.rs) | Transfers valid totals and watches to the Aster shell between launches. |
+| [`lumen/folder_sizes/measure.rs`](lumen/folder_sizes/measure.rs) | Totals local folder contents in the background. |
+| [`lumen/folder_sizes/watch.rs`](lumen/folder_sizes/watch.rs) | Tracks changes inside counted directories. |
+| [`lumen/folder_sizes/integration.rs`](lumen/folder_sizes/integration.rs) | Tests the folder size service with filesystem changes. |
 | [`lumen/views/controls.rs`](lumen/views/controls.rs) | Presents layout choices, shortcuts, size, spacing and reset controls in Lumen and Settings. |
 | [`lumen/input.rs`](lumen/input.rs) | Connects keyboard and pointer handlers once and saves deliberate divider moves. |
 | [`lumen/navigation.rs`](lumen/navigation.rs) | Keeps navigation history, selection and scroll position for each tab. |
+| [`lumen/devices/space/status.rs`](lumen/devices/space/status.rs) | Updates free space for the open folder independently of the Devices sidebar. |
+| [`lumen/devices/space/tests.rs`](lumen/devices/space/tests.rs) | Exercises capacity reporting for mounted drives. |
 | [`lumen/places.rs`](lumen/places.rs) | Builds the sidebar from bookmarks, projects and XDG user folders. |
 | [`lumen/listing.rs`](lumen/listing.rs) | Pages large folders and combines repeated changes to the current listing. |
 | [`lumen/model.rs`](lumen/model.rs) | Performs bounded folder searches and sorts names in natural order. |
@@ -430,6 +510,10 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | File | Responsibility |
 | --- | --- |
 | [`lumen/split.rs`](lumen/split.rs) | Pairs two browsers, tracks active-pane keyboard ownership and checks cross-pane transfers. |
+| [`lumen/appimage.rs`](lumen/appimage.rs) | Presents a review before running a local AppImage. |
+| [`lumen/appimage/file.rs`](lumen/appimage/file.rs) | Validates the selected program and pins the file for review. |
+| [`lumen/appimage/process.rs`](lumen/appimage/process.rs) | Starts the approved file by descriptor without a command shell. |
+| [`lumen/appimage/tests.rs`](lumen/appimage/tests.rs) | Exercises validation, permissions and launch review. |
 | [`lumen/tools.rs`](lumen/tools.rs) | Builds File Tools and validates each captured selection and destination before dispatch. |
 | [`lumen/settings.rs`](lumen/settings.rs) | Shares File Tools preferences and four fixed launch requests with searchable Aster Settings. |
 | [`lumen/network.rs`](lumen/network.rs) | Validates a server address and requests a runtime mount through KIO Fuse or GVfs. |
@@ -471,6 +555,9 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`lumen/tests.rs`](lumen/tests.rs) | Exercises navigation, selection across pages and compact views. |
 | [`lumen/tests/associations.rs`](lumen/tests/associations.rs) | Tests one-time handlers, relocated trash and disconnected drives. |
 | [`lumen/tests/preview_width.rs`](lumen/tests/preview_width.rs) | Checks that selection changes and compact windows preserve the preferred pane width. |
+| [`lumen/tests/drive_startup.rs`](lumen/tests/drive_startup.rs) | Checks that slow drive discovery leaves the browser responsive. |
+| [`lumen/tests/file_manager.rs`](lumen/tests/file_manager.rs) | Tests service ownership and selection of externally requested files. |
+| [`lumen/tests/menus.rs`](lumen/tests/menus.rs) | Checks menu placement, keyboard access and translated labels. |
 | [`lumen/tests/drag_selection.rs`](lumen/tests/drag_selection.rs) | Checks drag selection and file transfers in each view. |
 | [`lumen/tests/pointer.rs`](lumen/tests/pointer.rs) | Sends pointer and key sequences through the test compositor. |
 | [`lumen/tests/view_options.rs`](lumen/tests/view_options.rs) | Checks layouts, selection, keyboard targets, zoom and saved preferences across tabs. |
@@ -526,6 +613,9 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`widgets/views.rs`](widgets/views.rs) | Builds clocks, resource gauges, editable notes and text cards. |
 | [`widgets/calculator.rs`](widgets/calculator.rs) | Coordinates the keypad, editable expression, memory and history. |
 | [`widgets/calculator/engine.rs`](widgets/calculator/engine.rs) | Parses arithmetic and scientific expressions with depth and length limits. |
+| [`widgets/calculator/edit.rs`](widgets/calculator/edit.rs) | Handles expression entry and edits. |
+| [`widgets/calculator/keys.rs`](widgets/calculator/keys.rs) | Builds the calculator keypad and scientific controls. |
+| [`widgets/calculator/tests.rs`](widgets/calculator/tests.rs) | Exercises calculations, editing and stored results. |
 | [`widgets/checklist.rs`](widgets/checklist.rs) | Keeps one list and draft per card. |
 | [`widgets/focus.rs`](widgets/focus.rs) | Updates each countdown and handles the end of a session. |
 | [`widgets/converter.rs`](widgets/converter.rs) | Converts quantities between compatible units. |
@@ -543,9 +633,13 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | File | Responsibility |
 | --- | --- |
 | [`widgets/wallpaper.rs`](widgets/wallpaper.rs) | Shares the editor between Settings and the widget gallery and restores project backgrounds. |
+| [`widgets/wallpaper/outputs.rs`](widgets/wallpaper/outputs.rs) | Tracks connector choices, secondary surfaces and their background players. |
+| [`widgets/wallpaper/scenes.rs`](widgets/wallpaper/scenes.rs) | Connects lighting and weather to the selected workspace or display. |
 | [`widgets/wallpaper/gallery.rs`](widgets/wallpaper/gallery.rs) | Builds compact previews without starting animation players. |
 | [`widgets/wallpaper/tests.rs`](widgets/wallpaper/tests.rs) | Checks failed imports, project changes and hidden widgets. |
 | [`landscape.rs`](landscape.rs) | Caches the built-in high-resolution landscape and combines repeated resize requests. |
+| [`landscape/daylight.rs`](landscape/daylight.rs) | Resolves time of day and simulated weather locally for dynamic scenes. |
+| [`landscape/daylight/paint.rs`](landscape/daylight/paint.rs) | Draws Daybreak and Breakwater at the target resolution. |
 | [`svg.rs`](svg.rs) | Prepares bundled and imported SVG artwork off the GTK thread. |
 | [`svg/validate.rs`](svg/validate.rs) | Rejects external content and excessive complexity before and after CSS expansion. |
 | [`svg/scene.rs`](svg/scene.rs) | Compiles animated XML ranges into tracks and produces a static SVG for each sampled time. |
@@ -583,7 +677,9 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | File | Responsibility |
 | --- | --- |
 | [`shell/tests.rs`](shell/tests.rs) | Drives the integrated shell on the private Wayland display. |
+| [`shell/tests/appearance.rs`](shell/tests/appearance.rs) | Exercises the editor, file actions, live styling, keyboard access and compact layouts. |
 | [`shell/tests/frames.rs`](shell/tests/frames.rs) | Exercises dragging, tool restoration and terminal settings placement. |
+| [`shell/tests/reopen.rs`](shell/tests/reopen.rs) | Checks saved geometry against the compositor after a window reopens. |
 | [`shell/tests/overview.rs`](shell/tests/overview.rs) | Checks focus transfers and restoration of minimized tools. |
 | [`shell/tests/palette.rs`](shell/tests/palette.rs) | Verifies ranking, keyboard selection and preservation of drafts. |
 | [`shell/tests/panel.rs`](shell/tests/panel.rs) | Tests Dock placement, shortcut dragging and tooltip stacking above the calendar. |
@@ -591,6 +687,8 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`shell/tests/indicators.rs`](shell/tests/indicators.rs) | Exercises indicator actions and watcher ownership on D-Bus. |
 | [`shell/tests/wallpaper.rs`](shell/tests/wallpaper.rs) | Checks SVG imports, final animation frames and pauses behind full-screen apps. |
 | [`shell/tests/pacing.rs`](shell/tests/pacing.rs) | Measures painted frames using the shell’s existing draw events. |
+| [`shell/tests/gaming.rs`](shell/tests/gaming.rs) | Exercises Gaming Mode and the performance overlay. |
+| [`shell/tests/window_tools.rs`](shell/tests/window_tools.rs) | Tests grouping, window tabs and desktop arrangement actions. |
 
 ### Settings and session checks
 
@@ -606,6 +704,8 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`shell/tests/displays.rs`](shell/tests/displays.rs) | Exercises monitor arrangement, scale previews and timed rollback. |
 | [`shell/tests/layouts.rs`](shell/tests/layouts.rs) | Checks keyboard layout editing and read-only behavior in previews. |
 | [`shell/tests/portals.rs`](shell/tests/portals.rs) | Covers sharing consent, stop controls and unexpected portal disconnects. |
+| [`shell/tests/lock_screen.rs`](shell/tests/lock_screen.rs) | Exercises independent lock wallpaper choices. |
+| [`shell/tests/startup_apps.rs`](shell/tests/startup_apps.rs) | Verifies Startup Manager preferences and sign-in behavior. |
 
 ### Project and AI checks
 
