@@ -4,6 +4,15 @@ use ext::{AdaptiveSyncAvailability as Capability, AdaptiveSyncStateExt as Policy
 mod transcript;
 
 #[test]
+fn polling_only_returns_immediately_at_an_expired_deadline() {
+    assert_eq!(poll_timeout(Duration::ZERO), 0);
+    assert_eq!(poll_timeout(Duration::from_nanos(1)), 1);
+    assert_eq!(poll_timeout(Duration::from_millis(1)), 1);
+    assert_eq!(poll_timeout(Duration::from_micros(1001)), 2);
+    assert_eq!(poll_timeout(Duration::MAX), i32::MAX);
+}
+
+#[test]
 fn cosmic_policies_round_trip_and_unknown_events_are_read_only() {
     assert_eq!(sync_policy(WEnum::Unknown(99)), None);
     assert_eq!(sync_support(WEnum::Unknown(99)), SyncSupport::Unknown);
