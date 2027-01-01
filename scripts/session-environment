@@ -38,6 +38,62 @@ aster_compositor_options() {
     : "${aster_options[@]}"
 }
 
+# Dolphin reads the file view colors separately from Qt's window palette.
+# Provide the complete installed scheme at lowest priority when the user
+# only has a scheme name. Never write kdeglobals into a user's profile.
+aster_qt_palette() {
+    local directory=$1 scheme=$2 colors
+    if [[ -x /usr/bin/kreadconfig6 ]]; then
+        colors=$(timeout 1s /usr/bin/kreadconfig6 --file kdeglobals --group Colors:View \
+            --key BackgroundNormal 2>/dev/null) || return 0
+        [[ -z $colors ]] || return 0
+        scheme=$(timeout 1s /usr/bin/kreadconfig6 --file kdeglobals --group General \
+            --key ColorScheme --default "$scheme" 2>/dev/null) || return 0
+    fi
+    [[ $scheme =~ ^[a-zA-Z0-9_-]+$ && -r /usr/share/color-schemes/$scheme.colors ]] || return 0
+    mkdir -m700 -- "$directory" &&
+        ln -s -- "/usr/share/color-schemes/$scheme.colors" "$directory/kdeglobals" || return 0
+    export XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}:$directory"
+}
+
+# Qt does not recognize Aster as a KDE session. Select the installed
+# integration plugin without impersonating Plasma or changing its files.
+# Import only defaults we added. Preserve user/session manager overrides.
+aster_qt_login() {
+    local managed
+    [[ $1 != safe && ! -v QT_QPA_PLATFORMTHEME && ! -v QT_STYLE_OVERRIDE ]] || return 0
+    [[ -r /usr/lib64/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme6.so ||
+       -r /usr/lib64/qt5/plugins/platformthemes/KDEPlasmaPlatformTheme5.so ]] || return 0
+    managed=$(timeout 1s systemctl --user show-environment |
+        sed -nE 's/^(QT_QPA_PLATFORMTHEME|QT_STYLE_OVERRIDE|XDG_CONFIG_DIRS)=.*/\1/p') || return 0
+    [[ $managed != *QT_* ]] || return 0
+    export QT_QPA_PLATFORMTHEME=kde
+    qt_import+=(QT_QPA_PLATFORMTHEME=kde)
+    if [[ ! -v XDG_CONFIG_DIRS && $managed != *XDG_CONFIG_DIRS* ]]; then
+        aster_qt_palette "$ASTER_SESSION_DIR/palette" BreezeDark
+        if [[ -v XDG_CONFIG_DIRS ]]; then
+            qt_import+=("XDG_CONFIG_DIRS=$XDG_CONFIG_DIRS")
+        fi
+    fi
+}
+
+# A user can replace a default during the session. Clear only values
+# Aster still owns. dbus-broker mirrors the empty assignments to systemd,
+# whereas a separate bus daemon leaves the original assignments in place.
+aster_qt_logout() {
+    local value managed
+    qt_clear=()
+    (( ${#qt_import[@]} )) || return 0
+    managed=$(timeout 1s systemctl --user show-environment |
+        sed -nE '/^(QT_QPA_PLATFORMTHEME|XDG_CONFIG_DIRS)=/p') || return 0
+    for value in "${qt_import[@]}"; do
+        if grep -Fxq -- "$value" <<< "$managed"; then
+            qt_clear+=("${value%%=*}=")
+        fi
+    done
+    : "${qt_clear[@]}"
+}
+
 # A wallet helper can leave a signed-out desktop listed for the entire
 # boot. A desktop on a different VT is inactive too, but still owns its
 # services. Only accept a graphical peer if logind says it is both closing
