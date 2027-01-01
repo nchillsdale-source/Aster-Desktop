@@ -2,6 +2,8 @@
 //! is always the main child of the canvas, below the separate widget layout.
 //! A failed import changes neither the canvas nor the last usable profile.
 mod gallery;
+mod outputs;
+mod scenes;
 
 use super::{
     editor::{clear, Origin},
@@ -9,7 +11,7 @@ use super::{
 };
 use crate::{
     config,
-    landscape::Wallpaper,
+    landscape::{daylight, Wallpaper},
     locale::tr,
     svg::{self, Fit, Motion, Playback, Player},
     ui,
@@ -18,6 +20,7 @@ use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
 };
@@ -27,6 +30,8 @@ use std::{
 enum Source {
     #[default]
     Still,
+    Daybreak,
+    Breakwater,
     Northlight,
     Emberfall,
     Tidelight,
@@ -126,6 +131,25 @@ static SCENES: [Scene; 10] = [
     },
 ];
 
+const DYNAMIC: [(&str, Source); 2] = [
+    ("Daybreak", Source::Daybreak),
+    ("Breakwater", Source::Breakwater),
+];
+
+impl Source {
+    fn dynamic(self) -> Option<daylight::Scene> {
+        match self {
+            Self::Daybreak => Some(daylight::Scene::Daybreak),
+            Self::Breakwater => Some(daylight::Scene::Breakwater),
+            _ => None,
+        }
+    }
+
+    fn svg(self) -> bool {
+        self != Source::Still && self.dynamic().is_none()
+    }
+}
+
 const STILLS: [(&str, Wallpaper); 3] = [
     ("Dusk", Wallpaper::Dusk),
     ("Night", Wallpaper::Night),
@@ -143,11 +167,12 @@ pub(crate) fn preset_names() -> impl Iterator<Item = &'static str> {
     STILLS
         .iter()
         .map(|(title, _)| *title)
+        .chain(DYNAMIC.iter().map(|(title, _)| *title))
         .chain(SCENES.iter().map(|scene| scene.title))
 }
 
 pub(crate) const PRESET_HELP: &str =
-    "Choose Dusk, Night, Plain, Northlight, Emberfall, Tidelight, Starveil, Jellylight, Cindergrove, Prismflow, Sunspoke, Overtone or Umbra.";
+    "Choose Dusk, Night, Plain, Daybreak, Breakwater, Northlight, Emberfall, Tidelight, Starveil, Jellylight, Cindergrove, Prismflow, Sunspoke, Overtone or Umbra.";
 
 impl super::Board {
     /// Quick Setup only offers the bundled stills. Treat every other
@@ -186,13 +211,13 @@ impl super::Board {
         style: Wallpaper,
     ) -> std::io::Result<()> {
         let active = self.active.borrow().clone();
-        if active.wall.loading.borrow().is_some() {
+        if active.wall.shared.loading.borrow().is_some() {
             return Err(std::io::ErrorKind::WouldBlock.into());
         }
         let mut desktop = active.desktop.borrow().clone();
         desktop.wallpaper = style;
-        let mut wall = active.wall.prefs.borrow().clone();
-        wall.source = Source::Still;
+        let mut wall = active.wall.document();
+        wall.shared.source = Source::Still;
         setup.stage(active.id, "desktop", &desktop)?;
         setup.stage(active.id, "wallpaper", &wall)?;
         setup.after_commit(move || {
@@ -201,7 +226,7 @@ impl super::Board {
             }
             active.dirty.set(false);
             active.wall.dirty.set(false);
-            active.apply_still(style);
+            active.apply_still(&active.wall.shared, style);
         });
         Ok(())
     }
@@ -212,8 +237,9 @@ impl super::Board {
         if !windows.supported() || self.windows.set(Rc::downgrade(windows)).is_err() {
             return;
         }
-        windows
-            .connect_changed(glib::clone!(@weak self as board => move || board.update_coverage()));
+        windows.connect_fullscreen_changed(
+            glib::clone!(@weak self as board => move || board.update_coverage()),
+        );
         self.update_coverage();
     }
 
@@ -223,50 +249,6 @@ impl super::Board {
         if self.gaming.replace(enabled) != enabled {
             self.update_coverage();
         }
-    }
-
-    /// COSMIC can keep sending frame callbacks for a completely hidden
-    /// background layer. Pause only on the interactive output. Maximized
-    /// windows may still expose wallpaper around their edges, so leave
-    /// those alone. If tracking disappears, resume the visible animation.
-    pub(crate) fn update_coverage(&self) {
-        let connector = crate::nested::current_connector();
-        let covered = (connector.is_some() || !crate::session::standalone())
-            && self
-                .windows
-                .get()
-                .and_then(std::rc::Weak::upgrade)
-                .is_some_and(|windows| {
-                    windows.covers(connector.as_deref(), |task, _| {
-                        task.fullscreen && !task.minimized
-                    })
-                });
-        self.active
-            .borrow()
-            .set_coverage(covered, self.gaming.get());
-    }
-
-    pub(crate) fn apply_motion_preference(&self) {
-        let active = self.active.borrow();
-        active.wall.changed();
-        active.wall.sync_player();
-        if active.wall.player.borrow().is_some() {
-            active.wall.editors.notify();
-        }
-    }
-
-    /// A secondary screen gets just the active artwork, never copies of
-    /// note widgets, text fields, live project data or timers.
-    pub(crate) fn extra_background(&self) -> gtk::DrawingArea {
-        if crate::session::recovery() {
-            return crate::landscape::wallpaper(Wallpaper::Plain);
-        }
-        let active = self.active.borrow();
-        if let Some(player) = active.wall.player.borrow().as_ref() {
-            return player.snapshot();
-        }
-        let style = active.desktop.borrow().wallpaper;
-        crate::landscape::wallpaper(style)
     }
 
     /// Open the shared controls directly, without first creating a widget
@@ -282,15 +264,17 @@ impl super::Board {
 
     pub(crate) fn use_preset(&self, name: &str) -> Result<(), String> {
         let active = self.active.borrow().clone();
-        if active.wall.loading.borrow().is_some() {
+        if active.wall.shared.loading.borrow().is_some() {
             return Err(
                 "Another wallpaper is loading. Wait until it finishes and try again.".into(),
             );
         }
         if let Some(scene) = SCENES.iter().find(|scene| scene.title == name) {
-            active.load_svg(scene.source, None, || {});
+            active.load_svg(&active.wall.shared, scene.source, None, || {});
         } else if let Some((_, style)) = STILLS.iter().find(|(title, _)| *title == name) {
-            active.set_still(*style);
+            active.set_still(&active.wall.shared, *style);
+        } else if let Some((_, source)) = DYNAMIC.iter().find(|(title, _)| *title == name) {
+            active.set_dynamic(&active.wall.shared, *source);
         } else {
             return Err(PRESET_HELP.into());
         }
@@ -305,6 +289,34 @@ struct Preferences {
     // Only a display name. Never reopen a path read from the preferences.
     imported: String,
     playback: Playback,
+    daylight: daylight::Controls,
+    // The default still remains in desktop.json for existing profiles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    still: Option<Wallpaper>,
+    inherited: bool,
+}
+
+impl Preferences {
+    fn normalized(mut self) -> Self {
+        self.playback = self.playback.normalized();
+        self.imported = self
+            .imported
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(150)
+            .collect();
+        self
+    }
+}
+
+/// Keep the workspace default at the existing top level. Profiles that
+/// predate multi-monitor support have no displays collection at all.
+#[derive(Default, Serialize, Deserialize)]
+struct Document {
+    #[serde(flatten)]
+    shared: Preferences,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    displays: BTreeMap<String, Preferences>,
 }
 
 struct Loading {
@@ -316,35 +328,67 @@ struct Loading {
 }
 
 #[derive(Default)]
-pub(super) struct State {
+struct Picture {
+    port: Option<String>,
     prefs: RefCell<Preferences>,
     player: RefCell<Option<Rc<Player>>>,
-    // Gaming Mode can be enabled on a visible desktop. Pause passive
-    // background work then, but keep interactive countdowns responsive.
+    loading: RefCell<Option<Loading>>,
+    // Keep focus and scroll intact on a small playback or lighting edit.
+    playback_editors: ui::preferences::Observers,
+    error: RefCell<Option<String>>,
+    // A fallback is local to the running session. Editing a different
+    // monitor must never commit it in place of an unavailable saved SVG.
+    unavailable: Cell<Option<Source>>,
+}
+
+impl Picture {
+    fn new(port: String, prefs: Preferences) -> Self {
+        Self {
+            port: Some(port),
+            prefs: RefCell::new(prefs),
+            player: RefCell::default(),
+            loading: RefCell::default(),
+            playback_editors: Default::default(),
+            error: RefCell::default(),
+            unavailable: Cell::default(),
+        }
+    }
+
+    fn saved(&self) -> Preferences {
+        let mut prefs = self.prefs.borrow().clone();
+        if let Some(source) = self.unavailable.get() {
+            prefs.source = source;
+        }
+        prefs
+    }
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    shared: Rc<Picture>,
+    displays: RefCell<BTreeMap<String, Rc<Picture>>>,
+    screens: RefCell<Vec<Rc<outputs::Screen>>>,
+    // Keep interactive countdowns responsive during Gaming Mode.
     pub(super) background_paused: Cell<bool>,
     pub(super) covered: Cell<bool>,
-    loading: RefCell<Option<Loading>>,
     revision: Cell<u64>,
     editors: ui::preferences::Observers,
-    // A playback edit needs only a few button updates. Keep the gallery,
-    // scroll position and keyboard focus intact in both open windows.
-    playback_editors: ui::preferences::Observers,
     dirty: Cell<bool>,
-    error: RefCell<Option<String>>,
 }
 
 impl State {
-    /// Window coverage and the profile's Reduce motion setting are
-    /// temporary. Never persist either one over a user's own pause choice.
-    fn effective(&self) -> Playback {
-        let mut playback = self.prefs.borrow().playback;
-        playback.paused |= self.background_paused.get() || crate::accessibility::reduce_motion();
-        playback
-    }
-
-    fn sync_player(&self) {
-        if let Some(player) = self.player.borrow().as_ref() {
-            player.configure(self.effective());
+    fn document(&self) -> Document {
+        let mut displays = BTreeMap::new();
+        for (port, picture) in self.displays.borrow().iter() {
+            let prefs = picture.saved();
+            // Simply connecting a display does not create saved settings.
+            if !prefs.inherited || !prefs.imported.is_empty() {
+                displays.insert(port.clone(), prefs);
+            }
+        }
+        Document {
+            shared: self.shared.saved(),
+            displays,
         }
     }
 
@@ -356,7 +400,7 @@ impl State {
     }
 }
 
-impl Drop for State {
+impl Drop for Picture {
     fn drop(&mut self) {
         // Stop the completion task immediately. A blocking rasterization
         // already in progress may finish, but its result cannot reach GTK
@@ -413,7 +457,7 @@ fn motion_label(player: &Rc<Player>) -> gtk::Label {
 
 impl Workspace {
     fn current_still(&self) -> Option<Wallpaper> {
-        let still = self.wall.prefs.borrow().source == Source::Still;
+        let still = self.wall.shared.prefs.borrow().source == Source::Still;
         still.then(|| self.desktop.borrow().wallpaper)
     }
 
@@ -429,74 +473,85 @@ impl Workspace {
         if self.wall.background_paused.replace(paused) == paused {
             return;
         }
-        self.wall.sync_player();
-        if !paused {
+        if paused {
+            self.stop_sampling();
+        } else {
             // Refresh the clock and counters as soon as the desktop is
             // visible again, instead of waiting up to three seconds.
             self.refresh();
         }
     }
 
-    fn apply_still(&self, style: Wallpaper) {
-        let changed = self.current_still() != Some(style);
-        self.wall.changed();
-        self.wall.player.take();
-        self.wall.error.take();
-        self.wall.prefs.borrow_mut().source = Source::Still;
-        self.desktop.borrow_mut().wallpaper = style;
-        self.background(style);
-        if changed {
-            self.wall.editors.notify();
+    fn apply_still(&self, picture: &Rc<Picture>, style: Wallpaper) {
+        let mut prefs = picture.prefs.borrow_mut();
+        let current = prefs.still.unwrap_or(self.desktop.borrow().wallpaper);
+        let changed = prefs.inherited || prefs.source != Source::Still || current != style;
+        prefs.source = Source::Still;
+        prefs.inherited = false;
+        if picture.port.is_some() {
+            prefs.still = Some(style);
+        } else {
+            self.desktop.borrow_mut().wallpaper = style;
+        }
+        drop(prefs);
+        if changed || picture.unavailable.get().is_some() || picture.error.borrow().is_some() {
+            self.replace_picture(picture);
         }
     }
 
-    fn set_still(&self, style: Wallpaper) {
-        self.apply_still(style);
-        self.save();
+    fn set_still(&self, picture: &Rc<Picture>, style: Wallpaper) {
+        self.apply_still(picture, style);
+        if picture.port.is_none() {
+            self.save();
+        }
         self.save_wallpaper();
     }
 
-    /// A saved SVG only needs a lightweight backdrop during startup. Avoid
-    /// rendering and allocating an entire still that would be thrown away
-    /// as soon as the SVG is ready. Recover that still if loading fails.
+    fn replace_picture(&self, picture: &Rc<Picture>) {
+        self.wall.changed();
+        picture.player.take();
+        picture.error.take();
+        picture.unavailable.take();
+        self.mount(picture);
+        self.wall.editors.notify();
+    }
+
     pub(super) fn restore_wallpaper(self: &Rc<Self>) {
-        let mut prefs: Preferences = config::load_for(self.id, "wallpaper");
-        prefs.playback = prefs.playback.normalized();
-        prefs.imported = prefs
-            .imported
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(150)
-            .collect();
-        let source = prefs.source;
-        self.wall.prefs.replace(prefs);
-        if crate::session::recovery() {
-            // Never rewrite the user's selection during crash recovery.
-            self.background(Wallpaper::Plain);
-            self.wall.error.replace(Some(
-                "Recovery mode uses a still background for this session.".into(),
-            ));
-        } else if source == Source::Still {
-            self.background(self.desktop.borrow().wallpaper);
-        } else {
-            self.background(Wallpaper::Plain);
-            glib::idle_add_local_once(glib::clone!(@weak self as board => move || {
-                if board.wall.prefs.borrow().source == source {
-                    board.load_svg(source, None, || {});
-                }
-            }));
+        let document: Document = config::load_for(self.id, "wallpaper");
+        let mut shared = document.shared.normalized();
+        shared.inherited = false;
+        shared.still = None;
+        self.wall.shared.prefs.replace(shared);
+        for (port, prefs) in document.displays {
+            if outputs::valid(&port) {
+                self.wall.displays.borrow_mut().insert(
+                    port.clone(),
+                    Rc::new(Picture::new(port, prefs.normalized())),
+                );
+            }
         }
+        self.bind_outputs(
+            crate::nested::current_connector(),
+            crate::nested::wallpaper_canvases(),
+            false,
+        );
     }
 
     fn wallpaper_name(&self) -> String {
-        let prefs = self.wall.prefs.borrow();
+        self.picture_name(&self.wall.primary())
+    }
+
+    fn picture_name(&self, picture: &Picture) -> String {
+        let prefs = picture.prefs.borrow();
         match prefs.source {
-            Source::Still => match self.desktop.borrow().wallpaper {
+            Source::Still => match prefs.still.unwrap_or(self.desktop.borrow().wallpaper) {
                 Wallpaper::Dusk => tr("Dusk").into(),
                 Wallpaper::Night => tr("Night").into(),
                 Wallpaper::Plain => tr("Plain").into(),
             },
             Source::Imported => prefs.imported.clone(),
+            Source::Daybreak => "Daybreak".into(),
+            Source::Breakwater => "Breakwater".into(),
             selected => SCENES
                 .iter()
                 .find(|scene| scene.source == selected)
@@ -514,14 +569,14 @@ impl Workspace {
 
     pub(super) fn flush_wallpaper(&self) -> std::io::Result<()> {
         if self.wall.dirty.get() {
-            config::save_for(self.id, "wallpaper", &*self.wall.prefs.borrow())?;
+            config::save_for(self.id, "wallpaper", &self.wall.document())?;
             self.wall.dirty.set(false);
         }
         Ok(())
     }
 
-    fn change_playback(&self, change: impl FnOnce(&mut Playback)) {
-        let previous = self.wall.prefs.borrow().playback;
+    fn change_playback(&self, picture: &Rc<Picture>, change: impl FnOnce(&mut Playback)) {
+        let previous = picture.prefs.borrow().playback;
         let mut next = previous;
         change(&mut next);
         // GTK emits toggled synchronously when reflecting another editor's
@@ -529,17 +584,18 @@ impl Workspace {
         if previous == next {
             return;
         }
-        self.wall.prefs.borrow_mut().playback = next;
-        self.wall.sync_player();
-        if previous.fit != next.fit {
+        picture.prefs.borrow_mut().playback = next;
+        self.wall.sync_motion();
+        if picture.port.is_none() && previous.fit != next.fit {
             crate::nested::refresh_backgrounds();
         }
         self.save_wallpaper();
-        self.wall.playback_editors.notify();
+        picture.playback_editors.notify();
     }
 
     fn playback_choices<T: Copy + Eq + 'static>(
         self: &Rc<Self>,
+        picture: &Rc<Picture>,
         caption: &str,
         options: &'static [(&str, T)],
         get: fn(Playback) -> T,
@@ -553,15 +609,15 @@ impl Workspace {
         let (row, buttons) = ui::preferences::choice_buttons(
             caption,
             &labels,
-            index(self.wall.prefs.borrow().playback),
-            glib::clone!(@weak self as board => move |i| {
-                board.change_playback(|state| set(state, options[i].1));
+            index(picture.prefs.borrow().playback),
+            glib::clone!(@weak picture, @weak self as board => move |i| {
+                board.change_playback(&picture,|state| set(state, options[i].1));
             }),
         );
-        self.wall.playback_editors.observe(
+        picture.playback_editors.observe(
             &row,
-            glib::clone!(@weak self as board => move || {
-                let selected = index(board.wall.prefs.borrow().playback);
+            glib::clone!(@weak picture => move || {
+                let selected = index(picture.prefs.borrow().playback);
                 if !buttons[selected].is_active() {
                     buttons[selected].set_active(true);
                 }
@@ -572,88 +628,120 @@ impl Workspace {
 
     fn load_svg(
         self: &Rc<Self>,
+        picture: &Rc<Picture>,
         source: Source,
         import: Option<PathBuf>,
         refresh: impl FnOnce() + 'static,
     ) {
-        if self.wall.loading.borrow().is_some() {
+        if picture.loading.borrow().is_some() {
             return;
         }
         self.wall.changed();
-        self.wall.error.take();
-        let size = svg::canvas_size(&self.canvas);
-        let settings = self.wall.prefs.borrow().playback;
+        picture.error.take();
+        let Some(screen) = self
+            .wall
+            .consumer(picture)
+            .or_else(|| self.wall.screen(picture))
+        else {
+            return;
+        };
+        let size = svg::canvas_size(&screen.canvas);
+        let settings = picture.prefs.borrow().playback;
         // Loading an existing choice is read-only. Rewriting unchanged
         // settings could block a later switch on a read-only filesystem.
-        let changed = import.is_some() || self.wall.prefs.borrow().source != source;
+        let changed = import.is_some()
+            || picture.prefs.borrow().source != source
+            || picture.prefs.borrow().inherited;
         let input = if source == Source::Imported {
-            import
-                .clone()
-                .map_or(svg::Input::Saved(self.id), svg::Input::File)
+            import.clone().map_or(
+                svg::Input::Saved(self.id, picture.port.clone()),
+                svg::Input::File,
+            )
         } else if let Some(scene) = SCENES.iter().find(|scene| scene.source == source) {
             svg::Input::Bundled(scene.xml)
         } else {
             return;
         };
         let weak = Rc::downgrade(self);
+        let target = Rc::downgrade(picture);
         let task = glib::MainContext::default().spawn_local(async move {
             let prepared = svg::prepare(input, size, settings.fit).await;
-            let Some(board) = weak.upgrade() else {
+            let (Some(board), Some(picture)) = (weak.upgrade(), target.upgrade()) else {
                 return;
             };
-            let result = prepared.and_then(|prepared| {
-                if let Some(path) = import {
-                    let xml = prepared
-                        .original
-                        .as_deref()
-                        .ok_or("Missing wallpaper source")?;
-                    // Store only user-chosen, validated artwork. No file
-                    // watching or dependency on an external mount at login.
-                    config::save_wallpaper(board.id, xml.as_bytes())
-                        .map_err(|e| format!("Could not store this wallpaper. {e}"))?;
-                    board.wall.prefs.borrow_mut().imported = path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(150)
-                        .collect();
-                }
-                let player = Player::new(
-                    prepared,
-                    board.wall.effective(),
-                    !config::load::<bool>("software-rendering"),
-                    glib::clone!(@weak board => move |message| {
-                        (board.report)(message);
-                    }),
-                );
-                if let Some(old) = board.canvas.child() {
-                    board.canvas.remove(&old);
-                }
-                board.canvas.add(&player.view);
-                player.view.show();
-                board.wall.player.replace(Some(player));
-                board.wall.prefs.borrow_mut().source = source;
-                if changed {
-                    board.save_wallpaper();
-                }
-                Ok::<_, String>(())
-            });
-            let load = board.wall.loading.take();
-            let mut notify = result.is_ok() && changed;
+            // A restore can finish after unplug or after the last display
+            // starts using its own picture. Discard even load errors then.
+            let result = if !changed && board.wall.consumer(&picture).is_none() {
+                Ok(())
+            } else {
+                prepared.and_then(|prepared| {
+                    if let Some(path) = import {
+                        let xml = prepared
+                            .original
+                            .as_deref()
+                            .ok_or("Missing wallpaper source")?;
+                        // Store only user-chosen, validated artwork. No file
+                        // watching or dependency on an external mount at login.
+                        config::save_wallpaper(board.id, picture.port.as_deref(), xml.as_bytes())
+                            .map_err(|e| format!("Could not store this wallpaper. {e}"))?;
+                        picture.prefs.borrow_mut().imported = path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(150)
+                            .collect();
+                    }
+                    {
+                        let mut prefs = picture.prefs.borrow_mut();
+                        prefs.source = source;
+                        prefs.inherited = false;
+                    }
+                    picture.unavailable.take();
+                    if board.wall.consumer(&picture).is_some() {
+                        let player = Player::new(
+                            prepared,
+                            board.wall.playback(&picture),
+                            !config::load::<bool>("software-rendering"),
+                            glib::clone!(@weak board => move |message| {
+                                (board.report)(message);
+                            }),
+                        );
+                        picture.player.replace(Some(player));
+                        board.mount(&picture);
+                    } else {
+                        picture.player.take();
+                    }
+                    if changed {
+                        board.save_wallpaper();
+                    }
+                    Ok::<_, String>(())
+                })
+            };
+            let load = picture.loading.take();
+            let mut notify = result.is_ok();
             if let Err(message) = result {
-                if board.wall.player.borrow().is_none()
-                    && board.wall.prefs.borrow().source != Source::Still
-                {
-                    board.wall.prefs.borrow_mut().source = Source::Still;
-                    board.background(board.desktop.borrow().wallpaper);
+                if changed {
+                    // A brief disconnect may have released the previous
+                    // player and blocked its restore behind this import.
+                    // Reload only the saved, visible SVG with no player.
+                    // Start before recording the error so it stays visible.
+                    board.restore_visible_svg(&picture);
+                } else if picture.player.borrow().is_none() {
+                    // A failed restore falls back in memory without retrying.
+                    picture.unavailable.set(Some(source));
+                    picture.prefs.borrow_mut().source = Source::Still;
+                    board.mount(&picture);
                     notify = true;
                 }
-                board.wall.error.replace(Some(message.clone()));
+                picture.error.replace(Some(message.clone()));
                 (board.report)(&message);
             }
             if notify {
+                // Another display may have rebuilt an editor while this
+                // request was pending. Completion is a new visible change.
+                board.wall.changed();
                 board.wall.editors.notify();
             }
             if let Some(load) = load {
@@ -662,7 +750,7 @@ impl Workspace {
                 }
             }
         });
-        self.wall.loading.replace(Some(Loading {
+        picture.loading.replace(Some(Loading {
             task,
             refresh: vec![Box::new(refresh)],
         }));
@@ -680,7 +768,8 @@ impl Workspace {
         self.wall.editors.observe(
             &active,
             glib::clone!(@weak self as board, @weak active as name => move || {
-                let mut loading = board.wall.loading.borrow_mut();
+                let primary = board.wall.primary();
+                let mut loading = primary.loading.borrow_mut();
                 if let Some(load) = loading.as_mut() {
                     name.set_text(tr("Preparing…"));
                     load.refresh.push(Box::new(glib::clone!(@weak board, @weak name => move || {
@@ -706,16 +795,17 @@ impl Workspace {
 
     fn select_svg(
         self: &Rc<Self>,
+        picture: &Rc<Picture>,
         page: &gtk::Box,
         origin: Origin,
         source: Source,
         path: Option<PathBuf>,
     ) {
-        if self.wall.loading.borrow().is_some() {
+        if picture.loading.borrow().is_some() {
             return;
         }
-        self.load_svg(source, path, || {});
-        self.wallpaper_settings(page, origin);
+        self.load_svg(picture, source, path, || {});
+        self.show_wallpaper(picture, page, origin);
     }
 
     /// The editor reuses one outer page. A completion can update only the
@@ -723,29 +813,35 @@ impl Workspace {
     /// reached by Back or a later workspace using the same canvas.
     fn refresh_after_load(
         self: &Rc<Self>,
+        picture: &Rc<Picture>,
         page: &gtk::Box,
         origin: Origin,
         child: &impl IsA<gtk::Widget>,
     ) -> impl FnOnce() + 'static {
         let child = child.as_ref();
-        glib::clone!(@weak self as board, @weak page, @weak child => move || {
+        glib::clone!(@weak picture, @weak self as board, @weak page, @weak child => move || {
             if child.is_ancestor(&page) {
-                board.wallpaper_settings(&page, origin);
+                board.show_wallpaper(&picture,&page, origin);
             }
         })
     }
 
     fn wallpaper_settings(self: &Rc<Self>, page: &gtk::Box, origin: Origin) {
+        self.show_wallpaper(&self.wall.primary(), page, origin);
+    }
+
+    fn show_wallpaper(self: &Rc<Self>, picture: &Rc<Picture>, page: &gtk::Box, origin: Origin) {
+        // Acquire any decoded posters before frame() removes the old page.
+        let fields = gallery::fields();
         let (head, body) =
             origin.frame(page, "Wallpaper", "preferences-desktop-wallpaper-symbolic");
-        let fields = gallery::fields();
         origin.fields(&body).add(&fields);
         if !matches!(origin, Origin::WallpaperInSettings) {
             let back = ui::icon_button("go-previous-symbolic", tr("Back to Widgets"));
             back.set_valign(gtk::Align::Center);
             back.set_widget_name("wallpaper-back");
             back.connect_clicked(
-                glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
+                glib::clone!(@weak picture, @weak self as board, @weak page, @strong origin => move |button| {
                     if button.is_mapped() { board.library(&page, origin.clone()); }
                 }),
             );
@@ -766,25 +862,40 @@ impl Workspace {
         }
         // Reopening the editor during a load must show the *new* choice
         // when ready. Back and Done remain available in the meantime.
-        if let Some(load) = self.wall.loading.borrow_mut().as_mut() {
+        if let Some(load) = picture.loading.borrow_mut().as_mut() {
             let waiting = ui::label(tr("Preparing wallpaper…"), "muted");
             fields.add(&waiting);
-            load.refresh
-                .push(Box::new(self.refresh_after_load(page, origin, &waiting)));
+            load.refresh.push(Box::new(
+                self.refresh_after_load(picture, page, origin, &waiting),
+            ));
             page.show_all();
             return;
         }
-        let prefs = self.wall.prefs.borrow();
+        let prefs = picture.prefs.borrow();
         // Another window can change the wallpaper even while this page
         // stays mapped. Rebuild only if this visit still owns its fields.
         let shown = self.wall.revision.get();
         self.wall.editors.observe(&fields, glib::clone!(
-            @weak self as board, @weak page, @weak fields, @strong origin => move || {
+            @weak picture, @weak self as board, @weak page, @weak fields, @strong origin => move || {
                 if shown != board.wall.revision.get() {
-                    glib::idle_add_local_once(board.refresh_after_load(&page, origin.clone(), &fields));
+                    glib::idle_add_local_once(board.refresh_after_load(&picture,&page, origin.clone(), &fields));
                 }
             }
         ));
+        if crate::session::recovery() {
+            fields.add(&note(
+                tr("Recovery mode uses a still background for this session."),
+                "pref-help",
+            ));
+            page.show_all();
+            return;
+        }
+        if !self.display_selector(picture, page, &origin, fields.upcast_ref()) {
+            page.show_all();
+            return;
+        }
+        let selected = (!prefs.inherited).then_some(prefs.source);
+        fields.add(&self.dynamic_gallery(picture, page, &origin, selected));
         let gallery = ui::preferences::group("");
         fields.add(&gallery);
         let animated = ui::hbox(12);
@@ -792,9 +903,9 @@ impl Workspace {
         animated.pack_start(&heading, true, true, 0);
         let choose = ui::button(tr("Choose SVG…"), "secondary");
         choose.connect_clicked(
-            glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
+            glib::clone!(@weak picture, @weak self as board, @weak page, @strong origin => move |button| {
                 if button.is_mapped() {
-                    board.choose_svg(&page, origin.clone());
+                    board.choose_svg(&picture,&page, origin.clone());
                 }
             }),
         );
@@ -806,23 +917,23 @@ impl Workspace {
         let still_heading = ui::label(tr("Still Backgrounds"), "pref-title");
         stills.add(&still_heading);
         let select_scene = glib::clone!(
-            @weak self as board, @weak page, @weak fields, @weak heading, @weak still_heading,
+            @weak picture, @weak self as board, @weak page, @weak fields, @weak heading, @weak still_heading,
             @strong origin => move |scene: &Scene, focus: bool| {
-                if board.wall.loading.borrow().is_some() { return; }
+                if picture.loading.borrow().is_some() { return; }
                 fields.set_sensitive(false);
                 let status = if scene.animated { &heading } else { &still_heading };
                 status.set_text(&tr("Preparing {title}…").replace("{title}", scene.title));
-                board.load_svg(scene.source, None, glib::clone!(
-                    @weak board, @weak page, @weak fields, @strong origin => move || {
+                board.load_svg(&picture,scene.source, None, glib::clone!(
+                    @weak picture, @weak board, @weak page, @weak fields, @strong origin => move || {
                         if fields.is_ancestor(&page) {
-                            board.wallpaper_settings(&page, origin);
+                            board.show_wallpaper(&picture,&page, origin);
                             if focus { gallery::focus_selection(&page); }
                         }
                     }
                 ));
             }
         );
-        gallery.add(&Self::svg_gallery(prefs.source, true, select_scene.clone()));
+        gallery.add(&fields.svg_gallery(selected, true, select_scene.clone()));
         if !prefs.imported.is_empty() {
             let saved = ui::hbox(12);
             let name = ui::label(&prefs.imported, "muted");
@@ -830,38 +941,39 @@ impl Workspace {
             name.set_max_width_chars(28);
             saved.pack_start(&name, true, true, 0);
             let apply = ui::button(
-                if prefs.source == Source::Imported {
+                if selected == Some(Source::Imported) {
                     tr("In use")
                 } else {
                     tr("Use Saved SVG")
                 },
                 "secondary",
             );
-            apply.set_sensitive(prefs.source != Source::Imported);
+            apply.set_sensitive(selected != Some(Source::Imported));
             apply.connect_clicked(
-                glib::clone!(@weak self as board, @weak page, @strong origin => move |button| {
+                glib::clone!(@weak picture, @weak self as board, @weak page, @strong origin => move |button| {
                     if button.is_mapped() && button.is_sensitive() {
-                        board.select_svg(&page, origin.clone(), Source::Imported, None);
+                        board.select_svg(&picture,&page, origin.clone(), Source::Imported, None);
                     }
                 }),
             );
             saved.add(&apply);
             gallery.add(&saved);
         }
-        if let Some(message) = self.wall.error.borrow().as_ref() {
+        if let Some(message) = picture.error.borrow().as_ref() {
             fields.add(&note(message, "warning"));
         }
         gallery.add(&note(
             tr("Import a self-contained SVG up to 2 MiB. Aster keeps a local copy."),
             "pref-help",
         ));
-        stills.add(&Self::svg_gallery(prefs.source, false, select_scene));
-        stills.add(&self.still_gallery(page, &origin, prefs.source));
+        stills.add(&fields.svg_gallery(selected, false, select_scene));
+        stills.add(&self.still_gallery(picture, page, &origin, selected));
         fields.add(&stills);
-        if prefs.source != Source::Still {
+        if selected.is_some_and(Source::svg) {
             let playback = ui::preferences::group(tr("Playback"));
             fields.add(&playback);
             playback.add(&self.playback_choices(
+                picture,
                 "Fit",
                 &[
                     ("Cover", Fit::Cover),
@@ -871,12 +983,22 @@ impl Workspace {
                 |p| p.fit,
                 |p, fit| p.fit = fit,
             ));
-            if let Some(player) = self.wall.player.borrow().as_ref().filter(|p| p.animated()) {
+            if !Rc::ptr_eq(picture, &self.wall.primary()) && picture.port.is_none() {
+                if picture
+                    .player
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|p| p.animated())
+                {
+                    playback.add(&note(tr("Extra displays show a still frame of the default animation. Choose an animation for a display to play it there."), "pref-help"));
+                }
+            } else if let Some(player) = picture.player.borrow().as_ref().filter(|p| p.animated()) {
                 animated.add(&motion_label(player));
                 if crate::accessibility::reduce_motion() {
                     playback.add(&note(crate::locale::tr("Paused by Reduce motion in Accessibility. Your animation settings are saved."),"pref-value"));
                 } else {
                     playback.add(&self.playback_choices(
+                        picture,
                         "Frame Rate",
                         &[
                             ("Sync", 0),
@@ -891,11 +1013,13 @@ impl Workspace {
                     let smooth = gtk::CheckButton::with_label("Smooth Motion Between Frames");
                     smooth.set_active(prefs.playback.smooth);
                     smooth.set_tooltip_text(Some("Fill gaps between slower frames at display speed. Turn off to keep a strict frame cap."));
-                    smooth.connect_toggled(glib::clone!(@weak self as board => move |button| {
-                        if button.is_mapped() {
-                            board.change_playback(|p| p.smooth = button.is_active());
-                        }
-                    }));
+                    smooth.connect_toggled(
+                        glib::clone!(@weak picture, @weak self as board => move |button| {
+                            if button.is_mapped() {
+                                board.change_playback(&picture,|p| p.smooth = button.is_active());
+                            }
+                        }),
+                    );
                     smooth.style_context().add_class("pref-check");
                     let actions = ui::hbox(6);
                     actions.pack_start(&smooth, true, true, 0);
@@ -907,17 +1031,19 @@ impl Workspace {
                         }
                     };
                     let pause = ui::button(pause_title(prefs.playback.paused), "secondary");
-                    pause.connect_clicked(glib::clone!(@weak self as board => move |button| {
-                        if button.is_mapped() {
-                            board.change_playback(|p| p.paused = !p.paused);
-                        }
-                    }));
+                    pause.connect_clicked(
+                        glib::clone!(@weak picture, @weak self as board => move |button| {
+                            if button.is_mapped() {
+                                board.change_playback(&picture,|p| p.paused = !p.paused);
+                            }
+                        }),
+                    );
                     actions.add(&pause);
-                    self.wall.playback_editors.observe(
+                    picture.playback_editors.observe(
                         &actions,
                         glib::clone!(
-                            @weak self as board, @weak smooth, @weak pause => move || {
-                                let state = board.wall.prefs.borrow().playback;
+                            @weak picture, @weak smooth, @weak pause => move || {
+                                let state = picture.prefs.borrow().playback;
                                 if smooth.is_active() != state.smooth {
                                     smooth.set_active(state.smooth);
                                 }
@@ -936,7 +1062,7 @@ impl Workspace {
         page.show_all();
     }
 
-    fn choose_svg(self: &Rc<Self>, page: &gtk::Box, origin: Origin) {
+    fn choose_svg(self: &Rc<Self>, picture: &Rc<Picture>, page: &gtk::Box, origin: Origin) {
         let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
             .filter(|path| path.is_dir())
             .unwrap_or_else(glib::home_dir);
@@ -958,9 +1084,9 @@ impl Workspace {
         let browser = ui::picker::browser(
             kind,
             pictures,
-            glib::clone!(@weak self as board, @weak page => move |choice| match choice {
-                Some(path) => board.select_svg(&page, origin.clone(), Source::Imported, Some(path)),
-                None => board.wallpaper_settings(&page, origin.clone()),
+            glib::clone!(@weak picture, @weak self as board, @weak page => move |choice| match choice {
+                Some(path) => board.select_svg(&picture,&page, origin.clone(), Source::Imported, Some(path)),
+                None => board.show_wallpaper(&picture,&page, origin.clone()),
             }),
         );
         page.pack_start(&browser, true, true, 0);
@@ -971,7 +1097,7 @@ impl Workspace {
 #[cfg(test)]
 impl State {
     pub(super) fn playback_state(&self) -> Option<(f64, bool)> {
-        self.player.borrow().as_ref().map(|p| p.state())
+        self.primary().player.borrow().as_ref().map(|p| p.state())
     }
 }
 
@@ -1022,7 +1148,7 @@ impl super::Board {
         // minimized. Bind the rate observer to that player's lifetime only.
         let observed = RefCell::new(std::rc::Weak::<Player>::new());
         let refresh = glib::clone!(@weak active, @weak backend, @weak detail, @weak rate => move || {
-            let current = active.wall.player.borrow().clone();
+            let current = active.wall.primary().player.borrow().clone();
             let report: svg::GraphicsStatus = current.as_ref().map(|player| player.graphics()).unwrap_or_default();
             let player = current.as_ref().filter(|p| p.animated());
             let next = player.map(Rc::downgrade).unwrap_or_default();
@@ -1069,8 +1195,12 @@ impl super::Board {
         enable.connect_toggled(glib::clone!(@weak active, @weak error => move |button| {
             if !button.is_mapped() { return; }
             let enabled = button.is_active();
-            if let Some(player) = active.wall.player.borrow().as_ref() {
-                player.set_acceleration(enabled);
+            let mut targets = vec![active.wall.shared.clone()];
+            targets.extend(active.wall.displays.borrow().values().cloned());
+            for picture in targets {
+                if let Some(player) = picture.player.borrow().as_ref() {
+                    player.set_acceleration(enabled);
+                }
             }
             match config::save("software-rendering", &!enabled) {
                 Ok(()) => error.hide(),
