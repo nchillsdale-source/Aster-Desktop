@@ -1,0 +1,36 @@
+/* Keep selections distinguishable from keyboard focus. Color samples are
+   drawn at device scale, including their non-color check marker. */
+#theme-studio button.swatch {
+    background-color: rgba(238,244,255,0.055);
+    padding: 3px 2px;
+    min-width: 24px;
+    min-height: 28px;
+    border-radius: 8px;
+}
+#theme-studio button.swatch:hover { background-color: rgba(238,244,255,0.15); }
+#theme-studio button.swatch:focus,
+#theme-studio .pref-segments button:focus,
+#theme-studio scale.pref-adjustment:focus,
+#theme-studio checkbutton:focus { box-shadow: inset 0 0 0 2px #ffb38b; }
+#theme-studio .pref-segments button:checked:focus,
+#theme-studio button.primary:focus { box-shadow: inset 0 0 0 2px #161922; }
+#theme-studio checkbutton { padding: 6px 5px; }
+/* GTK 3 uses gray placeholder text. Keep the field opaque even over
+   bright wallpapers, and preserve the accent edge for keyboard focus. */
+#theme-studio #theme-name, #theme-studio #theme-accent {
+    background-color: #0e1219;
+    border-color: #69748a;
+}
+#theme-studio #theme-name:focus, #theme-studio #theme-accent:focus { border-color: #ffb38b; }
+#theme-studio #theme-accent { font-family: monospace; }
+#theme-studio #theme-status { padding: 4px 0; }
+#theme-studio combobox button { background-color: rgba(238,244,255,0.065); padding: 7px 12px; }
+#theme-studio combobox button:hover { background-color: rgba(238,244,255,0.12); }
+#theme-studio combobox button:focus { box-shadow: inset 0 0 0 2px #ffb38b; }
+#theme-studio scale.pref-adjustment trough,
+#window-decorations scale.pref-adjustment trough { background: #657087; }
+#theme-studio scale.pref-adjustment highlight,
+#window-decorations scale.pref-adjustment highlight { background: #ffcaac; }
+#theme-studio scale.pref-adjustment { padding: 20px 6px; border-radius: 7px; }
+#theme-studio .pref-segments button { min-height: 32px; }
+#theme-studio button.swatch { min-height: 36px; }
