@@ -1,6 +1,6 @@
 # Using Aster Desktop
 
-Aster is a Rust Wayland desktop with a widget-only canvas. Pin apps to the taskbar or Dock. Use **F1** for the offline Aster User Guide, **Ctrl+F** to search and **AI Instructions** to inspect the local AI prompt. **Esc** backs out or closes the active popup.
+Press **F1** on the desktop to open this offline guide. **Ctrl+F** searches it. **AI Instructions** shows what Aster sends to the local assistant. **Esc** backs out or closes a popup. Keep widgets on the desktop and pin apps to the taskbar or Dock.
 
 ## Quick Setup and Desktop Menu
 
@@ -9,35 +9,43 @@ Aster is a Rust Wayland desktop with a widget-only canvas. Pin apps to the taskb
 
 ## Aster Settings
 
-Press **Ctrl+Alt+S**, click the sliders or search Start. **Ctrl+F** searches in English and Spanish. Try “wifi”, then Enter. **Alt+Left/Right** navigates history. **Alt+Home** shows all settings. Check each page’s scope and save instructions.
+Press **Ctrl+Alt+S** for Settings. **Ctrl+F** searches in English and Spanish. Try “wifi” and press Enter. **Alt+Left/Right** goes back or forward. **Alt+Home** lists categories and pages from A to Z. Check each page for when changes take effect.
 
-- **Desktop** has Taskbar & Dock, Start Menu, Wallpaper, Lock Screen, Widgets, Window Management, Snap Zones, Window Tools and Desktop Effects.
-- **Devices** has Displays, Sound, Power & Battery and Graphics.
-- **Connections** has Network & Wi-Fi, Bluetooth and Screen Sharing.
-- **Input & Access** has Mouse, Keyboard Layouts, Keyboard Shortcuts, Accessibility and Language & Time. Choose text size, high contrast, Reduce Motion, English or Español, clock, dates and first weekday. Reopen menus to refresh. Some labels remain English.
-- **Apps & Tools** has Default Apps, Startup Manager, Lumen, Terminal, Clipboard & Trash and App Compatibility.
-- **Projects & AI** has Project Apps, Workspace & AI, AI Tools, Local MCP and Agent Activity.
-- **System** has Help & Setup, System Monitor, Gaming, Lock & Sleep, Backup & Restore and Updates & Recovery.
+- **Apps & Tools** has App Compatibility, Clipboard & Trash, Default Apps, Lumen, Startup Manager and Terminal.
+- **Connections** has Bluetooth, Network & Wi-Fi and Screen Sharing.
+- **Desktop** has Desktop Effects, Lock Screen, Snap Zones, Start Menu, Taskbar & Dock, Theme Studio, Wallpaper, Widgets, Window Management and Window Tools.
+- **Devices** has Displays, Graphics, Power & Battery and Sound.
+- **Input & Access** has Accessibility, Keyboard Layouts, Keyboard Shortcuts, Language & Time and Mouse. Choose text size, high contrast, Reduce Motion, English or Español, clock, dates and first weekday. Reopen menus to refresh. Some labels remain English.
+- **Projects & AI** has Agent Activity, AI Tools, Local MCP, Project Apps and Workspace & AI.
+- **System** has Backup & Restore, Gaming, Help & Setup, Lock & Sleep, System Monitor and Updates & Recovery.
 
 In **Startup Manager → Add App**, find an installed app, check its desktop ID and choose **Add** for the next Aster login. Uncheck it to pause or use **−** to remove it. **This Sign-In** reports launch requests. Previews and Safe Mode skip automatic launches.
 
-In **Mouse**, change pointer speed, acceleration, smoothing, primary button, wheel direction and scroll speed. In an Aster login the settings apply to connected mice and to mice you plug in later. Smoothing starts at 0%. To reverse a button swap, focus **Swap Left and Right Buttons** and press **Space**. **Use Defaults** resets the mouse. Previews leave the host mouse alone.
+**Mouse** sets speed, acceleration, smoothing (initially 0%), primary button, wheel direction and scroll speed for current and future mice in an Aster login. To undo a swap, focus **Swap Left and Right Buttons** and press **Space**. **Use Defaults** resets all mouse settings.
+
+## Theme Studio
+
+- Under **Desktop → Theme Studio → Themes**, preview a preset or change the base and accent. **Save** keeps a named copy. **Apply** changes Aster and Lumen across workspaces. **Revert** discards the draft. Import opens a preview. Export writes a new theme file.
+- **Glass** sets transparency, blur, reflection and shadow. Blur needs the Aster compositor. Gaming Mode pauses blur. High Contrast overrides colors and glass. While dragging, the whole Aster window changes opacity, including its title bar.
+- **Windows** sets title bar height, button side and style, and corner radius. Apps can draw their own frames. Qt apps like Dolphin may keep a saved palette or theme. Aster’s temporary dark default leaves Plasma settings alone.
 
 ## Start, Launchers and Taskbar
 
 - Click **Aster** for Start. Ctrl+1 shows All Apps, Ctrl+2 Favorites, Ctrl+3 Categories by app type and Ctrl+4 the A–Z index. Open a folder or letter with Enter. Search inside it or choose **Back** (Alt+↑) to browse all groups. Ctrl+D stars an app and Ctrl+P pins it.
-- Right-click **Aster** or go to **Desktop → Start Menu → Open To** to choose the opening view for this workspace. You can also change list or grid, spacing, search position, accent and behavior. Drag pins or tray buttons within their groups to reorder.
+- Right-click **Aster** or use **Desktop → Start Menu → Open To** for this workspace’s opening view. Choose list or grid, spacing, search position and accent. Drag pins or tray buttons to reorder each group.
 - **Super+A** (Windows+A) or **Ctrl+Space** opens Quick Launcher. Type, use arrows and press Enter. **Ctrl+Shift+P** opens Command Palette. From managed apps use **Super+Shift+P**. Search commands, settings, projects, windows or apps. Ctrl+Tab changes category. Ctrl+Enter drafts an agent task.
-- Right-click the panel or press **Ctrl+Alt+P** for Taskbar & Dock. Choose layout, edge, alignment, height, font family, size, weight, labels, opacity and magnification. Each layout remembers its appearance. **Behavior** covers grouping, delays, Auto-Hide, Hide When Covered, active-window overlap and maximization. Touch the edge to reveal. The windowed preview sees only terminal overlap. **Items** controls visible buttons. Under **App Tray Icons**, hide individual icons while the apps keep running.
-- In an Aster login, enable **Taskbar & Dock → Behavior → Live Window Previews** to see a thumbnail when you hover over a task or focus it with the keyboard. Aster discards it when you move away. **Reduce Motion** shows a still image. Groups show up to three windows. Click the task to see the full list.
+- Right-click the panel or press **Ctrl+Alt+P** for Taskbar & Dock. Each layout remembers its edge, size, fonts, labels, opacity and magnification. **Behavior** sets grouping, delays, Auto-Hide and Hide When Covered. Touch the edge to reveal. Windowed previews detect only terminal overlap. In **Items**, hide **App Tray Icons** without quitting apps.
+- In an Aster login, turn on **Taskbar & Dock → Behavior → Live Window Previews**. Hover or focus a task for up to three thumbnails. Moving away discards them. Reduce Motion shows a still. Click for the full list.
 - In the windowed preview, **Items → Show Launched Apps** lists Lumen and apps launched here. A dot means a running process or service. Browsers reusing a process may have no dot. Click to relaunch. Right-click to pin or dismiss. Switch host windows in Plasma.
 
 ## Windows and Desktop Effects
 
+- **Desktop Effects → Switching** sets **Workspace** and **Alt+Tab** separately. Pick Slide, Zoom, Fade or Off. They share a duration. **Ctrl+Alt+Left/Right** switches projects. **Alt+Tab** cycles windows, **Alt+Shift+Tab** goes back. Focus changes immediately. Reduce Motion and Gaming Mode pause both animations.
+
 - Keep several tools open. Click one to raise it or drag its header to move it. Desktop clicks dismiss menus and leave tools open. **Super+Tab** opens Window Overview. Search by title, app, project or “minimized” and choose a card to restore it.
-- The windowed preview stacks tools internally. Alt+F9 minimizes, Alt+F10 maximizes and Alt+F4 closes the active tool. In nested Aster or an Aster login, aster-comp stacks tools alongside apps. **Alt+Tab** and **Alt+Shift+Tab** cycle recent windows. **Super+M** toggles maximize. Drag to a side, corner or top to snap or maximize. See **Window Management**.
+- In the windowed preview, Alt+F9 minimizes, Alt+F10 maximizes and Alt+F4 closes a tool. In nested Aster or an Aster login, tools share the app stack. **Super+M** toggles maximize. Drag to a side, corner or top to snap or maximize. See **Window Management**.
 - Open **Snap Zones** with **Super+Z**. Pick a layout or draw one and save it under a new name. Enable custom zones, then hold **Shift** while dragging a window or press **Super+Alt+1** through **9**. **Super+Alt+Z** switches layouts.
-- Open **Window Tools** with **Super+Alt+W**. Choose two windows on the same screen. Link them to move, minimize and restore together, or combine them as tabs in one frame. Use **Super+Alt+Left** or **Super+Alt+Right** to switch window tabs. You can also pin a window above others and adjust its opacity. **Super+Ctrl+T** toggles Always on Top for the focused window.
+- Press **Super+Alt+W** for **Window Tools**. Link two windows on one screen to move, minimize and restore together, or combine them as tabs. **Super+Alt+Left/Right** switches tabs. Adjust opacity here. **Super+Ctrl+T** toggles Always on Top.
 - Press **Super+Ctrl+Z** for **Desktop Undo**. It restores a previous window arrangement in this session. It skips closed windows and leaves application files and text edits alone.
 - **Remember Window Positions and Sizes** is on by default. Close a window and open the app again to reuse its placement. A snapped window keeps the width you set by dragging its inside edge. App Rules take priority. Aster keeps recent positions for separate windows of the same app and fits them to the available display. This does not launch applications on login.
 - **Enable Desktop Effects** affects Aster tools in the windowed preview and windows managed by aster-comp. Set Drag Opacity to 100% for solid windows. Under Wobbly Windows, Strength controls bending and Damping controls settling. Minimize and Maximize offer Off, Zoom and Fade. Minimize also offers Slide and Maximize offers Spring. Minimize controls hiding a window. Maximize also controls bringing it back from the taskbar or Dock and returning it to its previous size. Duration applies to both.
@@ -96,15 +104,16 @@ In **Mouse**, change pointer speed, acceleration, smoothing, primary button, whe
 
 ## Lumen File Browser
 
-- **Super+E** or **Ctrl+Alt+E** opens the project or home. Ctrl+L edits the path. Ctrl+F searches by name, optionally in Subfolders. **+** or Ctrl+T adds a tab. F2 renames, Alt+Enter shows properties and Delete moves to Trash. F1 opens Lumen help.
+- **Super+E** or **Ctrl+Alt+E** opens the active project or Home. **Ctrl+L** edits the path, **Ctrl+F** searches and **Ctrl+T** adds a tab. F2 renames, Alt+Enter shows properties and Delete moves to Trash. F1 opens Keyboard Shortcuts.
+- For **Show in folder** in Brave, set **Apps & Tools → Default Apps → File Manager** to Lumen in your Aster login. If another file manager still handles requests, quit it or sign out and back in.
 - **Ctrl+1** through **Ctrl+5** select Details, Icons, Compact, Tiles and Gallery in order. **F10 → View Options** saves your layout, icon size and spacing for this folder. Choose **Use Default View** to undo that choice. **Apps & Tools → Lumen** sets the default and lets you turn off **Remember Each Folder’s View**. Ctrl++ and Ctrl+− zoom, Ctrl+0 resets size.
 - **Show File Thumbnails** uses installed decoders for visible local images, videos, album covers and PDFs, falling back to type icons.
 - **F9** toggles Places. The eye button or **F4** toggles Preview. Drag either divider to set its width. Lumen remembers both widths when you reopen it. To resize Places with the keyboard, press **Shift+F9**, use the arrow keys and press Enter. Narrow windows show one side pane.
 - **Devices** shows free and total space for mounted local drives. In **Apps & Tools → Lumen**, use **Places Sidebar Width** to set an exact width or **Show Drive Space** to hide the drive details.
 - **Show Folder Sizes** in **Apps & Tools → Lumen** adds totals to Details and Tiles. Lumen counts hidden files and subfolders in the background and reuses totals while it can track changes. Drive details can arrive after the files.
-- Drag from empty space to select several files. In Details, start to the right of an unselected filename. Drag a selected file to transfer the whole group.
+- Drag from empty space to select files. In Details, start right of an unselected filename. Drag a selection to transfer it. **Ctrl+A** selects this page only. If files changed, press **F5** and select them again.
 - To draw on a PNG or JPEG, press **F4**, select the image and choose **Open Larger Preview → Edit → Draw**. Pick a color and brush width. **Ctrl+Z** undoes a stroke and **Done** returns to pan. You can also rotate, flip and crop.
-- In the image editor, **Ctrl+Shift+S** saves a new copy. **Ctrl+S** asks before replacing an ordinary PNG or JPEG. Saving removes metadata and JPEG quality may change. Use PNG for transparency.
+- **Ctrl+Shift+S** saves a new copy. **Ctrl+S** confirms replacement for an ordinary PNG or JPEG. Use **Save As…** for special permissions. Saving drops metadata and can change JPEG quality. Use PNG for transparency.
 - For recognized Motion Photos and Ultra HDR JPEGs, **Still photo** appears next to the full image dimensions. **Ctrl+S** opens **Save As…** to export a still copy. The original keeps its video, HDR data and metadata.
 - **F8** opens File Tools. Press **F3** for Split View and **F6** to switch panes. Select files and choose **Copy to Other Pane** or **Move to Other Pane…**. F3 keeps the active pane.
 - **Ctrl+Shift+A** adds selected items to the File Shelf. In the destination, press **Ctrl+Shift+S** and choose **Copy Here** or **Move Here…**. The shelf leaves the clipboard alone and clears when all Lumen windows close.
@@ -125,6 +134,7 @@ In **Mouse**, change pointer speed, acceleration, smoothing, primary button, whe
 - **Ctrl+Shift+W** outside the drawer opens Widgets. Drag titles or clock faces, right-click to edit or choose Lock Positions. **Create Widget** accepts `CPU {cpu} · RAM {ram}` plus {disk}, {time}, {date} and {day}. Choose size and tint, optionally save a template and select **Add Widget**. Text runs no commands.
 - In **Desktop → Widgets**, add a Checklist, Focus Timer, Unit Converter or Calculator. In Calculator, type an expression and press Enter. Choose **ƒx** for scientific functions, **2nd** for inverse functions or **DEG** and **RAD** to switch angle units. **Clear History** also clears the last answer. Use **MC** to clear memory.
 - **Agent Queue** shows counts. With Project Overview enabled, **File Changes** tracks names in the root and selected source folders. **Live Git** reads limited metadata for branch, commit and operation, excluding uncommitted changes.
+- **Wallpaper for** selects the workspace default or one display. **Use default** removes a display override. In **Dynamic Wallpapers**, Daybreak and Breakwater follow local time or a fixed light. Weather is simulated offline.
 - The ultrawide collection includes **Jellylight**, **Cindergrove** and **Prismflow** under **Animated SVG**, plus **Sunspoke**, **Overtone** and **Umbra** under **Still Backgrounds**. Search Settings for a scene name.
 - Right-click wallpaper and choose **Wallpaper**. Pick a scene or **Choose SVG… → Use Wallpaper** for a self-contained UTF-8 SVG up to 2 MiB. Reimport edits. Animate top-level transforms or opacity with SMIL or CSS keyframes. Avoid scripts and external assets. Try **Sync** with smoothing or save power at 12 or 20 fps with smoothing off.
 - **Graphics → Use Hardware Acceleration When Available** tries OpenGL for animated wallpaper by default, with CPU fallback. Stills are cached. **Current Wallpaper** reports playback. **Check Graphics Support** probes capability. Apps, compositor and AI use separate graphics paths.
@@ -135,6 +145,16 @@ In **Mouse**, change pointer speed, acceleration, smoothing, primary button, whe
 - **Turn on for fullscreen apps** follows the focused fullscreen window, including video players. Switching to a windowed app releases the automatic mode. Turning Gaming Mode off with the shortcut overrides it until the fullscreen app loses focus.
 - Press **Super+Shift+O** to show or hide the **Performance Overlay** independently. Pick a corner, or choose **Frame timing only** to skip hardware queries. The overlay lets clicks through, hides during Aster capture and sharing tests, and turns off when you lock or sign out. Other screen recorders may include it.
 - **Display FPS** counts frames Aster presents on the display with the panel. A game’s internal FPS can differ. The overlay also shows average and longest frame times, CPU and GPU load, temperatures and used versus total video memory. A dash means a reading is unavailable. Display timing needs an Aster login.
+
+## Screenshots and Screen Recording
+
+- Press **Print Screen** in an Aster login. Choose **Screenshot** or **Record Video**, then **Screen**, **Area** or **Window**. For an area, drag a rectangle and press Enter. **Esc** goes back.
+- Review a screenshot before saving. **Draw** has a pen, arrow and rectangle. Choose the color and width, then drag on the image. **Ctrl+Z** undoes a mark. **Ctrl+C** copies the result and **Ctrl+S** saves a new file in your chosen folder.
+- In **Record Video**, choose **Smaller file**, **Balanced** or **High detail**. For small text, use **High detail** at **100%**. To reduce the video dimensions, choose **75%** or **50%**. **Frame rate** sets a limit of 15, 24, 30 or 60 fps. Actual rates depend on motion and system load.
+- **Start Recording** creates a silent WebM video. Use the stop button in the taskbar or dock, or press **Print Screen** again. Find the clip in **Videos → Screencasts**. Recording needs FFmpeg with VP8 support.
+- For **Picture-in-Picture**, use **Print Screen → PiP** or **Connections → Screen Sharing → Picture-in-Picture**. Choose **Window** for one app or part of it. **Area** shows whatever appears in that part of the screen. Leave room beside the selection for the floating view.
+- Drag the floating view or use the arrow keys. Use **+** or **−** to resize, **P** to pause or resume, and **Esc** or **Print Screen** to close. The view is read-only. No image or video is saved.
+- Choices in **Print Screen** apply only to that capture. Set defaults for quality, scale, frame rate, delay and pointer visibility in **Settings → Connections → Screen Sharing**. **Test Sharing** checks the portal without recording. Previews leave capture to the host.
 
 ## Tray and Calendar
 
@@ -151,16 +171,13 @@ In **Mouse**, change pointer speed, acceleration, smoothing, primary button, whe
 
 - Play audio and open **Devices → Sound → App Mixer**, or use **App Mixer** in the tray’s System Monitor. Adjust the app slider and press **Set**, or use **Mute**. Select **Output** and press **Move** to route the app’s current streams without changing the default output.
 
-- Device changes can affect the computer even in previews. In **Network & Wi-Fi**, **Scan**, verify and **Connect** or **Join Once**. Use system password prompts only. For Bluetooth enable pairing, scan, verify the code and pair. **Hide Nearby** clears results. Check Sound inputs and outputs, battery and brightness. Use **Set** on sliders.
+- Device changes can affect the computer even in previews. In **Network & Wi-Fi**, **Scan**, verify and **Connect** or **Join Once**. Use system password prompts only. For Bluetooth, enable pairing, scan, verify the code and pair. **Hide Nearby** clears results.
 - In an Aster login use **Displays** to arrange, scale, rotate or set refresh. Keep screens touching. Choose **Apply** and check the mode in the confirmation dialog. Choose **Keep Changes** within 15 seconds to save it. Press **Esc** to revert or wait for automatic rollback. **Primary Desktop** moves the panel. Choose up to four **Keyboard Layouts** and **Apply Layouts**. Keep a familiar layout for unlocking.
 - On supported displays, **Adaptive Sync (VRR)** allows variable refresh. Choose **Off** for fixed refresh, **Automatic** for full-screen apps where available or **On** for the whole desktop.
 - If **On** causes flicker or static, press **Esc** in the preview or wait 15 seconds for Aster to revert. Try **Automatic** for full-screen apps, or **Off** to keep your selected refresh rate fixed.
-- Press **Print Screen** in an Aster login. Choose **Screenshot** or **Record Video**, then **Screen**, **Area** or **Window**. For an area, drag a rectangle and press Enter. **Esc** goes back.
-- Review a screenshot before saving. **Draw** has a pen, arrow and rectangle. Choose the color and width, then drag on the image. **Ctrl+Z** undoes a mark. **Ctrl+C** copies the result and **Ctrl+S** saves a new file in your chosen folder.
-- **Start Recording** creates a silent WebM video. Use the stop button in the taskbar or dock, or press **Print Screen** again. Find the clip in **Videos → Screencasts**. Recording needs FFmpeg with VP8 support.
-- For **Picture-in-Picture**, use **Print Screen → PiP** or **Connections → Screen Sharing → Picture-in-Picture**. Choose **Window** for one app or part of it. **Area** shows whatever appears in that part of the screen. Leave room beside the selection for the floating view.
-- Drag the floating view or use the arrow keys. Use **+** or **−** to resize, **P** to pause or resume, and **Esc** or **Print Screen** to close. The view is read-only. No image or video is saved.
-- **Connections → Screen Sharing** sets the default delay, frame rate and pointer visibility. **Test Sharing** checks the portal without recording. Previews leave capture to the host.
+
+## Lock Screen and Sign Out
+
 - **Desktop → Lock Screen** changes the lock wallpaper independently of your desktop. Choose a still background or your own PNG or JPEG. Anyone at the locked screen can see it. The fingerprint icon appears when the system requests a touch or swipe. This page does not enroll fingerprints.
 - **Super+L** locks the login. Set idle delay in **Lock & Sleep** and **Apply**. **Ctrl+Alt+Delete** opens session and power actions. Save work before signing out. Previews leave displays, locking and sleep to the host.
 
@@ -169,7 +186,11 @@ In **Mouse**, change pointer speed, acceleration, smoothing, primary button, whe
 - On Fedora 45 x86-64 run `scripts/doctor --dev`, install listed dependencies and run `scripts/build` as a regular user. Rebuild after updates. `./run` opens a Wayland window. Apps open on the host. **F11** toggles fullscreen. **Ctrl+Alt+K** toggles shortcut capture where allowed.
 - `./run --nested` starts a private aster-comp desktop. `--cosmic` is an alias. Host shortcuts may intercept keys. Closing the outer window ends nested apps.
 - Startup options include `--setup`, `--guide`, `--settings`, `--taskbar`, `--launcher`, `--palette`, `--overview`, `--terminal`, `--widgets`, `--files [FOLDER]`, `--workspaces`, `--project PATH`, `--assistant`, `--agents`, `--troubleshoot`, `--model-monitor`, `--handoff` and `--local-mcp`.
-- **Updates & Recovery → Use Safe Mode Once** or `./run --safe` starts a temporary profile with still wallpaper and XWayland off. Changes are discarded on exit. **Verify Package** checks a signed Aster RPM with its public key and independently confirmed fingerprint. Verification installs nothing.
+- **Updates & Recovery → Use Safe Mode Once** or `./run --safe` uses a temporary profile, still wallpaper and no XWayland.
+
+## Installing and upgrading Alpha 4
+
+- The Fedora RPM is unsigned. Check its digest against `SHA256SUMS` on the release page. **Verify Package** needs a signed RPM, key and verified fingerprint. For an upgrade, back up your settings and sign out of Aster. Install from another desktop.
 - **Alongside Plasma** on Fedora 45, the optional session RPM adds **Aster** and **Aster (Safe Mode)** to the login screen. Follow `docs/packaging.md` for installation. Save your work and sign out of Plasma completely. Choose **Aster** before signing in. Switching users or locking Plasma leaves the old session running.
-- **Return to Plasma** with **Ctrl+Alt+Delete → Sign Out**. Choose **Plasma** at the login screen. A login manager may remember the last session. If Aster settings cause a problem, try **Aster (Safe Mode)** for a temporary profile. Files, the Recycle Bin, default apps and system services still belong to the same account.
+- Press **Ctrl+Alt+Delete → Sign Out** and choose **Plasma** to return. If preferences cause trouble, try **Aster (Safe Mode)**. Its temporary profile still shares files, the Recycle Bin, default apps and system services with your account.
 - **Backup & Restore** exports selected preferences. **Review Backup → Restore on Next Start** excludes files and history. Back up the unencrypted profile separately with Aster closed. Windowed and login profiles use `~/.config/aster-desktop/`. Nested uses its `nested/aster-desktop/` subfolder. `XDG_CONFIG_HOME` replaces `~/.config`.
