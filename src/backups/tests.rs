@@ -721,3 +721,47 @@ fn lock_screen_exports_only_the_layout_preference() {
         assert!(invalid.validate().is_err());
     }
 }
+
+#[test]
+fn appearance_and_switching_are_independent_and_keep_private_themes() {
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let styles = serde_json::to_value(crate::effects::Switching::default()).unwrap();
+    let theme = json!({"accent":[120,170,210],"tone":"ocean",
+        "decorations":{"radius":15,"height":51,"side":"left","style":"round"},
+        "glass":{"enabled":true,"transparency":24,"blur":8,"reflection":25,"shadow":32}});
+    write(src.path(), "switching-effects", styles.clone());
+    write(
+        src.path(),
+        "appearance",
+        json!({"current":theme,"saved":[{"name":"private source","design":theme}]}),
+    );
+    let kept = json!([{"name":"private target","design":theme}]);
+    write(dst.path(), "appearance", json!({"saved":kept}));
+    let groups = [Group::Appearance, Group::Switching];
+    let backup = recovery::collect(src.path(), &groups).unwrap();
+    assert!(!serde_json::to_string(&backup).unwrap().contains("private"));
+    for group in groups {
+        backup.selected(&[group]).unwrap().validate().unwrap();
+    }
+    for (file, key, input) in [
+        ("switching-effects", "duration_ms", json!(501)),
+        ("switching-effects", "workspace", json!("other")),
+        ("appearance", "current", json!({"path":"private"})),
+        ("appearance", "current", json!({"glass":{"blur":100}})),
+    ] {
+        let mut copy = backup.clone();
+        copy.settings
+            .get_mut(file)
+            .unwrap()
+            .insert(key.into(), input);
+        assert!(copy.validate().is_err());
+    }
+    Plan::queue(dst.path(), backup).unwrap();
+    recovery::start(dst.path()).unwrap();
+    assert_eq!(
+        read(dst.path(), "appearance"),
+        json!({"current":theme,"saved":kept})
+    );
+    assert_eq!(read(dst.path(), "switching-effects"), styles);
+}
