@@ -17,6 +17,10 @@ Look for the [project workspace](workspaces.md) on the card. A shared window is 
 
 In a nested or standalone Aster session, **Alt+Tab** switches to a recent application or tool window in the current project or a shared one. **Alt+Shift+Tab** steps in reverse. Rapid presses keep the same order while the small title indicator is visible. It disappears after 750 milliseconds and the next press starts from the updated focus history. The indicator accepts no input.
 
+Choose **Settings → Desktop → Effects → Switching → Alt+Tab** to animate the indicator with **Zoom**, **Fade** or **Slide**. Aster requests focus immediately, before the animation starts. A brief outline marks the selected window when it’s on the panel display and the compositor reports its bounds. Fullscreen windows skip the outline. **Off** keeps the title and position visible without movement.
+
+The **Duration** slider in **Switching** sets the motion time for Alt+Tab and [project workspace changes](workspaces.md) together. It defaults to 200 ms. **Reduce Motion** and **Gaming Mode** pause both effects and keep your choices.
+
 In the single-window `./run` preview, the grid lists open and minimized Aster tools. Select a card to return to the tool and use its [title bar](windows.md#working-with-windows) to minimize or close it. Plasma controls Lumen and other host applications and may reserve system shortcuts. Nested Aster can receive shortcuts only when they reach its window. The overview uses icons and text without taking screenshots.
 
 ## How it works
