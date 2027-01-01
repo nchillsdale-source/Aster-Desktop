@@ -311,6 +311,34 @@ fn compare(root: &std::path::Path, next: &Snapshot, group: Group) -> Result<Vec<
         for (name, value) in &next.settings[file] {
             let saved = &current.settings[file][name];
             if saved != value {
+                if group == Group::Appearance {
+                    // Compare readable fields instead of showing a JSON object.
+                    for (field, title) in [
+                        ("/tone", "Base color"),
+                        ("/accent", "Accent color"),
+                        ("/glass/enabled", "Enable glass effects"),
+                        ("/glass/transparency", "Transparency"),
+                        ("/glass/blur", "Background blur"),
+                        ("/glass/reflection", "Reflection"),
+                        ("/glass/shadow", "Shadow"),
+                        ("/decorations/style", "Button style"),
+                        ("/decorations/side", "Buttons"),
+                        ("/decorations/radius", "Corner radius"),
+                        ("/decorations/height", "Title bar height"),
+                    ] {
+                        let before = saved.pointer(field).unwrap_or(&serde_json::Value::Null);
+                        let after = value.pointer(field).unwrap_or(&serde_json::Value::Null);
+                        if before != after {
+                            differences.push(format!(
+                                "{}    {} → {}",
+                                tr(title),
+                                describe(before),
+                                describe(after)
+                            ));
+                        }
+                    }
+                    continue;
+                }
                 // Profiles are stored as an array, but a reviewer needs
                 // to see exactly which view will change. Only present the
                 // entries that differ. An absent array restores defaults.
