@@ -3,7 +3,7 @@
 //! window titles. No shell command, file path expansion or model invocation
 //! is inferred from a search. Only the explicitly selected target can run.
 use super::*;
-use crate::launcher::{self, App};
+use crate::launcher::{self, Apps};
 use crate::locale::tr;
 
 const PAGE: usize = 6;
@@ -320,7 +320,7 @@ fn catalog(shell: &Shell) -> Vec<Item> {
 struct Palette {
     shell: Weak<Shell>,
     entry: glib::WeakRef<gtk::Entry>,
-    apps: Rc<Vec<App>>,
+    apps: Rc<Apps>,
     items: Vec<Item>,
     results: RefCell<Vec<Target>>,
     scope: Cell<Scope>,
@@ -737,7 +737,7 @@ impl Palette {
             Target::App(index) => {
                 match shell
                     .launcher
-                    .launch(&self.apps[index], &entry.display(), &[])
+                    .launch_id(&self.apps[index].id, &entry.display())
                 {
                     Ok(()) => shell.application_launched(),
                     Err(error) => {
