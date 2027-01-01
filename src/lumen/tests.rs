@@ -5,6 +5,7 @@ use std::{fs, time::Instant};
 mod associations;
 mod drag_selection;
 mod drive_startup;
+mod file_manager;
 mod menus;
 pub(super) mod pointer;
 mod tab_style;
@@ -359,10 +360,11 @@ fn icon_gallery() {
     }
 }
 
-fn scan(folder: &Path) -> Scan {
+pub(super) fn scan(folder: &Path) -> Scan {
     Scan {
         folder: folder.to_owned(),
         hidden: false,
+        revealed: Vec::new(),
         order: Order::Name,
         descending: false,
         recursive: false,
@@ -462,6 +464,21 @@ fn displayed_names_never_replace_original_paths() {
         model::location("/../tmp", fixture.path()),
         Path::new("/tmp")
     );
+}
+
+#[test]
+fn display_and_name_validation_agree_on_hidden_controls() {
+    for control in [
+        '\n', '\u{0085}', '\u{061c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{202e}', '\u{2066}',
+        '\u{2069}',
+    ] {
+        let name = format!("report{control}.txt");
+        assert_eq!(display(Path::new(&name)), "report�.txt");
+        assert!(operations::name_error(&name).is_some());
+    }
+    let text = "תמונה #1 – 写真.png";
+    assert_eq!(display(Path::new(text)), text);
+    assert!(operations::name_error(text).is_none());
 }
 
 #[test]
