@@ -94,11 +94,12 @@ fn desktop_effect_preferences_compact() {
 #[test]
 #[ignore = "scripts/test-wayland [--nested] desktop_effect_preferences"]
 fn desktop_effect_preferences() {
-    use crate::effects::{self, Effects, Maximize, Minimize};
+    use crate::effects::{self, Effects, Maximize, Minimize, SwitchStyle, Switching};
     use std::fs;
 
     let shell = private_shell("desktop-effects");
     let file = config::directory().join("desktop-effects.json");
+    let switching = config::directory().join("switching-effects.json");
     shell.show(Page::Settings);
     pump(150);
     press(&shell, Mod::CONTROL_MASK, key::f);
@@ -134,6 +135,7 @@ fn desktop_effect_preferences() {
     }
     assert!(enabled.is_focus());
     assert!(!file.exists(), "Opening Effects must not write defaults");
+    assert!(!switching.exists());
     assert!(!button(&shell, "effects-reset").is_sensitive());
     for (id, name) in [
         ("effects-enabled", "Enable Desktop Effects"),
@@ -144,6 +146,9 @@ fn desktop_effect_preferences() {
         ("effects-minimize-zoom", "Minimize, Zoom"),
         ("effects-maximize-zoom", "Maximize, Zoom"),
         ("effects-duration", "Duration"),
+        ("effects-workspace-slide", "Workspace, Slide"),
+        ("effects-alt-tab-zoom", "Alt+Tab, Zoom"),
+        ("effects-switch-duration", "Switching duration"),
     ] {
         let w = named(&shell, id).unwrap();
         assert!(w.can_focus() && w.is_sensitive(), "{id}");
@@ -163,6 +168,8 @@ fn desktop_effect_preferences() {
     assert!(shell.focus_host().activate_focus());
     until("master switch", || !effects::preferences().enabled);
     assert!(!slider("effects-opacity").is_sensitive());
+    assert!(!button(&shell, "effects-alt-tab-zoom").is_sensitive());
+    assert!(!effects::effective_switching(false).animated());
     assert_eq!(effects::current().opacity, 100);
     click(&shell, "effects-enabled");
     click(&shell, "effects-wobble");
@@ -216,6 +223,29 @@ fn desktop_effect_preferences() {
     assert_eq!(effects::preferences(), saved);
     assert_eq!(config::load::<Effects>("desktop-effects"), saved);
     screenshot(&shell, "settings-effects-custom");
+    click(&shell, "effects-workspace-off");
+    click(&shell, "effects-alt-tab-off");
+    let timing = slider("effects-switch-duration");
+    assert!(!timing.is_sensitive());
+    click(&shell, "effects-workspace-fade");
+    assert!(timing.is_sensitive());
+    timing.set_value(420.);
+    let slide = button(&shell, "effects-alt-tab-slide");
+    slide.grab_focus();
+    assert!(shell.focus_host().activate_focus());
+    let choices = Switching {
+        workspace: SwitchStyle::Fade,
+        alt_tab: SwitchStyle::Slide,
+        duration_ms: 420,
+    };
+    until("keyboard Alt+Tab style", || effects::switching() == choices);
+    assert_eq!(config::load::<Switching>("switching-effects"), choices);
+    assert_eq!(config::load::<Effects>("desktop-effects"), saved);
+    effects::install();
+    assert_eq!(effects::switching(), choices);
+    assert_eq!(effects::preferences(), saved);
+    timing.grab_focus();
+    screenshot(&shell, "settings-effects-switching");
 
     // Don't let a failed write claim success, drop keyboard focus or
     // leave a stale timer that overwrites the next successful change.
@@ -245,6 +275,9 @@ fn desktop_effect_preferences() {
     assert!(named(&shell, "effects-reduced").is_some());
     assert!(!button(&shell, "effects-wobble").is_sensitive());
     assert!(!button(&shell, "effects-maximize-spring").is_sensitive());
+    assert!(!button(&shell, "effects-workspace-slide").is_sensitive());
+    assert!(!effects::effective_switching(false).animated());
+    assert_eq!(effects::switching(), choices);
     assert!(slider("effects-opacity").is_sensitive());
     assert_eq!(effects::current().opacity, 75);
     assert_eq!(effects::current().maximize, Maximize::Off);
@@ -255,9 +288,28 @@ fn desktop_effect_preferences() {
     click(&shell, "settings-back");
     assert_eq!(effects::current().maximize, Maximize::Spring);
     assert_eq!(effects::current().minimize, Minimize::Slide);
+    assert_eq!(effects::effective_switching(false), choices);
+    // A failed combined Reset leaves both preference documents intact.
+    let blocker = switching.with_extension(format!("setup-{}", std::process::id()));
+    fs::create_dir(&blocker).unwrap();
+    click(&shell, "effects-reset");
+    assert!(named(&shell, "effects-warning").is_some());
+    assert_eq!(effects::preferences().opacity, 75);
+    assert_eq!(
+        config::load::<Effects>("desktop-effects"),
+        effects::preferences()
+    );
+    assert_eq!(effects::switching(), choices);
+    assert_eq!(config::load::<Switching>("switching-effects"), choices);
+    fs::remove_dir(blocker).unwrap();
     click(&shell, "effects-reset");
     assert!(!button(&shell, "effects-reset").is_sensitive());
     assert_eq!(effects::current(), Effects::default());
+    assert_eq!(effects::switching(), Switching::default());
+    assert_eq!(
+        config::load::<Switching>("switching-effects"),
+        Switching::default()
+    );
     assert_eq!(
         config::load::<Effects>("desktop-effects"),
         Effects::default()
@@ -549,6 +601,25 @@ fn preferences_keyboard() {
             "incomplete {direction:?} traversal"
         );
     }
+    // Moving the links into a different number of columns must preserve
+    // left-to-right traversal across rows and into the next category.
+    button(&shell, "settings-nav-compatibility").grab_focus();
+    for id in [
+        "clipboard",
+        "default-apps",
+        "lumen",
+        "startup-apps",
+        "terminal",
+        "bluetooth",
+    ] {
+        assert!(shell
+            .focus_host()
+            .child_focus(gtk::DirectionType::TabForward));
+        assert!(
+            button(&shell, &format!("settings-nav-{id}")).is_focus(),
+            "expected {id} in alphabetical tab order"
+        );
+    }
     let home = button(&shell, "settings-nav-audio");
     home.grab_focus();
     for _ in 0..2 {
@@ -671,6 +742,95 @@ fn settings_scrollbars() {
     shell.window.close();
 }
 
+/// Read allocated positions. A sorted backing list can still produce a
+/// reordered home grid when a user changes window width or text size.
+pub(super) fn check_index_order(shell: &Shell, spanish: bool) {
+    let order = |id: &str, prefix: &str| {
+        let container = named(shell, id).unwrap();
+        let mut items = tree(&container)
+            .into_iter()
+            .filter(|w| w.is_mapped() && w.widget_name().starts_with(prefix))
+            .map(|w| {
+                let (x, y) = w.translate_coordinates(&container, 0, 0).unwrap();
+                ((y, x), w.widget_name()[prefix.len()..].to_owned())
+            })
+            .collect::<Vec<_>>();
+        items.sort_by_key(|(position, _)| *position);
+        items
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let expected = if spanish {
+        ["apps connections devices input desktop projects system",
+         "panel effects theme-studio wallpaper windows window-tools start lock-screen widgets snap-zones",
+         "startup-apps default-apps compatibility clipboard lumen terminal"]
+    } else {
+        ["apps connections desktop devices input projects system",
+         "effects lock-screen snap-zones start panel theme-studio wallpaper widgets windows window-tools",
+         "compatibility clipboard default-apps lumen startup-apps terminal"]
+    };
+    assert_eq!(order("settings-page-home", "settings-card-"), expected[0]);
+    assert_eq!(order("settings-card-desktop", "settings-nav-"), expected[1]);
+    assert_eq!(order("settings-card-apps", "settings-nav-"), expected[2]);
+    let window_page = button(shell, "settings-nav-windows");
+    assert_eq!(
+        window_page.accessible().unwrap().name().as_deref(),
+        Some(if spanish {
+            "Gestión de ventanas"
+        } else {
+            "Window Management"
+        })
+    );
+}
+
+fn check_sidebar_order(shell: &Shell) {
+    for (id, visible, destination) in [
+        ("windows", "Windows", "Window Management"),
+        ("effects", "Effects", "Desktop Effects"),
+    ] {
+        let info = button(shell, &format!("settings-nav-{id}"))
+            .accessible()
+            .unwrap();
+        assert_eq!(info.name().as_deref(), Some(visible));
+        assert!(info.description().unwrap().contains(destination));
+    }
+    let sidebar = named(shell, "settings-group-apps")
+        .unwrap()
+        .parent()
+        .unwrap()
+        .downcast::<gtk::Box>()
+        .unwrap();
+    let rows = sidebar
+        .children()
+        .into_iter()
+        .map(|w| w.widget_name().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            "settings-group-apps",
+            "settings-group-connections",
+            "settings-group-desktop",
+            "settings-nav-effects",
+            "settings-nav-lock-screen",
+            "settings-nav-snap-zones",
+            "settings-nav-start",
+            "settings-nav-panel",
+            "settings-nav-theme-studio",
+            "settings-nav-wallpaper",
+            "settings-nav-widgets",
+            "settings-nav-window-tools",
+            "settings-nav-windows",
+            "settings-group-devices",
+            "settings-group-input",
+            "settings-group-projects",
+            "settings-group-system"
+        ]
+    );
+}
+
 #[test]
 #[ignore = "requires scripts/test-wayland and private settings"]
 fn central_preferences() {
@@ -685,6 +845,7 @@ fn central_preferences() {
     }
     assert!(named(&shell, "terminal-preferences").is_none());
     assert!(!shell.bridge.enabled());
+    check_index_order(&shell, false);
     screenshot(&shell, "aster-settings");
     let index = named(&shell, "settings-index")
         .unwrap()
@@ -991,7 +1152,17 @@ fn shortcut_reference() {
     assert_eq!(labels(), ["Clipboard History", "Paste Clipboard"]);
     input.set_text("Ctrl+A");
     pump(80);
-    assert!(labels().is_empty());
+    assert_eq!(labels(), ["Select All on This Page"]);
+    for (key, name) in [
+        ("F3", "Split View"),
+        ("F6", "Switch Pane"),
+        ("Shift+F9", "Resize Places"),
+        ("Ctrl+Shift+T", "Color Tag"),
+    ] {
+        input.set_text(key);
+        pump(80);
+        assert!(labels().iter().any(|label| label == name), "{key}");
+    }
     input.set_text("Super+Shift+Left");
     pump(80);
     assert_eq!(
@@ -1051,6 +1222,7 @@ fn preferences_navigation() {
     here("home");
     assert!(!button(&shell, "settings-back").is_sensitive());
     visit("panel");
+    check_sidebar_order(&shell);
     click(&shell, "settings-group-connections");
     assert!(named(&shell, "settings-nav-bluetooth").is_some());
     // Revealing a group must not activate hardware or disturb a draft.
