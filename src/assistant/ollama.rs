@@ -43,7 +43,7 @@ impl ContextWindow {
     }
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize)]
 pub(crate) struct Message {
     pub role: &'static str,
     pub content: String,
@@ -148,13 +148,14 @@ pub(crate) fn question(
     // The guide lives outside the rolling conversation. It is regenerated
     // for every call, including fresh tasks and chats after Clear, and is
     // never accumulated in history or stored alongside user messages.
+    // Move the guide and serialize each borrowed message directly. Cloning
+    // a full transcript here used to copy over a MiB before JSON encoding.
     let mut messages = Vec::with_capacity(history.len() + 2);
-    messages.push(Message {
-        role: "system",
-        content: guide,
-    });
-    messages.extend_from_slice(history);
-    messages.push(Message::user(prompt));
+    let mut system = json!({"role":"system"});
+    system["content"] = guide.into();
+    messages.push(system);
+    messages.extend(history.iter().map(|message| json!(message)));
+    messages.push(json!({"role":"user", "content":prompt}));
     let mut options = json!({"num_predict":1024});
     if let Some(tokens) = context.tokens() {
         options["num_ctx"] = tokens.into();
@@ -163,15 +164,16 @@ pub(crate) fn question(
     // and non-Latin scripts. Have Ollama check the real, templated request.
     // Refuse to clip input at submission (truncate) or drop earlier guide
     // tokens while generating a long answer near the window edge (shift).
-    json!({
+    let mut body = json!({
         "model":model,
-        "messages":messages,
         "stream":false,
         "keep_alive":"2m",
         "truncate":false,
         "shift":false,
         "options":options
-    })
+    });
+    body["messages"] = Value::Array(messages);
+    body
 }
 
 /// Translate only a known capacity error. Do not retry a reviewed task,
@@ -194,7 +196,11 @@ fn context_limits_keep_the_whole_request_or_report_overflow() {
         let body = question(guide.clone(), "local", limit, &history, &question_text);
         assert_eq!(body["messages"].as_array().unwrap().len(), 4);
         assert_eq!(body["messages"][0]["content"], guide);
-        assert_eq!(body["messages"][2]["content"], "two");
+        assert_eq!(body["messages"][1], json!({"role":"user","content":"one"}));
+        assert_eq!(
+            body["messages"][2],
+            json!({"role":"assistant","content":"two"})
+        );
         assert_eq!(body["messages"][3]["content"], question_text);
         assert_eq!(body["truncate"], false);
         assert_eq!(body["shift"], false);
