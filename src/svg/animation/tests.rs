@@ -17,6 +17,32 @@ fn track(xml: &str) -> Track {
 }
 
 #[test]
+fn numeric_layer_samples_match_the_vector_renderer() {
+    use super::base_transform;
+    let original = "translate(12.25,-4) rotate(18 20 8)";
+    let base = base_transform(original).unwrap();
+    for xml in [
+        "<animateTransform type='rotate' attributeName='transform' additive='sum' begin='.1s' dur='1.9s' values='0 30 40;180,30,40'/>",
+        "<animate attributeName='transform' dur='2s' fill='freeze' values='scale(1 2) skewX(-12);scale(4 0) skewX(35)'/>",
+        "<animate attributeName='transform' dur='2s' calcMode='discrete' values='matrix(1 0 0 1 2 3);translate(8);skewY(90)'/>",
+        "<animateTransform attributeName='transform' type='translate' dur='2s' by='3.14159265 8.5'/>",
+    ] {
+        let track = parse(xml, Some(original)).unwrap();
+        for i in 0..=500 {
+            let time = f64::from(i) / 240.;
+            let reference = track.at(time).as_deref().and_then(base_transform);
+            assert_eq!(track.matrix_at(time, base), reference, "{time}: {xml}");
+        }
+    }
+    let alpha = track("<animate attributeName='opacity' dur='2s' values='10%;.995;27%'/>");
+    for i in 0..=500 {
+        let time = f64::from(i) / 240.;
+        let reference = alpha.at(time).map(|text| text.parse::<f64>().unwrap());
+        assert_eq!(alpha.opacity_at(time), reference);
+    }
+}
+
+#[test]
 fn delayed_fractional_repeat_freezes_at_the_last_partial_sample() {
     let t = track("<animate attributeName='cx' begin='250ms' dur='2s' values='10;30' repeatCount='1.5' fill='freeze'/>");
     assert_eq!(t.at(0.0), None);
