@@ -2,7 +2,7 @@
 //! one record. A failed save leaves the previous UI and animation state
 //! intact, even if a radio button has already changed its GTK selection.
 mod style;
-pub(crate) use style::install;
+pub(crate) use style::{install, restyle};
 
 use crate::{config, locale::tr, panel::Panel, ui, widgets::Board};
 use gtk::prelude::*;
@@ -41,6 +41,10 @@ struct Preferences {
 
 thread_local! {
     static CURRENT: Cell<Preferences> = Cell::new(Preferences::default());
+}
+
+pub(crate) fn high_contrast() -> bool {
+    CURRENT.get().contrast
 }
 
 pub(crate) fn reduce_motion() -> bool {
@@ -86,13 +90,19 @@ pub(crate) fn stage_reduce_motion<'a>(
 fn apply(next: Preferences, board: Option<&Board>, panel: Option<&Panel>) {
     let old = CURRENT.get();
     style::apply(next);
+    if old.contrast != next.contrast {
+        crate::appearance::sync_compositor();
+    }
     if old.reduce_motion != next.reduce_motion {
         crate::effects::sync();
         if let Some(board) = board {
             board.apply_motion_preference();
         }
     }
-    if old.reduce_motion != next.reduce_motion || old.size != next.size {
+    if old.reduce_motion != next.reduce_motion
+        || old.size != next.size
+        || old.contrast != next.contrast
+    {
         if let Some(panel) = panel {
             panel.refresh_accessibility();
         }
