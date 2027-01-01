@@ -89,7 +89,7 @@ The card shows the branch or detached HEAD, the first ten commit digits when ava
 3. Choose **Medium** and **Mint**, then check **Save a Reusable Template**.
 4. Select **Add Widget**. Drag the title to move the widget. Right-click the title or use **…** to edit it later.
 
-Aster samples active monitors and dynamic text roughly every three seconds while the board is visible. The first CPU percentage needs two samples. A dash means the value is still loading or unavailable.
+While the board is visible, CPU and RAM update about every three seconds and disk space updates about once a minute. Clock and date fields update with the panel clock. Aster checks only the readings your widgets use. The first CPU percentage needs two samples. A dash means the value is still loading or unavailable.
 
 ### Live text fields
 
