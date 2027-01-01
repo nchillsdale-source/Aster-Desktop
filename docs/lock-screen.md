@@ -22,6 +22,10 @@ Aster neither enrolls fingers nor enables a reader. The fingerprint illustration
 
 **Show keyboard layout while typing** controls the layout label, including on systems with multiple layouts. It leaves the Caps Lock indication unchanged. **Lock & Sleep Settings** opens the separate page for the idle timeout, locking now and power actions.
 
+## Set the idle delay
+
+Open **Settings → System → Lock & Sleep** to choose a delay and select **Apply**. **Never** disables automatic locking after inactivity. You can still lock manually, and the pre-sleep lock stays active. If the saved [idle timeout](../src/session.rs) is missing, unreadable or outside the supported choices, Aster uses ten minutes. After making changes, [test the lock](#verify-in-a-disposable-login) in an Aster login.
+
 ## What runs during lock
 
 [The login supervisor](../scripts/start-aster) creates a private session directory. On shell startup and after a selection, Aster prepares a bounded, opaque PNG there. The lock service uses fixed filenames only. It never opens the original photograph, waits for removable media, loads an SVG or evaluates settings as commands. Missing artwork falls back to the included picture or a solid background. The private picture stays outside settings backups.
