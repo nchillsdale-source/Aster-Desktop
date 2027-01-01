@@ -59,6 +59,103 @@ fn drag(x: i32, y: i32, dx: i32, dy: i32) {
     event(b'u');
 }
 
+/// The same controls must work on native tools and the preview, even
+/// when an unrelated header action and keyboard focus are both present.
+#[test]
+#[ignore = "requires the private Wayland seat"]
+fn window_decorations() {
+    use crate::appearance::decorations::{Decorations, Side, Style};
+    let shell = private_shell("window-decorations");
+    shell.show_setting("theme-studio");
+    until("Theme Studio", || {
+        named(&shell, "theme-tab-windows").is_some()
+    });
+    click(&shell, "theme-tab-windows");
+    pump(250);
+    let title = named(&shell, "aster-titlebar").unwrap();
+    let search = named(&shell, "settings-search").unwrap();
+    let close = button(&shell, "settings-close");
+    let minimize = button(&shell, "frame-minimize");
+    let maximize = button(&shell, "frame-maximize");
+    let path = crate::config::directory().join("appearance.json");
+    let apply = button(&shell, "theme-apply");
+    let slider = |id| named(&shell, id).unwrap().downcast::<gtk::Scale>().unwrap();
+    assert!(!apply.is_sensitive());
+    let x = |widget: &gtk::Button| widget.translate_coordinates(&title, 0, 0).unwrap().0;
+    for (side, style, height, radius, shot) in [
+        (Side::Left, Style::Color, 64, 20, "decorations-left"),
+        (Side::Right, Style::Round, 42, 0, "decorations-right"),
+        (Side::Left, Style::Classic, 51, 12, "decorations-classic"),
+    ] {
+        let value = Decorations {
+            height,
+            radius,
+            side,
+            style,
+        };
+        let previous = fs::read(&path).ok();
+        search.grab_focus();
+        slider("decoration-height").set_value(height.into());
+        slider("decoration-radius").set_value(radius.into());
+        click(
+            &shell,
+            match side {
+                Side::Left => "decoration-left",
+                Side::Right => "decoration-right",
+            },
+        );
+        click(
+            &shell,
+            match style {
+                Style::Classic => "decoration-classic",
+                Style::Round => "decoration-round",
+                Style::Color => "decoration-color",
+            },
+        );
+        assert_eq!(fs::read(&path).ok(), previous, "draft saved before Apply");
+        assert!(apply.is_sensitive());
+        apply.emit_clicked();
+        pump(250);
+        let saved: serde_json::Value = crate::config::read(&path).unwrap();
+        assert_eq!(saved["current"]["decorations"], serde_json::json!(value));
+        assert!(!apply.is_sensitive());
+        assert!(search.is_focus());
+        assert!(close.is_sensitive() && minimize.is_sensitive() && maximize.is_sensitive());
+        assert_eq!(title.allocated_height(), i32::from(height));
+        let drag = named(&shell, "aster-title-drag").unwrap();
+        let handle = drag.translate_coordinates(&title, 0, 0).unwrap().0;
+        assert!(drag.allocated_width() > 32);
+        match side {
+            Side::Left => assert!(
+                x(&close) < x(&minimize) && x(&minimize) < x(&maximize) && x(&maximize) < handle
+            ),
+            Side::Right => assert!(
+                handle < x(&minimize) && x(&minimize) < x(&maximize) && x(&maximize) < x(&close)
+            ),
+        }
+        ui::capture_widget(&title, shot);
+        if style == Style::Color {
+            screenshot(&shell, "decorations-studio");
+        }
+    }
+    // A hidden tool can miss a settings update. It must use the new
+    // placement on its next map without rebuilding the window.
+    title.hide();
+    click(&shell, "decoration-right");
+    apply.emit_clicked();
+    title.show();
+    pump(160);
+    assert!(title.is_mapped());
+    assert!(x(&minimize) < x(&maximize) && x(&maximize) < x(&close));
+    maximize.grab_focus();
+    click(&shell, "decoration-left");
+    apply.emit_clicked();
+    pump(160);
+    assert!(maximize.is_focus() && x(&close) < x(&maximize));
+    close.emit_clicked();
+    until("decorated tool should close", || !title.is_mapped());
+}
+
 #[test]
 #[ignore = "requires scripts/test-wayland with the private pointer seat"]
 fn window_frames() {
