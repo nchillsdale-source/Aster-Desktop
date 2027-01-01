@@ -15,6 +15,7 @@ mod manifest;
 #[cfg(test)]
 mod tests;
 
+use super::model::{clean, display};
 use crate::{locale::tr, tray::trash::BinLock, ui};
 pub(super) use clipboard::{drop_paths, Cut};
 use dialogs::Choice;
@@ -40,10 +41,22 @@ pub struct Report {
     pub changed: bool,
 }
 
-struct Transfer {
-    sources: Cut,
-    directory: PathBuf,
-    folder_stamp: Stamp,
+/// Files and folders captured by Lumen before an asynchronous operation.
+/// A clipboard paste knows its destination before it knows the sources.
+struct Captured {
+    sources: Option<Cut>,
+    destination: Option<(PathBuf, Stamp)>,
+}
+
+fn changed_source<'a>(plans: &'a [engine::Planned], sources: &Cut) -> Option<&'a Path> {
+    plans.iter().find_map(|plan| {
+        let item = plan.item.as_ref().ok()?;
+        let matches = item.source == plan.input
+            && sources
+                .get(&plan.input)
+                .is_some_and(|stamp| item.matches_name_prompt(*stamp));
+        (!matches).then_some(plan.input.as_path())
+    })
 }
 
 pub fn trash_root() -> PathBuf {
@@ -106,17 +119,6 @@ fn trash_entry(path: &Path) -> Option<crate::tray::trash::Entry> {
 /// from bounded metadata. Lumen never needs to open the deleted file here.
 pub fn trash_name(path: &Path) -> Option<(String, Option<PathBuf>)> {
     trash_entry(path).map(|entry| (entry.name, entry.original))
-}
-
-fn display(path: &Path) -> String {
-    clean(&path.to_string_lossy())
-}
-
-fn clean(value: &str) -> String {
-    value
-        .chars()
-        .map(|c| if engine::invisible(c) { '�' } else { c })
-        .collect()
 }
 
 type Completion = Box<dyn Fn(Report)>;
@@ -365,7 +367,7 @@ impl Operations {
         Some(token)
     }
 
-    pub fn paste(self: &Rc<Self>, dir: PathBuf) {
+    pub fn paste(self: &Rc<Self>, dir: PathBuf, folder_stamp: Stamp) {
         let Some(token) = self.begin_read(&dir) else {
             return;
         };
@@ -378,7 +380,11 @@ impl Operations {
                         let action = if selection.cut { Action::Move } else { Action::Copy };
                         let owner = selection.cut.then_some(selection.owner);
                         glib::spawn_future_local(async move {
-                            actions.run(token, action, selection.paths, Some(dir), owner, None).await;
+                            let captured = Captured {
+                                sources: None,
+                                destination: Some((dir.clone(), folder_stamp)),
+                            };
+                            actions.run(token, action, selection.paths, Some(dir), owner, captured).await;
                         });
                     }
                     Err(message) => actions.finish(message, String::new()),
@@ -392,6 +398,8 @@ impl Operations {
         paths: Option<Vec<PathBuf>>,
         dir: PathBuf,
         move_items: bool,
+        sources: Option<Cut>,
+        folder_stamp: Option<Stamp>,
     ) -> bool {
         if !self.current(&token) || !self.reading.replace(false) {
             return false;
@@ -416,13 +424,17 @@ impl Operations {
             return false;
         }
         self.track_sources(&paths);
+        let captured = Captured {
+            sources,
+            destination: folder_stamp.map(|stamp| (dir.clone(), stamp)),
+        };
         let action = if move_items {
             Action::Move
         } else {
             Action::Copy
         };
         glib::spawn_future_local(glib::clone!(@strong self as actions => async move {
-            actions.run(token, action, paths, Some(dir), None, None).await;
+            actions.run(token, action, paths, Some(dir), None, captured).await;
         }));
         true
     }
@@ -446,14 +458,13 @@ impl Operations {
         };
         self.track_sources(&paths);
         self.affected.borrow_mut().push(dir.clone());
-        let captured = Transfer {
-            sources: items,
-            directory: dir.clone(),
-            folder_stamp,
+        let captured = Captured {
+            sources: Some(items),
+            destination: Some((dir.clone(), folder_stamp)),
         };
         let action = if moving { Action::Move } else { Action::Copy };
         glib::spawn_future_local(glib::clone!(@strong self as ops => async move {
-            ops.run(token, action, paths, Some(dir), None, Some(captured)).await;
+            ops.run(token, action, paths, Some(dir), None, captured).await;
         }));
         true
     }
@@ -461,23 +472,28 @@ impl Operations {
     #[cfg(test)]
     pub fn transfer(self: &Rc<Self>, paths: Vec<PathBuf>, dir: PathBuf, move_items: bool) {
         let token = self.begin_read(&dir).unwrap();
-        assert!(self.receive_drop(token, Some(paths), dir, move_items));
+        assert!(self.receive_drop(token, Some(paths), dir, move_items, None, None));
     }
 
-    pub fn rename(self: &Rc<Self>, path: PathBuf) {
-        self.start(Action::Rename, vec![path], None);
+    pub fn rename(self: &Rc<Self>, item: (PathBuf, Stamp)) {
+        self.selected(Action::Rename, vec![item]);
     }
 
-    pub fn new_file(self: &Rc<Self>, dir: PathBuf) {
-        self.start(Action::NewFile, vec![dir], None);
+    pub fn new_file(self: &Rc<Self>, dir: PathBuf, stamp: Stamp) {
+        self.selected(Action::NewFile, vec![(dir, stamp)]);
     }
 
-    pub fn new_folder(self: &Rc<Self>, dir: PathBuf) {
-        self.start(Action::NewFolder, vec![dir], None);
+    pub fn new_folder(self: &Rc<Self>, dir: PathBuf, stamp: Stamp) {
+        self.selected(Action::NewFolder, vec![(dir, stamp)]);
     }
 
-    pub fn trash(self: &Rc<Self>, paths: Vec<PathBuf>) {
-        self.start(Action::Trash, paths, None);
+    pub fn trash(self: &Rc<Self>, items: Vec<(PathBuf, Stamp)>) {
+        self.selected(Action::Trash, items);
+    }
+
+    fn selected(self: &Rc<Self>, action: Action, items: Vec<(PathBuf, Stamp)>) {
+        let paths = items.iter().map(|(path, _)| path.clone()).collect();
+        self.start(action, paths, Some(items.into_iter().collect()));
     }
 
     pub fn restore(self: &Rc<Self>, paths: Vec<PathBuf>) {
@@ -535,7 +551,7 @@ impl Operations {
         self.affected.borrow_mut().extend_from_slice(paths);
     }
 
-    fn start(self: &Rc<Self>, action: Action, paths: Vec<PathBuf>, target: Option<PathBuf>) {
+    fn start(self: &Rc<Self>, action: Action, paths: Vec<PathBuf>, sources: Option<Cut>) {
         if paths.is_empty() {
             return;
         }
@@ -543,9 +559,12 @@ impl Operations {
             return;
         };
         self.track_sources(&paths);
-        self.affected.borrow_mut().extend(target.iter().cloned());
+        let captured = Captured {
+            sources,
+            destination: None,
+        };
         glib::spawn_future_local(glib::clone!(@strong self as actions => async move {
-            actions.run(token, action, paths, target, None, None).await;
+            actions.run(token, action, paths, None, None, captured).await;
         }));
     }
 
@@ -556,13 +575,12 @@ impl Operations {
         paths: Vec<PathBuf>,
         mut target: Option<PathBuf>,
         cut_owner: Option<Weak<clipboard::Offer>>,
-        captured: Option<Transfer>,
+        captured: Captured,
     ) {
         if token.is_cancelled() {
             self.finish("Cancelled", String::new());
             return;
         }
-        let mut before_name = None;
         if action.creating() || action == Action::Rename {
             if action == Action::Rename && paths[0].file_name().and_then(|s| s.to_str()).is_none() {
                 self.finish("This name cannot be edited as UTF-8.", String::new());
@@ -582,7 +600,17 @@ impl Operations {
                 self.finish("", String::new());
                 return;
             }
-            before_name = Some(stamp);
+            // Reject a stale row before asking the user to name its
+            // replacement. Planning checks these same stamps after review.
+            if !captured
+                .sources
+                .as_ref()
+                .and_then(|items| items.get(&paths[0]))
+                .is_some_and(|expected| expected.matches(action, stamp))
+            {
+                self.finish(tr("Item changed. Refresh and try again."), String::new());
+                return;
+            }
             target = self.name(action, &paths[0]).await;
             if target.is_none() {
                 self.finish("", String::new());
@@ -622,47 +650,35 @@ impl Operations {
                 token.cancel();
             }
         }
-        if before_name.is_some_and(|stamp| {
-            plans[0]
-                .item
-                .as_ref()
-                .is_ok_and(|item| !item.matches_name_prompt(stamp))
-        }) {
-            self.finish(
-                "The selected item changed. Refresh and try again.",
-                String::new(),
-            );
-            return;
-        }
-        if let Some(transfer) = &captured {
-            // An alias or a replacement folder introduced during review
-            // must not send any part of the batch to a different location.
+        if let Some((directory, stamp)) = &captured.destination {
+            // An alias or replacement folder introduced while waiting for
+            // clipboard data or review must not redirect any part of a batch.
             if plans.iter().any(|plan| {
                 plan.item
                     .as_ref()
-                    .is_ok_and(|item| !item.targets(&transfer.directory, transfer.folder_stamp))
+                    .is_ok_and(|item| !item.targets(directory, *stamp))
             }) {
                 self.finish(
                     tr("The destination changed. Choose the folder again."),
-                    display(&transfer.directory),
+                    display(directory),
                 );
                 return;
             }
-            if let Some(stale) = plans.iter().find(|plan| {
-                plan.item.as_ref().is_ok_and(|item| {
-                    item.source != plan.input
-                        || !transfer
-                            .sources
-                            .get(&plan.input)
-                            .is_some_and(|stamp| item.matches_name_prompt(*stamp))
-                })
-            }) {
+        }
+        if let Some(stale) = captured
+            .sources
+            .as_ref()
+            .and_then(|items| changed_source(&plans, items))
+        {
+            if captured.destination.is_some() {
                 self.finish(
                     tr("An item changed. Select it again before transferring."),
-                    display(&stale.input),
+                    display(stale),
                 );
-                return;
+            } else {
+                self.finish(tr("Item changed. Refresh and try again."), String::new());
             }
+            return;
         }
         // A drag has no clipboard owner. Review its source and destination
         // exactly like another application's request to move cut files.
@@ -671,13 +687,7 @@ impl Operations {
             // A name may have been reused since Cut. Compare the original
             // row's identity with the worker's plan before any item moves.
             // Item::perform checks once more after any conflict prompt.
-            if plans.iter().any(|plan| {
-                plan.item.as_ref().is_ok_and(|item| {
-                    !items
-                        .get(&plan.input)
-                        .is_some_and(|stamp| item.matches_name_prompt(*stamp))
-                })
-            }) {
+            if changed_source(&plans, items).is_some() {
                 self.finish("A cut item changed. Select the items again.", String::new());
                 return;
             }
@@ -693,12 +703,11 @@ impl Operations {
             self.finish("", String::new());
             return;
         }
-        if let Some(transfer) = captured.filter(|_| review_move) {
+        if let Some((directory, expected)) = captured.destination.filter(|_| review_move) {
             // The review can stay open indefinitely. Abort the batch before
             // the first move if the destination changed while it was open.
             // Item::perform checks again after later conflict prompts.
-            let check = transfer.directory.clone();
-            let expected = transfer.folder_stamp;
+            let check = directory.clone();
             let current = gio::spawn_blocking(move || {
                 expected.same_directory(&check)
                     && check.canonicalize().is_ok_and(|path| path == check)
@@ -707,7 +716,7 @@ impl Operations {
             if !matches!(current, Ok(true)) {
                 self.finish(
                     tr("The destination changed. Choose the folder again."),
-                    display(&transfer.directory),
+                    display(&directory),
                 );
                 return;
             }
