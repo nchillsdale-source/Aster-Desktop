@@ -286,8 +286,10 @@ impl Visibility {
         }
     }
 
-    pub fn show(self, covered: bool, hovering: bool, menu: bool) -> bool {
-        menu || hovering || self == Self::Always || (self != Self::Auto && !covered)
+    /// Don't measure panel geometry or scan windows if the answer is
+    /// already determined by the keyboard, a menu or the pointer.
+    pub fn show(self, hovering: bool, menu: bool, covered: impl FnOnce() -> bool) -> bool {
+        menu || hovering || self == Self::Always || (self != Self::Auto && !covered())
     }
 }
 
@@ -326,13 +328,13 @@ mod tests {
             Visibility::DodgeActive,
             Visibility::Maximized,
         ] {
-            assert!(mode.show(true, true, false));
-            assert!(mode.show(true, false, true));
-            assert!(!mode.show(true, false, false));
+            assert!(mode.show(true, false, || panic!("pointer holds panel open")));
+            assert!(mode.show(false, true, || panic!("menu holds panel open")));
+            assert!(!mode.show(false, false, || true));
         }
-        assert!(Visibility::Always.show(true, false, false));
-        assert!(!Visibility::Auto.show(false, false, false));
-        assert!(Visibility::Dodge.show(false, false, false));
+        assert!(Visibility::Always.show(false, false, || panic!("fixed panel")));
+        assert!(!Visibility::Auto.show(false, false, || panic!("auto-hide")));
+        assert!(Visibility::Dodge.show(false, false, || false));
     }
 
     #[test]
