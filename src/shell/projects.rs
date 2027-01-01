@@ -2,12 +2,14 @@
 //! edits and the next registry first. Only then release UI controls and
 //! redirect each feature, without changing the process's current directory.
 mod apps;
+mod transition;
 use super::*;
 use crate::{
     panel::Adjustment,
     workspaces::{Access, Project, Registry},
 };
 use std::path::Path;
+pub(super) use transition::Transitions;
 
 impl Shell {
     pub fn project(&self) -> Project {
@@ -102,7 +104,7 @@ impl Shell {
         self.taskbar().workspace(project.id, &project.name);
     }
 
-    fn commit_workspace(&self, mut next: Registry) -> Result<(), String> {
+    fn commit_workspace(&self, mut next: Registry, direction: Option<bool>) -> Result<(), String> {
         let changed = next.active().id != self.project().id;
         if changed {
             self.board
@@ -118,7 +120,15 @@ impl Shell {
         if changed {
             self.workspace_session
                 .set(self.workspace_session.get().wrapping_add(1));
+            self.end_cycle();
             self.dismiss_all_tools();
+            // A shortcut knows its direction even when it wraps around.
+            // For a direct selection use the order in the workspace picker.
+            let forward = direction.unwrap_or_else(|| {
+                let index = |id| next.list().iter().position(|p| p.id == id);
+                index(next.active().id) > index(self.project().id)
+            });
+            self.transition_workspace(forward);
         } else {
             // Archiving an inactive workspace changes the registry but
             // keeps the current desktop, drafts and file access intact.
@@ -132,12 +142,15 @@ impl Shell {
             // Wait until the workspace picker has finished its own navigation.
             // A fast second switch must not resurrect the previous handoff.
             let revision = self.workspace_revision.get();
+            self.pending_handoff.set(Some(revision));
             let weak = self.owner.clone();
             glib::idle_add_local_once(move || {
-                if let Some(shell) = weak
-                    .upgrade()
-                    .filter(|s| s.workspace_revision.get() == revision)
-                {
+                let Some(shell) = weak.upgrade() else { return };
+                if shell.pending_handoff.get() != Some(revision) {
+                    return;
+                }
+                shell.pending_handoff.take();
+                if shell.workspace_revision.get() == revision {
                     shell.show_handoff_if_enabled();
                 }
             });
@@ -151,12 +164,16 @@ impl Shell {
     }
 
     pub fn switch_workspace(&self, id: u64) -> Result<(), String> {
+        self.select_workspace(id, None)
+    }
+
+    fn select_workspace(&self, id: u64, direction: Option<bool>) -> Result<(), String> {
         let mut next = self.workspace_registry();
         next.select(id)?;
         if id == self.project().id {
             return Ok(());
         }
-        self.commit_workspace(next)
+        self.commit_workspace(next, direction)
     }
 
     pub fn open_project(&self, path: &Path, name: &str) -> Result<(), String> {
@@ -166,7 +183,7 @@ impl Shell {
             self.close_page(Page::Workspaces);
             return Ok(());
         }
-        self.commit_workspace(next)
+        self.commit_workspace(next, None)
     }
 
     pub fn archive_workspace(&self, id: u64) -> Result<(), String> {
@@ -178,7 +195,7 @@ impl Shell {
         }
         let mut next = self.workspace_registry();
         next.archive(id)?;
-        self.commit_workspace(next)?;
+        self.commit_workspace(next, None)?;
         self.terminal.forget_workspace(id);
         self.assistant.forget(id);
         self.agents.forget(id);
@@ -250,7 +267,7 @@ impl Shell {
         let id = self.workspaces.borrow().neighbor(forward);
         if id == self.project().id {
             self.message("Open a project with Ctrl+Alt+W to switch workspaces.");
-        } else if let Err(e) = self.switch_workspace(id) {
+        } else if let Err(e) = self.select_workspace(id, Some(forward)) {
             self.message(&e);
         }
     }
