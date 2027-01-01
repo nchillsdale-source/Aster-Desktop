@@ -148,7 +148,9 @@ impl Center {
                 // The same origin and cancellation checks guard timing
                 // information as the actual answer. No discarded replies.
                 monitor::record(key.project, measurement);
-                (Status::Completed, text.replace('\0', "�"))
+                // Both client adapters validate GTK text before delivery.
+                debug_assert!(!text.contains('\0'));
+                (Status::Completed, text)
             }
             Err(error) => (Status::Failed, error),
         };
