@@ -78,7 +78,7 @@ impl Shell {
         let windows = self.taskbar().windows();
         // A fullscreen change can be a geometry-only event. Read just the
         // active fullscreen ID, and only when the user opted into this policy.
-        windows.connect_changed(glib::clone!(@weak self as shell => move || {
+        windows.connect_fullscreen_changed(glib::clone!(@weak self as shell => move || {
             if shell.gaming.prefs.get().fullscreen {
                 shell.follow_fullscreen();
             }
@@ -98,7 +98,6 @@ impl Shell {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn gaming_active(&self) -> bool {
         self.gaming.mode.get().enabled()
     }
@@ -124,6 +123,7 @@ impl Shell {
         let old = self.gaming.mode.replace(next);
         if old.enabled() != next.enabled() {
             self.board.set_gaming(next.enabled());
+            crate::appearance::set_gaming(next.enabled());
             self.notifications.set_gaming(next.enabled());
         }
         if old != next {
