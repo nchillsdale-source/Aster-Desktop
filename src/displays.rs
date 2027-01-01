@@ -545,7 +545,7 @@ impl Page {
                         // Resizing the left screen should also move those on
                         // its right. Reset replaces the whole draft, so it
                         // deliberately bypasses this per-screen adjustment.
-                        d.layout.adapt(&mut d.choices,index,previous);
+                        Layout::adapt(&mut d.choices,index,previous);
                     });
                 }
             }),
@@ -601,7 +601,7 @@ impl Page {
             for (name, vertical) in [("Row", false), ("Column", true)] {
                 let align = ui::button(tr(name), "secondary");
                 align.connect_clicked(clone!(@weak self as page=>move |b|{
-                    if b.is_mapped(){page.change(|d|d.layout.arrange(&mut d.choices,vertical));}
+                    if b.is_mapped(){page.change(|d|Layout::arrange(&mut d.choices,vertical));}
                 }));
                 tools.add(&align);
             }
@@ -747,7 +747,7 @@ impl Page {
                 );
                 row.pack_start(&rotate, true, true, 0);
             }
-            let (w, h) = o.logical(current);
+            let (w, h) = current.logical();
             let dimensions = ui::vbox(3);
             dimensions.set_valign(gtk::Align::End);
             dimensions.add(&ui::paragraph(
