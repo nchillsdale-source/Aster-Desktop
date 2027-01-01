@@ -3,10 +3,28 @@
 # disposable winit directory or the private Aster compositor subdirectory.
 # Never overwrite a sibling COSMIC desktop's own configuration.
 set -euo pipefail
+unset CDPATH
+umask 077
 base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-XDG_CONFIG_HOME=$1
-shortcuts="$XDG_CONFIG_HOME/cosmic/com.system76.CosmicSettings.Shortcuts/v1"
-mkdir -p "$shortcuts"
+config=${1%/}
+[[ $config == /* && $config != / && ! -L $config ]] || exit 1
+mkdir -p -- "$config"
+cd -P -- "$config"
+[[ -O . ]] || exit 1
+
+# Build the managed files in a new private directory. Renaming a whole
+# file avoids following a link, opening a pipe, or truncating a shared
+# inode. Refuse redirected directories before creating anything in them.
+groups=(cosmic/com.system76.{CosmicSettings.Shortcuts,CosmicSettings.WindowRules,CosmicComp,CosmicTk,CosmicTheme.Mode}/v1
+        cosmic/com.system76.CosmicTheme.Dark/v2)
+for dir in cosmic "${groups[@]%/*}" "${groups[@]}"; do
+    [[ ! -L $dir && ( ! -e $dir || ( -d $dir && -O $dir ) ) ]] || exit 1
+done
+staged=$(mktemp -d -- .defaults.XXXXXXXX)
+trap 'rm -rf -- "$staged"' EXIT
+mkdir -p -- "${groups[@]}" "${groups[@]/#/$staged/}"
+settings="$staged/cosmic/com.system76"
+shortcuts="$settings.CosmicSettings.Shortcuts/v1"
 # Login-only bindings never appear in the disposable desktop. Super+L
 # reaches the locker even when the shell is restarting after a failure.
 if [[ ${2:-} == login ]]; then
@@ -21,8 +39,6 @@ else
 fi
 printf '{}\n' > "$shortcuts/defaults"
 printf '{}\n' > "$shortcuts/system_actions"
-settings="$XDG_CONFIG_HOME/cosmic/com.system76"
-mkdir -p "$settings.CosmicComp/v1" "$settings.CosmicTk/v1" "$settings.CosmicSettings.WindowRules/v1"
 # Aster manages its own per-application rules. An explicit empty vendor
 # list keeps the fork independent of any COSMIC desktop defaults.
 printf '[]\n' > "$settings.CosmicSettings.WindowRules/v1/tiling_exception_defaults"
@@ -31,7 +47,6 @@ printf 'true\n' > "$settings.CosmicTk/v1/show_minimize"
 printf 'true\n' > "$settings.CosmicTk/v1/show_maximize"
 # Without an explicit mode, libcosmic loads the built-in dark defaults and
 # never reads the icon_theme entry in a new, otherwise empty profile.
-mkdir -p "$settings.CosmicTheme.Mode/v1" "$settings.CosmicTheme.Dark/v2"
 printf 'true\n' > "$settings.CosmicTheme.Mode/v1/is_dark"
 printf '"Aster"\n' > "$settings.CosmicTheme.Dark/v2/icon_theme"
 # Match Lumen on server-decorated windows. libcosmic v2 reads the whole
@@ -53,3 +68,7 @@ printf 'Some("#EEF1F8FF")\n' > "$settings.CosmicTheme.Dark/v2/accent_text"
 # The window hint is an optional Srgb struct, unlike accent_text which
 # uses a hex color decoder. Match Aster's #FFBD96 keyboard focus ring.
 printf 'Some((red:1.0,green:0.7411765,blue:0.5882353))\n' > "$settings.CosmicTheme.Dark/v2/window_hint"
+
+for dir in "${groups[@]}"; do
+    mv -ft "$dir" -- "$staged/$dir"/*
+done
