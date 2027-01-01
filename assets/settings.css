@@ -59,10 +59,10 @@
 /* Related pages expand under just one category. On narrow windows the
  * title bar still exposes Back, Forward, Home and instant search. */
 .aster-settings .settings-nav { background-color: #12151d; padding: 7px; border-radius: 11px; }
-.aster-settings .settings-category { padding: 10px 9px; }
+.aster-settings .settings-category { padding: 9px; }
 .aster-settings .settings-category-title { font-weight: 600; }
 .aster-settings .settings-category.selected-group { color: #ffc39e; }
-.aster-settings .settings-subpage { padding: 9px 8px 9px 15px; color: #c4ccdd; }
+.aster-settings .settings-subpage { padding: 8px 8px 8px 15px; color: #c4ccdd; }
 .aster-settings .settings-subpage.current { color: #ffc39e; background: #342d2d; }
 .aster-settings .settings-subpage.current .settings-caption { font-weight: bold; }
 
