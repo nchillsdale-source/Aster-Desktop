@@ -25,9 +25,21 @@ Aster opens the image for review in memory. **Nothing is saved or copied until y
 
 [Watch a 20-second recording of Lumen](media/lumen-screen-capture.webm) · [Timed descriptions](media/lumen-screen-capture.vtt)
 
+Press **Print Screen → Record Video** to adjust the next clip. Set your usual choices under **Settings → Connections → Screen Sharing**. Searching Settings for **recording quality** takes you there.
+
+![The Record Video tab shows Balanced quality, 100% scale and 30 fps. The predicted output size appears above Start Recording.](media/recording-quality.png)
+
+| Control | How to choose |
+| --- | --- |
+| **Quality** | Start with **Balanced**. Choose **High detail** for small text and fine lines or **Smaller file** to save space. |
+| **Scale** | **100%** keeps the original dimensions. On a 3440 × 1440 display, **75%** saves 2580 × 1080 and **50%** saves 1720 × 720. For an area or window the scale applies to the selected pixels. |
+| **Frame rate** | **30 fps** is the default. Try **60 fps** for fast scrolling or choose **24** or **15 fps** for slower activity. This is a limit. The recorder skips unchanged frames, and busy systems may capture fewer frames. |
+
+For a full screen, check the output dimensions above **Start Recording**. For an area, drag the rectangle to see the selected size and the scaled size. Changing scale leaves your display resolution alone.
+
 The Taskbar or Dock shows a timer and a stop button while recording. If the panel is hidden, move to its edge or press **Print Screen** again to stop. Wait for the saved message before logging out. Clips are silent **WebM** videos in **Videos → Screencasts**. Aster does not capture microphone or computer audio. Recording uses the VP8 encoder in `/usr/bin/ffmpeg`.
 
-A recording follows the selected source. If a window closes or the captured dimensions change, recording ends and Aster tries to save the footage already captured. The actual frame rate depends on the encoder and desktop activity.
+A recording follows the selected source. If a window closes or the captured dimensions change, recording ends and Aster tries to save the footage already captured.
 
 Locking Aster ends live capture sessions, including existing window, screen and cursor streams. Unlock the desktop and explicitly start a new share or view to use it again.
 
@@ -42,7 +54,7 @@ Drag the view to move it. When focused, use the arrow keys to move it, **Ctrl+ar
 
 ## Settings and privacy
 
-Under **Screen Sharing**, set the default **Capture Delay** to none, 3, 5 or 10 seconds and the **Recording Frame Rate** to 15, 24 or 30 fps. Pointer defaults are separate for screenshots (off) and video (on). Changes made in the chooser apply to that capture only.
+Under **Screen Sharing**, set **Capture Delay** to none, 3, 5 or 10 seconds. Pointer defaults are separate for screenshots (off) and video (on). Your saved [recording settings](#record-a-video) apply when you next open Screen Capture. Changes in the chooser apply to that capture only. Choose a frame rate limit of 15, 24, 30 or 60 fps.
 
 **Allow Aster capture tools this session** starts enabled at login. Turn it off to cancel a pending capture, close the screenshot review, stop a recording, close Picture-in-Picture, clear [live taskbar previews](taskbar.md) or end a sharing test. Live previews require separate opt-in under **Taskbar & Dock → Behavior**. The switch affects Aster only. Your browser and meeting apps manage their own permissions. Aster's capture controls never send images, filenames or sharing data to an AI model or MCP.
 
