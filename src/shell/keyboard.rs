@@ -132,10 +132,23 @@ const GROUPS: &[Section] = &[
             ("Reset Icon Size", "Ctrl+0"),
             ("Bookmark Folder", "Ctrl+D"),
             ("Show Hidden Files", "Ctrl+H"),
+            ("Split View", "F3"),
+            ("Switch Pane", "F6"),
             ("Toggle Preview", "F4"),
             ("Toggle Sidebar", "F9"),
+            ("Resize Places", "Shift+F9"),
+            ("Lumen Menu", "F10"),
+            ("File Tools", "F8"),
+            ("Connect to Server", "Ctrl+K"),
+            ("File Shelf", "Ctrl+Shift+S"),
+            ("Add to Shelf", "Ctrl+Shift+A"),
+            ("Color Tag", "Ctrl+Shift+T"),
             ("Refresh", "F5  /  Ctrl+R"),
+            ("Select All on This Page", "Ctrl+A"),
             ("Rename Selection", "F2"),
+            ("Copy", "Ctrl+C"),
+            ("Cut", "Ctrl+X"),
+            ("Paste", "Ctrl+V"),
             ("Copy Path", "Ctrl+Shift+C"),
             ("Properties", "Alt+Enter"),
             ("Move to Trash", "Delete"),
@@ -156,8 +169,16 @@ const GROUPS: &[Section] = &[
 
 // Accept a key name or combination, including common names for Super.
 // Keep one-letter searches precise. "Ctrl+T" must not match Ctrl+Tab.
+fn exact_query(text: &str) -> bool {
+    let text = text.trim_end();
+    text.contains('+') && (!text.ends_with('+') || text.ends_with("++"))
+}
+
 fn tokens(text: &str) -> String {
     text.to_lowercase()
+        .replace("++", " plus ")
+        .replace("+-", " minus ")
+        .replace('−', " minus ")
         .replace('←', " left ")
         .replace('→', " right ")
         .replace('↑', " up ")
@@ -196,6 +217,7 @@ impl Index {
             alternatives: match binding {
                 "Alt+1 … Alt+9" => (1..=9).map(|n| format!("alt {n}")).collect(),
                 "Ctrl+1 … Ctrl+5" => (1..=5).map(|n| format!("ctrl {n}")).collect(),
+                "Super+Alt+1–9" => (1..=9).map(|n| format!("super alt {n}")).collect(),
                 _ => binding.split('/').map(tokens).collect(),
             },
         }
@@ -354,8 +376,9 @@ impl Shell {
         body.add(&empty);
         let adjustment = scroll.vadjustment();
         input.connect_changed(move |field| {
-            let query = tokens(&field.text());
-            let exact = field.text().contains('+') && !field.text().trim_end().ends_with('+');
+            let text = field.text();
+            let query = tokens(&text);
+            let exact = exact_query(&text);
             let mut found = false;
             for (section, rows) in &sections {
                 let mut matched = false;
@@ -392,6 +415,28 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_search_includes_every_zone_and_distinguishes_zoom_keys() {
+        let zones = Index::new("Move to Zone", "Super+Alt+1–9");
+        for number in 1..=9 {
+            assert!(zones.matches(&tokens(&format!("Super+Alt+{number}")), true));
+        }
+        assert!(!zones.matches(&tokens("Super+Alt+0"), true));
+        assert!(!zones.matches(&tokens("Alt+3"), true));
+        let zoom = Index::new("Larger or Smaller Icons", "Ctrl++  /  Ctrl+−");
+        for query in [
+            "Ctrl++",
+            "Ctrl+−",
+            "Ctrl+-",
+            "control plus",
+            "control minus",
+        ] {
+            assert!(zoom.matches(&tokens(query), exact_query(query)), "{query}");
+            assert!(!Index::new("New tab", "Ctrl+T").matches(&tokens(query), exact_query(query)));
+        }
+        assert!(!exact_query("Ctrl+"));
+    }
 
     #[test]
     fn locale_shortcuts_keep_the_guide_alias_and_exact_modifiers() {
