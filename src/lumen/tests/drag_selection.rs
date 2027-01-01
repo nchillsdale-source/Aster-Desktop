@@ -232,6 +232,47 @@ fn lumen_drag_files() {
         until(|| output.join(&file).is_file() && !browser.operations.busy());
         assert_eq!(fs::read(folder.join(file)).unwrap(), b"Title cards");
     }
+
+    // Replace the source and then the folder in separate gestures, after
+    // GTK has started the drag but before its real URI reply is requested.
+    assert!(browser.key(key::_1, M::CONTROL_MASK));
+    pump(300);
+    let status = named(&window, "lumen-operation-status")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    let source = folder.join("Take 0.txt");
+    let copied = output.join("Take 0.txt");
+    fs::remove_file(&copied).unwrap();
+    let begin = || {
+        v.table.selection().unselect_all();
+        assert_eq!(browser.path_at(&row(1)).as_ref(), Some(&source));
+        drag(table_point(&browser, 1, 24), table_point(&browser, 0, 24));
+    };
+    begin();
+    let previous = folder.parent().unwrap().join("previous");
+    fs::rename(&source, &previous).unwrap();
+    fs::write(&source, b"replacement").unwrap();
+    event(b'u');
+    until(|| {
+        !browser.operations.busy()
+            && status.text() == tr("An item changed. Select it again before transferring.")
+    });
+    assert!(!copied.exists());
+    assert_eq!(fs::read(&source).unwrap(), b"replacement");
+    assert_eq!(fs::read(previous).unwrap(), b"Title cards");
+    pump(500);
+    ready(&browser);
+    begin();
+    fs::rename(&output, folder.parent().unwrap().join("old copies")).unwrap();
+    fs::create_dir(&output).unwrap();
+    event(b'u');
+    until(|| {
+        !browser.operations.busy()
+            && status.text() == tr("The destination changed. Choose the folder again.")
+    });
+    assert!(!copied.exists());
+    assert_eq!(fs::read(source).unwrap(), b"replacement");
     window.close();
     pump(100);
 }
