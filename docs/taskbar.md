@@ -27,6 +27,8 @@ Under **Appearance → Labels and Clock**, choose an installed [**Font Family**]
 
 Icons can range from 16 to 40 logical pixels. Spacing ranges from 0 to 12 px, opacity from 35% to 100%, and the Dock gap from 0 to 30 px. Hover magnification reserves its enlarged space so neighboring controls stay under the pointer. The tray uses smaller icons. Compact windows can temporarily suppress labels and magnification and limit icon size or spacing to keep controls reachable. Your full-size preferences remain saved.
 
+**Which opacity control should I use?** Adjust **Taskbar & Dock → Appearance → Opacity** for the panel. Use [Theme Studio → Glass](appearance.md) for the appearance of Aster windows and [Desktop Effects](windows.md#desktop-effects) for temporary transparency while dragging. A hidden panel has an invisible activation edge. Move the pointer to that edge to reveal it.
+
 ## Behavior
 
 | Visibility | What happens |
