@@ -2,9 +2,72 @@
 
 [Try the preview](../README.md#try-it-on-plasma) · [See the demo](preview.md) · [Reproduce the checks](development.md#verification) · [Report a problem](#report-a-problem)
 
+## Alpha 4
+
+[Download Alpha 4](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4) · [Changes and migration](releases.md#10-alpha-4) · [Build from source](packaging.md#build-and-inspect-the-package) · [Hardware test gaps](#what-still-needs-hardware-testing)
+
+**January 1, 2027 · Fedora 45 x86-64.** The [session RPM](packaging.md#release-files) is unsigned. Its SHA-256 digest is `38edd92b9af631bc5dd13e90edb06f6979baea62478b983ce6f59146b2e24c4a`. Check the [package name and hash](packaging.md#try-the-package-in-a-test-machine) before installing.
+
+### Release checks
+
+| Area | What was checked |
+| --- | --- |
+| Shell | Formatting, Clippy with warnings denied, 678 unit tests and five offline integration tests passed. |
+| Desktop | All 268 [isolated Wayland checks](../tests/README.md#graphical-checks) passed in the final run, including 64 Lumen cases. All 520 screenshots passed PNG integrity checks. |
+| Installed files | A disposable 3440 × 1440 guest checked all 40 files against the RPM. The F1 guide returned the expected first topic for searches for **Brave**, **recording**, **glass** and **Alpha**. The launcher, shortcut rollback and session ownership checks passed. |
+| Qt applications | Dolphin opened with a dark file view in a fresh Aster profile. The temporary Qt environment cleared on sign-out. Earlier tests also kept an explicitly selected light palette. |
+| Installation | Offline DNF previews left the installed version unchanged. The guest upgraded from Alpha 3 to Alpha 4 and [rolled back](updates.md#returning-from-alpha-4-to-alpha-3). RPM verification, file digests and package counts were checked after each transaction. |
+| Offline builds | All 103 locked crate archives matched their checksums. The compositor rebuilt from the source ZIP with 11 pinned Fedora inputs. The shell and lock helper rebuilt from the source supplements. The repackaged installation matched all 40 original files and their modes. |
+
+The package verifier test initially measured a temporary width while its file picker closed. After waiting for the compact layout, it passed 30 consecutive checks. One taskbar focus check timed out during a preliminary run. It passed 12 repeats across three fresh guests.
+
+The tests used disposable sessions and sample data. They exclude a live model request, discovery of personal assistant clients and the optional Gemini bundle. The [hardware checks](#what-still-needs-hardware-testing) remain separate.
+
+### Performance samples
+
+These measurements compare the same local fixtures immediately before and after the final optimization pass. They isolate individual operations. Results depend on the compiler settings, data and hardware.
+
+| Workload | Before | After | Build |
+| --- | ---: | ---: | --- |
+| Match 10,000 window identities against 503 applications | 76.20 ms | 0.43 ms | Optimized |
+| Search 30,000 file names with no matches | 27.83 ms | 6.33 ms | Test |
+| Run 2,000 Settings searches in Spanish | 904.82 ms | 55.59 ms | Test |
+| Prepare a 640 × 360 recording region within a 3440 × 1440 frame | 1.453 ms | 0.155 ms | Optimized |
+
+For the last row the recording worker copied 921,600 bytes, down from 19,814,400. The compositor can still read the full screen. The measurement excludes GPU transfer, video encoding and file writes. It cannot predict recording frame rate.
+
+A separate idle test covered short intervals after a fresh virtual login. Median proportional shell memory across three logins changed from 72.63 to 73.12 MiB. The default board made more small reads while moving sensor work off the UI thread. A disk-only widget made no reads between refreshes in two samples.
+
+### Appearance and switching
+
+The following development checks cover the controls in the [appearance demo](preview.md#alpha-4). The release checks above cover the packaged build.
+
+- **Settings.** Checked the visible order of the seven groups and their pages in English and Spanish, short sidebar labels, Tab order across groups, search, resizing and focus retention. All 39 links fit at the default laptop size. The 760 × 560 checks use enlarged text and include the compact Theme Studio preview.
+- **Theme Studio.** Checked all six presets, contrast, high contrast overrides, saved copies, invalid imports, export without replacement, draft retention and applying colors, glass and controls to Aster and Lumen. The native tests exercised both sides of the title bar, blur regions and fractional scale.
+- **Displays.** A disposable Fedora 45 desktop used a 3440 × 1440 display at 125% and a 1920 × 1080 display at 100%. The two screens retained different scenes through a disconnect and reconnect while locked. The second screen matched its earlier capture after unlock and the mouse test received both presses and releases. Other tests covered independent animated SVGs and restoring a saved image after an interrupted, invalid replacement.
+- **Switching.** With Slide set to 500 ms, the two-display test sent 160 alternating workspace shortcuts and 160 Alt+Tab and Alt+Shift+Tab shortcuts in bursts about 90 ms apart. Each burst returned to the starting workspace or client. The settled wallpaper matched on both displays within each five-minute lighting interval. The test also checked individual forward and reverse steps, mouse clicks and the session log.
+- **Focus and motion.** Selecting a window in another project kept focus on the chosen client with automatic Session Handoff enabled. Opening that project directly still showed its return page. Separate checks covered Reduce Motion, Gaming Mode, immediate focus and the last visible frame when a switch is interrupted.
+- **Packaging.** Rebuilt the compositor offline, compared the package payload against the build and rehearsed upgrades and rollbacks in an offline Fedora guest. The compositor and shell were the only changed executables.
+
+These are virtual displays with software rendering. The 24 fps demo illustrates the controls. Physical mixed-DPI monitors, GPU drivers and a 240 Hz output still need testing. See the [appearance test instructions](../tests/README.md#appearance-and-switching).
+
+### Glass during window drags
+
+On a 3440 × 1440 Fedora test desktop, the previous development build switched between sharp and blurred seven times after a quick drag. The updated build kept the title bar and window body blurred through every rebound with Jellylight running or paused. [Drag checks](../tests/README.md#glass-while-dragging) covered all 16 minimize and maximize combinations, four drag opacities, snapping, Alt+Tab and workspace reversals.
+
+A separate [offscreen test](../compositor/src/glass_test.rs) exercised the blur shader on an NVIDIA GeForce RTX 4090 and Mesa llvmpipe. Each renderer drew 200 frames across four scales (100%, 125%, 150% and 200%) with drag opacity at 35%, 70%, 92% and 100%. Another 20 frames per renderer checked that the background and fine glass texture stayed in place at the left and right edges. The physical 240 Hz output still needs a live check.
+
+During development, 42 compositor tests passed, including offscreen rendering. A separate CPU comparison matched 1,306,800 pixels in 158,400 cropped selections covering all eight output transforms.
+
+### Recording controls
+
+Use **Print Screen → Record Video** to choose [quality, scale and frame rate](portals.md#record-a-video). A Fedora 45 test desktop recorded and decoded seven silent VP8 clips with increasing frame timestamps. At 100%, 75% and 50%, a 3440 × 1440 screen produced 3440 × 1440, 2580 × 1080 and 1720 × 720 video. At 75%, a 1000 × 645 area produced 750 × 484 video and a 1160 × 789 window produced 870 × 592 video.
+
+The tests exercised the 15, 24, 30 and 60 fps limits. Sustained throughput on a physical display depends on the hardware and the activity being recorded. A separate moving test pattern produced progressively larger files and lower decoded pixel error from **Smaller file** through **Balanced** to **High detail**. The selection test checked that pixels outside a cropped area stayed out of the scaled video.
+
 ## Alpha 3
 
-The [Alpha 3 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.3) targets Fedora 45 x86-64. Match the [package and source supplements](packaging.md#release-files) by release tag and checksum. The signed-update verifier rejects the unsigned trial RPM.
+The [Alpha 3 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.3) targets Fedora 45 x86-64. Match the [Alpha 3 package and source supplements](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.3/docs/packaging.md#release-files) by release tag and checksum. The signed-update verifier rejects the unsigned trial RPM.
 
 ### Release checks
 
@@ -107,7 +170,7 @@ The [desktop tour](preview.md#desktop-walkthrough) includes 17 chapters and 134 
 
 ## Published 1.0 Alpha
 
-This section records Alpha 1 for comparison. The [Alpha 2](#published-10-alpha-2) and [Alpha 3](#alpha-3) results are above.
+This section records Alpha 1 for comparison. See the results for [Alpha 2](#published-10-alpha-2), [Alpha 3](#alpha-3) and [Alpha 4](#alpha-4) above.
 
 **Tested on December 26, 2026** with `aster-desktop 1.0.0-alpha.1` and `aster-comp 1.12.0-aster.1` on Fedora 45 x86-64. Use a windowed preview first. Keep another working login on a test machine.
 
