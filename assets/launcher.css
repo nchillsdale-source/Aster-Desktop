@@ -1,7 +1,6 @@
 /* Start and Quick Launch share search and selection styles. In each
  * accent palette, .launch-pinned colors both favorite stars and taskbar
  * pins. The launcher tracks those choices independently. */
-.launch-title { font-size: 19px; font-weight: 600; }
 .launch-note { font-size: 12px; color: #a5acb9; }
 .launch-error { color: #ffaaa0; }
 entry.launch-search { font-size: 15px; }
@@ -35,9 +34,12 @@ button.launch-star {
     color: #cbd5e7;
 }
 button.launch-star:hover { color: #f6f6f7; }
+/* The user's explicitly chosen Start accent is independent of the global
+ * palette. Keep this named color equal to the Start preview swatch. */
+@define-color aster_apricot rgb(255,179,139);
 /* Show all four colors before a user chooses one. The selected segment
  * uses the same accent and text contrast as the field preview. */
-.launch-tones button#Apricot:not(:checked) { color: #ffb38b; }
+.launch-tones button#Apricot:not(:checked) { color: @aster_apricot; }
 .launch-tones button#Sky:not(:checked) { color: #95c7ff; }
 .launch-tones button#Mint:not(:checked) { color: #88e1c0; }
 .launch-tones button#Lilac:not(:checked) { color: #c5b0ff; }
@@ -49,11 +51,11 @@ button.launch-star:hover { color: #f6f6f7; }
 }
 
 .launch-apricot .launch-active button.launch-app,
-.launch-apricot button.launch-tab.launch-active { background-color: rgba(255,179,139,.15); }
+.launch-apricot button.launch-tab.launch-active { background-color: alpha(@aster_apricot, .15); }
 .launch-apricot button.launch-tab.launch-active,
-.launch-apricot button.launch-pinned { color: #ffb38b; }
+.launch-apricot button.launch-pinned { color: @aster_apricot; }
 .launch-apricot .pref-segments button:checked,
-.launch-apricot button.primary { background-color: #ffb38b; }
+.launch-apricot button.primary { background-color: @aster_apricot; }
 
 .launch-sky .launch-active button.launch-app,
 .launch-sky button.launch-tab.launch-active { background-color: rgba(149,199,255,.16); }
