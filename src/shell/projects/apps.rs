@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
 
@@ -118,6 +118,7 @@ impl Shell {
             shell: Rc::downgrade(self),
             revision: self.workspace_revision.get(),
             set: RefCell::new(LaunchSet::load(&project)),
+            shown: RefCell::default(),
             project,
             count,
             saved,
@@ -155,6 +156,8 @@ struct Apps {
     revision: u64,
     project: Project,
     set: RefCell<LaunchSet>,
+    // Available recipients at the time the Send Folder controls were drawn.
+    shown: RefCell<HashMap<String, gio::AppInfo>>,
     count: gtk::Label,
     saved: gtk::Box,
     query: gtk::SearchEntry,
@@ -270,21 +273,23 @@ impl Apps {
     }
 
     fn populate(self: &Rc<Self>) {
-        let Some(shell) = self.current() else { return };
+        if self.current().is_none() {
+            return;
+        }
         clear(&self.saved);
-        let catalog = shell.launcher.apps();
         let set = self.set.borrow();
-        let mut available = 0;
+        let mut available = HashMap::with_capacity(set.apps.len());
         self.count
             .set_text(&format!("{} / {LIMIT}", set.apps.len()));
         let mut folder_option = false;
         let mut sharing = 0;
         for item in &set.apps {
             let id = &item.desktop_id;
-            let app = catalog.iter().find(|app| app.id == *id);
+            let installed = App::installed(id);
+            let app = installed.as_ref();
             let row = app_row(app, id);
             if let Some(app) = app {
-                available += 1;
+                available.insert(id.clone(), app.info.clone());
                 if self.project.root.is_some() && (supports_folder(app) || item.folder) {
                     folder_option = true;
                     let folder = gtk::CheckButton::with_label(tr("Send Folder"));
@@ -359,7 +364,8 @@ impl Apps {
                 tr("Launch the available apps in this list.")
             });
         }
-        self.launch.set_sensitive(available > 0);
+        self.launch.set_sensitive(!available.is_empty());
+        self.shown.replace(available);
         self.saved.show_all();
         drop(set);
         self.find();
@@ -398,7 +404,7 @@ impl Apps {
                 }
                 add.connect_clicked(clone!(@weak self as view => move |button| {
                     let Some(shell) = view.current() else { return };
-                    if !button.is_mapped() || !shell.launcher.apps().iter().any(|app| app.id == id) {
+                    if !button.is_mapped() || shell.launcher.apps().by_id(&id).is_none() {
                         return;
                     }
                     view.edit(|set| set.apps.push(Shortcut { desktop_id: id.clone(), folder: false }));
@@ -421,23 +427,48 @@ impl Apps {
         self.matches.show_all();
     }
 
-    fn launch(&self, single: Option<&str>) {
+    fn launch(self: &Rc<Self>, single: Option<&str>) {
         let Some(shell) = self.current() else { return };
-        let catalog = shell.launcher.apps();
+        // Check the whole batch before launching even the first app. An
+        // unavailable app might have reappeared while this page was open.
+        let pending: Vec<_> = self
+            .set
+            .borrow()
+            .apps
+            .iter()
+            .filter(|item| single.is_none_or(|id| id == item.desktop_id))
+            .map(|item| (item.clone(), App::installed(&item.desktop_id)))
+            .collect();
+        let changed = pending.iter().any(|(item, current)| {
+            match (self.shown.borrow().get(&item.desktop_id), current) {
+                (None, None) => false,
+                (Some(shown), Some(app)) => {
+                    shown.display_name() != app.info.display_name()
+                        || shown.commandline() != app.info.commandline()
+                        || shown.supports_files() != app.info.supports_files()
+                        || shown.supports_uris() != app.info.supports_uris()
+                }
+                _ => true,
+            }
+        });
+        if changed {
+            self.populate();
+            self.notice(tr(
+                "The app list changed. Review the updated list before launching.",
+            ));
+            return;
+        }
         let mut opened = 0;
         let mut failed = Vec::new();
-        for shortcut in &self.set.borrow().apps {
-            if single.is_some_and(|id| id != shortcut.desktop_id) {
-                continue;
-            }
-            let Some(app) = catalog.iter().find(|a| a.id == shortcut.desktop_id) else {
-                failed.push(shortcut.desktop_id.clone());
+        for (shortcut, app) in pending {
+            let Some(app) = app else {
+                failed.push(shortcut.desktop_id);
                 continue;
             };
             if launch(
                 &shell.launcher,
-                app,
-                shortcut,
+                &app,
+                &shortcut,
                 &self.project,
                 &self.launch.display(),
             )
@@ -445,10 +476,11 @@ impl Apps {
             {
                 opened += 1;
             } else {
-                failed.push(app.name.clone());
+                failed.push(app.name);
             }
         }
         if failed.is_empty() && opened > 0 {
+            self.notice("");
             // The terminal drawer covers application windows in an
             // Aster session. Yield it without closing the user's tabs.
             shell.application_launched();
