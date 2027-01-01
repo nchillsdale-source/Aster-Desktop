@@ -8,15 +8,11 @@ use serde::{
 };
 use serde_json::{Map, Value};
 use std::{
-    ffi::CString,
     fmt,
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
-    },
-    path::{Path, PathBuf},
+    fs::{File, OpenOptions},
+    io::{self, Read},
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    path::Path,
 };
 
 const PORTABLE: u64 = 64 * 1024;
@@ -145,30 +141,6 @@ pub(super) fn import(path: &Path) -> Result<Snapshot> {
     Ok(snapshot)
 }
 
-fn publish(temp: &Path, destination: &Path) -> io::Result<()> {
-    // RENAME_NOREPLACE checks the final name atomically, including when
-    // the destination is a symlink. It also works on many removable media
-    // which cannot hard-link an existing file into place.
-    let source = CString::new(temp.as_os_str().as_bytes())?;
-    let target = CString::new(destination.as_os_str().as_bytes())?;
-    // SAFETY: both NUL-terminated path buffers stay live and immutable
-    // through this one Linux filesystem call. No descriptors are owned.
-    let rc = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            source.as_ptr(),
-            libc::AT_FDCWD,
-            target.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
 /// A portable export never replaces an existing file. A private temporary
 /// name becomes visible at the destination only after all bytes are on disk.
 pub(super) fn export(root: &Path, path: &Path, snapshot: &Snapshot) -> Result<()> {
@@ -193,37 +165,10 @@ pub(super) fn export(root: &Path, path: &Path, snapshot: &Snapshot) -> Result<()
     if bytes.len() as u64 > PORTABLE {
         return Err("This backup exceeds the 64 KiB limit.".into());
     }
-    // Use the same opened folder for creation, publication and cleanup.
-    // A chooser alias can change while the write is in flight.
-    let directory = File::options()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(&folder)
-        .map_err(|_| "Choose an accessible destination folder.")?;
-    let pinned = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
-    let destination = pinned.join(path.file_name().ok_or("Choose a backup filename.")?);
-    let temp = pinned.join(format!(
-        ".aster-export-{}-{}.tmp",
-        std::process::id(),
-        glib::monotonic_time()
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)
-        .map_err(|_| "Could not create the backup. Check the destination folder.")?;
-    let result = file
-        .write_all(&bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| publish(&temp, &destination));
-    // The temporary name is the only path owned by this operation. Never
-    // remove or truncate a destination somebody else may have created.
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
+    let name = path.file_name().ok_or("Choose a backup filename.")?;
+    let result = crate::config::export::new_file(&folder, name, &bytes);
     match result {
-        Ok(()) => directory
+        Ok(directory) => directory
             .sync_all()
             .map_err(|_| "Backup created. The folder could not be synced.".into()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
