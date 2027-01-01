@@ -16,7 +16,9 @@ Press **Ctrl+Alt+S**, open **System → Backup & Restore**. Use a portable JSON 
 | Home wallpaper playback | Fit, smoothing, sampling rate and pause state |
 | Tool windows | Size, position, snapping and maximized state of Aster tools |
 | Mouse | Pointer speed, acceleration, smoothing, primary button, wheel direction and scroll speed |
-| Desktop Effects | Wobble, strength, damping, drag opacity, animation styles and duration |
+| Desktop Effects | Wobble, strength, damping, drag opacity, window animation styles and duration |
+| Switching | Workspace and Alt+Tab animation choices and their shared duration |
+| Theme Studio | The applied colors, glass and window decorations. Saved names and personal theme collections stay local. |
 | Accessibility | Interface text size, high contrast and reduced motion |
 | Language and dates | English or Spanish, date order and the first day of the week |
 | Lumen File Views | Default layout and the icon size and spacing for each of the five views |
