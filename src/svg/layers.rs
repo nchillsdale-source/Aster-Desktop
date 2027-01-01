@@ -9,7 +9,6 @@
 mod cpu;
 
 use super::{
-    affine,
     animation::{self, Track},
     gpu::Pose,
     raster, Fit,
@@ -100,6 +99,9 @@ pub(super) struct Cache {
     pub images: Rc<Vec<cairo::ImageSurface>>,
     opaque_base: bool,
     parts: Vec<Part>,
+    // GL and Cairo normally finish a draw before the next one starts.
+    // Copy on write only if a previous sample is still in use.
+    poses: RefCell<Rc<[Pose]>>,
     view: [f64; 4],
     // Native size of the original viewBox, excluding the overscan added to
     // moving groups. The CPU path can draw at this density before scaling.
@@ -215,7 +217,7 @@ fn group(node: Node<'_, '_>, xml: &str) -> Option<Group> {
         let track = animation::sample(timing, key, base).ok()?;
         match key {
             "transform" if motion.matrix.is_none() => {
-                motion.matrix = Some((track, affine::parse(base.unwrap_or(""))?));
+                motion.matrix = Some((track, animation::base_transform(base.unwrap_or(""))?));
             }
             "opacity" if motion.alpha.is_none() => {
                 motion.alpha = Some(track);
@@ -420,6 +422,7 @@ impl Batch {
                     .map(|image| image.into_inner())
                     .collect(),
             ),
+            poses: RefCell::new(vec![Pose::default(); self.parts.len()].into()),
             parts: self.parts,
             view: self.view,
             native: self.native,
@@ -433,7 +436,7 @@ impl Cache {
         self.native == native_size(self.view, size, fit)
     }
 
-    pub fn poses(&self, time: f64, width: i32, height: i32, fit: Fit) -> Vec<Pose> {
+    pub fn poses(&self, time: f64, width: i32, height: i32, fit: Fit) -> Rc<[Pose]> {
         let [x, y, w, h] = self.view;
         let (cw, ch) = (width as f64, height as f64);
         let (mut sx, mut sy) = (cw / w, ch / h);
@@ -452,64 +455,77 @@ impl Cache {
             (w * sx) as f32,
             (h * sy) as f32,
         ]);
-        self.parts
-            .iter()
-            .map(|part| {
-                let matrix = part.motion.matrix.as_ref().map_or_else(
-                    cairo::Matrix::identity,
-                    |(track, base)| {
-                        track
-                            .at(time)
-                            .and_then(|s| affine::parse(&s))
-                            .unwrap_or(*base)
-                    },
-                );
-                let alpha = part
-                    .motion
-                    .alpha
-                    .as_ref()
-                    .and_then(|track| track.at(time))
-                    .and_then(|s| opacity(&s))
-                    .or(part.motion.base_alpha)
-                    .unwrap_or(1.);
-                let (tx, ty) = matrix.transform_point(part.origin.0, part.origin.1);
-                let pose = Pose {
-                    matrix: [
-                        (sx * matrix.xx() * part.step.0) as f32,
-                        (sy * matrix.yx() * part.step.0) as f32,
-                        (sx * matrix.xy() * part.step.1) as f32,
-                        (sy * matrix.yy() * part.step.1) as f32,
-                        (left + sx * (tx - x)) as f32,
-                        (top + sy * (ty - y)) as f32,
-                    ],
-                    opacity: alpha.clamp(0., 1.) as f32,
-                    clip,
-                };
-                // Even a finite double-precision transform may overflow after
-                // conversion for GL. Preserve the layer index while hiding
-                // the invalid sample from both Cairo and the GPU.
-                if pose.matrix.into_iter().all(f32::is_finite)
-                    && pose.opacity.is_finite()
-                    && pose
-                        .clip
-                        .is_none_or(|clip| clip.into_iter().all(f32::is_finite))
-                {
-                    pose
-                } else {
-                    Pose {
-                        matrix: [1., 0., 0., 1., 0., 0.],
-                        opacity: 0.,
-                        clip: None,
-                    }
-                }
-            })
-            .collect()
+        let mut poses = self.poses.borrow_mut();
+        for (part, output) in self.parts.iter().zip(Rc::make_mut(&mut poses)) {
+            let matrix = part
+                .motion
+                .matrix
+                .as_ref()
+                .map_or_else(cairo::Matrix::identity, |(track, base)| {
+                    track.matrix_at(time, *base).unwrap_or(*base)
+                });
+            let alpha = part
+                .motion
+                .alpha
+                .as_ref()
+                .and_then(|track| track.opacity_at(time))
+                .or(part.motion.base_alpha)
+                .unwrap_or(1.);
+            let (tx, ty) = matrix.transform_point(part.origin.0, part.origin.1);
+            let pose = Pose {
+                matrix: [
+                    (sx * matrix.xx() * part.step.0) as f32,
+                    (sy * matrix.yx() * part.step.0) as f32,
+                    (sx * matrix.xy() * part.step.1) as f32,
+                    (sy * matrix.yy() * part.step.1) as f32,
+                    (left + sx * (tx - x)) as f32,
+                    (top + sy * (ty - y)) as f32,
+                ],
+                opacity: alpha.clamp(0., 1.) as f32,
+                clip,
+            };
+            // Even a finite double-precision transform may overflow after
+            // conversion for GL. Preserve the layer index while hiding
+            // the invalid sample from both Cairo and the GPU.
+            *output = if pose.matrix.into_iter().all(f32::is_finite)
+                && pose.opacity.is_finite()
+                && pose
+                    .clip
+                    .is_none_or(|clip| clip.into_iter().all(f32::is_finite))
+            {
+                pose
+            } else {
+                Pose::default()
+            };
+        }
+        poses.clone()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reuse_pose_storage_without_overwriting_an_outstanding_sample() {
+        let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+            <rect width="12" height="12">
+                <animateTransform type="translate" values="0 0;12 8" dur="1s"/>
+            </rect></svg>"#;
+        let cache = Batch::build(xml, (100, 100), Fit::Cover)
+            .unwrap()
+            .into_cache();
+        let poses = |t| cache.poses(t, 100, 100, Fit::Cover);
+        let retained = poses(0.);
+        let original = retained[0];
+        let next = poses(0.25);
+        assert_ne!(next[0], original);
+        assert_eq!(retained[0], original);
+        let storage = next.as_ptr();
+        drop(next);
+        assert_eq!(poses(0.5).as_ptr(), storage);
+        assert_eq!(retained[0], original);
+    }
 
     #[test]
     fn gallery_art_keeps_its_cached_layers_at_native_size() {
