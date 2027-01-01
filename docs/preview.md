@@ -2,17 +2,45 @@
 
 [Project home](../README.md) · [User guides](README.md) · [Test report](verification.md) · [Offline gallery](../Preview.html)
 
+## Alpha 4
+
+[![Theme Studio with a sample window, accent choices and controls to save and share a design](media/theme-studio.png)](media/aster-appearance.mp4)
+
+[Watch the 34-second appearance demo](media/aster-appearance.mp4) · [Timed descriptions](media/aster-appearance.vtt)
+
+This silent recording shows a 3440 × 1440 virtual Aster desktop. It opens [Settings](settings.md), previews Orchid in [Theme Studio](appearance.md), adjusts blur and moves the window buttons to the left. Alt+Tab switches between Lumen and Settings. The last two chapters change the lighting on Breakwater and slide between two [project wallpapers](wallpapers.md). The switching duration is 480 ms for visibility. The default is 200 ms.
+
+| In the demo | What to look for |
+| --- | --- |
+| 0:00 | Browse Settings, preview Orchid and apply the theme. |
+| 0:08 | Adjust glass blur and move the title buttons. |
+| 0:14 | Switch windows with Alt+Tab and reverse with Alt+Shift+Tab. |
+| 0:21 | Set Breakwater and change the lighting to Sunset. |
+| 0:28 | Switch projects with Ctrl+Alt+Right and return with Ctrl+Alt+Left. |
+
+### Alpha 4 screenshots
+
+| Screenshot | What to try |
+| --- | --- |
+| [Find a setting](media/settings-alphabetical.png) | Browse seven alphabetical groups in [Settings](settings.md) or press **Ctrl+F** to search. |
+| [Theme Studio](media/theme-studio.png) | Preview a new accent on a sample window, then [save or share the theme](appearance.md). |
+| [Wallpaper for each display](media/display-scenes.png) | Assign Daybreak to the [second display](wallpapers.md#choose-a-display). Choose **Use default** to restore the workspace wallpaper. |
+| [Workspace and Alt+Tab transitions](media/switching.png) | Pick separate animations in [Desktop Effects](windows.md#desktop-effects) and adjust their shared duration. |
+| [Recording quality](media/recording-quality.png) | Check the expected frame size in [Record Video](portals.md#record-a-video). This example uses Balanced quality, 100% scale and a 30 fps limit. |
+
+### Browse offline
+
+Extract the [Alpha 4 desktop ZIP](packaging.md#release-files) and open [Preview.html](../Preview.html) locally. It includes **106 screenshots and five videos**. Search for **Alpha 4** to see this release’s six entries. Choose a chapter to seek, then press Play. Outside the player and search box, use the left and right arrows to browse.
+
 ## Alpha 3
 
-[Explore the new features](../README.md#new-in-alpha-3) · [Browse the screenshots](#screenshots) · [Watch the earlier Alpha 2 tour](#desktop-walkthrough)
+[Explore everyday tools](../README.md#everyday-tools) · [Browse the screenshots](#screenshots) · [Watch the earlier Alpha 2 tour](#desktop-walkthrough)
 
 [![Lumen’s drawing tools above Cindergrove with a white arrow pointing toward the moon](media/lumen-drawing.png)](media/lumen-screen-capture.webm)
 
 [Watch Lumen in Screen Capture](media/lumen-screen-capture.webm) · [Timed descriptions](media/lumen-screen-capture.vtt) · [Record your own clip](portals.md#record-a-video)
 
 Aster recorded this silent 20-second WebM directly from a 1440 × 900 area of a 3440 × 1440 virtual desktop. Watch the Places divider move, a drag select five files and a freehand arrow take shape in the larger preview.
-
-The [offline gallery](../Preview.html) includes **101 screenshots and four videos** across the Aster releases. Extract the desktop ZIP and open `Preview.html` in a browser. Search for **Alpha 3** to find the new items. Choose a step below the clip to jump to it, or use the left and right arrow keys outside the player to browse.
 
 | [Start by app type](launcher.md#browse-apps) | [Choose desktop tools](widgets.md#desktop-tools) |
 | --- | --- |
@@ -89,7 +117,7 @@ This earlier silent reel shows four of the bundled SVG scenes at 3440 × 1440 an
 
 Choose an image to see it at full size. For keyboard navigation, extract the repository and open [Preview.html](../Preview.html) in your browser. It works offline.
 
-These images come from the virtual login and isolated Wayland tests on KWin and Aster. See [Alpha 3 additions](#alpha-3) and [Quick Setup and desktop effects](#setup-and-window-effects) above. Some earlier screenshots show older controls. Project names, files, network devices, calendar entries and AI replies are examples.
+These images come from the virtual login and isolated Wayland tests on KWin and Aster. See [Alpha 4 screenshots](#alpha-4-screenshots), [Alpha 3 additions](#alpha-3) and [Quick Setup and desktop effects](#setup-and-window-effects) above. Some earlier screenshots show older controls. Project names, files, network devices, calendar entries and AI replies are examples.
 
 ### On the desktop
 
