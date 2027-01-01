@@ -140,28 +140,32 @@ pub(super) fn suspicious(text: &str) -> bool {
     {
         return true;
     }
+    let mut compact = String::new();
     lower.split(['\n', '\r', ',', ';', '{', '}']).any(|line| {
         let Some((key, value)) = line.split_once(['=', ':']) else {
             return false;
         };
-        let key: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
-        !value.trim().is_empty()
-            && [
-                "password",
-                "passwd",
-                "secret",
-                "apikey",
-                "token",
-                "privatekey",
-                "awsaccesskeyid",
-                "accesskey",
-                "secretkey",
-                "connectionstring",
-                "databaseurl",
-                "clientsecret",
-            ]
-            .iter()
-            .any(|s| key.ends_with(s))
+        if value.trim().is_empty() {
+            return false;
+        }
+        compact.clear();
+        compact.extend(key.chars().filter(char::is_ascii_alphanumeric));
+        [
+            "password",
+            "passwd",
+            "secret",
+            "apikey",
+            "token",
+            "privatekey",
+            "awsaccesskeyid",
+            "accesskey",
+            "secretkey",
+            "connectionstring",
+            "databaseurl",
+            "clientsecret",
+        ]
+        .iter()
+        .any(|s| compact.ends_with(s))
     })
 }
 
@@ -172,9 +176,7 @@ pub(super) fn attachment(root: &Path, relative: &str) -> Result<String, String> 
         return Err("Choose a supported, non-sensitive file inside the project.".into());
     }
     let text = files::read(&files::project(root)?, relative)?;
-    if suspicious(&text) {
-        return Err("This file may contain credentials. Choose another file.".into());
-    }
+    super::actions::check_text(&text)?;
     Ok(text)
 }
 
