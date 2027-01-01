@@ -169,11 +169,31 @@ pub enum Tool {
     Undo,
 }
 
+/// The trusted shell sets one coherent snapshot. The window frame
+/// applies to Aster-owned decoration styles. The blur strength applies
+/// only to clients that explicitly requested the Wayland effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Appearance {
+    pub blur: Option<u8>,
+    pub radius: u8,
+    pub shadow: Option<u8>,
+}
+
+impl Appearance {
+    pub fn valid(self) -> bool {
+        self.radius <= 20
+            && self.blur.is_none_or(|v| v <= 14)
+            && self.shadow.is_none_or(|v| v <= 80)
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Configure(Options),
     Effects(Effects),
+    Appearance(Appearance),
     Mouse(Mouse),
     WindowRenderer,
     FrameProbe {
@@ -244,4 +264,37 @@ pub enum WindowRenderer {
     OpenGlEs(String),
     PrimaryDrmNode(String),
     Software,
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+
+    #[test]
+    fn appearance_channel_limits_optional_render_values() {
+        let mut style = Appearance {
+            blur: None,
+            radius: 12,
+            shadow: None,
+        };
+        for n in [0, 14, 15, 20, 21, 80, 81, 255] {
+            style.blur = Some(n);
+            assert_eq!(style.valid(), n <= 14);
+            style.blur = None;
+            style.radius = n;
+            assert_eq!(style.valid(), n <= 20);
+            style.radius = 12;
+            style.shadow = Some(n);
+            assert_eq!(style.valid(), n <= 80);
+            style.shadow = None;
+        }
+        let packet = serde_json::to_vec(&Request::Appearance(style)).unwrap();
+        assert!(packet.len() < PACKET_BYTES);
+        assert!(
+            matches!(serde_json::from_slice::<Request>(&packet),Ok(Request::Appearance(value)) if value==style)
+        );
+        assert!(
+            serde_json::from_str::<Request>(r#"{"appearance":{"radius":5,"other":0}}"#).is_err()
+        );
+    }
 }
