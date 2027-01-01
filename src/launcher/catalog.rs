@@ -6,14 +6,18 @@
 //! paths, desktop entry field codes and D-Bus activation stay consistent.
 
 use super::folders::{self, Category, Folder};
+use super::index::Index;
 use gio::prelude::*;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
 pub(super) struct Catalog {
     // Keep the monitor alive alongside the cache. Opening the desktop alone
     // never enumerates apps or asks the icon theme to load hundreds of icons.
     monitor: gio::AppInfoMonitor,
-    cache: RefCell<Option<Rc<Vec<App>>>>,
+    cache: RefCell<Option<Rc<Apps>>>,
 }
 
 impl Catalog {
@@ -34,7 +38,7 @@ impl Catalog {
         catalog
     }
 
-    pub fn snapshot(&self) -> Rc<Vec<App>> {
+    pub fn snapshot(&self) -> Rc<Apps> {
         if let Some(apps) = self.cache.borrow().as_ref() {
             return apps.clone();
         }
@@ -44,9 +48,48 @@ impl Catalog {
             .filter_map(App::new)
             .collect();
         apps.sort_by_cached_key(|app| (glib::CollationKey::from(&app.folded), app.id.clone()));
-        let apps = Rc::new(apps);
+        let apps = Rc::new(Apps {
+            entries: apps,
+            index: OnceCell::new(),
+        });
         self.cache.replace(Some(apps.clone()));
         apps
+    }
+}
+
+/// A menu can keep a snapshot across a change notification. Its window
+/// identities and icons must continue to refer to the same entries.
+pub(crate) struct Apps {
+    entries: Vec<App>,
+    index: OnceCell<Index>,
+}
+
+impl std::ops::Deref for Apps {
+    type Target = [App];
+    fn deref(&self) -> &[App] {
+        &self.entries
+    }
+}
+
+impl Apps {
+    fn index(&self) -> &Index {
+        self.index.get_or_init(|| {
+            Index::new(
+                self.iter()
+                    .map(|app| (app.id.as_str(), app.startup_class.as_deref())),
+            )
+        })
+    }
+
+    pub fn for_window(&self, app_id: &str) -> Option<&App> {
+        self.get(self.index().window(app_id)?)
+    }
+
+    // Pinned and saved launchers require their original full desktop ID.
+    // Never substitute a window alias when launching a program.
+    pub fn by_id(&self, id: &str) -> Option<&App> {
+        self.get(self.index().desktop(id)?)
+            .filter(|app| app.id == id)
     }
 }
 
@@ -55,7 +98,7 @@ pub(crate) struct App {
     pub name: String,
     pub detail: String,
     pub info: gio::AppInfo,
-    pub startup_class: Option<glib::GString>,
+    startup_class: Option<glib::GString>,
     pub(super) category: Category,
     pub(super) initial: char,
     // Only these two strings are searched on each keystroke. Fold at discovery
@@ -135,6 +178,18 @@ impl App {
 }
 
 impl super::Launcher {
+    /// A menu can outlive an install, edit or removal. Keep its visible rows
+    /// stable, but resolve the exact desktop ID again before activation.
+    pub(crate) fn launch_id(&self, id: &str, display: &gdk::Display) -> Result<(), glib::Error> {
+        let app = App::installed(id).ok_or_else(|| {
+            glib::Error::new(
+                gio::IOErrorEnum::NotFound,
+                crate::locale::tr("This app is no longer available."),
+            )
+        })?;
+        self.launch(&app, display, &[])
+    }
+
     /// Pass a launch context to forward the active display and event timestamp.
     /// In particular, never feed search text or desktop-file Exec lines to sh.
     pub(crate) fn launch(
