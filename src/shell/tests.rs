@@ -2,6 +2,7 @@
 //! screenshots belong to a disposable compositor, never to the host session.
 use super::*;
 mod agent_center;
+mod appearance;
 mod assistant;
 mod backups;
 mod calendar;
@@ -197,7 +198,10 @@ fn press(shell: &Rc<Shell>, modifiers: Mod, key: gdk::keys::Key) {
         .unwrap();
     event.as_mut().keyval = *key;
     event.as_mut().state = modifiers.bits();
-    assert!(shell.key(&event), "shortcut {key:?} not handled");
+    assert!(
+        shell.key(&shell.focus_host(), &event),
+        "shortcut {key:?} not handled"
+    );
     pump(65);
 }
 
