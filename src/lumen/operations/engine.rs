@@ -3,6 +3,7 @@
 //! to finish a job after its user navigates to a different directory.
 
 use super::copy_tree::Stage;
+use crate::lumen::model::invisible;
 use gio::prelude::*;
 use std::{
     collections::HashSet,
@@ -99,13 +100,6 @@ pub(super) fn checkpoint(cancel: &gio::Cancellable) -> Result<()> {
     }
 }
 
-/// Keep the raw name for filesystem operations. Flattening line breaks or
-/// hiding directional controls is appropriate for a label only.
-pub(super) fn invisible(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
 /// A typed name is exactly one component. Even "name/" or "name/." must
 /// fail, since Path::file_name alone would silently normalize them.
 pub(in crate::lumen) fn name_error(name: &str) -> Option<&'static str> {
@@ -137,6 +131,16 @@ impl Stamp {
             fs::symlink_metadata(path)?
         };
         Ok(Self::new(&meta))
+    }
+
+    /// Adding ordinary children can change a creation directory's ctime.
+    /// Source files and directories being renamed or moved must match fully.
+    pub(super) fn matches(self, action: Action, current: Self) -> bool {
+        if action.creating() {
+            self.id == current.id
+        } else {
+            self == current
+        }
     }
 
     pub fn new(meta: &fs::Metadata) -> Self {
@@ -269,11 +273,7 @@ impl Item {
     }
 
     pub fn matches_name_prompt(&self, before: Stamp) -> bool {
-        if self.action.creating() {
-            before.id == self.original.id
-        } else {
-            before == self.original
-        }
+        before.matches(self.action, self.original)
     }
 
     fn prepare(
