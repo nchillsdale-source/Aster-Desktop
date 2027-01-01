@@ -24,6 +24,25 @@ clean=(env -i PATH=/usr/bin:/bin HOME="$work/home" TMPDIR="$work" CODEX_API_KEY=
     ANTHROPIC_API_KEY=fixture GEMINI_API_KEY=fixture)
 display=(WAYLAND_DISPLAY=fixture XDG_RUNTIME_DIR="$work/home")
 
+# A damaged profile must never redirect shortcut writes or block login.
+profile="$work/managed preferences"
+keys="$profile/cosmic/com.system76.CosmicSettings.Shortcuts/v1"
+mkdir -p "$keys"
+printf 'unrelated\n' > "$work/note"
+ln -s "$work/note" "$keys/custom"
+ln "$work/note" "$keys/defaults"
+mkfifo "$keys/system_actions"
+"${clean[@]}" timeout 5 "$tree/scripts/compositor-settings" "$profile" login
+[[ $(<note) == unrelated && ! -L $keys/custom && -f $keys/system_actions ]]
+[[ $(<"$keys/defaults") == '{}' && $(<"$keys/system_actions") == '{}' ]]
+grep -Fq 'aster-lock.service' "$keys/custom"
+"${clean[@]}" "$tree/scripts/compositor-settings" "$profile"
+cmp "$tree/assets/shortcuts.ron" "$keys/custom"
+mv "$keys" "$work/redirected"
+ln -s "$work/redirected" "$keys"
+if "${clean[@]}" "$tree/scripts/compositor-settings" "$profile" login; then exit 1; fi
+cmp "$tree/assets/shortcuts.ron" "$work/redirected/custom"
+
 # Help and a refused headless launch must never start a Cargo build.
 # Expand HOME in the child with its disposable profile.
 # shellcheck disable=SC2016
@@ -120,6 +139,57 @@ mkdir empty
 ln -s empty linked
 if "${clean[@]}" "$tree/scripts/stage-session" linked >log 2>&1; then exit 1; fi
 [[ ! -e empty/usr ]]
+# Verify the optional Qt defaults without contacting a user manager,
+# opening a personal settings file or loading any Qt plugins.
+# Each subshell intentionally discards its environment changes.
+# shellcheck disable=SC2030,SC2031
+(
+    # shellcheck source=scripts/session-environment
+    source "$app/scripts/session-environment"
+    unset QT_QPA_PLATFORMTHEME QT_STYLE_OVERRIDE XDG_CONFIG_DIRS
+    ASTER_SESSION_DIR="$work/qt"
+    mkdir "$ASTER_SESSION_DIR"
+    qt_import=()
+    manager='' view='' saved=''
+    timeout() {
+        case $2 in
+            systemctl) printf '%s\n' "$manager" ;;
+            /usr/bin/kreadconfig6)
+                if [[ $6 == Colors:View ]]; then printf '%s\n' "$view"
+                else printf '%s\n' "${saved:-${!#}}"; fi ;;
+            *) return 1 ;;
+        esac
+    }
+    aster_qt_login safe
+    [[ ! -v QT_QPA_PLATFORMTHEME && ${#qt_import[@]} == 0 ]]
+    (export QT_QPA_PLATFORMTHEME=custom; aster_qt_login normal; [[ $QT_QPA_PLATFORMTHEME == custom ]])
+    (export QT_STYLE_OVERRIDE=custom; aster_qt_login normal; [[ ! -v QT_QPA_PLATFORMTHEME ]])
+    (manager=QT_QPA_PLATFORMTHEME=custom; aster_qt_login normal; [[ ! -v QT_QPA_PLATFORMTHEME ]])
+    if [[ -x /usr/bin/kreadconfig6 ]]; then
+        (view=20,22,24; aster_qt_palette "$work/existing" BreezeDark; [[ ! -v XDG_CONFIG_DIRS ]])
+        (saved='../color-schemes/BreezeLight'; aster_qt_palette "$work/inert" BreezeDark; [[ ! -v XDG_CONFIG_DIRS ]])
+        if [[ -r /usr/share/color-schemes/BreezeLight.colors ]]; then
+            (saved=BreezeLight; aster_qt_palette "$work/named" BreezeDark
+             [[ $(readlink "$work/named/kdeglobals") == /usr/share/color-schemes/BreezeLight.colors ]])
+        fi
+    fi
+    (XDG_CONFIG_DIRS=/custom; aster_qt_login normal; [[ $XDG_CONFIG_DIRS == /custom ]])
+    aster_qt_login normal
+    if [[ -r /usr/lib64/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme6.so ||
+          -r /usr/lib64/qt5/plugins/platformthemes/KDEPlasmaPlatformTheme5.so ]]; then
+        [[ $QT_QPA_PLATFORMTHEME == kde && ${qt_import[0]} == QT_QPA_PLATFORMTHEME=kde ]]
+        if [[ -r /usr/share/color-schemes/BreezeDark.colors ]]; then
+            [[ $XDG_CONFIG_DIRS == "/etc/xdg:$ASTER_SESSION_DIR/palette" ]]
+            [[ $(readlink "$ASTER_SESSION_DIR/palette/kdeglobals") == /usr/share/color-schemes/BreezeDark.colors ]]
+        fi
+    else
+        [[ ${#qt_import[@]} == 0 && ! -v QT_QPA_PLATFORMTHEME ]]
+    fi
+    qt_import=(QT_QPA_PLATFORMTHEME=kde XDG_CONFIG_DIRS=/etc/xdg:/private)
+    manager=$'QT_QPA_PLATFORMTHEME=custom\nXDG_CONFIG_DIRS=/etc/xdg:/private'
+    aster_qt_logout
+    [[ ${qt_clear[*]} == XDG_CONFIG_DIRS= ]]
+)
 # A wallet helper can outlive its Wayland login. Exercise the staged
 # supervisor's check without querying the host's logind or stopping apps.
 (
