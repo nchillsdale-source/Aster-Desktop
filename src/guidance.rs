@@ -148,6 +148,8 @@ pub(crate) const ACTIONS: &[Action] = &[
     open("handoff", "Open Session Handoff", Page::Handoff),
     setting("ai-tools", "Open AI Tools", "ai-tools"),
     setting("help", "Open Help & Setup", "help"),
+    setting("wallpaper", "Open Wallpaper Settings", "wallpaper"),
+    setting("theme-studio", "Open Theme Studio", "theme-studio"),
     setting("effects", "Open Desktop Effects", "effects"),
     open("panel", "Open Taskbar Settings", Page::Taskbar),
     open("start", "Open Start Settings", Page::MenuSettings),
@@ -239,14 +241,11 @@ fn split(text: &str) -> (&str, Option<&'static Action>) {
     (body.trim_end(), Some(action))
 }
 
-pub fn visible_text(text: &str) -> &str {
-    split(text).0
-}
-
-pub fn reply(text: &str, shell: Option<&Rc<Shell>>) -> gtk::Widget {
+/// The clipboard and the action button share one Markdown boundary check.
+pub fn reply(text: &str, shell: Option<&Rc<Shell>>) -> (gtk::Widget, String) {
     let (body, action) = split(text);
     let (Some(action), Some(shell)) = (action, shell) else {
-        return markdown::reply(text);
+        return (markdown::reply(text), body.to_owned());
     };
     let result = ui::vbox(10);
     if !body.is_empty() {
@@ -264,7 +263,7 @@ pub fn reply(text: &str, shell: Option<&Rc<Shell>>) -> gtk::Widget {
         shell.record_approval(workspace, "Ollama Suggestion", action.label, true);
     }));
     result.add(&button);
-    result.upcast()
+    (result.upcast(), body.to_owned())
 }
 
 mod view;
@@ -278,8 +277,9 @@ mod tests {
     fn only_a_literal_final_safe_tag_is_a_suggestion() {
         for action in ACTIONS {
             let message = format!("Click the button.\n[[aster:{}]]", action.tag);
-            assert_eq!(split(&message).1.unwrap().label, action.label);
-            assert_eq!(visible_text(&message), "Click the button.");
+            let (body, suggestion) = split(&message);
+            assert_eq!(suggestion.unwrap().label, action.label);
+            assert_eq!(body, "Click the button.");
         }
         for text in [
             "[[aster:exec rm]]",
