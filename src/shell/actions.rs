@@ -55,10 +55,7 @@ const STALE: &str = "The workspace or its permissions changed. Request a new rev
 // overrides. Never present a review whose suffix or surrounding text can
 // be reordered by the selected folder's name. Ordinary RTL text is fine.
 fn readable(text: &str) -> bool {
-    !text.chars().any(|c| {
-        c.is_control()
-            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    })
+    !text.chars().any(crate::text::invisible)
 }
 
 /// Keep the actual folder alive across review. An identical path can name
@@ -247,7 +244,7 @@ impl Shell {
                     return Err(PRESET_HELP.into());
                 }
                 detail = format!(
-                    "Only “{}” will change. Your imported SVG stays saved.",
+                    "Change the default wallpaper for “{}”. Individual display choices and imported files stay saved.",
                     target.name
                 );
                 format!("Set Wallpaper to {name}")
