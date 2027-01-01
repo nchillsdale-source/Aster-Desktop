@@ -169,6 +169,25 @@ pub(crate) fn backdrop(cr: &cairo::Context, w: f64, h: f64) {
     let _ = cr.paint();
 }
 
+/// Let a scrolling page consume the wheel even when a slider or selector
+/// is under the pointer. GTK normally edits that control before the event
+/// can reach the page. Returning unhandled preserves normal propagation,
+/// including smooth touchpad scrolling and scroll chaining at the edges.
+pub(crate) fn scroll_page_first(control: &impl IsA<gtk::Widget>) {
+    control.as_ref().connect_scroll_event(|widget, _| {
+        if let Some(page) = widget
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok())
+        {
+            let v = page.vadjustment();
+            if v.upper() - v.lower() > v.page_size() + 0.5 {
+                widget.stop_signal_emission_by_name("scroll-event");
+            }
+        }
+        glib::Propagation::Proceed
+    });
+}
+
 /// Keep one value column across related rows and avoid showing GTK's
 /// transient popup over neighboring sliders while the thumb is moving.
 pub(crate) fn slider(
@@ -186,6 +205,7 @@ pub(crate) fn slider(
         f64::from(*bounds.end()),
         f64::from(step),
     );
+    scroll_page_first(&control);
     control.set_round_digits(0);
     control.set_draw_value(false);
     control.set_value(f64::from(initial));
