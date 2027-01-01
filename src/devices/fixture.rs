@@ -34,6 +34,7 @@ pub(super) struct Rig {
     pub writes: Vec<String>,
     pub streams: Vec<serde_json::Value>,
     pub mixer_reads: usize,
+    pub sink_reads: usize,
     services: std::collections::BTreeSet<String>,
     scan: i64,
     scan_read_failed: bool,
@@ -300,17 +301,20 @@ impl Rig {
                 self.mixer_reads += 1;
                 serde_json::to_string(&self.streams).unwrap()
             }
-            ["--format=json", "list", "sinks"] => serde_json::json!([
-                make(
-                    7,
-                    "spk",
-                    "Built-in speakers",
-                    self.output.unwrap_or(48),
-                    self.quiet
-                ),
-                make(9, "usb", "Studio headphones", 72, false)
-            ])
-            .to_string(),
+            ["--format=json", "list", "sinks"] => {
+                self.sink_reads += 1;
+                serde_json::json!([
+                    make(
+                        7,
+                        "spk",
+                        "Built-in speakers",
+                        self.output.unwrap_or(48),
+                        self.quiet
+                    ),
+                    make(9, "usb", "Studio headphones", 72, false)
+                ])
+                .to_string()
+            }
             ["--format=json", "list", "sources"] => serde_json::json!([
                 make(
                     12,
