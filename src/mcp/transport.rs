@@ -202,8 +202,14 @@ impl Endpoint {
             Err(err) => return Err(err),
         }
         private_dir(dir)?;
-        if path.try_exists()? {
-            let old = metadata(&path)?;
+        // A single non-following lookup handles both the usual missing
+        // endpoint and a stale socket. Never follow an existing symlink.
+        let existing = match metadata(&path) {
+            Ok(info) => Some(info),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        if let Some(old) = existing {
             match connect(&path) {
                 Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
                     // Recover from an unclean shutdown, but never unlink an
@@ -419,6 +425,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         symlink(tmp.path(), tmp.path().join("link")).unwrap();
         assert!(Endpoint::bind(tmp.path().join("link/peer")).is_err());
+        let private = tmp.path().join("private");
+        fs::DirBuilder::new().mode(0o700).create(&private).unwrap();
+        let socket = private.join("peer");
+        symlink("missing", &socket).unwrap();
+        assert!(
+            matches!(Endpoint::bind(socket.clone()), Err(e) if e.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert!(socket.is_symlink());
         fs::create_dir(tmp.path().join("public")).unwrap();
         fs::set_permissions(tmp.path().join("public"), fs::Permissions::from_mode(0o755)).unwrap();
         assert!(Endpoint::bind(tmp.path().join("public/peer")).is_err());
