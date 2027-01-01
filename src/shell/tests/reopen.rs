@@ -276,12 +276,25 @@ fn resized_assistant_snap() {
             "expected a half-width snap, got {w} at {half}"
         );
         // Grab GTK's exterior resize margin on the edge facing the center.
+        // Exercise both a constrained drag at the minimum width and a
+        // free resize in the standard 1280-pixel nested test display.
+        let minimum = shell
+            .popup
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .surface
+            .width_request();
         let (grip, dx) = if zone == Zone::Right {
             (x - 2, 216)
         } else {
-            (x + w + 2, -216)
+            (x + w + 2, -192)
         };
         let middle = y + h / 2;
+        // A private pointer can start outside the nested compositor. Its
+        // first event only enters the host surface. Approach the grip from
+        // inside the window so the client receives motion before the press.
+        point(x + w / 2, middle);
         point(grip, middle);
         event(b'b');
         point(grip + dx / 2, middle);
@@ -289,7 +302,17 @@ fn resized_assistant_snap() {
         event(b'u');
         pump(300);
         let narrow = bounds();
-        assert_eq!(narrow, (x + dx.max(0), y, w - dx.abs(), h));
+        let expected = (w - dx.abs()).max(minimum);
+        assert!(
+            expected < w,
+            "fixture needs room to resize the snapped Assistant"
+        );
+        let left = if zone == Zone::Right {
+            x + w - expected
+        } else {
+            x
+        };
+        assert_eq!(narrow, (left, y, expected, h));
         minimize_restore();
         assert_eq!(bounds(), narrow, "{zone:?} taskbar restore");
         click(&shell, "frame-maximize");
