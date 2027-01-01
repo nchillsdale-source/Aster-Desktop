@@ -3,6 +3,71 @@
 //! rollback, so GTK must never tell the drag source to delete its data.
 use super::*;
 use gdk::DragAction;
+use std::rc::Weak;
+
+// Some Wayland backends do not expose the source widget to the destination.
+// Offer a process-local marker alongside the unchanged text/uri-list. It
+// identifies local gestures only, never authorizes a move or exports stamps.
+fn local_marker() -> gtk::TargetEntry {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let name =
+        NAME.get_or_init(|| format!("application/x-lumen-drag-{}", glib::uuid_string_random()));
+    gtk::TargetEntry::new(name, gtk::TargetFlags::empty(), 2)
+}
+
+struct Offer {
+    widget: glib::WeakRef<gtk::Widget>,
+    context: glib::WeakRef<gdk::DragContext>,
+    paths: Vec<PathBuf>,
+    stamps: operations::Cut,
+}
+
+// The source widget owns its offer until drag-end. Neither this lookup
+// nor a late destination callback can keep a source view or its rows alive.
+thread_local! {
+    static DRAGS: RefCell<Vec<Weak<Offer>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn local_offer(source: Option<&gtk::Widget>) -> Option<Weak<Offer>> {
+    DRAGS.with_borrow(|drags| {
+        let mut matches = drags.iter().filter_map(Weak::upgrade).filter(|offer| {
+            offer
+                .widget
+                .upgrade()
+                .is_some_and(|w| source.is_none_or(|source| source == &w))
+        });
+        let offer = matches.next()?;
+        // On a multi-seat display an unidentified source must be unique.
+        matches.next().is_none().then(|| Rc::downgrade(&offer))
+    })
+}
+
+struct Pending {
+    context: glib::WeakRef<gdk::DragContext>,
+    token: gio::Cancellable,
+    source: Option<Weak<Offer>>,
+    dir: PathBuf,
+    stamp: Option<operations::Stamp>,
+    moving: bool,
+}
+
+/// Keep the shared URI decoder and its size limits for every drop. A
+/// missing or reordered local offer must never become an external copy.
+fn bind_rows(
+    source: Option<Weak<Offer>>,
+    paths: Option<Vec<PathBuf>>,
+) -> (Option<Vec<PathBuf>>, Option<operations::Cut>) {
+    let Some(source) = source else {
+        return (paths, None);
+    };
+    let Some(offer) = source
+        .upgrade()
+        .filter(|o| paths.as_ref() == Some(&o.paths))
+    else {
+        return (None, None);
+    };
+    (paths, Some(offer.stamps.clone()))
+}
 
 fn formats() -> [gtk::TargetEntry; 1] {
     [gtk::TargetEntry::new(
@@ -197,7 +262,8 @@ impl Browser {
                 browser.file_press(w, event, &pressed)
             }),
         );
-        let targets = gtk::TargetList::new(&formats());
+        let [uri] = formats();
+        let targets = gtk::TargetList::new(&[uri, local_marker()]);
         widget.connect_motion_notify_event(
             glib::clone!(@weak self as browser, @strong pressed => @default-return glib::Propagation::Proceed, move |w, event| {
                 browser.file_motion(w, event, &pressed, &targets)
@@ -211,28 +277,69 @@ impl Browser {
         widget.connect_unmap(move |_| {
             pressed.take();
         });
-        // A directory monitor can change the selection during a drag.
-        // Snapshot the offered URIs once, while the gesture is starting.
-        let offer = Rc::new(RefCell::new(Vec::new()));
+        // Capture GTK's original order and physical rows once. A refresh
+        // can change both selection and identity while the button is down.
+        let current = Rc::new(RefCell::new(None));
         widget.connect_drag_begin(
-            glib::clone!(@weak self as browser, @strong offer => move |_, _| {
-                let mut uris = offer.borrow_mut();
-                uris.clear();
-                if !browser.trash() {
-                    uris.extend(browser.selected().iter().map(|p| gio::File::for_path(browser.physical(p)).uri()));
-                }
+            glib::clone!(@weak self as browser, @strong current => move |widget, context| {
+                current.take();
+                if browser.trash() { return; }
+                let (paths, stamps) = browser.transfer_rows(&browser.selected());
+                if paths.is_empty() || paths.len() != stamps.len() { return; }
+                let offer = Rc::new(Offer {
+                    widget: widget.downgrade(),
+                    context: context.downgrade(),
+                    paths,
+                    stamps,
+                });
+                DRAGS.with_borrow_mut(|drags| {
+                    drags.retain(|drag| drag.strong_count() != 0);
+                    drags.push(Rc::downgrade(&offer));
+                });
+                current.replace(Some(offer));
             }),
         );
-        widget.connect_drag_data_get(glib::clone!(@strong offer => move |_, _, selection, _, _| {
-            let uris = offer.borrow();
-            if !uris.is_empty() {
+        widget.connect_drag_data_get(glib::clone!(@strong current => move |_, context, selection, info, _| {
+            let Some(offer) = current.borrow().clone().filter(|o| o.context.upgrade().as_ref() == Some(context)) else { return };
+            if info == 2 {
+                selection.set(&selection.target(), 8, b"1");
+            } else {
+                let uris: Vec<_> = offer.paths.iter().map(|p| gio::File::for_path(p).uri()).collect();
                 selection.set_uris(&uris.iter().map(|uri| uri.as_str()).collect::<Vec<_>>());
             }
         }));
-        widget.connect_drag_end(move |_, _| offer.borrow_mut().clear());
+        widget.connect_drag_end(move |_, context| {
+            if current
+                .borrow()
+                .as_ref()
+                .is_some_and(|o| o.context.upgrade().as_ref() == Some(context))
+            {
+                current.take();
+            }
+        });
     }
 
-    fn drop_target(&self, widget: &gtk::Widget, x: i32, y: i32) -> PathBuf {
+    fn drop_target(
+        &self,
+        widget: &gtk::Widget,
+        x: i32,
+        y: i32,
+        side: Option<&Path>,
+    ) -> Option<(PathBuf, Option<operations::Stamp>)> {
+        if let Some(path) = side {
+            if path != self.folder() {
+                // A bookmark may have no corresponding loaded row. Do not
+                // block the GTK thread resolving a volume or network path.
+                return Some(
+                    self.visible_entry(path)
+                        .filter(|entry| entry.folder)
+                        .map_or_else(
+                            || (path.to_owned(), None),
+                            |entry| (self.physical(path), Some(entry.stamp)),
+                        ),
+                );
+            }
+        }
         let view = &self.view;
         let row = if widget.is::<gtk::TreeView>() {
             let (x, y) = view.table.convert_widget_to_bin_window_coords(x, y);
@@ -243,10 +350,17 @@ impl Browser {
         } else {
             None
         };
-        row.as_ref()
+        if let Some(entry) = row
+            .as_ref()
             .and_then(|row| self.entry_at(row))
             .filter(|entry| entry.folder)
-            .map_or_else(|| self.folder(), |entry| entry.path.clone())
+        {
+            return Some((self.physical(&entry.path), Some(entry.stamp)));
+        }
+        Some((
+            self.physical(&self.folder()),
+            Some(self.listing.borrow().folder_stamp?),
+        ))
     }
 
     pub(super) fn accept_drop(
@@ -262,35 +376,99 @@ impl Browser {
         // Requesting data is asynchronous. A re-sort, monitor refresh or
         // tab change must not redirect the files to a different row.
         let pending = Rc::new(RefCell::new(None));
+        let marker = gtk::TargetList::new(&[local_marker()]);
         widget.connect_drag_drop(glib::clone!(@weak self as browser, @strong pending => @default-return false, move |w, context, x, y, time| {
             let Some(target) = w.drag_dest_find_target(context, None) else { return false };
             let moving = context.selected_action() == DragAction::MOVE;
-            if moving && !context.drag_get_source_widget().is_some_and(|source| {
+            let source_widget = context.drag_get_source_widget().filter(|source| {
                 matches!(source.widget_name().as_str(), "lumen-list" | "lumen-icons")
-            }) {
+            });
+            if moving && source_widget.is_none() {
                 browser.notice("Drop to copy, or use Cut and Paste to move files.");
                 return false;
             }
-            let dest = side.clone().unwrap_or_else(|| browser.physical(&browser.drop_target(w.as_ref(), x, y)));
-            if browser.operations.busy() || dest.starts_with(operations::trash_root()) {
+            let source = if source_widget.is_some() || w.drag_dest_find_target(context, Some(&marker)).is_some() {
+                let Some(offer) = local_offer(source_widget.as_ref()) else {
+                    browser.notice(tr("Selection changed. Refresh the folder and try again."));
+                    return false;
+                };
+                Some(offer)
+            } else {
+                None
+            };
+            let Some((dir, stamp)) = browser.drop_target(w.as_ref(), x, y, side.as_deref()) else {
+                browser.notice(tr("The destination changed. Choose the folder again."));
+                return false;
+            };
+            if browser.operations.busy() || dir.starts_with(operations::trash_root()) {
                 browser.notice("Choose a writable folder after the current operation finishes.");
                 return false;
             }
-            let Some(token) = browser.operations.begin_read(&dest) else { return false };
-            pending.replace(Some((context.downgrade(), token, dest, moving)));
+            let Some(token) = browser.operations.begin_read(&dir) else { return false };
+            pending.replace(Some(Pending {context: context.downgrade(), token, source, dir, stamp, moving}));
             w.drag_get_data(context, &target, time);
             true
         }));
         widget.connect_drag_data_received(glib::clone!(@weak self as browser => move |_, context, _, _, data, _, time| {
             // A late reply after cancellation must not consume a newer drag.
-            if !pending.borrow().as_ref().is_some_and(|(saved, _, _, _)| saved.upgrade().as_ref() == Some(context)) {
+            if !pending.borrow().as_ref().is_some_and(|p| p.context.upgrade().as_ref() == Some(context)) {
                 context.drag_finish(false, false, time);
                 return;
             }
-            let accepted = pending.take().is_some_and(|(_, token, dest, moving)| {
-                !browser.closed.get() && browser.operations.receive_drop(token, operations::drop_paths(data), dest, moving)
+            let accepted = pending.take().is_some_and(|p| {
+                let (paths, sources) = bind_rows(p.source, operations::drop_paths(data));
+                !browser.closed.get() && browser.operations.receive_drop(p.token, paths, p.dir, p.moving, sources, p.stamp)
             });
             context.drag_finish(accepted, false, time);
         }));
     }
+}
+
+#[test]
+fn internal_drop_requires_the_original_order_and_live_offer() {
+    use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt};
+    let dir = tempfile::tempdir().unwrap();
+    let paths = vec![
+        dir.path().join("z #?.txt"),
+        dir.path().join(OsStr::from_bytes(b"a-\xff")),
+    ];
+    let stamps = paths
+        .iter()
+        .map(|path| {
+            fs::write(path, "file").unwrap();
+            (
+                path.clone(),
+                operations::Stamp::new(&fs::symlink_metadata(path).unwrap()),
+            )
+        })
+        .collect();
+    let offer = Rc::new(Offer {
+        widget: glib::WeakRef::new(),
+        context: glib::WeakRef::new(),
+        paths: paths.clone(),
+        stamps,
+    });
+    let source = Rc::downgrade(&offer);
+    let roundtrip: Vec<_> = paths
+        .iter()
+        .map(|path| {
+            let uri = gio::File::for_path(path).uri();
+            model::local_uri(&uri).unwrap()
+        })
+        .collect();
+    assert_eq!(roundtrip, paths);
+    assert_eq!(
+        bind_rows(Some(source.clone()), Some(roundtrip)),
+        (Some(paths.clone()), Some(offer.stamps.clone()))
+    );
+    let mut reversed = paths.clone();
+    reversed.reverse();
+    assert_eq!(
+        bind_rows(Some(source.clone()), Some(reversed)),
+        (None, None)
+    );
+    assert_eq!(bind_rows(Some(source.clone()), None), (None, None));
+    drop(offer);
+    assert_eq!(bind_rows(Some(source), Some(paths.clone())), (None, None));
+    assert_eq!(bind_rows(None, Some(paths.clone())), (Some(paths), None));
 }
