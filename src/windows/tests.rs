@@ -25,11 +25,12 @@ fn captions_keep_window_names_on_one_line_without_direction_overrides() {
 }
 
 #[test]
-fn placement_notifies_panel_and_wallpaper_without_rebuilding_tasks() {
+fn ordinary_placement_only_notifies_panel_while_fullscreen_reaches_wallpaper() {
     use super::Change;
     let windows = Windows::new(false);
     let coverage = Rc::new(Cell::new(0));
     let tasks = Rc::new(Cell::new(0));
+    let fullscreen = Rc::new(Cell::new(0));
     let added = Rc::new(Cell::new(0));
     windows.connect_changed(glib::clone!(@weak windows, @strong coverage, @strong added => move || {
         if coverage.get() == 0 {
@@ -39,10 +40,18 @@ fn placement_notifies_panel_and_wallpaper_without_rebuilding_tasks() {
     }));
     windows
         .connect_tasks_changed(glib::clone!(@strong tasks => move || tasks.set(tasks.get() + 1)));
-    windows.notify(Change::Coverage);
-    assert_eq!((coverage.get(), tasks.get(), added.get()), (1, 0, 0));
+    windows.connect_fullscreen_changed(
+        glib::clone!(@strong fullscreen => move || fullscreen.set(fullscreen.get() + 1)),
+    );
+    for _ in 0..240 {
+        windows.notify(Change::Coverage);
+    }
+    assert_eq!((coverage.get(), tasks.get(), added.get()), (240, 0, 239));
+    assert_eq!(fullscreen.get(), 0);
+    windows.notify(Change::Fullscreen);
+    assert_eq!((coverage.get(), tasks.get(), fullscreen.get()), (241, 0, 1));
     windows.notify(Change::Tasks);
-    assert_eq!((coverage.get(), tasks.get(), added.get()), (2, 1, 1));
+    assert_eq!((coverage.get(), tasks.get(), fullscreen.get()), (242, 1, 2));
 }
 
 #[test]
@@ -73,14 +82,24 @@ fn placement_updates_keep_task_storage_and_notify_coverage() {
         assert_eq!(snapshot[0].title.as_ptr(), title);
         assert_eq!(snapshot[0].outputs.as_ptr(), outputs);
     }
-    // Changing only the connector affects both panel overlap and playback.
+    // A normal window moving between screens cannot pause playback.
     live[0].outputs[0].connector = Some("HDMI-1".into());
     assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Coverage);
     live[0].maximized = true;
     assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Coverage);
     for fullscreen in [true, false] {
         live[0].fullscreen = fullscreen;
-        assert_eq!(sync_snapshot(&mut snapshot, live.iter()), Change::Coverage);
+        assert_eq!(
+            sync_snapshot(&mut snapshot, live.iter()),
+            Change::Fullscreen
+        );
+        if fullscreen {
+            live[0].outputs[0].connector = Some("DP-1".into());
+            assert_eq!(
+                sync_snapshot(&mut snapshot, live.iter()),
+                Change::Fullscreen
+            );
+        }
         assert_eq!(snapshot, live);
     }
     live[0].minimized = true;
