@@ -1,7 +1,7 @@
 //! The selection is inspected off GTK's main thread. The MIME label is a
 //! display hint. It never selects an executable or relaxes decoder limits.
 use super::{decode, process, Cancel, Result};
-use crate::lumen::{icons::Icon, operations};
+use crate::lumen::{icons::Icon, model::clean, operations};
 use std::{
     ffi::CString,
     fs::{self, File},
@@ -103,10 +103,6 @@ fn ordinary(file: &File) -> bool {
             | libc::BPF_FS_MAGIC
             | libc::DEVPTS_SUPER_MAGIC
     )
-}
-
-fn clean(s: &str) -> String {
-    crate::lumen::model::display(Path::new(s))
 }
 
 fn folder(item: &mut Item, file: &File, cancel: &Cancel) -> Result<()> {
