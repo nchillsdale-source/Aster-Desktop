@@ -99,7 +99,7 @@ impl Preferences {
 }
 
 impl Launcher {
-    pub(crate) fn apps(&self) -> Rc<Vec<App>> {
+    pub(crate) fn apps(&self) -> Rc<super::Apps> {
         self.catalog.snapshot()
     }
 
@@ -125,7 +125,7 @@ impl Launcher {
         if pinned == self.pinned(id) {
             return true;
         }
-        if pinned && !self.apps().iter().any(|app| app.id == id) {
+        if pinned && self.apps().by_id(id).is_none() {
             return false;
         }
         self.edit(|prefs| prefs.change_pin(id, pinned));
