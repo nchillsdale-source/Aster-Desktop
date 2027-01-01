@@ -3,97 +3,89 @@
 use super::*;
 use catalog::{Group, GROUPS};
 
+// Keep the group title and its three links within a comfortable reading
+// distance on ultrawide monitors. The sidebar and search results use this
+// same column. Only the natural width changes, so restoring a small window
+// from maximized never inherits a minimum width from the previous layout.
+mod column {
+    use gtk::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct Layout;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Layout {
+        const NAME: &'static str = "AsterSettingsBody";
+        type Type = super::Body;
+        type ParentType = gtk::Box;
+    }
+    impl ObjectImpl for Layout {}
+    impl ContainerImpl for Layout {}
+    impl BoxImpl for Layout {}
+    impl WidgetImpl for Layout {
+        fn preferred_width(&self) -> (i32, i32) {
+            let (min, _) = self.parent_preferred_width();
+            (min, min.max(crate::accessibility::font_pixels(1560)))
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct Body(ObjectSubclass<column::Layout>)
+        @extends gtk::Box, gtk::Container, gtk::Widget,
+        @implements gtk::Buildable, gtk::Orientable;
+}
+
+pub(super) fn body() -> gtk::Box {
+    let body = glib::Object::new::<Body>();
+    body.set_orientation(gtk::Orientation::Vertical);
+    body.set_halign(gtk::Align::Center);
+    body.upcast()
+}
+
 pub(super) struct SavedInput {
     entry: glib::WeakRef<gtk::Entry>,
     anchor: i32,
     cursor: i32,
 }
 
-/// Reflow the seven existing cards in place. Rebuilding every link on
-/// every breakpoint discarded the current tab stop and scroll position.
+/// A category keeps one position in the list at every window size.
+/// Reflow its existing links in reading order without replacing focused
+/// buttons or rebuilding Settings while the user drags a window edge.
 pub(super) struct Index {
+    body: gtk::Box,
+    cards: Vec<Card>,
+}
+
+struct Card {
+    root: gtk::Box,
     grid: gtk::Grid,
-    left: gtk::Box,
-    cards: Vec<(gtk::Box, gtk::Box)>,
+    links: Vec<gtk::Button>,
 }
 
 impl Index {
     fn compact(&self, compact: bool) {
-        // Keep both text lines and the full target on short screens.
-        let gap = if compact { 5 } else { 9 };
-        self.grid.set_row_spacing(gap);
-        self.left.set_spacing(gap as i32);
-        for (_, links) in self.cards.iter().take(self.cards.len() - 1) {
-            links.set_spacing(if compact { 0 } else { 1 });
+        self.body.set_spacing(if compact { 5 } else { 9 });
+        for card in &self.cards {
+            card.grid.set_row_spacing(if compact { 0 } else { 1 });
         }
     }
 
     fn arrange(&self, columns: i32) {
-        // The left column's most useful split is 9 + 3 links. The other
-        // columns break at 4 + 6 and 5 + 5. One vertical box keeps GTK
-        // from expanding all three columns to the longest group.
-        let wide = columns == 3;
-        let focused = self
-            .grid
-            .toplevel()
-            .and_then(|w| w.downcast::<gtk::Window>().ok())
-            .and_then(|window| window.focused_widget())
-            .filter(|w| w.is_ancestor(&self.grid));
-        if wide && self.left.parent().is_none() {
-            self.grid.attach(&self.left, 0, 0, 1, 2);
-            self.left.show();
-        }
-        for (i, (card, links)) in self.cards.iter().enumerate() {
-            if matches!(GROUPS[i].id, "desktop" | "connections") {
-                if wide {
-                    if card.parent().is_none_or(|p| p != self.left) {
-                        if card.parent().is_some() {
-                            self.grid.remove(card);
-                        }
-                        self.left.pack_start(card, true, true, 0);
-                    }
-                    continue;
-                }
-                if card.parent().is_some_and(|p| p == self.left) {
-                    self.left.remove(card);
-                }
-            }
-            let (col, row) = match (wide, GROUPS[i].id) {
-                (true, "input") => (2, 0),
-                _ => (i as i32 % columns, i as i32 / columns),
-            };
-            let last = i == self.cards.len() - 1;
-            let span = if last && col == 0 { columns } else { 1 };
-            if last {
-                // Only the common system row runs horizontally on wide screens.
-                let across = columns == 3;
-                card.set_orientation(if across {
-                    gtk::Orientation::Horizontal
-                } else {
-                    gtk::Orientation::Vertical
-                });
-                links.set_hexpand(across);
-                links.set_orientation(if across {
-                    gtk::Orientation::Horizontal
-                } else {
-                    gtk::Orientation::Vertical
-                });
-                links.set_spacing(if across { 7 } else { 1 });
-                links.set_homogeneous(across);
-            }
-            if card.parent().is_none() {
-                self.grid.attach(card, col, row, span, 1);
+        let columns = columns.clamp(1, 3);
+        for card in &self.cards {
+            card.root.set_orientation(if columns == 3 {
+                gtk::Orientation::Horizontal
             } else {
-                self.grid.child_set_property(card, "left-attach", &col);
-                self.grid.child_set_property(card, "top-attach", &row);
-                self.grid.child_set_property(card, "width", &span);
+                gtk::Orientation::Vertical
+            });
+            for (i, link) in card.links.iter().enumerate() {
+                let i = i as i32;
+                card.grid
+                    .child_set_property(link, "left-attach", &(i % columns));
+                card.grid
+                    .child_set_property(link, "top-attach", &(i / columns));
             }
-        }
-        if !wide && self.left.parent().is_some() {
-            self.grid.remove(&self.left);
-        }
-        if let Some(target) = focused.filter(|w| w.is_mapped() && !w.is_focus()) {
-            target.grab_focus();
         }
     }
 }
@@ -301,26 +293,26 @@ impl Browser {
         // On Home, pair the caption and its summary using the fonts' own
         // line spacing. Keep the extra space between separate hit targets.
         let text = ui::vbox(if matches!(mode, Link::Index) { 0 } else { 3 });
-        // Compact sidebar aliases keep long page names legible. Search,
-        // headings and accessible names retain the complete destination.
-        let title = match (&mode, item.section) {
-            (Link::Side, Windows) => "Windows",
-            (Link::Side, Effects) => "Effects",
-            (Link::Side, Compatibility) => "Compatibility",
-            (Link::Side, Updates) => "Updates",
-            _ => item.label,
-        };
-        let caption = ui::label(tr(title), "settings-caption");
+        let visible = mode.caption(item);
+        let caption = ui::label(visible, "settings-caption");
         caption.set_ellipsize(pango::EllipsizeMode::End);
         text.add(&caption);
         let selected = self.selected.get().is_some_and(|p| p.id == item.id);
         if let Some(info) = row.accessible() {
-            info.set_name(tr(item.label));
-            info.set_description(if selected {
+            // Keep the spoken command identical to the label on screen.
+            // A short sidebar name still describes its full destination.
+            info.set_name(visible);
+            let detail = if selected {
                 tr("Current Settings Page")
             } else {
                 tr(item.summary)
-            });
+            };
+            let title = tr(item.label);
+            if visible == title {
+                info.set_description(detail);
+            } else {
+                info.set_description(&format!("{title} · {detail}"));
+            }
         }
         match mode {
             Link::Side => {
@@ -332,16 +324,24 @@ impl Browser {
             }
             Link::Index | Link::Result => {
                 row.set_tooltip_text(Some(tr(item.summary)));
-                // The System group shares one row on wide screens. Keep
-                // complete descriptions in search, tooltips and AT-SPI.
-                let caption = match (&mode, item.section) {
-                    (Link::Index, Help) => "Guide and setup",
-                    (Link::Index, System) => "Tasks and graphs",
-                    (Link::Index, Updates) => "RPM and Safe Mode",
-                    _ => item.summary,
+                // Retain complete descriptions in search, tooltips and AT-SPI.
+                let description = if matches!(mode, Link::Index) {
+                    item.index_summary()
+                } else {
+                    item.summary
                 };
-                let summary = ui::label(tr(caption), "pref-help");
+                let summary = ui::label(tr(description), "pref-help");
                 summary.set_ellipsize(pango::EllipsizeMode::End);
+                // Keep both lines and the 33 px compact target. Noto Sans
+                // includes generous leading above and below each single-line
+                // label. Trim only that leading, preserving the user's font
+                // size and allowing all links to grow at larger text sizes.
+                if matches!(mode, Link::Index) {
+                    let metrics = pango::AttrList::new();
+                    metrics.insert(pango::AttrFloat::new_line_height(0.88));
+                    caption.set_attributes(Some(&metrics));
+                    summary.set_attributes(Some(&metrics));
+                }
                 text.add(&summary);
             }
         }
@@ -384,49 +384,42 @@ impl Browser {
     /// All destinations are one click away at Home and have no observers.
     pub(super) fn index(self: &Rc<Self>) {
         self.detail.set_widget_name("settings-page-home");
-        let grid = gtk::Grid::new();
+        let body = ui::vbox(9);
+        body.set_margin_end(10);
+        body.set_valign(gtk::Align::Start);
+        let headings = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         let mut cards = Vec::with_capacity(GROUPS.len());
-        grid.set_column_homogeneous(true);
-        grid.set_column_spacing(14);
-        grid.set_row_spacing(9);
-        grid.set_margin_end(10);
-        grid.set_valign(gtk::Align::Start);
-        for (i, group) in GROUPS.iter().enumerate() {
-            let card = ui::vbox(1);
-            card.style_context().add_class("settings-card");
+        for (i, group) in catalog::groups() {
+            let root = ui::vbox(1);
+            root.set_widget_name(&format!("settings-card-{}", group.id));
+            root.style_context().add_class("settings-card");
             let title = ui::hbox(10);
+            title.set_valign(gtk::Align::Start);
             title.style_context().add_class("index-title");
             title.add(&ui::icon(group.icon, 20));
             title.add(&ui::label(tr(group.label), "index-group"));
-            card.add(&title);
-            let list = ui::vbox(1);
-            let mut entries = ENTRIES.iter().filter(|e| e.group == i);
-            if group.id == "system" {
-                // Pairs stay vertical on small screens. Across the bottom
-                // they make three readable columns instead of six clipped
-                // labels, preserving keyboard order and accessible text.
-                while let Some(first) = entries.next() {
-                    let pair = ui::vbox(0);
-                    pair.add(&self.link(first, Link::Index));
-                    if let Some(second) = entries.next() {
-                        pair.add(&self.link(second, Link::Index));
-                    }
-                    list.add(&pair);
-                }
-            } else {
-                for item in entries {
-                    list.add(&self.link(item, Link::Index));
-                }
-            }
-            card.add(&list);
-            cards.push((card, list));
+            headings.add_widget(&title);
+            root.add(&title);
+            let grid = gtk::Grid::new();
+            grid.set_column_homogeneous(true);
+            grid.set_column_spacing(7);
+            grid.set_row_spacing(1);
+            let links = Link::Index
+                .pages(i)
+                .into_iter()
+                .enumerate()
+                .map(|(row, item)| {
+                    let button = self.link(item, Link::Index);
+                    grid.attach(&button, 0, row as i32, 1, 1);
+                    button
+                })
+                .collect();
+            root.pack_start(&grid, true, true, 0);
+            body.add(&root);
+            cards.push(Card { root, grid, links });
         }
-        let view = ui::scroll(&grid);
-        let index = Index {
-            grid,
-            left: ui::vbox(9),
-            cards,
-        };
+        let view = ui::scroll(&body);
+        let index = Index { body, cards };
         index.arrange(self.columns.get() as i32);
         self.home.replace(Some(index));
         view.set_widget_name("settings-index");
@@ -462,9 +455,9 @@ impl Browser {
     /// keyboard user can browse every group without probing any hardware.
     pub(super) fn sections(self: &Rc<Self>) {
         clear(&self.navigation);
-        for (i, group) in GROUPS.iter().enumerate() {
+        for (i, group) in catalog::groups() {
             let expanded = self.expanded.get() == i;
-            let row = self.group_button(group, expanded);
+            let row = Self::group_button(group, expanded);
             if self.selected.get().is_some_and(|item| item.group == i) {
                 row.style_context().add_class("selected-group");
             }
@@ -479,7 +472,7 @@ impl Browser {
             }));
             self.navigation.add(&row);
             if expanded {
-                for item in ENTRIES.iter().filter(|e| e.group == i) {
+                for item in Link::Side.pages(i) {
                     self.navigation.add(&self.link(item, Link::Side));
                 }
             }
@@ -489,7 +482,7 @@ impl Browser {
         }
     }
 
-    fn group_button(&self, group: &Group, expanded: bool) -> gtk::Button {
+    fn group_button(group: &Group, expanded: bool) -> gtk::Button {
         let row = gtk::Button::new();
         row.set_widget_name(&format!("settings-group-{}", group.id));
         row.style_context().add_class("settings-category");
@@ -527,6 +520,10 @@ impl Browser {
         if text.trim().is_empty() {
             self.stack.set_visible_child_name("page");
             return;
+        }
+        // A cached editor must not remap an abandoned picker on Back.
+        if let Some(picker) = ui::picker::actions(&self.detail) {
+            picker.activate_action("cancel", None);
         }
         let entries = catalog::results(text);
         let count = match entries.len() {
@@ -583,4 +580,23 @@ enum Link {
     Side,
     Index,
     Result,
+}
+
+impl Link {
+    /// Sort by exactly the name shown. For example, the sidebar shortens
+    /// App Compatibility to Compatibility. IDs and full names stay intact
+    /// for links, screen readers, search and navigation history.
+    fn caption(&self, item: &Entry) -> &'static str {
+        tr(if matches!(self, Self::Side) {
+            item.sidebar_label()
+        } else {
+            item.label
+        })
+    }
+
+    fn pages(&self, group: usize) -> Vec<&'static Entry> {
+        let mut pages: Vec<_> = ENTRIES.iter().filter(|e| e.group == group).collect();
+        pages.sort_by_cached_key(|item| catalog::alphabetic_key(self.caption(item)));
+        pages
+    }
 }
