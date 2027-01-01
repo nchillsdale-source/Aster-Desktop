@@ -241,7 +241,7 @@ impl Page {
                 .enumerate()
                 .filter(|(_, v)| v.on)
                 .map(|(index, v)| {
-                    let (w, h) = d.layout.outputs[index].logical(*v);
+                    let (w, h) = v.logical();
                     Rect {
                         index,
                         x: v.x,
