@@ -119,6 +119,8 @@ fn preview_is_exact_bounded_plain_text() {
     assert!(preview(too_long.as_bytes()).unwrap_err().contains("16 KiB"));
     assert!(overview(root).files.is_empty());
     assert!(preview(b"hello\0there").is_err());
+    assert!(preview(b"replace\rthis").is_err());
+    assert!(preview("draft\u{202e}txt.exe".as_bytes()).is_err());
     assert!(preview(b"\x1b[2J").is_err());
     assert!(preview(b"\xfe\xff").is_err());
     for example in [
@@ -156,6 +158,21 @@ fn root_ancestors_children_hardlinks_and_special_files_cannot_escape() {
     fs::write(root.join("main.rs"), "visible").unwrap();
     assert!(attachment(&alias, "main.rs").is_err());
     assert_eq!(attachment(&root, "main.rs").unwrap(), "visible");
+}
+
+#[test]
+fn replacing_a_name_cannot_redirect_a_pinned_read() {
+    let sandbox = tempdir().unwrap();
+    let root = files::project(sandbox.path()).unwrap();
+    let path = sandbox.path().join("main.rs");
+    fs::write(&path, "inspected").unwrap();
+    let pinned = files::pin(Some(&root), "main.rs".as_ref()).unwrap();
+    fs::rename(&path, sandbox.path().join("saved.rs")).unwrap();
+    fs::write(&path, "replacement").unwrap();
+    let info = pinned.metadata().unwrap();
+    let (text, _) = files::read_pinned(&pinned, &info).unwrap();
+    assert_eq!(text, "inspected");
+    assert_eq!(files::read(&root, "main.rs").unwrap(), "replacement");
 }
 
 #[test]
