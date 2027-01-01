@@ -7,11 +7,15 @@ use super::{
 };
 use crate::lumen::operations::{self, Stamp};
 use std::{
+    ffi::{CStr, CString},
     fs::{self, File, OpenOptions, Permissions},
     io::{ErrorKind, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        unix::{
+            ffi::OsStrExt,
+            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        },
     },
     path::{Path, PathBuf},
 };
@@ -88,6 +92,24 @@ fn encode(image: &Image, kind: Format) -> Result<Vec<u8>> {
     .map_err(|_| "The image encoder is unavailable. Try a different format.")
 }
 
+// With an extended POSIX ACL, the group mode bits describe a mask. Applying
+// them to a different inode could grant access to the entire owning group.
+// Only replace when both files demonstrably use simple mode permissions.
+const ACCESS_ACL: &CStr = c"system.posix_acl_access";
+
+fn require_simple_mode(size: libc::ssize_t) -> Result<()> {
+    if size < 0
+        && matches!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ENODATA | libc::EOPNOTSUPP)
+        )
+    {
+        Ok(())
+    } else {
+        Err(COPY)
+    }
+}
+
 fn original_mode(target: &Path, expected: Stamp) -> Result<(u32, u32)> {
     let meta = fs::symlink_metadata(target).map_err(|_| CHANGED)?;
     if !meta.is_file() || Stamp::new(&meta) != expected {
@@ -98,6 +120,12 @@ fn original_mode(target: &Path, expected: Stamp) -> Result<(u32, u32)> {
     if meta.nlink() != 1 || meta.mode() & 0o7200 != 0o200 || meta.uid() != rust_uid() {
         return Err(COPY);
     }
+    let path = CString::new(target.as_os_str().as_bytes()).map_err(|_| COPY)?;
+    // SAFETY: Both strings live through the call. A zero-length query
+    // reads no value bytes, and lgetxattr never follows a final symlink.
+    require_simple_mode(unsafe {
+        libc::lgetxattr(path.as_ptr(), ACCESS_ACL.as_ptr(), std::ptr::null_mut(), 0)
+    })?;
     Ok((meta.mode() & 0o777, meta.gid()))
 }
 
@@ -252,6 +280,17 @@ fn publish(
         if output.metadata().map_err(|_| WRITE)?.gid() != group {
             return Err(COPY);
         }
+        // A directory's default ACL may have been inherited at creation.
+        // SAFETY: Query the open file we are about to chmod, with a
+        // static attribute name and a zero-length output buffer.
+        require_simple_mode(unsafe {
+            libc::fgetxattr(
+                output.as_raw_fd(),
+                ACCESS_ACL.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+            )
+        })?;
         output
             .set_permissions(Permissions::from_mode(mode))
             .map_err(|_| WRITE)?;
@@ -368,6 +407,65 @@ mod tests {
         assert!(!dir.path().join("escape.png").exists());
         assert_eq!(fs::read(output).unwrap(), first);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn replacement_preserves_original_when_either_inode_has_an_access_acl() {
+        // Linux POSIX ACL v2. The owning group has no access, but the
+        // named reader's mask makes the file's mode bits look like 0640.
+        let mut acl = 2_u32.to_le_bytes().to_vec();
+        for (tag, perm, id) in [
+            (1_u16, 6_u16, u32::MAX),
+            (2, 4, 12345),
+            (4, 0, u32::MAX),
+            (16, 4, u32::MAX),
+            (32, 0, u32::MAX),
+        ] {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(perm.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        let set_acl = |path: &Path, name: &CStr| {
+            let path = CString::new(path.as_os_str().as_bytes()).unwrap();
+            // SAFETY: Both strings and the ACL bytes outlive the syscall.
+            let result = unsafe {
+                libc::setxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    acl.as_ptr().cast(),
+                    acl.len(),
+                    0,
+                )
+            };
+            let error = std::io::Error::last_os_error();
+            if result < 0 && error.raw_os_error() == Some(libc::EOPNOTSUPP) {
+                return false;
+            }
+            assert_eq!(result, 0, "{error}");
+            true
+        };
+        for inherited in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("photo.png");
+            fs::write(&path, b"keep me").unwrap();
+            fs::set_permissions(&path, Permissions::from_mode(0o640)).unwrap();
+            let supported = if inherited {
+                set_acl(dir.path(), c"system.posix_acl_default")
+            } else {
+                set_acl(&path, ACCESS_ACL)
+            };
+            if !supported {
+                return;
+            }
+            let meta = fs::metadata(&path).unwrap();
+            assert_eq!(meta.mode() & 0o777, 0o640);
+            let stamp = Stamp::new(&meta);
+            let result = publish(&path, Some(stamp), &Cancel::default(), |_| Ok(vec![1]));
+            assert_eq!(result, Err(COPY));
+            assert_eq!(Stamp::new(&fs::metadata(&path).unwrap()), stamp);
+            assert_eq!(fs::read(&path).unwrap(), b"keep me");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]
