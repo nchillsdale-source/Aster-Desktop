@@ -12,7 +12,7 @@ use super::{empty, icon, label, list_in, panel, row, Axis, Row};
 use crate::{
     config,
     locale::tr,
-    ui::{accessible_name, icon_button},
+    ui::{accessible_name, icon_button, preferences::Observers},
 };
 use gtk::prelude::*;
 use history::{Clip, History, PNG_LIMIT, TEXT_LIMIT};
@@ -35,6 +35,8 @@ pub(super) struct Session {
     listener: Cell<Option<glib::SignalHandlerId>>,
     history: RefCell<History>,
     paused: Cell<bool>,
+    save_failed: Cell<bool>,
+    editors: Observers,
     generation: Cell<u64>,
     view: RefCell<Weak<View>>,
 }
@@ -56,6 +58,8 @@ impl Session {
             listener: Cell::default(),
             history: RefCell::default(),
             paused: Cell::new(live && config::load::<Preferences>("tray").paused),
+            save_failed: Cell::default(),
+            editors: Observers::default(),
             generation: Cell::new(0),
             view: RefCell::default(),
         });
@@ -134,10 +138,19 @@ impl Session {
 
     /// Both the tray and Settings pause the same listener. Invalidate any
     /// in-flight read before it can retain a copy made during a pause.
-    fn set_paused(&self, paused: bool) -> bool {
+    fn set_paused(&self, paused: bool) {
+        if paused == self.paused.get() {
+            return;
+        }
         self.invalidate();
         self.paused.set(paused);
-        self.board.is_none() || config::save("tray", &Preferences { paused }).is_ok()
+        self.save_failed
+            .set(self.board.is_some() && config::save("tray", &Preferences { paused }).is_err());
+        self.editors.notify();
+        let view = self.view.borrow().upgrade();
+        if let Some(view) = view.filter(|v| v.search.is_mapped()) {
+            view.render();
+        }
     }
 
     /// This page deliberately omits clipboard contents. Opening Settings
@@ -154,31 +167,29 @@ impl Session {
             tr("Aster keeps up to 24 text or image copies in memory. Turn history off to stop collecting new items. Existing copies stay until you clear them or quit Aster."),
             "pref-help",
         ));
-        let status = ui::paragraph("", "warning");
+        let status = ui::paragraph(
+            tr("Could not save. This setting applies until exit."),
+            "warning",
+        );
         status.set_no_show_all(true);
         root.add(&status);
-        // Minimized Settings keeps this exact widget. While it is hidden
-        // the tray can change capture in either direction. Reflect that
-        // decision when the page returns, without saving again or dropping
-        // a clipboard transfer that is already in flight.
-        capture.connect_map(
-            glib::clone!(@weak self as session, @weak status => move |button| {
-            let recording = !session.paused.get();
-            if button.is_active() != recording {
-                    status.hide();
-                    button.set_active(recording);
+        // A Settings window behind the tray can still be mapped. Keep
+        // both surfaces current and synchronize hidden forms on remap.
+        self.editors.observe(
+            &capture,
+            glib::clone!(@weak self as session, @weak capture, @weak status => move || {
+                let recording = !session.paused.get();
+                if capture.is_active() != recording {
+                    capture.set_active(recording);
                 }
+                status.set_visible(session.save_failed.get());
             }),
         );
-        capture.connect_toggled(
-            glib::clone!(@weak self as session, @weak status => move |button| {
-                let paused = !button.is_active();
-                if !button.is_mapped() || paused == session.paused.get() { return; }
-                let saved = session.set_paused(paused);
-                status.set_text(tr("Could not save. This setting applies until exit."));
-                status.set_visible(!saved);
-            }),
-        );
+        capture.connect_toggled(glib::clone!(@weak self as session => move |button| {
+            if button.is_mapped() {
+                session.set_paused(!button.is_active());
+            }
+        }));
         root.upcast()
     }
 
@@ -365,20 +376,18 @@ impl View {
         self.pause
             .connect_clicked(glib::clone!(@weak self as view => move |button| {
                 if !button.is_mapped() { return; }
-                let paused = !view.session.paused.get();
-                let saved = view.session.set_paused(paused);
-                view.render();
-                if !saved {
-                    view.status.set_text(tr("Setting applies until exit"));
-                }
+                view.session.set_paused(!view.session.paused.get());
             }));
         self.clear
             .connect_clicked(glib::clone!(@weak self as view => move |button| {
                 if !button.is_mapped() || !button.is_sensitive() { return; }
                 view.session.invalidate();
                 view.session.history.borrow_mut().items.clear();
-                view.search.set_text("");
-                view.render();
+                if view.search.text().is_empty() {
+                    view.render();
+                } else {
+                    view.search.set_text(""); // changed renders the empty history
+                }
                 view.search.grab_focus();
             }));
     }
@@ -425,7 +434,11 @@ impl View {
         self.pause.set_image(Some(&icon(glyph, 16)));
         self.pause.set_tooltip_text(Some(tr(tip)));
         accessible_name(&self.pause, tr(tip));
-        self.status.set_text(tr(status));
+        self.status.set_text(tr(if self.session.save_failed.get() {
+            "Setting applies until exit"
+        } else {
+            status
+        }));
         let history = self.session.history.borrow();
         self.clear.set_sensitive(!history.items.is_empty());
         self.count.set_text(&history.items.len().to_string());
@@ -575,7 +588,23 @@ async fn show_klipper() -> Result<glib::Variant, glib::Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::preferred_target;
+    use super::{preferred_target, Session};
+
+    #[test]
+    fn reflecting_a_history_toggle_does_not_cancel_a_later_transfer() {
+        let session = Session::new(false);
+        let before = session.generation.get();
+        session.set_paused(true);
+        let paused = session.generation.get();
+        assert_ne!(before, paused);
+        session.set_paused(true);
+        assert_eq!(paused, session.generation.get());
+        session.set_paused(false);
+        let transfer = session.invalidate();
+        session.set_paused(false);
+        assert_eq!(transfer, session.generation.get());
+        assert!(!session.paused.get() && !session.save_failed.get());
+    }
 
     #[test]
     fn sensitive_target_beats_even_a_preferred_file_or_text_offer() {
