@@ -25,6 +25,7 @@ pub(super) struct View {
     pub list: Cell<Option<Kind>>,
     status: gtk::Label,
     alerts: gtk::Box,
+    pending_refresh: Cell<bool>,
 }
 
 fn icon(symbol: &str, hint: &str, id: &str) -> gtk::Button {
@@ -90,6 +91,7 @@ impl View {
             list: Cell::new(None),
             status: ui::paragraph("", "warning"),
             alerts: ui::vbox(5),
+            pending_refresh: Cell::new(false),
         });
         view.navigation(&main);
         main.add(
@@ -106,7 +108,11 @@ impl View {
         store.open.replace(Rc::downgrade(&view));
         // The scroll viewport anchors the view's lifetime. All button
         // closures below are weak, including callbacks on transient editors.
-        root.connect_map(move |_| view.update(false, false));
+        root.connect_map(move |_| {
+            if view.pending_refresh.take() {
+                view.refresh_visible();
+            }
+        });
         root.upcast()
     }
 
@@ -622,8 +628,10 @@ impl View {
             button.connect_clicked(clone!(@weak self as view,@weak year => move |_|{
                 year.update();
                 let chosen=Day{year:year.value_as_int(),..month};
+                // Back paints the selected month. Avoid first repainting
+                // the old month and rebuilding its agenda just to discard it.
+                view.selected.set(chosen);
                 view.back();
-                view.select(chosen,false);
             }));
             months.attach(&button, i % 3, i / 3, 1, 1);
         }
@@ -676,10 +684,16 @@ impl View {
         true
     }
 
-    pub fn update(self: &Rc<Self>, date_changed: bool, due: bool) {
-        if !self.pages.is_mapped() || !(date_changed || due) {
-            return;
+    pub fn update(self: &Rc<Self>) {
+        if self.pages.is_mapped() {
+            self.refresh_visible();
+        } else {
+            // Several ticks while hidden only need one repaint on remap.
+            self.pending_refresh.set(true);
         }
+    }
+
+    fn refresh_visible(self: &Rc<Self>) {
         // Refresh the visible list, leaving a draft or chooser untouched.
         // Keep a user-selected date fixed when the clock rolls over.
         match self.pages.visible_child_name().as_deref() {
