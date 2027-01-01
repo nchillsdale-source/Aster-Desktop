@@ -84,6 +84,7 @@ pub(super) struct State {
     delay: Cell<Option<glib::SourceId>>,
     running: RefCell<Option<Cancel>>,
     sort_started: Cell<Option<Instant>>,
+    counted_prefix: Cell<usize>,
 }
 
 impl State {
@@ -96,6 +97,19 @@ impl State {
             job.stop();
         }
         self.sort_started.set(None);
+        self.counted_prefix.set(0);
+    }
+
+    // A worker may finish only part of a batch. Skip only the contiguous
+    // totals actually published, never the rows merely sent to a worker.
+    // Cache hits and visible rows can arrive ahead of the rest of the list.
+    fn pending_folders(&self, folders: &[Entry]) -> std::ops::Range<usize> {
+        let mut first = self.counted_prefix.get().min(folders.len());
+        while first < folders.len() && folders[first].folder_size.is_some() {
+            first += 1;
+        }
+        self.counted_prefix.set(first);
+        first..folders.len()
     }
 }
 
@@ -196,7 +210,12 @@ impl Browser {
             offset + first..(offset + end).min(folders)
         });
         // Only an explicit Size sort requires folders beyond the viewport.
-        let others = 0..if sorting { folders } else { 0 };
+        let others = if sorting {
+            self.folder_sizes
+                .pending_folders(&listing.entries[..folders])
+        } else {
+            0..0
+        };
         let items: Vec<_> = rows
             .clone()
             .chain(others.filter(|i| !rows.contains(i)))
@@ -333,6 +352,31 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::{compare, Total::*};
+
+    #[test]
+    fn size_sort_resumes_after_partial_batches_and_resets_on_navigation() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c", "d"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        let mut entries = crate::lumen::tests::scan(root.path())
+            .run(&std::sync::atomic::AtomicBool::new(false))
+            .unwrap()
+            .entries;
+        let state = super::State::default();
+        entries[0].folder_size = Some(Bytes(12));
+        entries[2].folder_size = Some(Bytes(34));
+        assert_eq!(state.pending_folders(&entries), 1..4);
+        // Queuing work alone must not advance the cursor.
+        assert_eq!(state.pending_folders(&entries), 1..4);
+        entries[1].folder_size = Some(Unknown);
+        assert_eq!(state.pending_folders(&entries), 3..4);
+        entries[3].folder_size = Some(Limit);
+        assert!(state.pending_folders(&entries).is_empty());
+        state.cancel();
+        entries[0].folder_size = None;
+        assert_eq!(state.pending_folders(&entries), 0..4);
+    }
 
     #[test]
     fn sorts_numeric_totals_with_unavailable_last_in_both_directions() {
