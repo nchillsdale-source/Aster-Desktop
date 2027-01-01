@@ -3,15 +3,17 @@
 //! icons and project labels are needed only while the user is choosing.
 //! Never capture a surface, inspect a client process or persist focus history.
 
+mod transitions;
 use super::*;
 use crate::{launcher::fold, locale::tr, windows::caption};
 use std::collections::{HashMap, HashSet};
+use transitions::Indicator;
 
 #[derive(Default)]
 pub(super) struct Overview {
     history: RefCell<History>,
     panel: RefCell<Weak<Grid>>,
-    hint: glib::WeakRef<gtk::Label>,
+    hint: RefCell<Option<Rc<Indicator>>>,
     timeout: RefCell<Option<glib::SourceId>>,
 }
 
@@ -108,14 +110,13 @@ impl Shell {
         }));
     }
 
-    fn end_cycle(&self) {
+    pub(super) fn end_cycle(&self) {
         self.overview.history.borrow_mut().reset();
         if let Some(timeout) = self.overview.timeout.take() {
             timeout.remove();
         }
-        if let Some(label) = self.overview.hint.upgrade() {
-            self.overview.hint.set(None);
-            self.stage.remove(&label);
+        if let Some(hint) = self.overview.hint.take() {
+            self.stage.remove(&hint.canvas);
         }
     }
 
@@ -149,6 +150,9 @@ impl Shell {
     /// keyboard destination. Unmap before requesting activation over the
     /// separate toplevel connection so the next key reaches that window.
     pub(crate) fn yield_to_application(self: &Rc<Self>) {
+        // An explicit client choice wins over an automatic return page,
+        // including cross-project choices from Overview or the palette.
+        self.pending_handoff.take();
         let obscured = self.application_obscured();
         self.dismiss_for_application();
         if let Some(layers) = self
@@ -182,31 +186,27 @@ impl Shell {
             return;
         };
         self.yield_to_application();
-        // This pass-through label sits away from the panel tooltip strip.
-        // Reuse it across key repeats. Mapping a passive hint must not steal
-        // the first keystroke from the window we just selected.
-        let hint = self.overview.hint.upgrade().unwrap_or_else(|| {
-            let label = ui::label("", "overview-step");
-            label.set_widget_name("overview-step");
-            label.set_ellipsize(pango::EllipsizeMode::End);
-            label.set_max_width_chars(46);
-            label.set_halign(gtk::Align::Center);
-            label.set_valign(gtk::Align::Center);
-            self.stage.add_overlay(&label);
-            self.stage.set_overlay_pass_through(&label, true);
-            self.overview.hint.set(Some(&label));
-            label.show();
-            if let Some(layers) = &self.layers {
-                layers.show_hint();
-            }
-            label
-        });
+        // Focus must never wait for a frame or an animation to complete.
+        windows.activate(id);
+        if !windows.tracks(id) {
+            self.end_cycle();
+            return;
+        }
+        let hint = self
+            .overview
+            .hint
+            .borrow_mut()
+            .get_or_insert_with(|| Indicator::new(self))
+            .clone();
         let title = if title.is_empty() {
             tr("Window").into()
         } else {
             caption(&title)
         };
-        hint.set_text(&format!("{} / {}    ·    {title}", index + 1, ids.len()));
+        hint.present(self, id, index, ids.len(), reverse, &title);
+        if let Some(layers) = &self.layers {
+            layers.show_hint();
+        }
         if let Some(timeout) = self.overview.timeout.take() {
             timeout.remove();
         }
@@ -219,7 +219,6 @@ impl Shell {
                     shell.end_cycle();
                 }),
             )));
-        windows.activate(id);
     }
 
     pub(super) fn focus_overview(&self) {
@@ -290,16 +289,11 @@ fn cards(shell: &Shell) -> Vec<Card> {
         let ids = clients.iter().map(|w| w.id).collect::<Vec<_>>();
         let order = shell.overview.history.borrow().order(&ids);
         let mut snapshots: HashMap<_, _> = clients.into_iter().map(|w| (w.id, w)).collect();
-        // Several documents from one application share a single lookup.
-        let mut matched = HashMap::new();
         for id in order {
             let Some(window) = snapshots.remove(&id) else {
                 continue;
             };
-            let app = *matched.entry(window.app_id.clone()).or_insert_with(|| {
-                let desktop = crate::tasks::resolve_app(&apps, &window.app_id)?;
-                apps.iter().find(|app| app.id == desktop)
-            });
+            let app = apps.for_window(&window.app_id);
             let fallback = if window.app_id == crate::SHELL_ID {
                 "Aster Desktop"
             } else if window.app_id == crate::lumen::APP_ID {
