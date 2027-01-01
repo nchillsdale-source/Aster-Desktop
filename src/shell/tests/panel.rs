@@ -1258,11 +1258,7 @@ fn panel_client_area() {
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_default_size(980, 670);
     if !nested {
-        window.set_titlebar(Some(&crate::ui::window::native(
-            "Aster Desktop",
-            "user-desktop-symbolic",
-            false,
-        )));
+        crate::ui::window::preview_titlebar(&window);
     }
     let shell = Shell::build(&window, nested);
     window.show_all();
@@ -1322,7 +1318,9 @@ fn keyboard_panel_and_start() {
             .entries_for_keyval(*key)[0]
             .keycode() as u16;
         event.as_mut().state = modifiers.bits();
-        assert!(host.propagate_key_event(&event));
+        // Include the shell's toplevel handler. Dispatching straight to
+        // focus would bypass a desktop shortcut stealing the context key.
+        assert!(host.emit_by_name::<bool>("key-press-event", &[&*event]));
         pump(85);
     };
     let forward = gtk::DirectionType::TabForward;
