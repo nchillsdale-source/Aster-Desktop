@@ -354,7 +354,7 @@ fn lumen_device_departure() {
     assert!(!ops.busy());
     let next = ops.begin_read(&sibling).unwrap();
     let source = sibling.join("Important.txt");
-    assert!(!ops.receive_drop(late, Some(vec![source]), nested.clone(), false));
+    assert!(!ops.receive_drop(late, Some(vec![source]), nested.clone(), false, None, None));
     assert!(ops.busy());
     let from_device = nested.join("On Device.txt");
     fs::write(&from_device, "Drive file").unwrap();
@@ -363,7 +363,9 @@ fn lumen_device_departure() {
         next,
         Some(vec![from_device.clone()]),
         sibling.clone(),
-        false
+        false,
+        None,
+        None
     ));
     assert!(!ops.busy());
     assert!(!nested.join("Important.txt").exists());
