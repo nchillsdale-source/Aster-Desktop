@@ -7,7 +7,7 @@ mod sources;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::guest as test_guest;
+pub(super) use tests::{guest as test_guest, sample_region};
 
 use buffer::{Buffer, Constraints};
 use sources::Targets;
@@ -48,6 +48,9 @@ pub(super) struct Source {
     pub id: String,
     pub title: String,
     pub window: bool,
+    /// Only displays advertise their oriented pixel dimensions before
+    /// confirmation. Never open a window stream to populate the chooser.
+    pub size: Option<(u32, u32)>,
 }
 
 pub(super) struct Frame {
@@ -280,7 +283,7 @@ pub(super) struct Stream {
 
 impl Stream {
     pub(super) fn next(&mut self, cancel: &AtomicBool) -> Result<Frame> {
-        self.capture(cancel, Vec::new(), false)
+        self.capture(cancel, None, None)
     }
 
     pub(super) fn unchanged(&self) -> bool {
@@ -290,33 +293,29 @@ impl Stream {
     /// The encoder retains the last image for timing. Hand its spare
     /// storage back untouched on unchanged() so static frames need no copy.
     /// Only a changed frame has fresh pixels.
-    pub(super) fn next_reuse(&mut self, cancel: &AtomicBool, storage: Vec<u8>) -> Result<Frame> {
-        self.capture(cancel, storage, true)
-    }
-
-    fn capture(&mut self, cancel: &AtomicBool, storage: Vec<u8>, reuse: bool) -> Result<Frame> {
-        let transform = self.wait_frame(cancel, reuse)?;
-        self.read_frame(transform, storage, cancel)
-    }
-
-    /// For an unrotated PiP, copy only the requested rows and columns.
-    /// A rotated or mirrored display still needs the existing full-frame
-    /// orientation pass, so pass the crop onward in desktop coordinates.
-    pub(super) fn next_region(
+    pub(super) fn next_reuse(
         &mut self,
         cancel: &AtomicBool,
-        region: Region,
-    ) -> Result<(Frame, Option<Region>)> {
-        let transform = self.wait_frame(cancel, true)?;
-        if transform == Transform::Normal && !self.unchanged {
-            let frame = self.buffer.read_region(region, cancel)?;
-            check(cancel)?;
-            return Ok((frame, None));
-        }
-        Ok((
-            self.read_frame(transform, Vec::new(), cancel)?,
-            Some(region),
-        ))
+        storage: Vec<u8>,
+        region: Option<Region>,
+    ) -> Result<Frame> {
+        self.capture(cancel, Some(storage), region)
+    }
+
+    fn capture(
+        &mut self,
+        cancel: &AtomicBool,
+        storage: Option<Vec<u8>>,
+        region: Option<Region>,
+    ) -> Result<Frame> {
+        let transform = self.wait_frame(cancel, storage.is_some())?;
+        self.buffer.reader.read(
+            transform,
+            region,
+            storage.unwrap_or_default(),
+            cancel,
+            self.unchanged,
+        )
     }
 
     fn wait_frame(&mut self, cancel: &AtomicBool, reuse: bool) -> Result<Transform> {
@@ -359,20 +358,6 @@ impl Stream {
         self.previous = Some(transform);
         self.unchanged = previous.is_some() && !self.wire.model.damaged;
         Ok(transform)
-    }
-
-    fn read_frame(
-        &mut self,
-        transform: Transform,
-        storage: Vec<u8>,
-        cancel: &AtomicBool,
-    ) -> Result<Frame> {
-        if self.unchanged {
-            return self.buffer.frame(transform, storage);
-        }
-        let pixels = self.buffer.read(transform, storage, cancel)?;
-        check(cancel)?;
-        self.buffer.frame(transform, pixels)
     }
 }
 
@@ -445,6 +430,18 @@ impl Dispatch<Image, ()> for Model {
                 transform: WEnum::Value(value),
             } => state.transform = Some(value),
             Damage { width, height, .. } if width > 0 && height > 0 => state.damaged = true,
+            #[cfg(test)]
+            PresentationTime {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+            } => {
+                // Static as well as changed frames use CLOCK_MONOTONIC,
+                // never seconds since the Unix epoch.
+                let seconds = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
+                let now = glib::monotonic_time() as u64 / 1_000_000;
+                assert!(seconds <= now && tv_nsec < 1_000_000_000);
+            }
             Ready => state.ready = true,
             Failed { reason } => {
                 state.error = Some(match reason {
