@@ -79,14 +79,14 @@ fn effective_pixel_size_and_rotation_are_precise() {
     assert_eq!(layout.outputs[0].modes[1].rate(), "60 Hz");
     let old = values[0];
     values[0].scale = 1250;
-    layout.adapt(&mut values, 0, old);
-    assert_eq!(layout.outputs[0].logical(values[0]), (1536, 864));
+    Layout::adapt(&mut values, 0, old);
+    assert_eq!(values[0].logical(), (1536, 864));
     assert_eq!(values[1].x, 1536);
     assert!(layout.validate(Scope::Login, &values).is_ok());
     let old = values[0];
     values[0].transform = 1;
-    layout.adapt(&mut values, 0, old);
-    assert_eq!(layout.outputs[0].logical(values[0]), (864, 1536));
+    Layout::adapt(&mut values, 0, old);
+    assert_eq!(values[0].logical(), (864, 1536));
     assert_eq!(values[1].x, 864);
     assert!(layout.validate(Scope::Login, &values).is_ok());
     values[0].transform = 5; // can't introduce a reflection
@@ -176,7 +176,7 @@ fn arrangement_requires_a_connected_path_with_positive_crossing_width() {
     assert_eq!(v[2].x, 0);
     assert_eq!(v[0].x, 1920);
     assert!(layout.validate(Scope::Login, &v).is_ok());
-    layout.arrange(&mut v, true);
+    Layout::arrange(&mut v, true);
     assert_eq!((v[2].x, v[2].y), (0, 2160));
     layout.toggle(&mut v, 1, false);
     assert!(!v[1].on);
