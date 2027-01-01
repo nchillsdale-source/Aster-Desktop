@@ -34,46 +34,6 @@ pub(super) struct Item {
     pub preview: Option<super::preview::Status>,
 }
 
-/// Prefer an exact desktop ID. A short name or StartupWMClass must identify
-/// one app uniquely. Window titles are arbitrary document text and are never
-/// used to choose a program to launch or to infer another window's identity.
-pub(super) fn resolve<'a>(
-    app_id: &str,
-    installed: impl Iterator<Item = (&'a str, Option<&'a str>)>,
-) -> Option<String> {
-    let raw = app_id.strip_suffix(".desktop").unwrap_or(app_id);
-    if raw.is_empty() {
-        return None;
-    }
-    let mut best = None;
-    let mut rank = 0;
-    for (id, class) in installed {
-        let name = id.strip_suffix(".desktop").unwrap_or(id);
-        let candidate = if name == raw {
-            return Some(id.to_owned());
-        } else if name.eq_ignore_ascii_case(raw) {
-            3
-        } else if class.is_some_and(|c| c.eq_ignore_ascii_case(raw)) {
-            2
-        } else if name
-            .rsplit('.')
-            .next()
-            .is_some_and(|short| short.eq_ignore_ascii_case(raw))
-        {
-            1
-        } else {
-            continue;
-        };
-        if candidate > rank {
-            best = Some(id);
-            rank = candidate;
-        } else if candidate == rank {
-            best = None;
-        }
-    }
-    best.map(str::to_owned)
-}
-
 pub(super) fn arrange<'a>(
     pins: Vec<String>,
     windows: impl IntoIterator<Item = &'a Window>,
@@ -127,17 +87,7 @@ mod tests {
     use super::*;
 
     fn lookup(id: &str) -> Option<String> {
-        resolve(
-            id,
-            [
-                ("org.test.Editor.desktop", Some("test-edit")),
-                ("org.test.Files.desktop", Some("files")),
-                ("org.other.Files.desktop", None),
-                ("org.one.Shared.desktop", Some("duplicate")),
-                ("org.two.Shared.desktop", Some("duplicate")),
-            ]
-            .into_iter(),
-        )
+        matches!(id, "editor" | "test-edit").then(|| "org.test.Editor.desktop".into())
     }
 
     fn window(id: u32, app_id: &str) -> Window {
@@ -147,26 +97,6 @@ mod tests {
             title: "unrelated document".into(),
             active: false,
             minimized: false,
-        }
-    }
-
-    #[test]
-    fn prefer_unique_matches_and_ignore_ambiguous_or_unknown_ids() {
-        for name in [
-            "test-edit",
-            "org.TEST.Editor",
-            "editor",
-            "org.test.Editor.desktop",
-        ] {
-            assert_eq!(lookup(name).as_deref(), Some("org.test.Editor.desktop"));
-        }
-        assert_eq!(lookup("files").as_deref(), Some("org.test.Files.desktop"));
-        assert_eq!(
-            lookup("org.other.Files").as_deref(),
-            Some("org.other.Files.desktop")
-        );
-        for name in ["", "Shared", "duplicate", "unknown", "third.party.Editor"] {
-            assert_eq!(lookup(name), None);
         }
     }
 
