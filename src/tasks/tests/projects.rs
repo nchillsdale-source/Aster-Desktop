@@ -204,6 +204,29 @@ fn project_app_windows() {
     if !cosmic {
         capture("");
     }
+    // A folder-sharing recipient can disappear or return while the
+    // current page is visible. Neither click may launch a partial batch.
+    let editor = apps.join("fixture-studio.desktop");
+    let desktop = fs::read_to_string(&editor).unwrap();
+    fs::write(&editor, format!("{desktop}NoDisplay=true\n")).unwrap();
+    click("project-app-launch-all");
+    assert!(control("project-apps-status").is_some());
+    assert!(control("project-app-folder-fixture-studio.desktop").is_none());
+    assert!(!received.exists() && !touched.exists());
+    fs::write(&editor, &desktop).unwrap();
+    click("project-app-launch-all");
+    assert!(control("project-app-folder-fixture-studio.desktop").is_some());
+    assert!(!received.exists() && !touched.exists());
+    fs::write(
+        &editor,
+        desktop.replace("receive %f", "receive --changed %f"),
+    )
+    .unwrap();
+    click("project-app-launch-fixture-studio.desktop");
+    assert!(!received.exists());
+    fs::write(&editor, &desktop).unwrap();
+    click("project-app-launch-all");
+    assert!(!received.exists() && !touched.exists());
     click("project-app-launch-all");
     until(|| received.is_file() && touched.is_file());
     assert_eq!(
