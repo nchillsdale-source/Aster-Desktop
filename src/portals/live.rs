@@ -51,28 +51,28 @@ struct Pixels {
 
 impl Pixels {
     fn sample(frame: frames::Frame, view: View) -> Result<Self> {
-        let (w, h) = (frame.width, frame.height);
-        let (x, y, width, height) = match view {
-            View::Picture(Some((bounds, original))) => {
-                if original != (w, h) {
-                    return Err(RESIZED);
-                }
-                bounds
+        let (width, height) = (frame.width, frame.height);
+        if let View::Picture(Some(((_, _, w, h), _))) = view {
+            if (width, height) != (w, h) {
+                return Err(RESIZED);
             }
-            _ => (0, 0, w, h),
-        };
-        if width == 0 || height == 0 || width > w || height > h || x > w - width || y > h - height {
-            return Err(RESIZED);
+        }
+        if width == 0
+            || height == 0
+            || width
+                .checked_mul(height)
+                .and_then(|v| v.checked_mul(4))
+                .map(|v| v as usize)
+                != Some(frame.rgba.len())
+        {
+            return Err(LOST);
         }
         let (max_w, max_h) = view.size();
-        // A normal crop has already been packed by the worker. When it
-        // fits at 1:1, hand off its bytes without a second copy or scale.
-        if matches!(view, View::Picture(None)) && w <= max_w as u32 && h <= max_h as u32 {
-            if frame.rgba.len() != (w * h * 4) as usize {
-                return Err(LOST);
-            }
+        // Every frame is tightly packed by the reader before scaling,
+        // including regions on rotated or mirrored monitors.
+        if width <= max_w as u32 && height <= max_h as u32 {
             return Ok(Self {
-                size: (w as i32, h as i32),
+                size: (width as i32, height as i32),
                 bytes: glib::Bytes::from_owned(frame.rgba),
             });
         }
@@ -81,11 +81,10 @@ impl Pixels {
             Colorspace::Rgb,
             true,
             8,
-            w as i32,
-            h as i32,
-            4 * w as i32,
+            width as i32,
+            height as i32,
+            4 * width as i32,
         );
-        let roi = full.new_subpixbuf(x as i32, y as i32, width as i32, height as i32);
         let factor = (max_w as f64 / width as f64)
             .min(max_h as f64 / height as f64)
             .min(1.);
@@ -93,21 +92,9 @@ impl Pixels {
             ((width as f64 * factor).round() as i32).max(1),
             ((height as f64 * factor).round() as i32).max(1),
         );
-        // scale_simple() may preserve the *source* stride at a 1:1 scale,
-        // including adjacent, unselected pixels. Always allocate the target.
-        let small = Pixbuf::new(Colorspace::Rgb, true, 8, size.0, size.1).ok_or(LOST)?;
-        roi.scale(
-            &small,
-            0,
-            0,
-            size.0,
-            size.1,
-            0.,
-            0.,
-            size.0 as f64 / width as f64,
-            size.1 as f64 / height as f64,
-            InterpType::Bilinear,
-        );
+        let small = full
+            .scale_simple(size.0, size.1, InterpType::Bilinear)
+            .ok_or(LOST)?;
         if small.rowstride() != 4 * size.0 {
             return Err(LOST);
         }
@@ -159,15 +146,11 @@ impl Worker {
             });
         }
         let stream = self.stream.as_mut().ok_or(LOST)?;
-        let read = match self.view {
-            View::Picture(Some(region)) => stream
-                .next_region(&self.stop, region)
-                .map(|(frame, crop)| (frame, View::Picture(crop))),
-            other => stream
-                .next_reuse(&self.stop, Vec::new())
-                .map(|frame| (frame, other)),
+        let region = match self.view {
+            View::Picture(region) => region,
+            View::Thumbnail => None,
         };
-        let (frame, sample_view) = match read {
+        let frame = match stream.next_reuse(&self.stop, Vec::new(), region) {
             Ok(ready) => ready,
             // An uncropped window may be resized while the user watches it.
             // Reopen the exact same compositor ID. A crop is tied to the
@@ -185,7 +168,7 @@ impl Worker {
         let pixels = if stream.unchanged() || self.stop.load(Ordering::Acquire) {
             None
         } else {
-            self.changed(Pixels::sample(frame, sample_view)?)
+            self.changed(Pixels::sample(frame, self.view)?)
         };
         Ok((self, pixels))
     }
@@ -310,7 +293,8 @@ impl Feed {
 
 #[test]
 fn picture_ignores_damage_outside_selected_pixels() {
-    let view = View::Picture(Some(((1, 1, 2, 2), (4, 4))));
+    let region = ((1, 1, 2, 2), (4, 4));
+    let view = View::Picture(Some(region));
     let mut worker = Worker {
         id: String::new(),
         view,
@@ -322,15 +306,12 @@ fn picture_ignores_damage_outside_selected_pixels() {
         let mut rgba = vec![255; 64];
         rgba[0] = outside;
         rgba[20] = inside;
-        Pixels::sample(
-            frames::Frame {
-                width: 4,
-                height: 4,
-                rgba,
-            },
-            view,
-        )
-        .unwrap()
+        let source = frames::Frame {
+            width: 4,
+            height: 4,
+            rgba,
+        };
+        Pixels::sample(frames::sample_region(source, region).unwrap(), view).unwrap()
     };
     assert!(worker.changed(sample(0, 42)).is_some());
     assert!(worker.changed(sample(88, 42)).is_none());
@@ -361,7 +342,16 @@ fn picture_crops_before_scaling_and_rejects_changed_source() {
         height: 4,
         rgba: (0..24).flat_map(|p| [p, 42, 7, 255]).collect(),
     };
-    let cropped = Pixels::sample(frame(), View::Picture(Some(((2, 1, 2, 2), (6, 4))))).unwrap();
+    let region = ((2, 1, 2, 2), (6, 4));
+    assert!(matches!(
+        Pixels::sample(frame(), View::Picture(Some(region))),
+        Err(RESIZED)
+    ));
+    let cropped = Pixels::sample(
+        frames::sample_region(frame(), region).unwrap(),
+        View::Picture(Some(region)),
+    )
+    .unwrap();
     assert_eq!(cropped.size, (2, 2));
     assert_eq!(
         cropped.bytes.iter().step_by(4).copied().collect::<Vec<_>>(),
@@ -392,8 +382,8 @@ fn picture_crops_before_scaling_and_rejects_changed_source() {
         ((5, 0, 2, 1), (6, 4)),
     ] {
         assert!(matches!(
-            Pixels::sample(frame(), View::Picture(Some((crop, size)))),
-            Err(RESIZED)
+            frames::sample_region(frame(), (crop, size)),
+            Err(frames::CHANGED)
         ));
     }
 }
