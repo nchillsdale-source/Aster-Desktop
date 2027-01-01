@@ -151,8 +151,12 @@ impl GridDates {
     pub fn new(selected: Day, first_column: i32) -> Self {
         let start = selected.first();
         let skip = (start.weekday() - first_column).rem_euclid(7);
+        let anchor = start.civil();
         Self {
-            days: std::array::from_fn(|i| start.shift(i as i32 - skip)),
+            days: std::array::from_fn(|i| {
+                let day = anchor.as_ref()?.add_days(i as i32 - skip).ok()?;
+                Some(Day::of(&day))
+            }),
             first_column,
         }
     }
@@ -444,12 +448,13 @@ impl Item {
             if *day < first {
                 continue;
             }
-            let dow = dates.weekday(index);
             let active = match self.repeat {
-                Repeat::Once => *day < last || (*day == last && !midnight),
-                Repeat::Daily => true,
-                Repeat::Weekdays => dow - 5 <= tail,
-                Repeat::Weekly => (dow - weekday).rem_euclid(7) <= tail,
+                // The grid is in date order. A past one-off event can
+                // finish on the first cell instead of checking six weeks.
+                Repeat::Once if *day > last || (*day == last && midnight) => break,
+                Repeat::Once | Repeat::Daily => true,
+                Repeat::Weekdays => dates.weekday(index) - 5 <= tail,
+                Repeat::Weekly => (dates.weekday(index) - weekday).rem_euclid(7) <= tail,
             };
             if active {
                 marks[index].add(self.kind, self.color);
