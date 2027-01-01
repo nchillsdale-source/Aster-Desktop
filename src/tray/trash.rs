@@ -8,7 +8,7 @@
 mod empty;
 mod files;
 
-use super::{empty as empty_state, label, list_in, panel, preview, row, Axis, Row};
+use super::{empty as empty_state, label, list_in, panel, row, Axis, Row};
 use crate::{locale::tr, ui};
 pub(crate) use empty::{plan_empty, BinLock};
 // Lumen and the small tray preview must agree on the identity, original
@@ -418,18 +418,24 @@ impl View {
                 .original
                 .as_ref()
                 .and_then(|p| p.parent())
-                .map(|parent| preview(&parent.to_string_lossy()))
+                .map(|parent| crate::text::clean(&parent.to_string_lossy()))
                 .unwrap_or_else(|| tr("Original folder unavailable").to_string());
             let glyph = if entry.directory {
                 "folder-symbolic"
             } else {
                 "text-x-generic-symbolic"
             };
-            let line = row(glyph, &preview(&entry.name), &directory);
+            let name = crate::text::clean(&entry.name);
+            // Keep layout work bounded even with a long trashinfo path.
+            let line = row(glyph, &super::preview(&name), &super::preview(&directory));
             line.style_context().add_class("tray-row");
             if self.can_restore && entry.original.is_some() {
                 let restore =
                     ui::icon_button("edit-undo-symbolic", tr("Restore to Original Folder…"));
+                if let Some(info) = restore.accessible() {
+                    info.set_name(&format!("{} {name}", tr("Restore")));
+                    info.set_description(&directory);
+                }
                 let entry = Arc::new(entry);
                 restore.connect_clicked(glib::clone!(@weak self as view => move |button| {
                     if button.is_mapped() && button.is_sensitive() { view.confirm(&entry); }
@@ -537,10 +543,11 @@ impl View {
         let Some(destination) = &item.original else {
             return;
         };
-        let path = label(&destination.to_string_lossy(), "tray-detail");
+        let display = crate::text::clean(&destination.to_string_lossy());
+        let path = label(&display, "tray-detail");
         path.set_single_line_mode(false);
         path.set_ellipsize(pango::EllipsizeMode::Middle);
-        path.set_tooltip_text(Some(&destination.to_string_lossy()));
+        path.set_tooltip_text(Some(&display));
         let confirm = action(tr("Restore"));
         confirm.style_context().add_class("tray-action");
         confirm.connect_clicked(
