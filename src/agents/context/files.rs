@@ -139,7 +139,16 @@ pub(crate) fn read(root: &File, relative: &str) -> Result<String, String> {
 pub(super) fn read_versioned(root: &File, relative: &str) -> Result<(String, Metadata), String> {
     let pinned = pin(Some(root), OsStr::new(relative)).map_err(|_| UNAVAILABLE)?;
     let before = pinned.metadata().map_err(|_| UNAVAILABLE)?;
-    if !regular(&before) {
+    read_pinned(&pinned, &before)
+}
+
+/// A reviewed operation has already inspected the target's ownership and
+/// permissions. Read that same pinned inode even if the path changes.
+pub(in crate::agents) fn read_pinned(
+    pinned: &File,
+    before: &Metadata,
+) -> Result<(String, Metadata), String> {
+    if !regular(before) {
         return Err("Choose a regular project file without links.".into());
     }
     if before.len() > MAX_FILE {
@@ -148,7 +157,7 @@ pub(super) fn read_versioned(root: &File, relative: &str) -> Result<(String, Met
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(descriptor(&pinned))
+        .open(descriptor(pinned))
         .map_err(|_| UNAVAILABLE)?;
     // Reading one extra byte distinguishes an exact-size file from a file
     // that grew after metadata inspection. Never return a partial preview.
