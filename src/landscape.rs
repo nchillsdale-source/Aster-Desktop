@@ -5,6 +5,8 @@
 //! opaque image in physical pixels and at most one pending render. Resizing
 //! scales the last image until the new allocation settles.
 
+pub(crate) mod daylight;
+
 use cairo::{Context, Format, ImageSurface, LinearGradient, RadialGradient};
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,22 @@ pub enum Wallpaper {
     Plain,
 }
 
-pub fn wallpaper(style: Wallpaper) -> gtk::DrawingArea {
+/// A still or an inherited SVG snapshot. The workspace transition can
+/// wait for the first raster without a readback from the display server.
+pub(crate) struct Backdrop {
+    pub(crate) view: gtk::DrawingArea,
+    cache: Option<Rc<Landscape>>,
+}
+
+impl Backdrop {
+    pub(crate) fn pending(&self) -> bool {
+        self.cache
+            .as_ref()
+            .is_some_and(|cache| cache.image.borrow().is_none())
+    }
+}
+
+pub(crate) fn wallpaper(style: Wallpaper) -> Backdrop {
     let view = gtk::DrawingArea::new();
     view.set_hexpand(true);
     view.set_vexpand(true);
@@ -35,10 +52,14 @@ pub fn wallpaper(style: Wallpaper) -> gtk::DrawingArea {
             let _ = plain(cr, area.allocated_height().into());
             glib::Propagation::Stop
         });
-    } else {
-        Landscape::new(style).bind(&view);
+        return Backdrop { view, cache: None };
     }
-    view
+    let cache = Landscape::new(style);
+    cache.clone().bind(&view);
+    Backdrop {
+        view,
+        cache: Some(cache),
+    }
 }
 
 /// Other displays share the parsed SVG scene but do not need another
@@ -49,16 +70,22 @@ type Renderer =
 
 pub(crate) fn snapshot(
     render: impl Fn((i32, i32)) -> Option<cairo::ImageSurfaceDataOwned> + Send + Sync + 'static,
-) -> gtk::DrawingArea {
+) -> Backdrop {
     let view = gtk::DrawingArea::new();
     view.set_hexpand(true);
     view.set_vexpand(true);
-    Landscape::with_renderer(std::sync::Arc::new(render)).bind(&view);
-    view
+    let cache = Landscape::with_renderer(std::sync::Arc::new(render));
+    cache.clone().bind(&view);
+    Backdrop {
+        view,
+        cache: Some(cache),
+    }
 }
 
 struct Landscape {
-    renderer: Renderer,
+    renderer: RefCell<Renderer>,
+    revision: Cell<u64>,
+    displayed: Cell<u64>,
     image: RefCell<Option<ImageSurface>>,
     target: Cell<Option<(i32, i32)>>,
     delay: RefCell<Option<glib::SourceId>>,
@@ -74,7 +101,9 @@ impl Landscape {
 
     fn with_renderer(renderer: Renderer) -> Rc<Self> {
         Rc::new(Self {
-            renderer,
+            renderer: RefCell::new(renderer),
+            revision: Cell::default(),
+            displayed: Cell::default(),
             image: RefCell::default(),
             target: Cell::default(),
             delay: RefCell::default(),
@@ -83,17 +112,52 @@ impl Landscape {
     }
 
     fn bind(self: Rc<Self>, view: &gtk::DrawingArea) {
+        self.attach(view, false);
+    }
+
+    fn attach(self: Rc<Self>, view: &gtk::DrawingArea, preview: bool) {
         view.connect_unmap(glib::clone!(@weak self as cache => move |_| cache.cancel()));
         view.connect_draw(move |area, cr| {
             if area.is_mapped() {
-                self.request(area, crate::svg::canvas_size(area));
+                let (w, h) = crate::svg::canvas_size(area);
+                // The gallery finalizes row height after measuring each
+                // column. Avoid rasterizing a short first allocation.
+                let height = if preview {
+                    (f64::from(w) * daylight::PREVIEW_ASPECT).round().max(1.) as i32
+                } else {
+                    h
+                };
+                self.request(area, (w, height));
+            }
+            if preview {
+                crate::ui::preferences::rounded(
+                    cr,
+                    0.,
+                    0.,
+                    f64::from(area.allocated_width()),
+                    f64::from(area.allocated_height()),
+                    5.,
+                );
+                cr.clip();
             }
             let _ = self.paint(cr, area.allocated_width(), area.allocated_height());
             glib::Propagation::Stop
         });
     }
 
+    /// A time-of-day change invalidates the image at the same dimensions.
+    /// Keep painting the last completed picture during the background render.
+    fn update(&self, view: &gtk::DrawingArea, renderer: Renderer) {
+        self.cancel();
+        self.renderer.replace(renderer);
+        self.revision.set(self.revision.get().wrapping_add(1));
+        view.queue_draw();
+    }
+
     fn size(&self) -> Option<(i32, i32)> {
+        if self.revision.get() != self.displayed.get() {
+            return None;
+        }
         self.image
             .borrow()
             .as_ref()
@@ -143,9 +207,8 @@ impl Landscape {
         }
         let owner = Rc::downgrade(self);
         let area = area.downgrade();
-        let renderer = self.renderer.clone();
         glib::spawn_future_local(async move {
-            let size = {
+            let (size, renderer, revision) = {
                 let Some(cache) = owner.upgrade() else { return };
                 let Some(size) = cache.target.get().filter(|target| {
                     cache.delay.borrow().is_none() && cache.size() != Some(*target)
@@ -153,7 +216,8 @@ impl Landscape {
                     cache.busy.set(false);
                     return;
                 };
-                size
+                let renderer = cache.renderer.borrow().clone();
+                (size, renderer, cache.revision.get())
             };
             let result = gio::spawn_blocking(move || renderer(size)).await;
             let (Some(cache), Some(area)) = (owner.upgrade(), area.upgrade()) else {
@@ -163,8 +227,15 @@ impl Landscape {
             let Some(target) = cache.target.get() else {
                 return;
             };
+            if revision != cache.revision.get() {
+                if cache.delay.borrow().is_none() {
+                    cache.start(&area);
+                }
+                return;
+            }
             if let Ok(Some(pixels)) = result {
                 if size == target || cache.image.borrow().is_none() {
+                    cache.displayed.set(revision);
                     cache.image.replace(Some(pixels.into_inner()));
                     area.queue_draw();
                 }
