@@ -213,6 +213,7 @@ impl Shell {
         if !login::standalone() {
             return;
         }
+        self.end_transitions();
         crate::portals::stop();
         self.close();
         if action == Action::SignOut {
