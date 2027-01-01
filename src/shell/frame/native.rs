@@ -27,6 +27,9 @@ impl Shell {
     ) -> gtk::Window {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_title(tr(spec.title));
+        if let Some(screen) = gtk::prelude::WidgetExt::screen(&window) {
+            window.set_visual(screen.rgba_visual().as_ref());
+        }
         // In GTK 3 the xdg_toplevel is created on map. Setting the ID
         // earlier is ignored, leaving every window under the process name.
         // Keep tools distinct for placement, even in a translated session.
@@ -157,7 +160,7 @@ impl Shell {
                 // Discard a queued key after the host has been iconified,
                 // even before the compositor acknowledges the minimize.
                 let active = shell.popup.borrow().as_ref().is_some_and(|p| p.layer == layer);
-                if !host.is_active() || !active || shell.key(event) { return glib::Propagation::Stop; }
+                if !host.is_active() || !active || shell.key(host, event) { return glib::Propagation::Stop; }
                 glib::Propagation::Proceed
         }));
         window.connect_delete_event(glib::clone!(@weak self as shell, @weak layer =>
