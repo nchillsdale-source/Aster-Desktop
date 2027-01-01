@@ -17,7 +17,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Pose {
     /// Cairo order [xx, yx, xy, yy, x0, y0]. Maps texture pixel coordinates
     /// (origin at top left) to logical coordinates in the wallpaper widget.
@@ -32,7 +32,7 @@ pub(super) struct Pose {
 /// Sample on demand. A repeated draw can be caused by a resize or remap,
 /// even when the animation clock is paused.
 pub(super) enum Sample {
-    Layers(Rc<Vec<cairo::ImageSurface>>, Vec<Pose>),
+    Layers(Rc<Vec<cairo::ImageSurface>>, Rc<[Pose]>),
     Frames(Blend),
 }
 
@@ -47,14 +47,16 @@ pub(super) enum State {
 pub(super) fn area(
     frame: impl Fn(i32, i32) -> Sample + 'static,
     report: impl Fn(&gtk::GLArea, State) + 'static,
+    fallback: impl Fn(&cairo::Context, i32, i32) + 'static,
 ) -> gtk::GLArea {
-    build(frame, report, false)
+    build(frame, report, false, fallback)
 }
 
 fn build(
     frame: impl Fn(i32, i32) -> Sample + 'static,
     report: impl Fn(&gtk::GLArea, State) + 'static,
     allow_software: bool,
+    fallback: impl Fn(&cairo::Context, i32, i32) + 'static,
 ) -> gtk::GLArea {
     let area = gtk::GLArea::new();
     // GTK 3's Wayland backend inherits the shared window context's API.
@@ -107,6 +109,18 @@ fn build(
             Err(reason) => failed(area, reason),
         }
     });
+    // GTK may paint the new workspace before the idle handler can replace
+    // a rejected GL area. Render the same wallpaper through Cairo for that
+    // interval instead of compositing an empty GL buffer under glass.
+    let ready = state.clone();
+    area.connect_draw(move |area, cr| {
+        if ready.borrow().is_some() {
+            return glib::Propagation::Proceed;
+        }
+        fallback(cr, area.allocated_width(), area.allocated_height());
+        glib::Propagation::Stop
+    });
+
     let active = state.clone();
     let rendered = report.clone();
     area.connect_render(move |area, _| {
