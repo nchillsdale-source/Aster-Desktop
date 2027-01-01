@@ -319,7 +319,7 @@ impl Launches {
                 }
                 let Some((id, pid)) = data.get::<(String, i32)>() else { return };
                 if pid >= 0 && state.strip.upgrade().is_some_and(|strip| {
-                    strip.launcher.apps().iter().any(|app| app.id == id)
+                    strip.launcher.apps().by_id(&id).is_some()
                 }) {
                     state.launched(&id, pid);
                 }
