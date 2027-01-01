@@ -66,7 +66,13 @@ impl Panel {
             }),
         );
         self.windows
-            .connect_changed(glib::clone!(@weak self as panel => move || panel.refresh()));
+            .connect_changed(glib::clone!(@weak self as panel => move || {
+                // Fixed and auto-hide layouts don't depend on client geometry.
+                let mode = panel.settings.borrow().visibility;
+                if !matches!(mode, Visibility::Always | Visibility::Auto) {
+                    panel.refresh();
+                }
+            }));
         self.tasks
             .connect_menu_changed(glib::clone!(@weak self as panel => move || panel.refresh()));
     }
@@ -142,18 +148,12 @@ impl Panel {
         } else {
             0
         };
-        let y = if settings.top {
-            gap
-        } else {
-            height - self.height()
-        };
-        (x, y, bar_w, self.height() - gap)
+        let bar_h = self.height();
+        let y = if settings.top { gap } else { height - bar_h };
+        (x, y, bar_w, bar_h - gap)
     }
 
     fn covered(&self, shell: &Shell, mode: Visibility) -> bool {
-        if matches!(mode, Visibility::Auto | Visibility::Always) {
-            return false;
-        }
         let bar = self.bounds(shell);
         // The VTE drawer is embedded, so it has no toplevel handle. Include
         // it in both modes, even if the compositor offers no window tracking.
@@ -206,7 +206,7 @@ impl Panel {
             || self.tasks.menu_open()
             || self.navigating.get()
             || crate::indicators::menu_open(&self.indicators);
-        let show = mode.show(self.covered(&shell, mode), self.hovering.get(), menu);
+        let show = mode.show(self.hovering.get(), menu, || self.covered(&shell, mode));
         let immediate = menu || mode == Visibility::Always;
         // Window geometry can change on every drag frame. Do not keep
         // restarting the same timer or a moving app could never hide the bar.
