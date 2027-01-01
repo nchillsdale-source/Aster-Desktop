@@ -822,7 +822,41 @@
          let width = window.geometry().size.w;
          let last_title = window.title();
          theme.transparent = theme.cosmic().frosted_windows;
-@@ -621,7 +625,9 @@
+@@ -410,12 +414,21 @@
+             if !should_draw_shadow {
+                 return None;
+             }
++            let style = if has_ssd { None } else { p.window.aster_frame() };
++            let alpha = match style {
++                Some((_, Some(0))) => return None,
++                Some((_, Some(shadow))) => alpha * f32::from(shadow) / 80.0,
++                _ => alpha,
++            };
+             let mut radii = p
+                 .theme
+                 .cosmic()
+                 .radius_s()
+                 .map(|x| if x < 4.0 { x } else { x + 4.0 })
+                 .map(|x| (x * scale as f32).round() as u8);
++            if let Some((radius, _)) = style {
++                radii = [(f32::from(radius) * scale as f32).round() as u8; 4];
++            }
+             if has_ssd && !clip {
+                 // bottom corners
+                 radii[2] = 0;
+@@ -483,6 +496,11 @@
+                 p.appearance_conf,
+             )
+         });
++        if !has_ssd
++            && let Some((radius, _)) = self.0.with_program(|p| p.window.aster_frame())
++        {
++            radii = if is_maximized { [0; 4] } else { [radius; 4] };
++        }
+         let clip = ((!is_tiled && appearance.clip_floating_windows)
+             || (is_tiled && appearance.clip_tiled_windows))
+             && !is_maximized;
+@@ -621,7 +639,9 @@
          self.0
              .with_program(|p| p.window.max_size_without_ssd())
              .map(|size| {
@@ -833,6 +867,16 @@
                      size + (0, SSD_HEIGHT).into()
                  } else {
                      size
+@@ -643,6 +663,9 @@
+             let has_ssd = p.has_ssd(false);
+             let is_tiled = p.is_tiled();
+ 
++            if !has_ssd && let Some((radius, _)) = p.window.aster_frame() {
++                return if p.window.is_maximized(false) { [0; 4] } else { [radius; 4] };
++            }
+             let clip = ((!is_tiled && p.appearance_conf.clip_floating_windows)
+                 || (is_tiled && p.appearance_conf.clip_tiled_windows))
+                 && !p.window.is_maximized(false);
 --- a/src/shell/layout/floating/mod.rs
 +++ b/src/shell/layout/floating/mod.rs
 @@ -33,10 +33,11 @@
@@ -2875,11 +2919,13 @@
              CosmicMappedRenderElement::FocusIndicator(elem) => {
                  elem.underlying_storage(renderer.glow_renderer_mut())
              }
-@@ -1520,6 +1547,7 @@
+@@ -1520,6 +1547,9 @@
              CosmicMappedRenderElement::GrabbedWindow(elem) => {
                  elem.capture_framebuffer(frame, src, dst, cache)
              }
-+            CosmicMappedRenderElement::Bent(_) => Ok(()),
++            CosmicMappedRenderElement::Bent(elem) => {
++                RenderElement::<R>::capture_framebuffer(&**elem, frame, src, dst, cache)
++            }
              CosmicMappedRenderElement::FocusIndicator(elem) => {
                  RenderElement::<GlowRenderer>::capture_framebuffer(
                      elem,
@@ -3703,7 +3749,30 @@
          match self.0.underlying_surface() {
              WindowSurface::Wayland(toplevel) => with_states(toplevel.wl_surface(), |states| {
                  states
-@@ -479,6 +489,9 @@
+@@ -253,6 +263,22 @@
+         }
+     }
+ 
++    // This comparison is cosmetic only. Never use a client-supplied
++    // application id for authentication or access to the control channel.
++    pub(super) fn aster_frame(&self) -> Option<(u8, Option<u8>)> {
++        let style = crate::shell::aster::effects::frame_style()?;
++        let WindowSurface::Wayland(toplevel) = self.0.underlying_surface() else {
++            return None;
++        };
++        with_states(toplevel.wl_surface(), |states| {
++            let data = states.data_map.get::<XdgToplevelSurfaceData>()?.lock().ok()?;
++            let id = data.app_id.as_deref()?;
++            (matches!(id, "io.asterdesktop.Lumen" | "io.asterdesktop.Shell")
++                || (id.starts_with("io.asterdesktop.Shell.") && id.ends_with("-window")))
++                .then_some(style)
++        })
++    }
++
+     pub fn pending_size(&self) -> Option<Size<i32, Logical>> {
+         match self.0.underlying_surface() {
+             WindowSurface::Wayland(toplevel) => toplevel.with_pending_state(|state| state.size),
+@@ -479,6 +505,9 @@
          match self.0.underlying_surface() {
              WindowSurface::Wayland(toplevel) => toplevel.with_pending_state(|state| {
                  if fullscreen {
@@ -3942,13 +4011,22 @@
          match self {
 --- a/src/backend/kms/surface/mod.rs
 +++ b/src/backend/kms/surface/mod.rs
-@@ -8,12 +8,20 @@
+@@ -2,18 +2,26 @@
+ 
+ use crate::{
+     backend::render::{
+-        CLEAR_COLOR, CursorMode, GlMultiError, GlMultiRenderer, PostprocessOutputConfig,
+-        PostprocessShader, PostprocessState,
+-        element::{CosmicElement, DamageElement},
++        CLEAR_COLOR, CursorMode, GlMultiRenderer, PostprocessOutputConfig, PostprocessShader,
++        PostprocessState,
++        element::{AsGlowRenderer, CosmicElement, DamageElement},
          init_shaders, output_elements,
      },
      config::ScreenFilter,
 -    shell::Shell,
 +    shell::{
-+        Shell,
++        CosmicMappedRenderElement, Shell,
 +        aster::{
 +            frame_reads,
 +            performance::{VrrRetry, frame_intervals},
@@ -3965,15 +4043,18 @@
      },
  };
  
-@@ -41,7 +49,7 @@
+@@ -41,9 +49,9 @@
          renderer::{
              Bind, Blit, BufferType, Frame, ImportDma, Offscreen, Renderer, RendererSuper, Texture,
              TextureFilter, buffer_dimensions, buffer_type,
 -            damage::Error as RenderError,
 +            damage::{Error as RenderError, OutputDamageTracker},
              element::{
-                 Element, Kind, RenderElementStates,
+-                Element, Kind, RenderElementStates,
++                Element, Kind, RenderElement, RenderElementStates,
                  texture::TextureRenderElement,
+                 utils::{
+                     ConstrainAlign, ConstrainScaleBehavior, Relocate, RelocateRenderElement,
 @@ -74,7 +82,7 @@
          },
          wayland_server::protocol::wl_surface::WlSurface,
@@ -3999,7 +4080,27 @@
      AllowFrameFlags(bool, FrameFlags),
      End,
      DpmsOff,
-@@ -412,10 +422,18 @@
+@@ -233,8 +243,17 @@
+ struct PrePostprocessData {
+     states: Option<RenderElementStates>,
+     texture: Option<GlesTexture>,
+-    cursor_texture: Option<GlesTexture>,
+-    cursor_geometry: Option<Rectangle<i32, Physical>>,
++    cursor: Option<(GlesTexture, Rectangle<i32, Physical>)>,
++}
++
++impl PrePostprocessData {
++    fn discard_hidden_cursor(&self, state: &mut PostprocessState) {
++        // A no-pointer capture can remain active while the user hides
++        // the pointer. Never carry its old texture into a geometry-less frame.
++        if self.cursor.is_none() {
++            state.remove_cursor();
++        }
++    }
+ }
+ 
+ impl Surface {
+@@ -412,10 +431,18 @@
          rx.recv().context("Surface thread died")?
      }
  
@@ -4022,7 +4123,7 @@
      }
  
      pub fn allow_frame_flags(&mut self, flag: bool, flags: FrameFlags) {
-@@ -536,6 +554,7 @@
+@@ -536,6 +563,7 @@
          compositor: None,
          frame_flags: FrameFlags::DEFAULT,
          vrr_mode: AdaptiveSync::Disabled,
@@ -4030,7 +4131,7 @@
  
          state: QueueState::Idle,
          timings: Timings::new(None, None, false, target_node),
-@@ -615,6 +634,10 @@
+@@ -615,6 +643,10 @@
              }
              Event::Msg(ThreadCommand::UseAdaptiveSync(vrr)) => {
                  state.vrr_mode = vrr;
@@ -4041,7 +4142,7 @@
              }
              Event::Msg(ThreadCommand::DpmsOff) => {
                  if let Some(compositor) = state.compositor.as_mut() {
-@@ -688,30 +711,28 @@
+@@ -688,30 +720,28 @@
          let _ = tx.send(());
      }
  
@@ -4091,7 +4192,7 @@
  
          if crate::utils::env::bool_var("COSMIC_DISABLE_DIRECT_SCANOUT").unwrap_or(false) {
              self.frame_flags.remove(FrameFlags::ALLOW_SCANOUT);
-@@ -859,9 +880,12 @@
+@@ -859,9 +889,12 @@
              }
              self.last_sequence = Some(sequence);
  
@@ -4105,7 +4206,7 @@
  
              while let Ok(pending_image_copy_data) = frames.recv() {
                  pending_image_copy_data.send_success_when_ready(
-@@ -1030,7 +1054,6 @@
+@@ -1030,7 +1063,6 @@
              if let Some((_, workspace)) = shell.workspaces.active(output) {
                  let seat = shell.seats.last_active();
                  if let Some(fullscreen_surface) = workspace.get_fullscreen(seat) {
@@ -4113,7 +4214,7 @@
                      (
                          true,
                          fullscreen_surface
-@@ -1038,7 +1061,7 @@
+@@ -1038,7 +1070,7 @@
                              .wl_surface()
                              .is_some_and(|surface| {
                                  recursive_frame_time_estimation(&self.clock, &surface)
@@ -4122,7 +4223,7 @@
                              }),
                          animations_going,
                      )
-@@ -1055,29 +1078,46 @@
+@@ -1055,29 +1087,57 @@
              remove_frame_flags |= FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT;
          }
  
@@ -4131,7 +4232,14 @@
 -        if self.vrr_mode == AdaptiveSync::Enabled {
 -            vrr = has_active_fullscreen;
 -        }
--
++        // Snapshot requests before building the scene. A request arriving
++        // after unlock must never be paired with a pre-unlock lock frame.
++        let pending = if self.mirroring.is_none() {
++            self.output.take_pending_frames()
++        } else {
++            Vec::new()
++        };
+ 
 -        let mut elements = output_elements(
 -            Some(&render_node),
 -            &mut renderer,
@@ -4146,13 +4254,16 @@
 -            Some(self.target_node),
 -        )
 -        .map_err(|err| {
-+        // Snapshot requests before building the scene. A request arriving
-+        // after unlock must never be paired with a pre-unlock lock frame.
-+        let pending = if self.mirroring.is_none() {
-+            self.output.take_pending_frames()
-+        } else {
-+            Vec::new()
-+        };
++        // With software rendering, two KMS workers can rasterize the
++        // same changing surface on both outputs. Protect scene imports
++        // through completion of the draw, before taking feedback locks.
++        // Hardware, single displays and ordinary frames stay independent.
++        static SOFTWARE_ANIMATION: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
++        let serialize = animations_going
++            && Borrow::<GlesRenderer>::borrow(renderer.as_ref()).is_software()
++            && self.shell.read().outputs().nth(1).is_some();
++        let animation = serialize.then(|| SOFTWARE_ANIMATION.lock());
++
 +        let (scene, inputs) = frame_reads::collect(|| {
 +            output_elements(
 +                Some(&render_node),
@@ -4189,7 +4300,7 @@
          if vrr && fullscreen_drives_refresh_rate && !self.timings.past_min_render_time(&self.clock)
          {
              additional_frame_flags |= FrameFlags::SKIP_CURSOR_ONLY_UPDATES;
-@@ -1088,11 +1128,8 @@
+@@ -1088,11 +1148,8 @@
          // we can't use the elements after `compositor.render_frame`,
          // so let's collect everything we need for screencopy now
          let mut has_cursor_mode_none = false;
@@ -4203,7 +4314,44 @@
  
          // actual rendering
          let source_output = self
-@@ -1202,6 +1239,7 @@
+@@ -1133,23 +1190,10 @@
+             };
+ 
+             if has_cursor_mode_none && self.mirroring.is_none() {
+-                // TODO: use `extract_if` once stablized
+-                let cursor_element_count = elements
+-                    .iter()
+-                    .take_while(|elem| elem.kind() == Kind::Cursor)
+-                    .count();
+-                let cursor_elements = elements.drain(..cursor_element_count).collect::<Vec<_>>();
+                 let scale = source_output.current_scale().fractional_scale().into();
+-
+-                let geometry: Option<Rectangle<i32, Physical>> =
+-                    cursor_elements.iter().fold(None, |acc, elem| {
+-                        let geometry = elem.geometry(scale);
+-                        if let Some(acc) = acc {
+-                            Some(acc.merge(geometry))
+-                        } else {
+-                            Some(geometry)
+-                        }
+-                    });
++                let bounds = Rectangle::from_size(postprocess_state.output_config.size);
++                let (cursor_elements, geometry) =
++                    take_capture_cursors(&mut elements, scale, bounds);
+ 
+                 if let Some(geometry) = geometry {
+                     let cursor_elements = cursor_elements
+@@ -1177,8 +1221,7 @@
+                         .render()
+                         .draw::<_, <GlMultiRenderer as RendererSuper>::Error>(|tex| {
+                             if self.mirroring.is_none() {
+-                                pre_postprocess_data.cursor_geometry = Some(geometry);
+-                                pre_postprocess_data.cursor_texture = Some(tex.clone());
++                                pre_postprocess_data.cursor = Some((tex.clone(), geometry));
+                             }
+ 
+                             let mut fb = renderer.bind(tex)?;
+@@ -1202,6 +1245,7 @@
                                  pre_postprocess_data.states = Some(res.states);
                              }
  
@@ -4211,7 +4359,18 @@
                              renderer.wait(&res.sync)?;
                              std::mem::drop(fb);
  
-@@ -1253,6 +1291,7 @@
+@@ -1220,9 +1264,8 @@
+                         })
+                         .context("Failed to draw to offscreen render target")?;
+                 }
+-            } else {
+-                postprocess_state.remove_cursor();
+             }
++            pre_postprocess_data.discard_hidden_cursor(postprocess_state);
+ 
+             postprocess_state
+                 .texture
+@@ -1253,6 +1296,7 @@
                          }
                      }
  
@@ -4219,7 +4378,7 @@
                      renderer.wait(&res.sync)?;
                      std::mem::drop(fb);
  
-@@ -1284,9 +1323,6 @@
+@@ -1284,9 +1328,6 @@
                  &self.screen_filter,
              );
  
@@ -4229,7 +4388,7 @@
              compositor.render_frame(
                  &mut renderer,
                  &elements,
-@@ -1296,9 +1332,6 @@
+@@ -1296,9 +1337,6 @@
                      .difference(remove_frame_flags),
              )
          } else {
@@ -4239,15 +4398,32 @@
              compositor.render_frame(
                  &mut renderer,
                  &elements,
-@@ -1326,10 +1359,15 @@
+@@ -1310,6 +1348,16 @@
+         };
+         self.timings.draw_done(&self.clock);
+ 
++        // A queued swap doesn't mean llvmpipe workers have stopped
++        // sampling the old buffer. Finish before the other output imports it.
++        if serialize
++            && let Ok(result) = &res
++            && let PrimaryPlaneElement::Swapchain(elem) = &result.primary_element
++        {
++            elem.sync.wait()?;
++        }
++        drop(animation);
++
+         match res {
+             Ok(frame_result) => {
+                 let (tx, rx) = std::sync::mpsc::channel();
+@@ -1326,10 +1374,17 @@
                      None
                  };
  
 -                if frame_result.needs_sync()
--                    && let PrimaryPlaneElement::Swapchain(elem) = &frame_result.primary_element
--                {
++                if !serialize
+                     && let PrimaryPlaneElement::Swapchain(elem) = &frame_result.primary_element
+                 {
 -                    elem.sync.wait()?;
-+                if let PrimaryPlaneElement::Swapchain(elem) = &frame_result.primary_element {
 +                    if frame_result.needs_sync() {
 +                        elem.sync.wait()?;
 +                    } else if source_output.is_none() {
@@ -4259,7 +4435,7 @@
                  }
  
                  match compositor.queue_frame(feedback) {
-@@ -1364,7 +1402,9 @@
+@@ -1364,7 +1419,9 @@
                                  &tx,
                                  &frame_result,
                                  &elements,
@@ -4269,7 +4445,7 @@
                                  now.into(),
                              ) {
                                  tracing::warn!(?err, "Failed to screencopy");
-@@ -1591,6 +1631,7 @@
+@@ -1591,6 +1648,7 @@
  
  fn take_screencopy_frames(
      output: &Output,
@@ -4277,7 +4453,7 @@
      elements: &[CosmicElement<GlMultiRenderer>],
      has_cursor_mode_none: &mut bool,
  ) -> Vec<(
-@@ -1598,9 +1639,11 @@
+@@ -1598,9 +1656,11 @@
      ScreencopyFrame,
      Result<(Option<Vec<Rectangle<i32, Physical>>>, RenderElementStates), OutputNoMode>,
  )> {
@@ -4291,7 +4467,123 @@
          .map(|(session, frame)| {
              let additional_damage = frame.damage();
              let session_data = session.user_data().get::<SessionData>().unwrap();
-@@ -1662,14 +1705,17 @@
+@@ -1655,6 +1715,115 @@
+         .collect()
+ }
+ 
++/// Cursor trees can be separated by drag icons, grabs or debug elements.
++/// Split by role, preserving order within both groups. Kind is a scanout
++/// hint and may differ across elements of a single cursor tree.
++fn take_capture_cursors<R>(
++    elements: &mut Vec<CosmicElement<R>>,
++    scale: smithay::utils::Scale<f64>,
++    bounds: Rectangle<i32, Physical>,
++) -> (Vec<CosmicElement<R>>, Option<Rectangle<i32, Physical>>)
++where
++    R: AsGlowRenderer,
++    R::TextureId: Send + 'static,
++    CosmicMappedRenderElement<R>: RenderElement<R>,
++{
++    let cursors: Vec<_> = elements
++        .extract_if(.., |elem| matches!(elem, CosmicElement::Cursor(_)))
++        .collect();
++    // Do not span the gap to a seat on another output. Keep partially
++    // visible sprites whole to avoid rescaling them at the screen edge.
++    let geometry = cursors
++        .iter()
++        .map(|elem| elem.geometry(scale))
++        .filter(|rect| !rect.is_empty() && rect.overlaps(bounds))
++        .reduce(|a, b| a.merge(b));
++    (cursors, geometry)
++}
++
++fn capture_needs_scene<R>(
++    elements: &[CosmicElement<R>],
++    direct_scanout: bool,
++    pointer: Option<&CosmicElement<R>>,
++    overlays: &[&CosmicElement<R>],
++    transform: Transform,
++    draw_cursor: bool,
++) -> bool
++where
++    R: AsGlowRenderer,
++    R::TextureId: Send + 'static,
++    CosmicMappedRenderElement<R>: RenderElement<R>,
++{
++    let planes = || pointer.into_iter().chain(overlays.iter().copied());
++    // Smithay blits a swapchain in raw coordinates but intersects the
++    // same damage with desktop-space plane geometry. Recompose transformed
++    // planes in scene order, including underlays. Pure blits remain valid.
++    if transform != Transform::Normal
++        && (direct_scanout
++            || planes().any(|elem| draw_cursor || !matches!(elem, CosmicElement::Cursor(_))))
++    {
++        return true;
++    }
++    // A software pointer is baked into the primary image. Only a separate
++    // plane can be omitted during a blit. Multiple instances may share an ID.
++    !draw_cursor
++        && elements.iter().any(|elem| {
++            matches!(elem, CosmicElement::Cursor(_))
++                && !planes().any(|plane| std::ptr::eq(plane, elem))
++        })
++}
++
++/// The pre-filter texture and cursor damage are in desktop coordinates.
++/// Project both into the raw capture buffer, just as OutputDamageTracker
++/// does for the monitor. A same-rectangle blit cannot rotate or reflect.
++fn draw_capture<R: AsGlowRenderer>(
++    renderer: &mut R,
++    target: &mut R::Framebuffer<'_>,
++    transform: Transform,
++    desktop: &GlesTexture,
++    cursor: Option<&(GlesTexture, Rectangle<i32, Physical>)>,
++    damage: &[Rectangle<i32, Physical>],
++) -> Result<SyncPoint, R::Error> {
++    let size = desktop
++        .size()
++        .to_logical(1, Transform::Normal)
++        .to_physical(1);
++    let mut frame = renderer.render(target, transform.transform_size(size), transform.invert())?;
++    let glow = R::glow_frame_mut(&mut frame);
++    glow.render_texture_at(
++        desktop,
++        (0, 0).into(),
++        1,
++        1.,
++        Transform::Normal,
++        damage,
++        &[Rectangle::from_size(size)],
++        1.,
++    )
++    .map_err(R::from_gles_error)?;
++    if let Some((texture, geometry)) = cursor {
++        let local: Vec<_> = damage
++            .iter()
++            .filter_map(|rect| geometry.intersection(*rect))
++            .map(|rect| Rectangle::new(rect.loc - geometry.loc, rect.size))
++            .collect();
++        if !local.is_empty() {
++            glow.render_texture_at(
++                texture,
++                geometry.loc,
++                1,
++                1.,
++                Transform::Normal,
++                &local,
++                &[],
++                1.,
++            )
++            .map_err(R::from_gles_error)?;
++        }
++    }
++    frame.finish()
++}
++
+ fn send_screencopy_result<'a>(
+     renderer: &mut GlMultiRenderer<'a>,
+     output: &Output,
+@@ -1662,14 +1831,26 @@
      tx: &std::sync::mpsc::Sender<PendingImageCopyData>,
      frame_result: &RenderFrameResult<GbmBuffer, GbmFramebuffer, CosmicElement<GlMultiRenderer<'a>>>,
      elements: &[CosmicElement<GlMultiRenderer<'a>>],
@@ -4304,42 +4596,82 @@
 +    loop_handle: &LoopHandle<'static, SurfaceThreadState>,
      presentation_time: Duration,
  ) -> Result<()> {
++    // Lock or disconnect may have revoked the session while this
++    // output was rendering. Do not touch the stopped client's buffer.
++    if !session.alive() || frame.has_failed() {
++        return Ok(());
++    }
      let (damage, _) = res?;
++    let transform = output.current_transform();
++    let draw_cursor = session.draw_cursor();
++    let cursor = pre_postprocess_data.cursor.as_ref().filter(|_| draw_cursor);
++    let direct = transform == Transform::Normal && cursor.is_none();
 +    let mut buffers = Vec::new();
  
      let mut sync = SyncPoint::default();
      let mut dmabuf_clone;
-@@ -1799,7 +1845,8 @@
-                         .map_err(
-                             RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
-                         )?;
--                    let sync = frame.finish().map_err(
-+                    // Report completion of the cursor pass, not the earlier background blit.
-+                    sync = frame.finish().map_err(
-                         RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
-                     )?;
-                     renderer.wait(&sync).map_err(
-@@ -1809,6 +1856,35 @@
-             } else {
-                 fb = Some(tex_fb);
-             }
-+        } else if !session.draw_cursor()
-+            && elements.iter().any(|elem| {
-+                matches!(elem, CosmicElement::Cursor(_))
-+                    && !frame_result
-+                        .cursor_element
-+                        .into_iter()
-+                        .chain(frame_result.overlay_elements.iter().copied())
-+                        .any(|plane| plane.id() == elem.id())
-+            })
-+        {
-+            // The primary swapchain already contains a software pointer.
-+            // Blitting can omit separate planes, but cannot recover pixels
-+            // underneath it. Draw only this capture without cursor elements,
-+            // leaving the user's actual display and the fast plane path alone.
+@@ -1698,7 +1879,7 @@
+             .texture
+             .as_ref()
+             .is_some_and(|tex| tex.format() == Some(format))
+-            && (!session.draw_cursor() || pre_postprocess_data.cursor_texture.is_none())
++            && direct
+         {
+             None
+         } else {
+@@ -1714,106 +1895,84 @@
+     };
+ 
+     if let Some(ref damage) = damage {
+-        let (output_size, output_scale, output_transform) = (
+-            output.current_mode().ok_or(OutputNoMode)?.size,
+-            output.current_scale().fractional_scale(),
+-            output.current_transform(),
+-        );
+-
+-        let filter = (!session.draw_cursor())
+-            .then(|| {
+-                elements.iter().filter_map(|elem| {
+-                    if let CosmicElement::Cursor(_) = elem {
+-                        Some(elem.id().clone())
+-                    } else {
+-                        None
++        if let Some(tex) = pre_postprocess_data.texture.as_mut() {
++            if tex.size() != transform.transform_size(buffer_size) {
++                frame.fail(CaptureFailureReason::BufferConstraints);
++                return Ok(());
++            }
++            if !direct {
++                let target = fb
++                    .as_mut()
++                    .context("Missing transformed capture framebuffer")?;
++                sync = draw_capture(renderer, target, transform, tex, cursor, damage)?;
++                renderer.wait(&sync)?;
++            } else {
++                let tex_fb = renderer.bind(tex)?;
++                if let Some(fb) = fb.as_mut() {
++                    for rect in damage.iter().copied() {
++                        sync = renderer.blit(&tex_fb, fb, rect, rect, TextureFilter::Linear)?;
+                     }
++                } else {
++                    fb = Some(tex_fb);
++                }
++            }
++        } else if capture_needs_scene(
++            elements,
++            matches!(
++                frame_result.primary_element,
++                PrimaryPlaneElement::Element(_)
++            ),
++            frame_result.cursor_element,
++            &frame_result.overlay_elements,
++            transform,
++            draw_cursor,
++        ) {
++            // Redraw only this capture. The monitor retains its KMS planes.
 +            let scene = elements
 +                .iter()
-+                .filter(|elem| !matches!(elem, CosmicElement::Cursor(_)))
++                .filter(|elem| draw_cursor || !matches!(elem, CosmicElement::Cursor(_)))
 +                .collect::<Vec<_>>();
 +            sync = OutputDamageTracker::from_output(output)
 +                .render_output(renderer, fb.as_mut().unwrap(), 0, &scene, CLEAR_COLOR)?
@@ -4352,10 +4684,126 @@
 +                inputs.protect(&sync, loop_handle);
 +                buffers = render_element_buffers(renderer, &scene);
 +            }
-         } else {
++        } else {
++            let output_size = output.current_mode().ok_or(OutputNoMode)?.size;
++            let output_scale = output.current_scale().fractional_scale();
++
++            let filter = (!draw_cursor)
++                .then(|| {
++                    elements.iter().filter_map(|elem| {
++                        if let CosmicElement::Cursor(_) = elem {
++                            Some(elem.id().clone())
++                        } else {
++                            None
++                        }
++                    })
+                 })
+-            })
+-            .into_iter()
+-            .flatten();
++                .into_iter()
++                .flatten();
+ 
+-        // If the screen is rotated, we must convert damage to match output.
+-        let adjusted = damage
+-            .iter()
+-            .copied()
+-            .map(|rect| {
++            // If the screen is rotated, we must convert damage to match output.
++            let adjusted = damage.iter().copied().map(|rect| {
+                 let logical = rect.to_logical(1);
+                 logical
+-                    .to_buffer(
+-                        1,
+-                        output_transform.invert(),
+-                        &buffer_size.to_logical(1, output_transform),
+-                    )
++                    .to_buffer(1, transform.invert(), &buffer_size.to_logical(1, transform))
+                     .to_logical(1, Transform::Normal, &buffer_size)
+                     .to_physical(1)
+-            })
+-            .collect::<Vec<_>>();
++            });
+ 
+-        if let Some(tex) = pre_postprocess_data.texture.as_mut() {
+-            let tex_fb = renderer
+-                .bind(tex)
+-                .map_err(RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering)?;
+-
+-            if let Some(fb) = fb.as_mut() {
+-                for rect in adjusted.iter().copied() {
+-                    // TODO: On Vulkan, may need to combine sync points instead of just using latest?
+-                    sync = renderer
+-                        .blit(&tex_fb, fb, rect, rect, TextureFilter::Linear)
+-                        .map_err(
+-                            RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
+-                        )?;
+-                }
+-                if let Some(cursor_geometry) = pre_postprocess_data
+-                    .cursor_geometry
+-                    .as_ref()
+-                    .filter(|_| session.draw_cursor())
+-                {
+-                    let cursor_damage = adjusted
+-                        .iter()
+-                        .filter_map(|rect| cursor_geometry.intersection(*rect))
+-                        .map(|rect| Rectangle::new(rect.loc - cursor_geometry.loc, rect.size))
+-                        .collect::<Vec<_>>();
+-                    let mut frame = renderer.render(fb, output_size, output_transform).map_err(
+-                        RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
+-                    )?;
+-                    frame
+-                        .as_mut()
+-                        .render_texture_from_to(
+-                            pre_postprocess_data.cursor_texture.as_ref().unwrap(),
+-                            Rectangle::new(
+-                                Point::from((0., 0.)),
+-                                cursor_geometry
+-                                    .size
+-                                    .to_logical(1)
+-                                    .to_buffer(1, Transform::Normal)
+-                                    .to_f64(),
+-                            ),
+-                            *cursor_geometry,
+-                            &cursor_damage,
+-                            &[*cursor_geometry],
+-                            Transform::Normal,
+-                            1.0,
+-                        )
+-                        .map_err(GlMultiError::Render)
+-                        .map_err(
+-                            RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
+-                        )?;
+-                    let sync = frame.finish().map_err(
+-                        RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
+-                    )?;
+-                    renderer.wait(&sync).map_err(
+-                        RenderError::<<GlMultiRenderer as RendererSuper>::Error>::Rendering,
+-                    )?;
+-                }
+-            } else {
+-                fb = Some(tex_fb);
+-            }
+-        } else {
              sync = frame_result
                  .blit_frame_result(
-@@ -1842,12 +1918,10 @@
+                     output_size,
+-                    output_transform,
++                    transform,
+                     output_scale,
+                     renderer,
+                     fb.as_mut().unwrap(),
+@@ -1833,21 +1992,17 @@
+         };
+     }
+ 
+-    let transform = output.current_transform();
+-
+     if let Some(data) = submit_buffer(
+         frame,
+         renderer,
+-        shm_buffer.then_some(fb.as_mut().unwrap()),
++        if shm_buffer { fb.as_mut() } else { None },
          transform,
          damage.as_deref(),
          sync,
@@ -4370,6 +4818,256 @@
          } else {
              let _ = tx.send(data);
          }
+@@ -1870,8 +2025,10 @@
+         .expect("OffscreenShader should be available through `init_shaders`");
+ 
+     let mut elements: [Option<TextureShaderElement>; 2] = [None, None];
+-    if let Some(cursor_texture) = postprocess_state.cursor_texture.as_ref() {
+-        let cursor_geometry = pre_postprocess_data.cursor_geometry.unwrap();
++    if let (Some(cursor_texture), Some((_, cursor_geometry))) = (
++        postprocess_state.cursor_texture.as_ref(),
++        pre_postprocess_data.cursor.as_ref(),
++    ) {
+         let texture_elem = TextureRenderElement::from_texture_render_buffer(
+             cursor_geometry.loc.to_f64(),
+             cursor_texture,
+@@ -1957,3 +2114,236 @@
+     .map(CosmicElement::<GlMultiRenderer>::Postprocess)
+     .collect::<Vec<_>>()
+ }
++
++#[test]
++#[ignore = "needs a surfaceless software EGL device"]
++fn filtered_capture_orientation_and_cursor_lifetime() {
++    use Transform::*;
++    use smithay::backend::{
++        egl::{EGLDevice, EGLDisplay},
++        renderer::{ExportMem, ImportMem},
++    };
++    let device = EGLDevice::enumerate()
++        .unwrap()
++        .find(|device| device.is_software())
++        .unwrap();
++    // SAFETY: this test owns a fresh offscreen context on one thread.
++    let display = unsafe { EGLDisplay::new(device) }.unwrap();
++    let mut renderer = unsafe { GlowRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap();
++    let format = Fourcc::Abgr8888;
++    let raw = smithay::utils::Size::from((7, 5));
++    let mut target: GlesRenderbuffer = renderer.create_buffer(format, raw).unwrap();
++    let pointer = renderer
++        .import_memory(&[0, 0, 0, 0, 255, 0, 0, 255], format, (2, 1).into(), false)
++        .unwrap();
++    let geometry = Rectangle::new((1, 1).into(), (2, 1).into());
++
++    for transform in [
++        Normal, _90, _180, _270, Flipped, Flipped90, Flipped180, Flipped270,
++    ] {
++        let oriented = transform.transform_size(raw);
++        let size = oriented.to_logical(1, Normal).to_physical(1);
++        let mut state = PostprocessState::new_with_renderer(
++            &mut renderer,
++            format,
++            PostprocessOutputConfig {
++                size,
++                fractional_scale: 1.,
++            },
++        )
++        .unwrap();
++        let pattern: Vec<_> = (0..(size.w * size.h))
++            .flat_map(|i| [i as u8, 110, 170, 255])
++            .collect();
++        let source = renderer
++            .import_memory(&pattern, format, oriented, false)
++            .unwrap();
++        // Exercise transparent pointer pixels and pointer-only damage.
++        for visible in [true, false, true] {
++            let mut current = PrePostprocessData::default();
++            if visible {
++                state
++                    .track_cursor(&mut renderer, format, geometry.size, 1.0.into())
++                    .unwrap();
++                current.cursor = Some((pointer.clone(), geometry));
++            }
++            current.discard_hidden_cursor(&mut state);
++            assert_eq!(state.cursor_texture.is_some(), visible);
++            assert_eq!(state.cursor_damage_tracker.is_some(), visible);
++            let mut fb = renderer.bind(&mut target).unwrap();
++            draw_capture(
++                &mut renderer,
++                &mut fb,
++                transform,
++                &source,
++                None,
++                &[Rectangle::from_size(size)],
++            )
++            .unwrap()
++            .wait()
++            .unwrap();
++            draw_capture(
++                &mut renderer,
++                &mut fb,
++                transform,
++                &source,
++                current.cursor.as_ref(),
++                &[geometry],
++            )
++            .unwrap()
++            .wait()
++            .unwrap();
++            let copy = renderer
++                .copy_framebuffer(&fb, Rectangle::from_size(raw), format)
++                .unwrap();
++            let pixels = renderer.map_texture(&copy).unwrap();
++            let centers = (raw.w - 1, raw.h - 1).into();
++            for y in 0..raw.h {
++                for x in 0..raw.w {
++                    let p = transform.transform_point_in::<_, Physical>((x, y).into(), &centers);
++                    let offset = (y * raw.w + x) as usize * 4;
++                    let expected = if visible && (p.x, p.y) == (2, 1) {
++                        [255, 0, 0, 255]
++                    } else {
++                        [(p.y * size.w + p.x) as u8, 110, 170, 255]
++                    };
++                    assert_eq!(
++                        &pixels[offset..offset + 4],
++                        &expected,
++                        "{transform:?} {x},{y} pointer={visible}"
++                    );
++                }
++            }
++        }
++    }
++}
++
++#[test]
++#[ignore = "needs a surfaceless software EGL device"]
++fn capture_preserves_drag_icons_and_rotates_separate_planes() {
++    use crate::backend::render::{
++        cursor::CursorRenderElement,
++        wayland::blur_effect::{BlurElement, BlurState},
++    };
++    use smithay::backend::{
++        egl::{EGLDevice, EGLDisplay},
++        renderer::{
++            ExportMem,
++            element::{
++                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
++                utils::RescaleRenderElement,
++            },
++        },
++    };
++
++    let device = EGLDevice::enumerate()
++        .unwrap()
++        .find(|device| device.is_software())
++        .unwrap();
++    // SAFETY: this test owns a fresh offscreen context on one thread.
++    let display = unsafe { EGLDisplay::new(device) }.unwrap();
++    let mut renderer = unsafe { GlowRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap();
++    init_shaders(renderer.borrow_mut()).unwrap();
++
++    let format = Fourcc::Abgr8888;
++    let pointer = MemoryRenderBuffer::from_slice(
++        &[255, 0, 0, 255],
++        format,
++        (1, 1),
++        1,
++        Transform::Normal,
++        None,
++    );
++    let drag = BlurElement::from_state(
++        &mut renderer,
++        &mut BlurState::default(),
++        Rectangle::from_size((3., 3.).into()),
++        1.,
++        [0; 4],
++        2,
++    )
++    .unwrap()
++    .unwrap();
++    let mut cursor = |position, kind| {
++        let bitmap = MemoryRenderBufferRenderElement::from_buffer(
++            &mut renderer,
++            position,
++            &pointer,
++            None,
++            None,
++            None,
++            kind,
++        )
++        .unwrap();
++        let relocated = RelocateRenderElement::from_element(
++            CursorRenderElement::Static(bitmap),
++            (0, 0),
++            Relocate::Relative,
++        );
++        CosmicElement::Cursor(RescaleRenderElement::from_element(
++            RescaleRenderElement::from_element(relocated, (0, 0).into(), 1.),
++            (0, 0).into(),
++            1.,
++        ))
++    };
++    let mut scene = vec![
++        CosmicElement::Damage(DamageElement::new(Rectangle::default())),
++        cursor((1., 5.), Kind::Cursor),
++        CosmicElement::Dnd(drag.into()),
++        cursor((2., 2.), Kind::Unspecified),
++        cursor((100., 0.), Kind::Cursor),
++    ];
++    let bounds = Rectangle::from_size((5, 7).into());
++    let (cursors, geometry) = take_capture_cursors(&mut scene, 1.0.into(), bounds);
++    assert_eq!(geometry, Some(Rectangle::new((1, 2).into(), (2, 4).into())));
++    assert!(matches!(
++        scene.as_slice(),
++        [CosmicElement::Damage(_), CosmicElement::Dnd(_)]
++    ));
++    assert_eq!(cursors.len(), 3);
++    assert_eq!(cursors[0].kind(), Kind::Cursor);
++    assert_eq!(cursors[1].kind(), Kind::Unspecified);
++    // The same sprite can occur on two seats. Omitting one hardware
++    // plane cannot remove the other instance from the software scene.
++    assert_eq!(cursors[0].id(), cursors[1].id());
++    let one = &cursors[..1];
++    let hardware = Some(&cursors[0]);
++    let rotated = Transform::_90;
++    let redraw = |elements, plane, transform, visible| {
++        capture_needs_scene(elements, false, plane, &[], transform, visible)
++    };
++    assert!(redraw(&cursors[..2], hardware, rotated, false));
++    assert!(!redraw(one, hardware, rotated, false));
++    assert!(!redraw(one, hardware, Transform::Normal, true));
++    assert!(!redraw(one, None, rotated, true));
++    assert!(redraw(one, hardware, rotated, true));
++    assert!(capture_needs_scene(&scene, true, None, &[], rotated, false));
++    let overlay = [&scene[1]];
++    assert!(capture_needs_scene(
++        &scene, false, None, &overlay, rotated, false
++    ));
++
++    // Raw damage ends at y=5, outside the pointer's desktop position.
++    // The redraw maps it to raw (5, 3) before copying the result.
++    let raw = (7, 5).into();
++    let mut target: GlesRenderbuffer = renderer.create_buffer(format, raw).unwrap();
++    let mut fb = renderer.bind(&mut target).unwrap();
++    OutputDamageTracker::new((7, 5), 1., rotated)
++        .render_output(&mut renderer, &mut fb, 0, one, [0., 0., 0., 1.])
++        .unwrap()
++        .sync
++        .wait()
++        .unwrap();
++    let copy = renderer
++        .copy_framebuffer(&fb, Rectangle::from_size(raw), format)
++        .unwrap();
++    for (i, pixel) in renderer
++        .map_texture(&copy)
++        .unwrap()
++        .chunks_exact(4)
++        .enumerate()
++    {
++        let red = if i == 3 * 7 + 5 { 255 } else { 0 };
++        assert_eq!(pixel, [red, 0, 0, 255], "pixel {i}");
++    }
++}
 --- a/src/backend/kms/surface/timings.rs
 +++ b/src/backend/kms/surface/timings.rs
 @@ -114,6 +114,11 @@
@@ -4407,7 +5105,157 @@
              if let Some(overflow) = self.previous_frames.len().checked_sub(Self::CLEANUP * 2) {
 --- a/src/wayland/handlers/image_copy_capture/render.rs
 +++ b/src/wayland/handlers/image_copy_capture/render.rs
-@@ -613,12 +613,14 @@
+@@ -22,8 +22,8 @@
+     output::{Output, OutputNoMode},
+     reexports::wayland_server::protocol::wl_buffer::WlBuffer,
+     utils::{
+-        Buffer as BufferCoords, IsAlive, Logical, Physical, Point, Rectangle, Scale, Size,
+-        Transform,
++        Buffer as BufferCoords, Clock, IsAlive, Logical, Monotonic, Physical, Point, Rectangle,
++        Scale, Size, Transform,
+     },
+     wayland::{
+         dmabuf::get_dmabuf,
+@@ -32,7 +32,7 @@
+         shm::{shm_format_to_fourcc, with_buffer_contents, with_buffer_contents_mut},
+     },
+ };
+-use std::time::{Duration, SystemTime, UNIX_EPOCH};
++use std::time::Duration;
+ use tracing::warn;
+ 
+ use crate::{
+@@ -84,6 +84,64 @@
+     _buffers: Vec<smithay::backend::renderer::utils::Buffer>,
+ }
+ 
++/// Hold the output frame and source buffers until copying is complete, even
++/// if the fence cannot be registered or the output event loop is torn down.
++struct CopyCompletion<F: FnOnce(bool)> {
++    sync: SyncPoint,
++    notify: Option<F>,
++}
++
++impl<F: FnOnce(bool)> CopyCompletion<F> {
++    fn signal(&mut self) {
++        if let Some(notify) = self.notify.take() {
++            notify(true);
++        }
++    }
++}
++
++impl<F: FnOnce(bool)> Drop for CopyCompletion<F> {
++    fn drop(&mut self) {
++        let Some(notify) = self.notify.take() else {
++            return;
++        };
++        // The usual readable event has already consumed the callback.
++        // Retry transient interruptions, but never report a lost fence as ready.
++        let done = (0..3).any(|_| self.sync.is_reached() || self.sync.wait().is_ok());
++        if !done {
++            warn!("Could not verify the capture fence");
++        }
++        notify(done);
++    }
++}
++
++fn after_copy<D>(
++    sync: SyncPoint,
++    events: &LoopHandle<'static, D>,
++    notify: impl FnOnce(bool) + 'static,
++) {
++    if sync.is_reached() {
++        notify(true);
++        return;
++    }
++    let mut pending = CopyCompletion {
++        sync,
++        notify: Some(notify),
++    };
++    let Some(fd) = pending.sync.export() else {
++        return;
++    };
++    let source =
++        calloop::generic::Generic::new(fd, calloop::Interest::READ, calloop::Mode::OneShot);
++    if let Err(err) = events.insert_source(source, move |ready, _, _| {
++        if ready.readable && !ready.error {
++            pending.signal();
++        }
++        Ok(calloop::PostAction::Remove)
++    }) {
++        warn!(?err.error, "Could not watch the capture fence");
++    }
++}
++
+ impl PendingImageCopyData {
+     /// Send `success` to image copy frame, once sync point is reached
+     pub fn send_success_when_ready<LoopData>(
+@@ -93,27 +151,15 @@
+         presented: impl Into<Duration>,
+     ) {
+         let presented = presented.into();
+-        if self.sync.is_reached() {
+-            self.frame.success(transform, self.damage, presented);
+-        } else if let Some(fence_fd) = self.sync.export() {
+-            let source = calloop::generic::Generic::new(
+-                fence_fd,
+-                calloop::Interest::READ,
+-                calloop::Mode::OneShot,
+-            );
+-            let mut data = Some(self);
+-            loop_handle
+-                .insert_source(source, move |_, _, _| {
+-                    let data = data.take().unwrap();
+-                    data.frame.success(transform, data.damage, presented);
+-                    Ok(calloop::PostAction::Remove)
+-                })
+-                .expect("Failed to wait on sync point");
+-        } else {
+-            // Should be able to export fence; but otherwise wait
+-            let _ = self.sync.wait();
+-            self.frame.success(transform, self.damage, presented);
+-        }
++        after_copy(self.sync.clone(), loop_handle, move |done| {
++            // Capture the entire struct including _buffers, not just the frame.
++            let data = self;
++            if done {
++                data.frame.success(transform, data.damage, presented);
++            } else {
++                data.frame.fail(CaptureFailureReason::Unknown);
++            }
++        });
+     }
+ }
+ 
+@@ -130,13 +176,9 @@
+     R: ExportMem + AsGlowRenderer,
+ {
+     let Some(damage) = damage else {
+-        frame.success(
+-            transform,
+-            None,
+-            SystemTime::now()
+-                .duration_since(UNIX_EPOCH)
+-                .unwrap_or(Duration::ZERO),
+-        );
++        // presentation_time uses the same monotonic clock for static
++        // frames as for the compositor's normal presentation feedback.
++        frame.success(transform, None, Clock::<Monotonic>::new().now());
+         return Ok(None);
+     };
+ 
+@@ -169,6 +211,10 @@
+             let gl_data = renderer.map_texture(&mapping)?;
+             assert!((width * height * pixelsize) as usize <= gl_data.len());
+ 
++            // A lock may have stopped this frame during GPU readback.
++            if frame.has_failed() {
++                return Ok(());
++            }
+             for i in 0..height {
+                 unsafe {
+                     std::ptr::copy_nonoverlapping::<u8>(
+@@ -613,12 +659,14 @@
          let pointer = seat.get_pointer().unwrap();
          let pointer_loc = pointer.current_location().to_i32_round().as_global();
          let mut location = None;
@@ -4424,7 +5272,7 @@
              && element.has_active_window(toplevel)
              && let Some(workspace) = shell.space_for(element)
              && let Some(geometry) = workspace.element_geometry(element)
-@@ -629,7 +631,22 @@
+@@ -629,7 +677,22 @@
              if global_geo.contains(pointer_loc) {
                  location = Some((pointer_loc - global_geo.loc).as_logical().to_f64());
              }
@@ -4448,6 +5296,109 @@
          std::mem::drop(shell);
  
          if let Some(location) = location {
+@@ -965,3 +1028,102 @@
+         );
+     }
+ }
++
++#[cfg(test)]
++mod capture_fence_tests {
++    use super::after_copy;
++    use calloop::EventLoop;
++    use smithay::backend::renderer::sync::{Fence, Interrupted};
++    use std::{
++        cell::Cell,
++        io::Write,
++        os::{fd::OwnedFd, unix::net::UnixStream},
++        rc::Rc,
++        sync::{
++            Arc,
++            atomic::{AtomicUsize, Ordering::Relaxed},
++        },
++        time::Duration,
++    };
++
++    #[derive(Debug)]
++    struct Probe {
++        fd: Option<OwnedFd>,
++        waits: Arc<AtomicUsize>,
++        failures: usize,
++    }
++
++    impl Fence for Probe {
++        fn is_signaled(&self) -> bool {
++            false
++        }
++        fn wait(&self) -> Result<(), Interrupted> {
++            if self.waits.fetch_add(1, Relaxed) < self.failures {
++                Err(Interrupted)
++            } else {
++                Ok(())
++            }
++        }
++        fn is_exportable(&self) -> bool {
++            self.fd.is_some()
++        }
++        fn export(&self) -> Option<OwnedFd> {
++            self.fd.as_ref().map(|fd| fd.try_clone().unwrap())
++        }
++    }
++
++    #[test]
++    fn capture_retries_failed_watch_and_rejects_unverified_completion() {
++        let events = EventLoop::<()>::try_new().unwrap();
++        // epoll cannot register /dev/null. The second probe cannot export at all.
++        let bad_fd = std::fs::File::open("/dev/null").unwrap().into();
++        for (fd, failures, expected) in [(Some(bad_fd), 1, true), (None, usize::MAX, false)] {
++            let waits = Arc::new(AtomicUsize::new(0));
++            let probe = Probe {
++                fd,
++                waits: waits.clone(),
++                failures,
++            };
++            let outcome = Rc::new(Cell::new(None));
++            let report = outcome.clone();
++            after_copy(probe.into(), &events.handle(), move |ok| {
++                report.set(Some(ok))
++            });
++            assert_eq!(outcome.get(), Some(expected));
++            assert_eq!(waits.load(Relaxed), if expected { 2 } else { 3 });
++        }
++    }
++
++    #[test]
++    fn capture_keeps_inputs_until_signal_or_synchronous_teardown() {
++        for signal in [true, false] {
++            let mut events = EventLoop::<()>::try_new().unwrap();
++            let (rx, mut tx) = UnixStream::pair().unwrap();
++            let waits = Arc::new(AtomicUsize::new(0));
++            let probe = Probe {
++                fd: Some(rx.into()),
++                waits: waits.clone(),
++                failures: 0,
++            };
++            let inputs = Rc::new(());
++            let held = Rc::downgrade(&inputs);
++            let success = Rc::new(Cell::new(false));
++            let report = success.clone();
++            after_copy(probe.into(), &events.handle(), move |ok| {
++                drop(inputs);
++                report.set(ok);
++            });
++            events.dispatch(Duration::ZERO, &mut ()).unwrap();
++            assert!(held.upgrade().is_some());
++            if signal {
++                tx.write_all(&[1]).unwrap();
++                events.dispatch(Duration::ZERO, &mut ()).unwrap();
++                assert!(success.get());
++            }
++            drop(events);
++            assert!(success.get());
++            assert!(held.upgrade().is_none());
++            assert_eq!(waits.load(Relaxed), usize::from(!signal));
++        }
++    }
++}
 --- a/src/backend/kms/device.rs
 +++ b/src/backend/kms/device.rs
 @@ -22,7 +22,7 @@
@@ -4483,7 +5434,22 @@
                  {
 --- a/src/backend/render/wayland/mod.rs
 +++ b/src/backend/render/wayland/mod.rs
-@@ -89,6 +89,7 @@
+@@ -76,24 +76,22 @@
+             let mut blur = Ok(None);
+ 
+             if let Some(data) = data {
+-                let has_view = if let Some(view) = data.lock().unwrap().view() {
++                let view = data.lock().unwrap().view();
++                if let Some(view) = view {
+                     location += view.offset.to_f64().to_physical(scale);
+-
+-                    true
+-                } else {
+-                    false
+-                };
+-
+-                if has_view {
+                     match WaylandSurfaceRenderElement::from_surface(
                          renderer, surface, states, location, alpha, kind,
                      ) {
                          Ok(Some(surface)) => {
@@ -4491,6 +5457,14 @@
                              let blur_geo = blur_geometry.unwrap_or(geometry);
                              blur = BlurElement::from_surface(
                                  renderer,
+                                 states,
+                                 blur_geo,
++                                location.to_logical(scale),
++                                view.dst,
++                                alpha,
+                                 scale.x,
+                                 radii,
+                                 blur_strength,
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
 @@ -763,6 +763,11 @@
@@ -5309,3 +6283,495 @@
          locker.lock();
          shell.session_lock = Some(SessionLock {
              ext_session_lock,
+@@ -45,6 +52,7 @@
+     fn unlock(&mut self) {
+         let mut shell = self.common.shell.write();
+         shell.session_lock = None;
++        crate::shell::aster::effects::resume_appearance();
+ 
+         let seats = shell.seats.iter().cloned().collect::<Vec<_>>();
+         for seat in &seats {
+--- a/src/backend/render/shaders/clipped_surface.frag
++++ b/src/backend/render/shaders/clipped_surface.frag
+@@ -85,11 +85,10 @@
+     }
+ 
+     if (noise > 0.0) {
+-        // Add noise fx
+-        // This can be used to achieve a glass look
+-        float noiseHash = hash(v_coords);
+-        float noiseAmount = (mod(noiseHash, 1.0) - 0.5);
+-        color.rgb += noiseAmount * noise;
++        // Keep the grain fixed on the display as a glass surface bends.
++        // Bound the hash inputs for high-resolution framebuffers.
++        float grain = hash(fract(gl_FragCoord.xy / 1024.0));
++        color.rgb += (grain - 0.5) * noise;
+     }
+ 
+     // Apply final alpha and tint.
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -1,6 +1,6 @@
+ use std::{
+     borrow::{Borrow, BorrowMut},
+-    sync::{LazyLock, Mutex},
++    sync::{Arc, LazyLock, Mutex},
+ };
+ 
+ use glam::{Affine2, Mat3, Vec2};
+@@ -28,6 +28,7 @@
+ 
+ use crate::{
+     backend::render::{element::AsGlowRenderer, wayland::clipped_surface::ClippingShader},
++    shell::aster::blur_scratch::Scratch,
+     wayland::handlers::background_effect::ComputedBlurRegionCachedState,
+ };
+ 
+@@ -115,7 +116,52 @@
+     }
+ }
+ 
+-type BlurTexture<T> = Mutex<Option<T>>;
++// The glass mask follows the moving client. The pixels behind it remain
++// anchored to the output, even for a clipped, stretched or receding band.
++struct Capture<T> {
++    texture: T,
++    context: ContextId<GlesTexture>,
++    scratch: Option<Scratch>,
++    src: Rectangle<f64, Buffer>,
++    dst: Rectangle<i32, Physical>,
++}
++
++type BlurTexture<T> = Mutex<Option<Capture<T>>>;
++
++impl<T> Capture<T> {
++    fn sample(
++        &self,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        size: Size<f64, Buffer>,
++        mask: Mat3,
++    ) -> (Rectangle<f64, Buffer>, Mat3) {
++        if self.src == src && self.dst == dst {
++            return (src, mask);
++        }
++
++        // Map this strip of the window into the shared backdrop. Only the
++        // strip's scissored pixels are drawn, so its full rectangle may
++        // extend beyond the capture, e.g. on the next display.
++        let delta = dst.loc - self.dst.loc;
++        let mut sample = Rectangle::new(delta, dst.size)
++            .to_f64()
++            .to_logical(1.)
++            .to_buffer(1., Transform::Normal, &Size::default())
++            .upscale(self.src.size / self.dst.size.to_f64());
++        sample.loc += self.src.loc;
++
++        // The rounded mask still needs original window coordinates.
++        let scale = Vec2::new(
++            (src.size.w / sample.size.w) as f32,
++            (src.size.h / sample.size.h) as f32,
++        );
++        let uv = |p: Point<f64, Buffer>| Vec2::new((p.x / size.w) as f32, (p.y / size.h) as f32);
++        let to_window =
++            Affine2::from_scale_angle_translation(scale, 0., uv(src.loc) - scale * uv(sample.loc));
++        (sample, mask * Mat3::from(to_window))
++    }
++}
+ 
+ #[derive(Debug)]
+ pub struct BlurState {
+@@ -124,7 +170,9 @@
+     pub src: Size<f64, Buffer>,
+     pub offset: f64,
+     pub passes: usize,
+-    pub region: Vec<Rectangle<i32, Logical>>,
++    alpha: f32,
++    radii: [u8; 4],
++    pub region: Arc<[Rectangle<i32, Logical>]>,
+     pub commit: CommitCounter,
+ }
+ 
+@@ -139,7 +187,9 @@
+             src: Size::new(0., 0.),
+             offset: 0.,
+             passes: 0,
+-            region: Vec::new(),
++            alpha: 1.0,
++            radii: [0; 4],
++            region: Arc::default(),
+             commit: CommitCounter::default(),
+         }
+     }
+@@ -147,16 +197,19 @@
+ 
+ pub struct BlurElement {
+     id: Id,
++    alpha: f32,
+     commit: CommitCounter,
+     src: Size<f64, Buffer>,
+     extended_offset: Point<f64, Logical>,
+     geometry: Rectangle<f64, Logical>,
+     scaling_shaders: BlurShaders,
+     render_shader: GlesTexProgram,
+-    region: Vec<Rectangle<i32, Logical>>,
++    region: Arc<[Rectangle<i32, Logical>]>,
+     offset: f64,
+     passes: usize,
+-    uniforms: Vec<Uniform<'static>>,
++    input_to_geo: Mat3,
++    geo_size: (f32, f32),
++    radii: [u8; 4],
+ }
+ 
+ impl BlurElement {
+@@ -168,13 +221,14 @@
+         radii: [u8; 4],
+         strength: usize,
+     ) -> Result<Option<Self>, R::Error> {
+-        let region = vec![Rectangle::from_size(geometry.size.to_i32_round())];
++        let region = [Rectangle::from_size(geometry.size.to_i32_round())];
+ 
+         Self::internal(
+             renderer,
+             state,
+             geometry,
+             &region,
++            1.0,
+             output_scale,
+             radii,
+             strength,
+@@ -185,6 +239,9 @@
+         renderer: &mut R,
+         states: &SurfaceData,
+         geometry: Rectangle<f64, Logical>,
++        surface_origin: Point<f64, Logical>,
++        surface_size: Size<i32, Logical>,
++        alpha: f32,
+         output_scale: f64,
+         radii: [u8; 4],
+         strength: usize,
+@@ -194,6 +251,45 @@
+             return Ok(None);
+         };
+ 
++        let strength = crate::shell::aster::effects::blur_strength(strength);
++        if strength == 0 || alpha <= 0.0 || region.is_empty() {
++            return Ok(None);
++        }
++
++        // Wayland regions use surface coordinates. The xdg geometry can
++        // start inside a client-side shadow, and a padded layer can have
++        // another origin. Intersect before normalizing to avoid adding
++        // those insets twice or filtering pixels outside the surface.
++        let frame = Rectangle::new(
++            (geometry.loc - surface_origin).to_i32_round(),
++            geometry.size.to_i32_round(),
++        );
++        let Some(visible) = frame.intersection(Rectangle::from_size(surface_size)) else {
++            return Ok(None);
++        };
++        let mut clipped: smallvec::SmallVec<[_; 8]> = region
++            .iter()
++            .filter_map(|r| r.intersection(visible))
++            .filter(|r| r.size.w > 0 && r.size.h > 0)
++            .collect();
++        let Some(mut bounds) = clipped.iter().copied().reduce(Rectangle::merge) else {
++            return Ok(None);
++        };
++
++        // A single small menu can live on a screen-sized layer. Size the
++        // texture pair to the visible request plus the kernel's sampling
++        // margin. Keep the full geometry for a compositor corner shader
++        // so a small subregion never acquires artificial rounded corners.
++        let geometry = if radii == [0; 4] {
++            Rectangle::new(surface_origin + bounds.loc.to_f64(), bounds.size.to_f64())
++        } else {
++            bounds = frame;
++            geometry
++        };
++        for rect in &mut clipped {
++            rect.loc -= bounds.loc;
++        }
++
+         let state = states
+             .data_map
+             .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
+@@ -202,7 +298,8 @@
+             renderer,
+             &mut state.lock().unwrap(),
+             geometry,
+-            region,
++            &clipped,
++            alpha,
+             output_scale,
+             radii,
+             strength,
+@@ -213,7 +310,8 @@
+         renderer: &mut R,
+         state: &mut BlurState,
+         geometry: Rectangle<f64, Logical>,
+-        region: &Vec<Rectangle<i32, Logical>>,
++        region: &[Rectangle<i32, Logical>],
++        alpha: f32,
+         output_scale: f64,
+         radii: [u8; 4],
+         strength: usize,
+@@ -242,27 +340,7 @@
+         };
+         let input_to_geo = Mat3::from(geo_scale * geo_translation);
+ 
+-        let uniforms = vec![
+-            Uniform::new("geo_size", (geometry.size.w as f32, geometry.size.h as f32)),
+-            Uniform::new(
+-                "corner_radius",
+-                [
+-                    radii[0] as f32,
+-                    radii[1] as f32,
+-                    radii[2] as f32,
+-                    radii[3] as f32,
+-                ],
+-            ),
+-            Uniform::new(
+-                "input_to_geo",
+-                UniformValue::Matrix3x3 {
+-                    matrices: vec![*AsRef::<[f32; 9]>::as_ref(&input_to_geo)],
+-                    transpose: false,
+-                },
+-            ),
+-            Uniform::new("noise", UniformValue::_1f(NOISE)),
+-        ];
+-
++        let geo_size = (geometry.size.w as f32, geometry.size.h as f32);
+         let geometry = extended_geo.to_logical(output_scale);
+         let extended_offset = Point::<f64, Physical>::new(radius, radius).to_logical(output_scale);
+ 
+@@ -270,19 +348,28 @@
+         let src = geometry.size.to_buffer(output_scale, Transform::Normal);
+         let params = &BLUR_PARAMS[strength.min(MAX_STEPS - 1)];
+ 
++        // The render element may outlive this lock or be drawn by another
++        // output. Share an immutable snapshot until the mask changes.
++        let region_changed = state.region.as_ref() != region;
+         let dirty = !(state
+             .renderer_id
+             .as_ref()
+             .is_some_and(|id| id == &renderer_id)
++            && state.alpha == alpha
++            && state.radii == radii
+             && state.offset == params.offset
+             && state.passes == params.passes
+-            && &state.region == region
++            && !region_changed
+             && state.src == src);
+ 
+         state.renderer_id = Some(renderer_id);
++        state.alpha = alpha;
++        state.radii = radii;
+         state.offset = params.offset;
+         state.passes = params.passes;
+-        state.region = region.clone();
++        if region_changed {
++            state.region = Arc::from(region);
++        }
+         state.src = src;
+         if dirty {
+             state.commit.increment();
+@@ -290,6 +377,7 @@
+ 
+         Ok(Some(BlurElement {
+             id: state.id.clone(),
++            alpha,
+             commit: state.commit,
+             src,
+             geometry,
+@@ -298,15 +386,10 @@
+             render_shader: ClippingShader::get(renderer),
+             offset: state.offset,
+             passes: state.passes,
+-            region: region
+-                .iter()
+-                .cloned()
+-                .map(|mut rect| {
+-                    rect.loc += extended_offset.to_i32_round();
+-                    rect
+-                })
+-                .collect(),
+-            uniforms,
++            region: state.region.clone(),
++            input_to_geo,
++            geo_size,
++            radii,
+         }))
+     }
+ }
+@@ -353,7 +436,7 @@
+     }
+ 
+     fn alpha(&self) -> f32 {
+-        1.0
++        self.alpha
+     }
+ 
+     fn kind(&self) -> Kind {
+@@ -384,40 +467,53 @@
+ 
+         let texture_ref = cache.get_or_insert_threadsafe(BlurTexture::<R::TextureId>::default);
+         let mut texture_entry = texture_ref.lock().unwrap();
+-        if texture_entry.as_ref().is_some_and(|tex| {
+-            tex.size() != tex_size
+-                || R::tex_to_gl(
+-                    &renderer.as_ref().context_id(),
+-                    texture_entry.as_ref().unwrap(),
+-                )
+-                .is_none()
+-        }) {
+-            texture_entry.take();
+-        }
+-        if texture_entry.is_none() {
+-            let gl_texture = renderer
++        let context = renderer.as_ref().context_id();
++        // Keep the pair private to this effect and output. A plain Glow
++        // texture has no conversion check of its own, so always compare
++        // Smithay context IDs. Drop stale storage before allocating again.
++        let current = texture_entry.take().and_then(|entry| {
++            if entry.context != context || entry.texture.size() != tex_size {
++                return None;
++            }
++            let texture = R::tex_to_gl(&context, &entry.texture)?;
++            Some((entry, texture))
++        });
++        let (mut entry, mut texture) = if let Some(pair) = current {
++            pair
++        } else {
++            let gl_texture: GlesTexture = renderer
+                 .as_mut()
+                 .create_buffer(Fourcc::Abgr8888, tex_size)
+                 .map_err(R::from_gles_error)?;
+-            *texture_entry = Some(R::tex_from_gl(&renderer.as_ref().context_id(), gl_texture));
+-        }
++            let entry = Capture {
++                texture: R::tex_from_gl(&context, gl_texture.clone()),
++                context,
++                scratch: None,
++                src,
++                dst,
++            };
++            (entry, gl_texture)
++        };
+ 
+-        let mut texture = R::tex_to_gl(
+-            &renderer.as_ref().context_id(),
+-            texture_entry.as_ref().unwrap(),
+-        )
+-        .unwrap();
+-        let mut off_texture = renderer
+-            .as_mut()
+-            .create_buffer(Fourcc::Abgr8888, tex_size)
+-            .map_err(R::from_gles_error)?;
++        let mut scratch = match entry.scratch.take() {
++            Some(scratch) => scratch,
++            None => Scratch::new(
++                renderer
++                    .as_mut()
++                    .create_buffer(Fourcc::Abgr8888, tex_size)
++                    .map_err(R::from_gles_error)?,
++            ),
++        };
+         std::mem::drop(renderer);
+ 
+         let sync = blit_from_active_fb(gles_frame, src, dst, transform, &mut texture)
+             .map_err(R::from_gles_error)?;
+         gles_frame.wait(&sync).map_err(R::from_gles_error)?;
+ 
+-        let mut textures = [&mut texture, &mut off_texture];
++        // render_blur binds through Smithay (including prior read fences)
++        // and clears the whole target before every pass. Publish neither
++        // texture if the capture or any blur pass fails.
++        let mut textures = [&mut texture, &mut scratch.texture];
+         render_blur(
+             gles_frame.renderer().as_mut(),
+             &self.scaling_shaders,
+@@ -426,7 +522,10 @@
+             self.passes,
+         )
+         .map_err(R::from_gles_error)?;
+-
++        entry.src = src;
++        entry.dst = dst;
++        entry.scratch = scratch.retain();
++        *texture_entry = Some(entry);
+         Ok(())
+     }
+ 
+@@ -449,32 +548,59 @@
+             .region
+             .iter()
+             .flat_map(|rect| {
+-                let mut rect = rect.to_f64().intersection(src_log)?;
++                let mut rect = rect.to_f64();
++                rect.loc += self.extended_offset;
++                let mut rect = rect.intersection(src_log)?;
+                 rect.loc -= src_log.loc;
+-                Some(rect.to_physical_precise_round(scale))
++                // Adjacent rounded strips must share exactly one edge at
++                // 125% and 150%. Round both edges, never the height alone.
++                let first = rect.loc.to_physical_precise_round(scale);
++                let last = (rect.loc + rect.size).to_physical_precise_round(scale);
++                (last.x > first.x && last.y > first.y)
++                    .then(|| Rectangle::from_extremities(first, last))
+             })
+-            .flat_map(|rect| damage.iter().flat_map(move |r| r.intersection(rect)))
+-            .collect::<Vec<_>>();
++            .flat_map(|rect| damage.iter().filter_map(move |r| r.intersection(rect)))
++            .filter(|rect| !rect.is_empty())
++            .collect::<smallvec::SmallVec<[_; 8]>>();
++        // A bent band may touch only the sampling margin. Skip the shader,
++        // texture lock and draw entirely for these invisible strips.
++        if damage.is_empty() {
++            return Ok(());
++        }
+         let cache = cache.expect("Framebuffer element without cache?");
+         let Some(texture) = cache.get::<BlurTexture<R::TextureId>>() else {
+             return Err(R::from_gles_error(GlesError::BlitError));
+         };
+         let texture_ref = texture.lock().unwrap();
+ 
+-        if let Some(tex) = texture_ref.as_ref() {
++        if let Some(capture) = texture_ref.as_ref() {
++            let (sample, mask) = capture.sample(src, dst, self.src, self.input_to_geo);
++            let uniforms = vec![
++                Uniform::new("geo_size", self.geo_size),
++                Uniform::new("corner_radius", self.radii.map(f32::from)),
++                Uniform::new(
++                    "input_to_geo",
++                    UniformValue::Matrix3x3 {
++                        matrices: vec![mask.to_cols_array()],
++                        transpose: false,
++                    },
++                ),
++                Uniform::new("noise", UniformValue::_1f(NOISE)),
++            ];
+             BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame))
+-                .override_default_tex_program(self.render_shader.clone(), self.uniforms.clone());
+-            frame.render_texture_from_to(
+-                tex,
+-                src,
++                .override_default_tex_program(self.render_shader.clone(), uniforms);
++            let result = frame.render_texture_from_to(
++                &capture.texture,
++                sample,
+                 dst,
+                 &damage,
+                 opaque_regions,
+                 Transform::Normal,
+-                1.0,
+-            )?;
++                self.alpha,
++            );
+             BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame))
+                 .clear_tex_program_override();
++            result?;
+         }
+         Ok(())
+     }
