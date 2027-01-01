@@ -149,8 +149,12 @@ impl Cache {
             clear(cr)?;
         }
         let poses = self.poses(time, width, height, fit);
-        for (index, ((image, part), pose)) in
-            self.images.iter().zip(&self.parts).zip(poses).enumerate()
+        for (index, ((image, part), pose)) in self
+            .images
+            .iter()
+            .zip(&self.parts)
+            .zip(poses.iter())
+            .enumerate()
         {
             let [mut a, b, c, mut d, mut e, mut f] = pose.matrix.map(f64::from);
             // A zero scale is a legal SVG frame but poisons a Cairo context.
