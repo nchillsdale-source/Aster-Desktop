@@ -1,7 +1,7 @@
 //! Concrete card renderers. Each view exposes a lightweight refresh callback
 //! and drops its references when removed. Notes never trigger metric polling.
 use super::{
-    data::{self, Readings},
+    data::{self, Readings, Sources},
     drag_handle,
     model::{Card, Kind, Recipe, Size},
     Binding, Workspace,
@@ -16,7 +16,8 @@ use std::{
 
 pub(super) struct View {
     pub widget: gtk::Box,
-    pub samples_metrics: bool,
+    pub sources: Sources,
+    pub shows_clock: bool,
     pub timer: Option<super::focus::Timer>,
     pub refresh: Box<dyn Fn(&Readings)>,
 }
@@ -28,7 +29,8 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
     outer.style_context().add_class(recipe.tint.class());
     let mut view = View {
         widget: outer.clone(),
-        samples_metrics: false,
+        sources: Sources::default(),
+        shows_clock: recipe.kind == Kind::Clock,
         timer: None,
         refresh: Box::new(|_| {}),
     };
@@ -92,7 +94,7 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
             let (monitor, refresh) = monitor(recipe);
             outer.pack_start(&monitor, true, true, 0);
             view.refresh = refresh;
-            view.samples_metrics = true;
+            view.sources = Sources::ALL;
         }
         Kind::Note => note(&outer, recipe, board, index),
         Kind::GitOverview => board.git.attach(&outer, board, index, recipe.live_git),
@@ -112,7 +114,10 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
             body.set_yalign(0.);
             outer.pack_start(&body, true, true, 0);
             let text = recipe.text.clone();
-            view.samples_metrics = data::FIELDS[3..].iter().any(|(_, t)| text.contains(t));
+            view.sources = Sources::for_template(&text);
+            view.shows_clock = data::FIELDS[..3].iter().any(|(_, t)| text.contains(t));
+            // Populate even a static card mounted during Gaming Mode.
+            body.set_text(&data::expand(&text, &board.metrics.borrow()));
             view.refresh = Box::new(move |metrics| update(&body, &data::expand(&text, metrics)));
         }
         Kind::Clock => unreachable!(),
@@ -155,7 +160,9 @@ fn clock(recipe: &Recipe) -> Live {
                 &time,
                 &data::date(if military { "%H:%M" } else { "%-I:%M" }),
             );
-            update(&period, &data::date("%p"));
+            if !military {
+                update(&period, &data::date("%p"));
+            }
             update(&day, &data::date("%A, %B %-d"));
         }),
     )
