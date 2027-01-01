@@ -335,10 +335,7 @@ impl<'a> Runner<'a> {
         let mut pipe = self.start(args, extra)?;
         pipe.send(input)?;
         pipe.input.take(); // EOF tells the CLI the complete prompt is ready.
-        let mut out = Vec::new();
-        while let Some(line) = pipe.line()? {
-            out.extend_from_slice(&line);
-        }
+        let out = pipe.read_output(false)?;
         if !pipe.success()? {
             return Err(if self.key.is_none() {
                 ISOLATION
@@ -418,24 +415,32 @@ impl Pipe<'_> {
     }
 
     pub(super) fn line(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let buf = self.read_output(true)?;
+        Ok((!buf.is_empty()).then_some(buf))
+    }
+
+    // Only Codex needs line framing. Drain one-shot output directly into
+    // its final buffer, preserving the byte budget even across partial reads.
+    fn read_output(&mut self, one_line: bool) -> Result<Vec<u8>, String> {
         let mut buf = Vec::new();
         loop {
             self.remaining_time()?;
-            // read_until retains partial input on WouldBlock. Include one
-            // sentinel byte so a line with no newline cannot grow forever.
+            // Both readers retain partial input on WouldBlock. Include one
+            // sentinel byte so a stream with no newline cannot grow forever.
             let limit = self.remaining - buf.len() + 1;
-            let read = self
-                .output
-                .by_ref()
-                .take(limit as u64)
-                .read_until(b'\n', &mut buf);
+            let mut input = self.output.by_ref().take(limit as u64);
+            let read = if one_line {
+                input.read_until(b'\n', &mut buf)
+            } else {
+                input.read_to_end(&mut buf)
+            };
             if buf.len() > self.remaining {
                 return Err("Client output exceeded the safety limit.".into());
             }
             match read {
                 Ok(_) => {
                     self.remaining -= buf.len();
-                    return Ok((!buf.is_empty()).then_some(buf));
+                    return Ok(buf);
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     self.wait_ready(self.output.get_ref().as_raw_fd(), libc::POLLIN)?;
@@ -477,6 +482,51 @@ impl Drop for Pipe<'_> {
 mod tests {
     use super::super::tests::script;
     use super::*;
+
+    #[test]
+    fn whole_replies_and_framed_messages_share_a_strict_output_budget() {
+        let text = "a\n".repeat(1024) + "last";
+        for one_line in [false, true] {
+            for overflow in [false, true] {
+                // A fixed, local fixture. Even the full response fits in
+                // one pipe page, so no client or separate writer is needed.
+                let mut child = Command::new("/usr/bin/printf")
+                    .env_clear()
+                    .args(["%s", &text])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let output = child.stdout.take().unwrap();
+                nonblocking(output.as_raw_fd()).unwrap();
+                let cancel = Cancellation::default();
+                let mut pipe = Pipe {
+                    input: None,
+                    output: BufReader::new(output),
+                    child,
+                    cancel: &cancel,
+                    remaining: text.len() - usize::from(overflow),
+                    deadline: Instant::now() + Duration::from_secs(2),
+                };
+                if one_line {
+                    for _ in 0..1024 {
+                        assert_eq!(pipe.line().unwrap().unwrap(), b"a\n");
+                    }
+                }
+                let result = pipe.read_output(one_line);
+                if overflow {
+                    assert!(result.unwrap_err().contains("limit"));
+                } else {
+                    assert_eq!(
+                        result.unwrap(),
+                        if one_line { "last" } else { &text }.as_bytes()
+                    );
+                    assert_eq!(pipe.remaining, 0);
+                    assert!(pipe.line().unwrap().is_none());
+                }
+            }
+        }
+    }
 
     #[test]
     fn only_the_disposable_client_can_use_a_script() {
