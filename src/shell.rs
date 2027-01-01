@@ -13,7 +13,9 @@ mod palette;
 mod projects;
 mod session;
 mod settings;
-pub(crate) use settings::windows::{frame_probe, remember_app_windows, send_effects, FrameStats};
+pub(crate) use settings::windows::{
+    frame_probe, remember_app_windows, send_appearance, send_effects, FrameStats,
+};
 mod stack;
 mod status;
 mod welcome;
@@ -103,6 +105,8 @@ pub struct Shell {
     workspaces: RefCell<crate::workspaces::Registry>,
     // Invalidate a confirmation even if the user switches away and back.
     workspace_revision: Cell<u64>,
+    pending_handoff: Cell<Option<u64>>,
+    transitions: projects::Transitions,
     // Notes belong to the open session. A permission change invalidates
     // approvals but should never erase an unsaved Next Steps draft.
     workspace_session: Cell<u64>,
@@ -168,6 +172,8 @@ impl Shell {
                 bridge: crate::mcp::Bridge::new(weak.clone()),
                 workspaces: RefCell::new(registry),
                 workspace_revision: Cell::new(0),
+                pending_handoff: Cell::new(None),
+                transitions: projects::Transitions::default(),
                 workspace_session: Cell::new(0),
                 handoff_heading: glib::WeakRef::new(),
                 tray: Tray::new(),
@@ -234,6 +240,7 @@ impl Shell {
         ));
         settings::windows::configure();
         crate::effects::install();
+        crate::appearance::sync_compositor();
         shell.layout();
         shell.board.track_fullscreen(shell.taskbar().windows());
         shell.bind_overview();
@@ -252,8 +259,8 @@ impl Shell {
 
     fn attach(self: &Rc<Self>) {
         let bind = |surface: &gtk::Window| {
-            surface.connect_key_press_event(glib::clone!(@weak self as shell => @default-return glib::Propagation::Proceed, move |_,event| {
-                if shell.key(event) {glib::Propagation::Stop} else {glib::Propagation::Proceed}
+            surface.connect_key_press_event(glib::clone!(@weak self as shell => @default-return glib::Propagation::Proceed, move |host,event| {
+                if shell.key(host, event) {glib::Propagation::Stop} else {glib::Propagation::Proceed}
             }));
         };
         bind(&self.window);
@@ -273,6 +280,7 @@ impl Shell {
         // Only final destruction ends profile services.
         self.window
             .connect_destroy(glib::clone!(@weak self as shell => move |_| {
+                shell.end_transitions();
                 shell.hide_performance_overlay();
                 crate::portals::stop();
                 shell.bridge.disable();
@@ -326,7 +334,7 @@ impl Shell {
 
     /// KDE may intercept Meta+A and F12 before they reach the GTK event
     /// queue. Keep both normal shortcuts and local alternatives available.
-    fn key(self: &Rc<Self>, event: &gdk::EventKey) -> bool {
+    fn key(self: &Rc<Self>, host: &gtk::Window, event: &gdk::EventKey) -> bool {
         let state = event.state();
         let k = event.keyval().to_lower();
         let ctrl = state.contains(Mod::CONTROL_MASK);
@@ -340,6 +348,12 @@ impl Shell {
             && !self.has_popup()
             && !self.terminal.focused()
         {
+            // This toplevel handler runs before GTK dispatches to focus.
+            // Give a focused task, tray button or text editor first chance
+            // to open its own menu. The desktop handles any remaining key.
+            if event.window().is_some() && host.propagate_key_event(event) {
+                return true;
+            }
             let desktop = self.desktop_area();
             self.show(Page::Desktop(
                 desktop.allocated_width() / 2,
@@ -520,6 +534,7 @@ impl Shell {
         // notifications have a view. The first scan runs after setup_status.
         if self.panel.get().is_some() {
             self.calendar.tick(now, &self.notifications);
+            self.board.tick_clock();
         }
         self.calendar.next_wake(now)
     }
@@ -712,6 +727,7 @@ impl Shell {
         }
         let surface = ui::vbox(0);
         surface.style_context().add_class("surface");
+        crate::appearance::blur::watch(&surface, Some(layer.upcast_ref()));
         if page == Page::Menu {
             // The taskbar may be taller than usual, or the user may have
             // enlarged text. Permit scrolling instead of losing the footer.
