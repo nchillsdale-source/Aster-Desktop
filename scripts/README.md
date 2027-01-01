@@ -19,10 +19,10 @@ Run commands from the checkout root. Use a normal account for building, testing 
 
 | File | Purpose |
 | --- | --- |
-| [nested-session](nested-session) | Start Aster’s private compositor, then the shell, under the bus created by [run](../run). Stop both when either exits. |
-| [compositor-settings](compositor-settings) | Supply Aster title-bar controls, focus colors and shortcuts in a separate compositor profile. |
-| [session-environment](session-environment) | Validate Wayland and optional X11 readiness, prepare launch options and check graphical session ownership. |
-| [start-aster](start-aster) | Verify a local logind seat, supervise the login, retry a failed shell and release owned processes on sign-out. |
+| [nested-session](nested-session) | Start Aster’s private compositor, then the shell, under the bus created by [run](../run). Keep the host Qt scheme and stop both when either exits. |
+| [compositor-settings](compositor-settings) | Stage title bar controls, focus colors and shortcuts in a private compositor profile. Reject unsafe destinations. |
+| [session-environment](session-environment) | Validate Wayland and optional X11 readiness, check graphical session ownership and preserve explicit Qt colors when [providing a dark palette](../docs/appearance.md#how-the-controls-interact). |
+| [start-aster](start-aster) | Verify a local logind seat, check the profile and idle timeout, supervise the login and clean up on sign-out. |
 | [session-idle](session-idle) | Start the standalone idle watcher with the selected timeout and pre-sleep lock. |
 | [session-lock](session-lock) | Run the Wayland locker in the independent session and report readiness to systemd. |
 
