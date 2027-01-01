@@ -9,7 +9,10 @@ use super::model::{clean, Action, Card, Job, Result, Row, STALE, TIMEOUT};
 use serde_json::Value;
 use std::{
     io::{ErrorKind, Read},
-    os::{fd::AsRawFd, unix::fs::FileTypeExt},
+    os::{
+        fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
+        unix::fs::FileTypeExt,
+    },
     process::{Child, Command as Process, Stdio},
     time::{Duration, Instant},
 };
@@ -105,15 +108,29 @@ fn collect(job: &Job, mut proc: Running) -> Result<String> {
                     }
                     return String::from_utf8(bytes).map_err(|_| FAILED);
                 }
+                // EOF often precedes exit by only a few microseconds. Never
+                // spin on the hung-up pipe or block on an unbounded wait.
+                // SAFETY: this worker alone reaps the child. pidfd_open takes
+                // two integers and returns a new owned fd on success.
+                let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, proc.0.id(), 0u32) };
+                if raw >= 0 {
+                    // SAFETY: the successful syscall transferred ownership.
+                    let exit = unsafe { OwnedFd::from_raw_fd(raw as _) };
+                    job.wait_until(deadline, Some(exit.as_fd()))?;
+                } else {
+                    // Older kernels and restricted sessions may lack pidfds.
+                    job.pause(10)?;
+                }
             }
             Ok(n) if bytes.len() + n <= MAX => {
                 bytes.extend_from_slice(&buf[..n]);
-                continue;
             }
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                job.wait_until(deadline, Some(pipe.as_fd()))?;
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
             _ => return Err(FAILED),
         }
-        job.pause(10)?;
     }
 }
 
@@ -439,6 +456,36 @@ fn write(job: &Job, node: &Node, change: Change) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stalled_helpers_stop_on_cancellation_or_job_deadline() {
+        use gio::prelude::CancellableExt;
+        for cancelled in [false, true] {
+            let cancel = gio::Cancellable::new();
+            let mut job = Job::new(cancel.clone(), Default::default());
+            let mut child = Process::new("/usr/bin/cat")
+                .env_clear()
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            // Keep cat waiting for input through the entire read. Cancellation
+            // and timeout must both reap it without help from pipe closure.
+            let _writer = child.stdin.take().unwrap();
+            if cancelled {
+                let signal = std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(20));
+                    cancel.cancel();
+                });
+                assert_eq!(collect(&job, Running(child)), Err(TIMEOUT));
+                signal.join().unwrap();
+            } else {
+                job.deadline = Instant::now() + Duration::from_millis(20);
+                assert_eq!(collect(&job, Running(child)), Err(TIMEOUT));
+            }
+        }
+    }
 
     #[test]
     fn output_larger_than_a_pipe_is_drained_but_the_cap_is_enforced() {
