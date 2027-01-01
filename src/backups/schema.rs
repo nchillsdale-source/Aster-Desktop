@@ -17,6 +17,8 @@ pub(super) enum Group {
     Wallpaper,
     Windows,
     Effects,
+    Switching,
+    Appearance,
     Mouse,
     Accessibility,
     Language,
@@ -24,13 +26,15 @@ pub(super) enum Group {
     LockScreen,
 }
 
-pub(super) const GROUPS: [Group; 11] = [
+pub(super) const GROUPS: [Group; 13] = [
     Group::Taskbar,
     Group::Menu,
     Group::Terminal,
     Group::Wallpaper,
     Group::Windows,
     Group::Effects,
+    Group::Switching,
+    Group::Appearance,
     Group::Mouse,
     Group::Accessibility,
     Group::Language,
@@ -66,6 +70,11 @@ impl Group {
                 "Mouse",
                 "Speed, acceleration, smoothing, buttons and scrolling",
             ),
+            Self::Switching => ("Switching", "Workspace and Alt+Tab animations"),
+            Self::Appearance => (
+                "Theme Studio",
+                "Current colors, glass and window decorations",
+            ),
             Self::Effects => (
                 "Desktop Effects",
                 "Window motion, drag opacity and animation styles",
@@ -93,6 +102,8 @@ impl Group {
             Self::Accessibility => &["accessibility"],
             Self::Language => &["language"],
             Self::Effects => &["desktop-effects"],
+            Self::Switching => &["switching-effects"],
+            Self::Appearance => &["appearance"],
             Self::Mouse => &["mouse"],
             Self::Lumen => &["lumen-views"],
             Self::LockScreen => &["lock-screen"],
@@ -118,6 +129,7 @@ enum Kind {
     Word(&'static [&'static str]),
     Sampling,
     Position,
+    CurrentDesign,
     FileViews,
 }
 use Kind::*;
@@ -126,6 +138,7 @@ impl Kind {
     fn allows(&self, v: &Value) -> bool {
         match self {
             Switch => v.is_boolean(),
+            CurrentDesign => crate::appearance::valid_backup(v),
             Range(low, high) => v.as_i64().is_some_and(|n| (*low..=*high).contains(&n)),
             Word(choices) => v.as_str().is_some_and(|s| choices.contains(&s)),
             Sampling => matches!(v.as_u64(), Some(0 | 12 | 20 | 30 | 60)),
@@ -288,6 +301,13 @@ fn rules(file: &str) -> impl Iterator<Item = &'static (&'static str, Kind)> {
         "wallpaper" => PLAYBACK,
         "accessibility" => ACCESSIBILITY,
         "desktop-effects" => EFFECTS,
+        // Separate optional groups keep all older version 1 files valid.
+        "switching-effects" => &[
+            ("workspace", Word(&["off", "fade", "slide", "zoom"])),
+            ("alt_tab", Word(&["off", "fade", "slide", "zoom"])),
+            ("duration_ms", Range(80, 500)),
+        ],
+        "appearance" => &[("current", CurrentDesign)],
         "mouse" => MOUSE,
         "lumen-views" => LUMEN,
         // A lock picture is private and device authentication is never portable.
