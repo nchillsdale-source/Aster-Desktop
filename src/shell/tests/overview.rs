@@ -380,12 +380,19 @@ fn window_overview_clients() {
     assert!(shell.hints.bubble.upgrade().is_none());
     let chip = named(&shell, "overview-step").unwrap();
     assert!(shell.stage.is_overlay_pass_through(&chip));
+    assert!(!chip.can_focus());
+    let notice = chip.accessible().unwrap();
+    assert_eq!(notice.role(), gtk::atk::Role::Notification);
+    assert!(notice.name().unwrap().contains("Annual report"));
     until("keyboard focus passed through switcher", || {
         clients[9].0.is_active()
     });
     cycle(false, 7);
+    assert!(notice.name().unwrap().contains("Testing"));
     cycle(true, 9);
+    assert!(notice.name().unwrap().contains("Annual report"));
     assert_eq!(named(&shell, "overview-step").unwrap(), chip);
+    screenshot(&shell, "overview-switcher");
     until("dismiss switcher feedback", || {
         named(&shell, "overview-step").is_none()
     });
@@ -458,14 +465,131 @@ fn window_overview_clients() {
     let entry = search(&shell);
     entry.set_text("field notes");
     assert!(title(&shell, 0).contains("Milestone"));
+    // An explicit application choice takes priority over this project's
+    // auto-open page, even when its idle runs after client activation.
+    crate::config::save_for(
+        project_id,
+        "session-handoff",
+        &serde_json::json!({"project": project_id, "value": true}),
+    )
+    .unwrap();
     entry.emit_activate();
     until("switch to assigned project", || {
-        shell.project().id == project_id && windows.active_id() == Some(id(8))
+        shell.project().id == project_id
+            && windows.active_id() == Some(id(8))
+            && shell.pending_handoff.get().is_none()
     });
+    pump(120);
+    assert_ne!(shell.active_page(), Some(Page::Handoff));
+    assert!(clients[8].0.is_active());
+    shell.switch_workspace(0).unwrap();
+    shell.switch_workspace(project_id).unwrap();
+    until("direct selection honors automatic handoff", || {
+        shell.active_page() == Some(Page::Handoff)
+    });
+    shell.close();
     for (window, _) in &clients {
         if window.is_mapped() {
             window.close();
         }
     }
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland --nested window_overview_motion"]
+fn window_overview_motion() {
+    use crate::effects::{self, SwitchStyle, Switching};
+    if env::var("ASTER_TEST_COMPOSITOR").as_deref() != Ok("cosmic") {
+        return;
+    }
+    let shell = private_shell("overview-motion");
+    let windows = shell.taskbar().windows();
+    let project = glib::home_dir().join("Studio");
+    fs::create_dir_all(&project).unwrap();
+    let client = |title| {
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        window.set_default_size(460, 320);
+        window.set_title(title);
+        window.show_all();
+        until("new window with geometry", || {
+            windows
+                .list()
+                .iter()
+                .any(|task| task.active && task.rect.is_some() && task.title == title)
+        });
+        window
+    };
+    let first = client("Front");
+    let second = client("Back");
+    let choose = |alt_tab| {
+        assert!(effects::save_choices(
+            effects::preferences(),
+            Switching {
+                duration_ms: 500,
+                alt_tab,
+                ..Switching::default()
+            }
+        ));
+    };
+
+    // Inspect the shell's own transparent drawing layer, never any client
+    // pixels. The focused 460x320 window has an outline above or below
+    // the title card during the animation. A static hint has none.
+    let outline = || {
+        shell.layers.as_ref().unwrap().controls.check_resize();
+        let chip = named(&shell, "overview-step").unwrap();
+        let (w, h) = (chip.allocated_width(), chip.allocated_height());
+        let mut frame = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+        chip.draw(&cairo::Context::new(&frame).unwrap());
+        let stride = frame.stride() as usize;
+        let bytes = frame.data().unwrap();
+        let top = (h / 2 - 88).max(0) as usize * stride;
+        let bottom = (h / 2 + 88).min(h) as usize * stride;
+        bytes[..top].iter().chain(&bytes[bottom..]).any(|&b| b != 0)
+    };
+    choose(SwitchStyle::Zoom);
+    shell.cycle_window(false);
+    until("first window focused", || {
+        first.is_active()
+            && windows
+                .active_id()
+                .and_then(|id| windows.title(id))
+                .as_deref()
+                == Some("Front")
+    });
+    pump(45);
+    assert!(outline());
+    screenshot(&shell, "overview-motion");
+    shell.toggle_gaming_mode();
+    pump(100);
+    assert!(!outline());
+    shell.cycle_window(true);
+    until("reverse while gaming", || second.is_active());
+    pump(85);
+    assert!(!outline());
+    shell.toggle_gaming_mode();
+
+    choose(SwitchStyle::Off);
+    shell.cycle_window(false);
+    until("animation disabled", || first.is_active());
+    pump(85);
+    assert!(!outline());
+    choose(SwitchStyle::Slide);
+    shell.cycle_window(false);
+    until("slide to the second window", || second.is_active());
+    screenshot(&shell, "overview-slide");
+    second.close();
+    until("closed client cancels the hint", || {
+        named(&shell, "overview-step").is_none()
+    });
+
+    choose(SwitchStyle::Fade);
+    shell.cycle_window(false);
+    screenshot(&shell, "overview-fade");
+    assert!(named(&shell, "overview-step").is_some());
+    shell.open_project(&project, "Studio").unwrap();
+    assert!(named(&shell, "overview-step").is_none());
+    first.close();
     shell.window.close();
 }
