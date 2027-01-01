@@ -6,12 +6,62 @@ mod motion;
 pub(crate) use motion::*;
 
 use crate::{accessibility, config, shell};
+use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
 const KEY: &str = "desktop-effects";
+// These two effects run in the shell, independent of compositor rendering.
+// Keep the compositor's strict wire format and old preference file unchanged.
+const SWITCH_KEY: &str = "switching-effects";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SwitchStyle {
+    Off,
+    Fade,
+    Slide,
+    Zoom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Switching {
+    pub workspace: SwitchStyle,
+    pub alt_tab: SwitchStyle,
+    pub duration_ms: u16,
+}
+
+impl Default for Switching {
+    fn default() -> Self {
+        Self {
+            workspace: SwitchStyle::Slide,
+            alt_tab: SwitchStyle::Zoom,
+            duration_ms: 200,
+        }
+    }
+}
+
+impl Switching {
+    pub fn animated(self) -> bool {
+        self.workspace != SwitchStyle::Off || self.alt_tab != SwitchStyle::Off
+    }
+
+    fn valid(self) -> bool {
+        (80..=500).contains(&self.duration_ms)
+    }
+
+    fn effective(mut self, enabled: bool) -> Self {
+        if !enabled {
+            self.workspace = SwitchStyle::Off;
+            self.alt_tab = SwitchStyle::Off;
+        }
+        self
+    }
+}
 
 thread_local! {
     static SAVED: Cell<Effects> = Cell::new(Effects::default());
+    static SWITCHING: Cell<Switching> = Cell::new(Switching::default());
     static SYNCED: Cell<bool> = const { Cell::new(true) };
 }
 
@@ -22,6 +72,12 @@ pub(crate) fn install() {
     } else {
         Effects::default()
     });
+    let switching: Switching = config::load(SWITCH_KEY);
+    SWITCHING.set(if switching.valid() {
+        switching
+    } else {
+        Switching::default()
+    });
     sync();
 }
 
@@ -31,6 +87,19 @@ pub(crate) fn preferences() -> Effects {
 
 pub(crate) fn current() -> Effects {
     preferences().effective(accessibility::reduce_motion())
+}
+
+pub(crate) fn switching() -> Switching {
+    SWITCHING.get()
+}
+
+pub(crate) fn effective_switching(gaming: bool) -> Switching {
+    switching().effective(
+        preferences().enabled
+            && !accessibility::reduce_motion()
+            && !gaming
+            && !crate::session::recovery(),
+    )
 }
 
 /// Never wait for a compositor round trip on the UI thread. A supervised
@@ -52,10 +121,63 @@ pub(crate) fn save(value: Effects) -> bool {
     true
 }
 
+/// A Reset or a style choice while dragging a slider can change both
+/// documents at once. Stage those together before touching the live values.
+pub(crate) fn save_choices(value: Effects, next: Switching) -> bool {
+    if !next.valid() || !value.valid() {
+        return false;
+    }
+    if next == switching() {
+        return value == preferences() || save(value);
+    }
+    if value == preferences() {
+        if config::save(SWITCH_KEY, &next).is_err() {
+            return false;
+        }
+    } else {
+        let mut batch = config::setup::Setup::default();
+        if batch.stage(0, KEY, &value).is_err() || batch.stage(0, SWITCH_KEY, &next).is_err() {
+            return false;
+        }
+        if let Err(failure) = batch.commit() {
+            if failure == config::setup::Failure::Partial {
+                // A rollback failed. Reflect exactly what the next login
+                // will read, while still reporting the save failure.
+                install();
+            }
+            return false;
+        }
+        SAVED.set(value);
+        sync();
+    }
+    SWITCHING.set(next);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn switching_policy_preserves_choices_and_bounds() {
+        let custom: Switching =
+            serde_json::from_str(r#"{"workspace":"fade","alt_tab":"slide"}"#).unwrap();
+        assert_eq!(custom.duration_ms, 200);
+        assert_eq!(custom.workspace, SwitchStyle::Fade);
+        assert_eq!(custom.alt_tab, SwitchStyle::Slide);
+        assert!(!custom.effective(false).animated());
+        assert_eq!(custom.effective(true), custom);
+        for duration_ms in [0, 79, 80, 500, 501, u16::MAX] {
+            let settings = Switching {
+                duration_ms,
+                ..custom
+            };
+            assert_eq!(settings.valid(), matches!(duration_ms, 80 | 500));
+        }
+        assert!(serde_json::from_str::<Switching>(r#"{"workspace":"script"}"#).is_err());
+        assert!(serde_json::from_str::<Switching>(r#"{"command":"run"}"#).is_err());
+    }
 
     #[test]
     fn accessibility_does_not_erase_choices_or_change_transparency() {
