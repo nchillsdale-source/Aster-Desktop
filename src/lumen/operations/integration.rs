@@ -96,6 +96,7 @@ fn file_roundtrip() {
     gtk::init().unwrap();
     crate::lumen::styles();
     let home = tempfile::tempdir_in("/case/fixture/home").unwrap();
+    let stamp = |p: &Path| Stamp::new(&fs::symlink_metadata(p).unwrap());
     let folder = home.path().join("Notes");
     let original = home.path().join("note.md");
     let input = home.path().join("note #2?.md");
@@ -115,25 +116,26 @@ fn file_roundtrip() {
     assert!(!ops.row.is_visible());
 
     // A title-bar close must release run_future without accepting the name.
-    ops.new_folder(home.path().to_owned());
+    ops.new_folder(home.path().to_owned(), stamp(home.path()));
     let prompt = dialog(&ops, "lumen-new-folder");
     crate::lumen::view::check_header(prompt.upcast_ref(), Some(&window)).emit_clicked();
     done(&ops);
     assert_eq!(reports.get(), 0);
 
-    ops.new_folder(home.path().to_owned());
+    ops.new_folder(home.path().to_owned(), stamp(home.path()));
     name(&ops, "lumen-new-folder", "Notes");
-    ops.new_file(home.path().to_owned());
+    ops.new_file(home.path().to_owned(), stamp(home.path()));
     name(&ops, "lumen-new-file", "note.md");
     fs::write(&original, "fixture").unwrap();
-    ops.rename(original.clone());
+    ops.rename((original.clone(), stamp(&original)));
     name(&ops, "lumen-rename", "note #2?.md");
     assert_eq!(fs::read(&input).unwrap(), b"fixture");
     assert!(!original.exists());
     assert_eq!(reports.get(), 3);
 
     // A new occupant of the old path is not the object the user reviewed.
-    ops.rename(input.clone());
+    let displayed = (input.clone(), stamp(&input));
+    ops.rename(displayed.clone());
     dialog(&ops, "lumen-rename");
     fs::rename(&input, &original).unwrap();
     fs::write(&input, "replacement").unwrap();
@@ -145,6 +147,23 @@ fn file_roundtrip() {
     let report = dialog(&ops, "lumen-report");
     report.close();
     until(|| ops.prompt.borrow().is_none() && !report.is_mapped());
+
+    // A recursive search may still display that same old row when the
+    // next gesture arrives. Reject it before opening either dialog.
+    ops.rename(displayed.clone());
+    done(&ops);
+    assert_eq!(
+        ops.status.text(),
+        tr("Item changed. Refresh and try again.")
+    );
+    ops.trash(vec![displayed]);
+    done(&ops);
+    assert_eq!(
+        ops.status.text(),
+        tr("Item changed. Refresh and try again.")
+    );
+    assert_eq!(fs::read(&input).unwrap(), b"replacement");
+    assert_eq!(reports.get(), 3);
     fs::remove_file(&input).unwrap();
     fs::rename(&original, &input).unwrap();
     ops.transfer(vec![input.clone()], folder.clone(), false);
@@ -157,10 +176,10 @@ fn file_roundtrip() {
     pulse();
     ops.copy(vec![input.clone()]);
     settle();
-    ops.paste(folder.clone());
+    ops.paste(folder.clone(), stamp(&folder));
     done(&ops);
     fs::write(&output, "existing").unwrap();
-    ops.paste(folder.clone());
+    ops.paste(folder.clone(), stamp(&folder));
     dialog(&ops, "lumen-conflict").response(gtk::ResponseType::Accept);
     done(&ops);
     assert_eq!(fs::read(&output).unwrap(), b"existing");
@@ -177,7 +196,22 @@ fn file_roundtrip() {
     let cut = Stamp::new(&fs::symlink_metadata(&numbered).unwrap());
     ops.cut(vec![numbered.clone()], Cut::from([(numbered.clone(), cut)]));
     settle();
-    ops.paste(home.path().to_owned());
+    // An internal cut normally moves without confirmation. Swapping its
+    // destination must leave the original offer available for a safe retry.
+    let dest = home.path().join("destination");
+    fs::create_dir(&dest).unwrap();
+    let displayed = stamp(&dest);
+    fs::rename(&dest, home.path().join("previous")).unwrap();
+    fs::create_dir(&dest).unwrap();
+    ops.paste(dest.clone(), displayed);
+    until(|| !ops.busy());
+    assert_eq!(
+        ops.status.text(),
+        tr("The destination changed. Choose the folder again.")
+    );
+    assert!(numbered.exists());
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+    ops.paste(home.path().to_owned(), stamp(home.path()));
     done(&ops);
     assert!(!numbered.exists());
     let moved = home.path().join("note #2? (2).md");
@@ -192,7 +226,6 @@ fn file_roundtrip() {
     let leaf = tree.join("leaf");
     fs::create_dir(&tree).unwrap();
     fs::write(&leaf, "first").unwrap();
-    let stamp = |p: &Path| Stamp::new(&fs::symlink_metadata(p).unwrap());
     pulse();
     ops.cut(
         vec![leaf.clone()],
@@ -201,7 +234,7 @@ fn file_roundtrip() {
     settle();
     fs::rename(&leaf, tree.join("previous")).unwrap();
     fs::write(&leaf, "replacement").unwrap();
-    receiver.paste(folder.clone());
+    receiver.paste(folder.clone(), stamp(&folder));
     done(&receiver);
     assert!(receiver.status.text().contains("changed"));
     assert_eq!(fs::read(&leaf).unwrap(), b"replacement");
@@ -212,7 +245,7 @@ fn file_roundtrip() {
         Cut::from([(leaf.clone(), stamp(&leaf)), (tree.clone(), stamp(&tree))]),
     );
     settle();
-    receiver.paste(folder.clone());
+    receiver.paste(folder.clone(), stamp(&folder));
     done(&receiver);
     assert!(!tree.exists());
     assert_eq!(fs::read(folder.join("tree/leaf")).unwrap(), b"replacement");
@@ -238,7 +271,7 @@ fn file_roundtrip() {
         }
     ));
     settle();
-    ops.paste(folder.clone());
+    ops.paste(folder.clone(), stamp(&folder));
     let confirm = dialog(&ops, "lumen-move");
     assert!(moved.exists());
     confirm.response(gtk::ResponseType::Accept);
@@ -248,11 +281,11 @@ fn file_roundtrip() {
 
     // Create a changed destination while the confirmation is open. A fresh
     // restore must still work after the conflict is removed.
-    ops.trash(vec![input.clone()]);
+    ops.trash(vec![(input.clone(), stamp(&input))]);
     dialog(&ops, "lumen-trash").response(gtk::ResponseType::Cancel);
     done(&ops);
     assert!(input.exists());
-    ops.trash(vec![input.clone()]);
+    ops.trash(vec![(input.clone(), stamp(&input))]);
     dialog(&ops, "lumen-trash").response(gtk::ResponseType::Accept);
     done(&ops);
     assert!(!input.exists());
