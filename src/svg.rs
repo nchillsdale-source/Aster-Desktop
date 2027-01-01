@@ -52,7 +52,7 @@ pub(crate) fn lock_snapshot(xml: &'static str, size: (i32, i32)) -> Result<Vec<u
 pub enum Input {
     Bundled(&'static str),
     File(PathBuf),
-    Saved(u64),
+    Saved(u64, Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +104,7 @@ pub struct Prepared {
 }
 
 enum Pixels {
-    Frame(cairo::ImageSurfaceDataOwned),
+    Frame(cairo::ImageSurfaceDataOwned, Fit),
     Layers(layers::Batch),
 }
 
@@ -136,8 +136,8 @@ pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepare
                 from_file(file)?
             }
             // Reopen only the private copy, inside its numeric project profile.
-            Input::Saved(id) => {
-                let file = crate::config::open_wallpaper(id)
+            Input::Saved(id, connector) => {
+                let file = crate::config::open_wallpaper(id, connector.as_deref())
                     .map_err(|e| format!("Cannot open the saved SVG. {e}"))?;
                 from_file(file)?
             }
@@ -157,7 +157,7 @@ pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepare
             }
             Pixels::Layers(layers)
         } else {
-            Pixels::Frame(frame()?)
+            Pixels::Frame(frame()?, fit)
         };
         Ok(Prepared {
             pixels,
