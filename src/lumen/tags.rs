@@ -104,12 +104,12 @@ pub(super) fn relocate(changes: &[(PathBuf, PathBuf)]) {
 pub(super) struct State {
     data: RefCell<Tags>,
     enabled: Cell<bool>,
-    watches: RefCell<Vec<gio::FileMonitor>>,
+    watch: RefCell<Option<gio::FileMonitor>>,
     pending: Cell<bool>,
 }
 impl State {
     pub fn close(&self) {
-        for watch in self.watches.take() {
+        if let Some(watch) = self.watch.take() {
             watch.cancel();
         }
     }
@@ -145,18 +145,16 @@ impl State {
 }
 impl Browser {
     pub(super) fn connect_tags(self: &Rc<Self>) {
-        for key in [KEY, settings::KEY] {
-            let changed = glib::clone!(@weak self as browser=>move ||{
-                if browser.tags.pending.replace(true){return;}
-                glib::idle_add_local_once(glib::clone!(@weak browser=>move ||{
-                    browser.tags.pending.set(false);
-                    browser.refresh_tags();
-                }));
-            });
-            if let Some(watch) = thumbnail_settings::observe(key, changed) {
-                self.tags.watches.borrow_mut().push(watch);
-            }
-        }
+        let changed = glib::clone!(@weak self as browser=>move ||{
+            if browser.tags.pending.replace(true){return;}
+            glib::idle_add_local_once(glib::clone!(@weak browser=>move ||{
+                browser.tags.pending.set(false);
+                browser.refresh_tags();
+            }));
+        });
+        self.tags
+            .watch
+            .replace(thumbnail_settings::observe(KEY, changed));
         self.refresh_tags();
     }
 
@@ -173,17 +171,26 @@ impl Browser {
         });
     }
 
-    fn apply_tags(&self, next: Tags) {
-        if self.closed.get() {
-            return;
+    // The existing File Tools monitor supplies this flag. Toggling an
+    // unrelated preference no longer queues another read of the tag file.
+    pub(super) fn show_tags(&self, enabled: bool) {
+        if self.tags.enabled.replace(enabled) != enabled {
+            self.update_tag_rows();
         }
-        let enabled = settings::options().tags;
-        let changed = self.tags.enabled.replace(enabled) != enabled;
-        if !changed && *self.tags.data.borrow() == next {
+    }
+
+    fn apply_tags(&self, next: Tags) {
+        if self.closed.get() || *self.tags.data.borrow() == next {
             return;
         }
         self.tags.data.replace(next);
-        if !self.loaded.get() || self.rendering.get() {
+        if self.tags.enabled.get() {
+            self.update_tag_rows();
+        }
+    }
+
+    fn update_tag_rows(&self) {
+        if self.closed.get() || !self.loaded.get() || self.rendering.get() {
             return;
         }
         // Keep selection, scroll, keyboard cursor and thumbnail decoders
