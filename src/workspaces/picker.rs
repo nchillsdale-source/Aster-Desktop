@@ -114,6 +114,7 @@ struct Row {
     current: bool,
     widget: gtk::Box,
     status: gtk::Label,
+    activity: std::cell::Cell<Option<(usize, bool)>>,
     select: gtk::Button,
     archive: Option<gtk::Button>,
 }
@@ -220,6 +221,7 @@ impl Row {
             current,
             widget,
             status,
+            activity: Default::default(),
             select,
             archive,
             text: format!("{} {} {}", project.name, project.location(), path.text()).to_lowercase(),
@@ -227,7 +229,16 @@ impl Row {
     }
 
     fn refresh(&self, shell: &Rc<Shell>) {
-        let (jobs, busy) = shell.workspace_activity(self.id);
+        // Avoid rebuilding labels, styles and tooltips each second while
+        // nothing changes. Archived rows have no live controls to update.
+        let (jobs, busy) = if self.archived {
+            (0, false)
+        } else {
+            shell.workspace_activity(self.id)
+        };
+        if self.activity.replace(Some((jobs, busy))) == Some((jobs, busy)) {
+            return;
+        }
         let state = match jobs {
             _ if self.archived => "Archived".into(),
             0 if busy => "Active".into(),
@@ -239,23 +250,19 @@ impl Row {
             count => format!("{count} tasks"),
         };
         self.status.set_visible(!state.is_empty());
-        if self.status.text().as_str() != state {
-            self.status.set_text(&state);
-            if busy {
-                self.status.style_context().add_class("workspace-busy");
-            } else {
-                self.status.style_context().remove_class("workspace-busy");
-            }
+        self.status.set_text(&state);
+        if busy {
+            self.status.style_context().add_class("workspace-busy");
+        } else {
+            self.status.style_context().remove_class("workspace-busy");
         }
         if let Some(button) = &self.archive {
-            if button.is_sensitive() == busy || button.tooltip_text().is_none() {
-                button.set_sensitive(!busy);
-                button.set_tooltip_text(Some(if busy {
-                    "Close the workspace’s terminal tabs and finish its AI tasks before archiving."
-                } else {
-                    "Archive Workspace"
-                }));
-            }
+            button.set_sensitive(!busy);
+            button.set_tooltip_text(Some(if busy {
+                "Close the workspace’s terminal tabs and finish its AI tasks before archiving."
+            } else {
+                "Archive Workspace"
+            }));
         }
     }
 }
