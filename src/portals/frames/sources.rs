@@ -45,6 +45,7 @@ impl Output {
             id: self.id(),
             title: format!("{} · {w} × {h}", caption(&self.name)),
             window: false,
+            size: Some((w, h)),
         })
     }
 }
@@ -94,6 +95,7 @@ impl Window {
             id: self.id(),
             title: window_label(&self.title, &self.app)?,
             window: true,
+            size: None,
         })
     }
 }
@@ -225,7 +227,16 @@ impl Dispatch<WlRegistry, ()> for Model {
                 if targets.active_output == Some(name) {
                     state.error = Some(MISSING);
                 }
-                targets.outputs.retain(|output| output.global != name);
+                if let Some(index) = targets
+                    .outputs
+                    .iter()
+                    .position(|output| output.global == name)
+                {
+                    let output = targets.outputs.remove(index);
+                    if output.object.version() >= 3 {
+                        output.object.release();
+                    }
+                }
             }
             _ => (),
         }
