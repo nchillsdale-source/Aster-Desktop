@@ -26,11 +26,22 @@ fn widget_drag_and_layout() {
     let board = surface.active.borrow().clone();
     board.desktop.replace(Desktop::default());
     board.rebuild();
+    assert!(board.sampling.borrow().is_none(), "unmapped");
     surface.set_insets(28, 56);
     window.add(&board.canvas);
     window.show_all();
     settle();
 
+    let sampler = || Rc::downgrade(board.sampling.borrow().as_ref().expect("visible monitor"));
+    let first = sampler();
+    board.set_coverage(true, false);
+    assert!(first.upgrade().is_none(), "covered monitor");
+    board.set_coverage(false, false);
+    let second = sampler();
+    board.set_coverage(false, true);
+    assert!(second.upgrade().is_none(), "gaming");
+    board.set_coverage(false, false);
+    let active = sampler();
     let space = board.space();
     assert_eq!(board.canvas.allocated_height() - space.1, 84);
     board.refresh_for_test();
@@ -61,6 +72,10 @@ fn widget_drag_and_layout() {
     board.desktop.borrow_mut().widgets[1].recipe.size = model::Size::Large;
     board.rebuild();
     settle();
+    assert!(
+        active.ptr_eq(&sampler()),
+        "keep one sample stream on resize"
+    );
     board.refresh_for_test();
     let recipes: Vec<Recipe> =
         serde_json::from_str(include_str!("../../examples/templates.json")).unwrap();
@@ -77,7 +92,27 @@ fn widget_drag_and_layout() {
     settle();
     assert_eq!(board.canvas.allocated_height(), board.space().1);
     board.refresh_for_test();
+    // Clock and notes have no kernel counters and no polling timer.
+    board
+        .desktop
+        .borrow_mut()
+        .widgets
+        .retain(|card| matches!(card.recipe.kind, Kind::Clock | Kind::Note));
+    board.rebuild();
+    assert!(board.sampling.borrow().is_none());
+    let ticks = Rc::new(Cell::new(0));
+    board.views.borrow_mut()[0].refresh =
+        Box::new(glib::clone!(@strong ticks => move |_| ticks.set(ticks.get() + 1)));
+    surface.tick_clock();
+    board.set_coverage(false, true);
+    surface.tick_clock();
+    assert_eq!(ticks.get(), 1, "only the visible, active clock should tick");
+    board.set_coverage(false, false);
+    board.desktop.replace(Desktop::default());
+    board.rebuild();
+    let last = sampler();
     window.hide();
+    assert!(last.upgrade().is_none());
 }
 
 pub(super) fn descendants(root: &gtk::Widget) -> Vec<gtk::Widget> {
