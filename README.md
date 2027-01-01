@@ -1,16 +1,31 @@
-# Aster Desktop · 1.0 Alpha 3
+# Aster Desktop · 1.0 Alpha 4
 
 <img src="assets/aster.svg" alt="" width="68" align="right">
 
 **Aster is a Linux desktop that gives each project its own workspace.** Right-click a folder in [Lumen](docs/lumen.md) and choose **Open as Aster Project**. Each project keeps its widgets, terminal tabs, pinned apps and agent permissions. Aster is written in Rust and runs on Wayland. [AI tools](#use-ai-on-your-terms) are optional.
 
-[Download Alpha 3](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.3) · [New features](#new-in-alpha-3) · [Lumen demo](docs/media/lumen-screen-capture.webm) · [Desktop tour](#watch-the-walkthrough) · [Try it on Plasma](#try-it-on-plasma) · [Install alongside Plasma](#install-alongside-plasma) · [User guide](docs/aster-guide.md)
+[Download Alpha 4](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4) · [What’s new](#new-in-alpha-4) · [34-second demo](docs/media/aster-appearance.mp4) · [Try it on Plasma](#try-it-on-plasma) · [Install alongside Plasma](#install-alongside-plasma) · [Help](docs/README.md)
 
 [![Aster Desktop with the Starveil wallpaper, clock, System Monitor, Quick Note and centered Dock](docs/media/dock.png)](docs/media/dock.png)
 
-**Fedora 45 x86-64 · Development preview.** Run Aster in a window, try its compositor inside Plasma or add a separate login. The session RPM is **unsigned**. Keep a working fallback desktop and check [what was tested](docs/verification.md#alpha-3) before installing.
+**Fedora 45 x86-64 · Prerelease.** For a first look, open the [offline gallery](docs/preview.md#alpha-4) or run Aster in a window. You can also try the compositor inside Plasma or add a separate login. The session RPM is **unsigned**. Keep a working fallback desktop and check [what was tested](docs/verification.md#alpha-4) before installing.
 
-## New in Alpha 3
+## New in Alpha 4
+
+- **Find a setting.** Press **Ctrl+Alt+S** to browse [Settings](docs/settings.md) alphabetically in English or Spanish. **Ctrl+F** searches by relevance. Try “glass” or “recording quality”.
+- **Design your windows.** Preview a preset in [Theme Studio](docs/appearance.md), adjust glass and shadows, move the title buttons or share a saved theme. Aster windows and dialogs keep the same glass across the title bar and body while you drag them.
+- **Give each screen its own wallpaper.** Set [per-display backgrounds](docs/wallpapers.md#choose-a-display) for each project. [Daybreak and Breakwater](docs/wallpapers.md#follow-the-day) follow local time and simulate weather offline.
+- **Choose how you switch.** Under **Desktop Effects → Switching**, set [workspace transitions](docs/workspaces.md) and [Alt+Tab animations](docs/overview.md) independently. Turn either one off or use Reduce Motion for both.
+- **Record small text clearly.** Press **Print Screen → Record Video** in an Aster login. Choose [quality, scale and a frame rate limit](docs/portals.md#record-a-video) for one clip or set defaults in Screen Sharing.
+- **Open a download in Lumen.** Set Lumen as your [file manager](docs/default-apps.md#show-in-folder) for **Show in folder** in Brave and other apps. [Qt apps such as Dolphin](docs/appearance.md#how-the-controls-interact) can use a temporary dark default while keeping saved palettes.
+
+| [Theme Studio](docs/appearance.md) | [Wallpaper for each display](docs/wallpapers.md#choose-a-display) |
+| --- | --- |
+| [![Theme Studio preview and color choices](docs/media/theme-studio.png)](docs/media/theme-studio.png) | [![Daybreak selected for the second display with lighting and weather options](docs/media/display-scenes.png)](docs/media/display-scenes.png) |
+
+[Watch the appearance demo](docs/preview.md#alpha-4) · [Timed descriptions](docs/media/aster-appearance.vtt) · [Upgrading from Alpha 3](docs/releases.md#coming-from-alpha-3) · [Release history](docs/releases.md)
+
+## Everyday tools
 
 ### Set up your desktop
 
@@ -55,7 +70,9 @@ https://github.com/user-attachments/assets/0f0ae51a-a349-4d5d-8851-bb17dbe46335
 
 [Tour chapters](docs/preview.md#desktop-walkthrough) · [Compact MP4](docs/media/aster-desktop.mp4) · [Timed descriptions of the full tour](docs/media/aster-desktop.vtt) · [Window effects in motion](docs/media/aster-effects.mp4)
 
-For the **Alpha 3 offline gallery**, extract the [desktop ZIP](docs/packaging.md#release-files) and open [Preview.html](Preview.html). The tour uses sample projects, simulated model replies and some simulated devices. File edits, checks, Undo and a local MCP request run in a test workspace.
+For the **Alpha 4 offline gallery**, extract the [desktop ZIP](docs/packaging.md#release-files) and open [Preview.html](Preview.html) in a browser. Search for a feature or browse 106 screenshots and five videos with the arrow keys.
+
+The Alpha 2 tour uses sample projects, simulated model replies and some simulated devices. File edits, checks, Undo and a local MCP request run in a test workspace.
 
 ## From a folder to a reviewed change
 
@@ -93,23 +110,30 @@ sudo dnf install git-core rust cargo gcc pkgconf-pkg-config gtk3-devel \
 
 ### 2. Build and open the desktop
 
-Check out the Alpha 3 tag as your regular user. If you downloaded the ZIP, open the extracted folder containing [Cargo.toml](Cargo.toml) and skip to `scripts/doctor --dev`. If your ZIP extractor dropped executable permissions, restore them first.
+Clone the release tag as your regular user.
+
+```bash
+git clone --branch v1.0.0-alpha.4 https://github.com/nchillsdale-source/Aster-Desktop.git
+cd Aster-Desktop
+```
+
+If you downloaded the [desktop ZIP](docs/packaging.md#release-files), open the extracted folder containing [Cargo.toml](Cargo.toml) instead. Run these two commands only if the extractor dropped executable permissions.
 
 ```bash
 chmod u+x dev run lumen aster-mcp
 find scripts -maxdepth 1 -type f ! -name '*.*' -exec chmod u+x {} +
 ```
 
+Build and launch from the project directory.
+
 ```bash
-git clone --branch v1.0.0-alpha.3 https://github.com/nchillsdale-source/Aster-Desktop.git
-cd Aster-Desktop
 scripts/doctor --dev
 scripts/build
 ./run --version
 ./run
 ```
 
-Look for `Aster Desktop 1.0.0-alpha.3`. New profiles offer [Quick Setup](docs/settings.md#help-and-quick-setup). Use `./run --project .` to open this folder as a project or `./run --safe` for a temporary profile. Direct launches and Safe Mode skip the automatic setup prompt. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
+Look for `Aster Desktop 1.0.0-alpha.4`. New profiles offer [Quick Setup](docs/settings.md#help-and-quick-setup). Use `./run --project .` to open this folder as a project or `./run --safe` for a temporary profile. Direct launches and Safe Mode skip the automatic setup prompt. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
 
 ### 3. Try the Aster compositor
 
@@ -126,9 +150,11 @@ Save work in the nested session before closing its outer window. To build a logi
 
 ## Install alongside Plasma
 
-The [Fedora session RPM](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.3) adds **Aster** and **Aster (Safe Mode)** to the Wayland session menu. It leaves Plasma, the existing login manager and its session entries in place.
+The [Fedora session RPM](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4) adds **Aster** and **Aster (Safe Mode)** to the Wayland session menu. It leaves Plasma, the existing login manager and its session entries in place.
 
-1. **Check the package.** [Build the RPM](docs/packaging.md#build-and-inspect-the-package) or download `Aster-Desktop-1.0-Alpha-3.fc45.x86_64.rpm` and `SHA256SUMS` from the same release. Verify the source and checksum. Aster’s update verifier rejects this **unsigned** RPM. Keep any signature policies enabled and [sign a trusted local build](docs/updates.md#sign-a-local-build) if needed.
+**Upgrading from an earlier alpha?** [Back up your settings](docs/backups.md), save your work and sign out of Aster completely. Do the upgrade from Plasma or another desktop. Keep the previous RPM for [recovery](docs/packaging.md#recover-a-session).
+
+1. **Check the package.** [Build the RPM](docs/packaging.md#build-and-inspect-the-package) or download `Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm` and `SHA256SUMS` from the same release. Verify the source and checksum. Aster’s update verifier rejects this **unsigned** RPM. Keep any signature policies enabled and [sign a trusted local build](docs/updates.md#sign-a-local-build) if needed.
 2. **Review the transaction.** Follow the [DNF preview and install steps](docs/packaging.md#try-the-package-in-a-test-machine). Stop if it proposes removing or replacing your desktop. Run `/usr/libexec/aster-desktop/scripts/doctor --session` before leaving Plasma.
 3. **Choose a session.** Save your work, close any nested preview and sign out completely. Choose **Aster** in the login screen’s session menu before signing in. Safe Mode uses temporary preferences and a still wallpaper.
 4. **Return to Plasma.** Press **Ctrl+Alt+Delete → Sign Out**. Choose **Plasma** at login. Some login screens remember your last choice. To remove Aster, review [the removal command](docs/packaging.md#recover-a-session) from Plasma.
@@ -145,9 +171,9 @@ Both desktops share your account’s files, Recycle Bin, app defaults and some d
 
 | [Aster Settings](docs/settings.md) | [Window management](docs/windows.md) |
 | --- | --- |
-| [![Settings home with seven groups and a search field](docs/media/aster-settings.png)](docs/media/aster-settings.png) | [![Position controls for a Lumen window with saved layouts and app rules](docs/media/window-management.png)](docs/media/window-management.png) |
+| [![Settings home with alphabetized groups and pages](docs/media/settings-alphabetical.png)](docs/media/settings-alphabetical.png) | [![Position controls for a Lumen window with saved layouts and app rules](docs/media/window-management.png)](docs/media/window-management.png) |
 
-- **Desktop and panel** · Right-click the wallpaper for desktop actions. Choose from [six new 3440 × 1440 SVG scenes](docs/wallpapers.md#choose-a-scene), including animated editions of Jellylight, Cindergrove and Prismflow. Switch between the [Taskbar and Dock](docs/taskbar.md) and drag shortcuts to reorder them.
+- **Desktop and panel** · Right-click the wallpaper for desktop actions. Choose from [six 3440 × 1440 SVG scenes](docs/wallpapers.md#choose-a-scene), including animated editions of Jellylight, Cindergrove and Prismflow. Switch between the [Taskbar and Dock](docs/taskbar.md) and drag shortcuts to reorder them.
 - **Apps and windows** · **Super+A** filters installed apps as you type. Use **Ctrl+Space** with Aster focused if Plasma captures the shortcut. **Super+Tab** opens the [window overview](docs/overview.md). [XWayland](docs/windows.md#older-x11-applications) is optional and off by default.
 - **[Desktop Effects](docs/windows.md#desktop-effects)** · Tune window wobble, drag opacity and minimize or maximize transitions. Search Settings for **Window Renderer** to see what draws your windows. [Check the accelerated path](docs/compositor.md#checking-the-accelerated-path) in a nested session.
 - **Tray and calendar** · Open [clipboard history, notifications and the Recycle Bin](docs/tray.md) from the panel. Select the clock for [events, tasks and alarms](docs/calendar.md), with a 12- or 24-hour display.
