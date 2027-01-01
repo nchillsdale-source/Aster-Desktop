@@ -6,6 +6,8 @@ To try a wallpaper, open **Aster Settings → Wallpaper → Choose SVG…**. Ast
 
 ## Wallpapers
 
+**Daybreak** and **Breakwater** are drawn by the [dynamic scene renderer](../src/landscape/daylight/paint.rs) at the requested size. Their gallery previews use the same drawing code. The SVG and still collections below have separate artwork.
+
 The gallery uses a 688 × 288 PNG for each tile. Its column adapts to display scale so maximizing Settings keeps the previews sharp. The desktop draws the selected SVG at the display size. Select a scene name below to open its editable SVG.
 
 | Gallery tile | Scene | SVG canvas | Motion |
@@ -60,10 +62,13 @@ scripts/test-wayland icon_
 | Taskbar, Dock, running apps and status icons | [panel](panel.css) · [tasks](tasks.css) · [indicators](indicators.css) |
 | Clipboard, Recycle Bin, calendar and notifications | [tray](tray.css) · [calendar](calendar.css) · [notifications](notifications.css) |
 | Start, Quick Launch, command palette and window overview | [launcher](launcher.css) · [palette](palette.css) · [overview](overview.css) |
-| Desktop widgets, terminal and project workspaces | [widgets](widgets.css) · [terminal](terminal.css) · [workspaces](workspaces.css) |
+| Desktop widgets, terminal and project workspaces | [widgets](widgets.css) · [calculator](calculator.css) · [terminal](terminal.css) · [workspaces](workspaces.css) |
 | Assistant replies and Agent Center | [assistant](assistant.css) · [agents](agents.css) |
 | File browser, preview pane and file chooser | [lumen](lumen.css) · [lumen-preview](lumen-preview.css) · [picker](picker.css) |
+| Theme Studio sample, swatches and controls | [Theme Studio](theme-studio.css) · [generated styles](../src/appearance/style.rs) |
 | Settings, hardware, displays and keyboard layouts | [settings](settings.css) · [devices](devices.css) · [displays](displays.css) · [layouts](layouts.css) |
+| Tasks, monitor history and gaming | [tasks and processes](task-manager.css) · [graphs](history.css) · [gaming](gaming.css) |
+| Screen Capture | [recording and screenshot controls](capture.css) |
 | System monitor, screen sharing and backups | [system](system.css) · [portals](portals.css) · [backups](backups.css) |
 
 ## Compositor and login defaults
