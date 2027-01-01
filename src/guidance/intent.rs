@@ -148,17 +148,33 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
         ("open" | "show", "settings" | "aster settings" | "desktop settings") => "settings",
         ("open" | "show", "user guide" | "guide" | "aster guide" | "aster user guide") => "guide",
         ("open" | "show", "quick setup" | "first run setup") => "setup",
-        ("open" | "show", "effects" | "desktop effects" | "window effects") => "effects",
+        (
+            "open" | "show",
+            "wallpaper settings"
+            | "dynamic wallpapers"
+            | "per-monitor wallpaper"
+            | "per monitor wallpapers",
+        ) => "wallpaper",
+        (
+            "open" | "show",
+            "theme studio" | "theme settings" | "window decorations" | "glass effects",
+        ) => "theme-studio",
+        (
+            "open" | "show",
+            "effects"
+            | "desktop effects"
+            | "window effects"
+            | "workspace transitions"
+            | "alt tab animations"
+            | "alt+tab animations",
+        ) => "effects",
         ("open" | "show", "ai tools" | "ai settings") => "ai-tools",
         ("open" | "show", "help and setup" | "help & setup") => "help",
         ("open" | "show", "model monitor" | "ollama monitor") => "model-monitor",
         ("open" | "show", "session handoff" | "handoff") => "handoff",
         ("open" | "show", "taskbar settings" | "panel settings" | "dock settings") => "panel",
         ("open" | "show", "start settings" | "start menu settings") => "start",
-        (
-            "open" | "show",
-            "widgets" | "widget library" | "wallpaper settings" | "widgets and wallpapers",
-        ) => "widgets",
+        ("open" | "show", "widgets" | "widget library" | "widgets and wallpapers") => "widgets",
         ("open" | "show", "quick launch" | "app launcher" | "application launcher") => "apps",
         ("open" | "show", "shortcuts" | "keyboard shortcuts") => "keys",
         ("open" | "show", "command palette" | "palette") => "palette",
@@ -185,9 +201,17 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
             "open" | "show",
             "power & battery" | "power settings" | "battery settings" | "brightness settings",
         ) => "power",
-        ("open" | "show", "screen sharing settings" | "screen sharing" | "screenshot settings") => {
-            "portals"
-        }
+        (
+            "open" | "show",
+            "screen sharing settings"
+            | "screen sharing"
+            | "screenshot settings"
+            | "screen recording settings"
+            | "recording quality"
+            | "video recording quality"
+            | "recording quality settings"
+            | "video recording quality settings",
+        ) => "portals",
         (
             "open" | "show",
             "mouse" | "mouse settings" | "pointer settings" | "mouse speed" | "mouse acceleration"
@@ -433,6 +457,12 @@ mod tests {
             ("Show thumbnail settings", "lumen-settings"),
             ("Open running apps settings", "panel"),
             ("Open the widget library", "widgets"),
+            ("Open glass effects", "theme-studio"),
+            ("Show window decorations", "theme-studio"),
+            ("Show workspace transitions", "effects"),
+            ("Open Alt+Tab animations", "effects"),
+            ("Open per-monitor wallpaper", "wallpaper"),
+            ("Show dynamic wallpapers", "wallpaper"),
             ("Open the app launcher", "apps"),
             ("Show keyboard shortcuts", "keys"),
             ("Show the calendar", "calendar"),
@@ -442,6 +472,9 @@ mod tests {
             ("Show mouse smoothing", "mouse"),
             ("Show window placement", "windows"),
             ("Show the sound settings", "audio"),
+            ("Open screen recording settings", "portals"),
+            ("Show my recording quality", "portals"),
+            ("Open video recording quality settings", "portals"),
             ("Open the window overview", "overview"),
             ("Show window snapping", "windows"),
             ("Open XWayland settings", "compatibility"),
