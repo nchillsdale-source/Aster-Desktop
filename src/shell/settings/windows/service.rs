@@ -152,6 +152,10 @@ impl Endpoint {
         self.send(Request::Effects(value)).is_ok()
     }
 
+    pub(super) fn appearance(&self, value: Appearance) -> bool {
+        value.valid() && self.send(Request::Appearance(value)).is_ok()
+    }
+
     fn receive(socket: UnixDatagram, timeout: Duration) -> Option<Reply> {
         socket.set_nonblocking(false).ok()?;
         socket.set_read_timeout(Some(timeout)).ok()?;
