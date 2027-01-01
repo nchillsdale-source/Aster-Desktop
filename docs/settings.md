@@ -2,13 +2,15 @@
 
 Press **Ctrl+Alt+S**, choose the sliders on the panel or right-click empty wallpaper and select **Aster Settings**. Aster organizes settings into seven groups. Search by the name of a page or what you want to do, including **calculator**, **app folders** and **lock wallpaper**.
 
-[![Aster Settings home with grouped links and search](media/aster-settings.png)](media/aster-settings.png)
+[![All Settings with seven alphabetical groups and three columns of links](media/settings-alphabetical.png)](media/settings-alphabetical.png)
 
 ## Find and change a setting
 
+**All Settings** lists categories alphabetically in your current language. Within a category, read across each row from left to right. Tab follows the same order. A smaller window switches to two columns or one. On wide screens the list stays centered. The sidebar sorts by its shorter labels. Search accepts either name, such as **Windows** or **Window Management**, and puts the most relevant result first.
+
 1. Press **Ctrl+F** and type a few letters in English or Spanish. **Enter** opens the first match. Use **↓** to move into the results and **↑** to return to the search field.
 2. Check the scope beside the page title or at the individual control. **This Workspace** affects the active project or Home. **All Workspaces** and **This Profile** cover the current Aster profile. **Your Account** and **This Computer** can affect other apps even in a preview.
-3. Use the preview where available. Appearance changes apply as you edit. A **Draft** stays local until you choose **Set**, **Apply** or **Save Changes**. Check the target before confirming a device change.
+3. Use the preview where available. Theme Studio keeps a preview until you choose **Apply**. A **Draft** stays local until you choose **Set**, **Apply** or **Save Changes**. Check the target before confirming a device change.
 4. Use **Alt+Left** and **Alt+Right** for history or **Alt+Home** for **All Settings**. **Escape** first cancels an open picker or clears a search. With neither open it closes Settings.
 
 On a narrow screen the sidebar makes room for the controls. Use Home or search to change sections. On a larger screen, select a group in the sidebar to reveal its pages. Drag the title bar to move Settings, resize at its edges or minimize to keep a draft open.
@@ -17,21 +19,35 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 | --- | --- |
 | [![Aster Settings search results](media/settings-search.png)](media/settings-search.png) | [![Terminal font, opacity and position with live previews](media/settings-terminal.png)](media/settings-terminal.png) |
 
+### Quick searches in Alpha 4
+
+| Type in Settings | What to open |
+| --- | --- |
+| **glass** | [Theme Studio](appearance.md) for blur, reflections and shadows |
+| **wallpaper** | [Wallpaper](wallpapers.md#choose-a-display) to select a display or [Lock Screen](lock-screen.md) to change the picture shown while locked |
+| **Alt+Tab** | [Desktop Effects](windows.md#desktop-effects) for the switcher style and duration |
+| **recording quality** | [Screen Sharing](portals.md#record-a-video) for the next recording’s defaults |
+| **Show in folder** | [Default Apps](default-apps.md#show-in-folder) to review the file manager |
+
 ## Where things live
 
 | Group | Open this page to… |
 | --- | --- |
-| **Desktop** | Configure [Taskbar & Dock](taskbar.md), customize the [Start Menu](launcher.md), choose separate [desktop](wallpapers.md) and [lock screen](lock-screen.md) wallpapers, arrange [Widgets](widgets.md), configure [Window Management](windows.md), draw [Snap Zones](windows.md#snap-zones), open [Window Tools](windows.md#window-tools) for groups, tabs, Always on Top and Desktop Undo, or adjust [Desktop Effects](windows.md#desktop-effects). |
-| **Devices** | Set up [Displays](displays.md) and [Adaptive Sync (VRR)](displays.md#variable-refresh-rate-and-adaptive-sync), change [Sound](devices.md#sound) or route playback in [App Mixer](devices.md#app-mixer), adjust [Power & Battery](devices.md#power--battery) or inspect [Graphics](wallpapers.md). |
-| **Connections** | Join a network in [Network & Wi-Fi](devices.md#network--wi-fi), pair [Bluetooth](devices.md#bluetooth) devices or open [Screen Sharing](portals.md#settings-and-privacy) for [Picture-in-Picture](portals.md#picture-in-picture), screenshots, recording, pointer visibility, capture delay, frame rate and sharing tests. |
-| **Input & Access** | Adjust the [Mouse](devices.md#mouse), add [Keyboard Layouts](layouts.md), look up [Keyboard Shortcuts](usage.md#shortcuts), adjust Accessibility or change [Language & Time](language.md). |
-| **Apps & Tools** | Set [Default Apps](default-apps.md), choose login apps in [Startup Manager](startup.md), change file views and [File Tools](lumen.md#file-tools) preferences in Lumen, configure the [Terminal](terminal.md), manage [Clipboard & Trash](tray.md) or enable XWayland in [App Compatibility](windows.md#older-x11-applications). |
-| **Projects & AI** | Choose [Project Apps](workspaces.md#project-apps), review [Workspace & AI](workspaces.md#access-and-history) permissions and [Ollama Context](usage.md#local-model-context), open [AI Tools](#find-ai-tools), enable [Local MCP](mcp-clients.md) or manage [Agent Activity](agents.md#activity-and-undo). |
-| **System** | Open [Help & Setup](#help-and-quick-setup), inspect [History](system-history.md) or run [Diagnostics](system-diagnostics.md) in System Monitor, configure [Gaming Mode and the Performance Overlay](gaming.md), adjust [Lock & Sleep](packaging.md#first-login-and-recovery), use [Backup & Restore](backups.md) or verify packages in [Updates & Recovery](updates.md). |
+| **Apps & Tools** | Enable XWayland in [App Compatibility](windows.md#older-x11-applications), manage [Clipboard & Trash](tray.md), set [Default Apps](default-apps.md), set up [Lumen](lumen.md#file-tools), choose login apps in [Startup Manager](startup.md) or configure the [Terminal](terminal.md). |
+| **Connections** | Pair [Bluetooth](devices.md#bluetooth) devices, join a network in [Network & Wi-Fi](devices.md#network--wi-fi) or open [Screen Sharing](portals.md#settings-and-privacy) for [Picture-in-Picture](portals.md#picture-in-picture), screenshots, video quality, frame rate and sharing tests. |
+| **Desktop** | Adjust switching under [Desktop Effects](windows.md#desktop-effects), personalize the [Lock Screen](lock-screen.md), draw [Snap Zones](windows.md#snap-zones), customize the [Start Menu](launcher.md) or [Taskbar & Dock](taskbar.md) and design a theme in [Theme Studio](appearance.md). Choose [Wallpaper](wallpapers.md) by display, arrange [Widgets](widgets.md), configure [Window Management](windows.md) or open [Window Tools](windows.md#window-tools) for groups, tabs, Always on Top and Desktop Undo. |
+| **Devices** | Set up [Displays](displays.md) and [Adaptive Sync (VRR)](displays.md#variable-refresh-rate-and-adaptive-sync), inspect [Graphics](wallpapers.md), adjust [Power & Battery](devices.md#power--battery) or open [Sound](devices.md#sound) to route playback in [App Mixer](devices.md#app-mixer). |
+| **Input & Access** | Adjust Accessibility, add [Keyboard Layouts](layouts.md), look up [Keyboard Shortcuts](usage.md#shortcuts), change [Language & Time](language.md) or adjust the [Mouse](devices.md#mouse). |
+| **Projects & AI** | Review [Agent Activity](agents.md#activity-and-undo), open [AI Tools](#find-ai-tools), enable [Local MCP](mcp-clients.md), choose [Project Apps](workspaces.md#project-apps) or edit [Workspace & AI](workspaces.md#access-and-history) permissions and [Ollama Context](usage.md#local-model-context). |
+| **System** | Use [Backup & Restore](backups.md), configure [Gaming Mode and the Performance Overlay](gaming.md), open [Help & Setup](#help-and-quick-setup) or adjust [Lock & Sleep](packaging.md#first-login-and-recovery). Inspect [History](system-history.md) or run [Diagnostics](system-diagnostics.md) in System Monitor. Verify packages in [Updates & Recovery](updates.md). |
 
 ## Everyday changes
 
 ### Personalize the desktop
+
+- Use [Theme Studio](appearance.md) for colors, glass, window buttons and corners. **Apply** uses your draft. **Save** keeps a named copy.
+- Open **Desktop → Wallpaper** and set **Wallpaper for** to a display. Pick [Daybreak or Breakwater](wallpapers.md#follow-the-day) to change the scene with the time of day.
+- In **Desktop → Effects → Switching**, choose animations for workspaces and Alt+Tab independently. Set either to **Off** for instant changes.
 
 - Open **Desktop → Widgets** and choose **Calculator**, **Checklist**, **Focus Timer** or **Unit Converter**. Each [widget](widgets.md#desktop-tools) keeps its own data in the current workspace.
 - Open **Desktop → Start Menu → Open To** to pick a [starting view](launcher.md). Try **Categories** for app folders or **A–Z** to browse by first letter.
