@@ -121,9 +121,7 @@ impl Handler {
 }
 
 fn clean(text: &str) -> String {
-    text.chars().take(128)
-        .map(|ch| if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}') { '�' } else { ch })
-        .collect::<String>().trim().to_string()
+    crate::text::external_label(text, 128)
 }
 
 fn valid_id(id: &str) -> bool {
