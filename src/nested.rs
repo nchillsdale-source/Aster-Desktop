@@ -4,7 +4,8 @@
 //! separate native Wayland surfaces so real windows fit between them.
 mod outputs;
 pub(crate) use outputs::{
-    current_connector, panel_monitor, primary, refresh_backgrounds, set_primary,
+    current_connector, for_each_background, panel_monitor, primary, refresh_backgrounds,
+    set_primary, wallpaper_canvases,
 };
 
 use glib::translate::ToGlibPtr;
