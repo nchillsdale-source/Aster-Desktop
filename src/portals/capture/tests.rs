@@ -67,6 +67,33 @@ fn button(widget: &impl IsA<gtk::Widget>, name: &str) -> gtk::Button {
         .unwrap()
 }
 
+fn combo(widget: &impl IsA<gtk::Widget>, name: &str) -> gtk::ComboBoxText {
+    find(widget, name).unwrap().downcast().unwrap()
+}
+
+fn video_controls(window: &gtk::Window, visible: bool) {
+    for (id, label) in [
+        ("capture-quality", "Recording Quality"),
+        ("capture-scale", "Recording Scale"),
+        ("capture-fps", "Recording Frame Rate"),
+    ] {
+        let control = combo(window, id);
+        assert_eq!(control.is_mapped(), visible, "{id}");
+        assert_eq!(
+            control.accessible().unwrap().name().as_deref(),
+            Some(tr(label))
+        );
+        if visible {
+            let (x, y) = control.translate_coordinates(window, 0, 0).unwrap();
+            assert!(x >= 0 && x + control.allocated_width() <= window.allocated_width());
+            assert!(y >= 0 && y + control.allocated_height() <= window.allocated_height());
+        }
+    }
+    let start = button(window, "capture-start");
+    let y = start.translate_coordinates(window, 0, 0).unwrap().1;
+    assert!(y + start.allocated_height() + 20 <= window.allocated_height());
+}
+
 fn launch(hub: &Rc<Hub>, mode: Mode) -> Rc<Tool> {
     open(hub, mode, Box::new(|m| eprintln!("Capture result {m}"))).unwrap();
     let tool = hub.tool.borrow().as_ref().unwrap().clone();
@@ -115,6 +142,7 @@ fn capture_flow() {
     assert!(!stop.get_visible());
     let tool = launch(&hub, Mode::Photo);
     let window = &tool.chooser.window;
+    video_controls(window, false);
     ui::capture_widget(window, "capture-photo");
     let pointer = find(window, "capture-pointer")
         .unwrap()
@@ -122,11 +150,51 @@ fn capture_flow() {
         .unwrap();
     assert!(!pointer.is_active());
     button(window, "capture-movie").clicked();
-    pump(110);
+    pump(270);
+    video_controls(window, true);
     assert!(pointer.is_active());
+    assert_eq!(
+        tool.chooser.selection().unwrap().video,
+        recording::Options::default()
+    );
+    ui::capture_widget(window, "capture-video-quality");
+    let quality = combo(window, "capture-quality");
+    quality.grab_focus();
+    pump(100);
+    ui::capture_widget(window, "capture-quality-focus");
+    pulse(b'd');
+    assert_eq!(quality.active_text().as_deref(), Some("High detail"));
+    for name in ["capture-scale", "capture-fps"] {
+        assert!(window.child_focus(gtk::DirectionType::TabForward));
+        let control = combo(window, name);
+        assert!(
+            control.is_focus()
+                || window
+                    .focused_widget()
+                    .is_some_and(|f| f.is_ancestor(&control))
+        );
+        pulse(b'd');
+    }
+    let chosen = recording::Options {
+        quality: recording::Quality::HighDetail,
+        scale: 75,
+        fps: 60,
+    };
+    assert_eq!(tool.chooser.selection().unwrap().video, chosen);
+    let help = find(window, "capture-help")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(help.text().starts_with("1200 × 750"));
+    button(window, "capture-picture").clicked();
+    pump(90);
+    video_controls(window, false);
+    button(window, "capture-movie").clicked();
     button(window, "capture-window").clicked();
     pump(150);
     assert!(button(window, "capture-start").is_sensitive());
+    assert_eq!(tool.chooser.selection().unwrap().video, chosen);
+    assert!(!help.text().contains('×'));
     ui::capture_widget(window, "capture-movie");
     button(window, "capture-photo").clicked();
     button(window, "capture-region").clicked();
@@ -168,6 +236,15 @@ fn capture_flow() {
     assert!(!folder.exists());
     assert!(hub.tool.borrow().is_none());
     let movie = launch(&hub, Mode::Video);
+    // A one-off quality choice survives a mode change, but never silently
+    // rewrites the defaults for the next invocation.
+    assert_eq!(
+        movie.chooser.selection().unwrap().video,
+        recording::Options::default()
+    );
+    combo(&movie.chooser.window, "capture-scale").set_active(Some(2));
+    combo(&movie.chooser.window, "capture-quality").set_active(Some(0));
+    combo(&movie.chooser.window, "capture-fps").set_active(Some(3));
     button(&movie.chooser.window, "capture-start").clicked();
     until("live recording", || movie.phase.get() == Phase::Record);
     assert!(stop.is_mapped());
@@ -189,6 +266,53 @@ fn capture_flow() {
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].extension().unwrap(), "webm");
     assert!(files[0].metadata().unwrap().len() > 100);
+    let probe = std::process::Command::new("/usr/bin/ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=width,height,codec_name",
+            "-of",
+            "json",
+        ])
+        .arg(&files[0])
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let data: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    assert_eq!(
+        data["streams"],
+        serde_json::json!([{"width":800,"height":500,"codec_name":"vp8"}])
+    );
+    // The area picker still selects real screen pixels. Escape lets the
+    // user adjust the recording options without saving another clip.
+    let region = launch(&hub, Mode::Video);
+    let window = &region.chooser.window;
+    combo(window, "capture-scale").set_active(Some(1));
+    button(window, "capture-region").clicked();
+    button(window, "capture-start").clicked();
+    let picker = child(&region, "capture-area");
+    until("area picker ready", || {
+        picker.allocated_width() == 1600 && picker.is_active()
+    });
+    point(100, 100);
+    pulse(b'b');
+    point(729, 599);
+    pulse(b'u');
+    let dimensions = find(&picker, "capture-area-size")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(dimensions.text(), "629 × 499 → 472 × 374 px");
+    ui::capture_widget(&picker, "capture-scaled-region");
+    pulse(b'e');
+    until("back to video", || {
+        window.is_mapped() && region.phase.get() == Phase::Choose
+    });
+    assert_eq!(region.chooser.selection().unwrap().video.scale, 75);
+    hub.stop();
+    pump(120);
+    assert_eq!(fs::read_dir(destination(true)).unwrap().count(), 1);
     let delayed = launch(&hub, Mode::Video);
     let delay = find(&delayed.chooser.window, "capture-delay")
         .unwrap()
@@ -212,35 +336,82 @@ fn capture_dialog_compact() {
     let hub = init(true);
     let tool = launch(&hub, Mode::Video);
     let window = &tool.chooser.window;
+    video_controls(window, true);
+    ui::capture_widget(window, "capture-screen-large-text");
     button(window, "capture-region").clicked();
     pump(200);
+    video_controls(window, true);
     ui::capture_widget(window, "capture-large-text");
     assert!(window.allocated_width() <= 650 && window.allocated_height() <= 495);
     hub.stop();
     pump(150);
     let options = preferences::settings(None);
     let host = gtk::Window::new(gtk::WindowType::Toplevel);
-    host.set_default_size(448, 300);
-    host.add(&options);
+    host.set_default_size(448, 560);
+    let scroll = ui::scroller();
+    scroll.add(&options);
+    host.add(&scroll);
     host.show_all();
     pump(100);
-    let rate = find(&host, "capture-fps")
-        .unwrap()
-        .downcast::<gtk::ComboBoxText>()
-        .unwrap();
+    assert!(scroll.hadjustment().upper() <= scroll.hadjustment().page_size() + 1.);
+    let rate = combo(&host, "capture-fps");
     rate.set_active(Some(0));
+    combo(&host, "capture-scale").set_active(Some(1));
+    combo(&host, "capture-quality").set_active(Some(2));
     let mouse = find(&host, "capture-screenshot-pointer")
         .unwrap()
         .downcast::<gtk::CheckButton>()
         .unwrap();
     mouse.set_active(true);
     let prefs = preferences::Preferences::load();
-    assert_eq!(prefs.fps, 15);
+    assert_eq!(
+        prefs.video,
+        recording::Options {
+            fps: 15,
+            scale: 75,
+            quality: recording::Quality::HighDetail
+        }
+    );
     assert!(prefs.snapshot_cursor);
+    // Force a write failure in the isolated fixture and verify every
+    // video choice rolls back to the last successfully saved value.
+    let file = crate::config::directory().join("capture.json");
+    let saved_file = file.with_extension("saved");
+    fs::rename(&file, &saved_file).unwrap();
+    fs::create_dir(&file).unwrap();
+    for (id, expected) in [
+        ("capture-quality", 2),
+        ("capture-scale", 1),
+        ("capture-fps", 0),
+    ] {
+        let field = combo(&host, id);
+        field.set_active(Some(3 - expected));
+        assert_eq!(field.active(), Some(expected));
+    }
+    fs::remove_dir(&file).unwrap();
+    fs::rename(&saved_file, &file).unwrap();
+    mouse.set_active(false);
+    mouse.set_active(true);
+    assert_eq!(preferences::Preferences::load(), prefs);
     host.check_resize();
     pump(150);
     ui::capture_widget(&host, "capture-prefs");
     host.close();
+    pump(100);
+    let reopened = launch(&hub, Mode::Photo);
+    let window = &reopened.chooser.window;
+    button(window, "capture-movie").clicked();
+    pump(160);
+    video_controls(window, true);
+    assert_eq!(reopened.chooser.selection().unwrap().video, prefs.video);
+    combo(window, "capture-quality").set_active(Some(0));
+    combo(window, "capture-scale").set_active(Some(2));
+    combo(window, "capture-fps").set_active(Some(3));
+    assert_eq!(preferences::Preferences::load(), prefs);
+    pump(180);
+    video_controls(window, true);
+    ui::capture_widget(window, "capture-video-override");
+    hub.stop();
     pump(100);
 }
 
