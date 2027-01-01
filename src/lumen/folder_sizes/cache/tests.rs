@@ -217,10 +217,47 @@ fn capacity_evicts_least_recent_and_limits_pending_changes() {
     index.insert(saved(at(0), vec![1]));
     index.insert(saved(at(MAX_TOTALS), vec![i32::MAX]));
     assert_eq!(index.entries.len(), MAX_TOTALS);
+    assert_eq!(index.usage.len(), MAX_TOTALS);
     assert!(index.entries.contains_key(&at(0)));
     assert!(!index.entries.contains_key(&at(1)));
     assert_eq!(index.watches, MAX_TOTALS);
     index.pending.push(Arc::new(Mutex::new(Some(Vec::new()))));
     index.invalidate((1..=MAX_WATCHES as i32 + 1).collect());
     assert!(!index.within_budget());
+}
+
+#[test]
+fn hits_and_invalidations_keep_eviction_order_in_sync() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    fs::create_dir(root.join("recent")).unwrap();
+    let mut listing = crate::lumen::tests::scan(root)
+        .run(&std::sync::atomic::AtomicBool::new(false))
+        .unwrap();
+    let entry = &listing.entries[0];
+    let recent = Key::new(entry.stamp, &entry.path);
+    let old = Key::new(stamp(root), root);
+    let next = Key::new(stamp(root), &root.join("next"));
+    let mut index = Index::default();
+    index.insert(saved(recent, vec![1]));
+    index.insert(saved(old, (2..=MAX_WATCHES as i32).collect()));
+    let place = Place::at(root.to_owned());
+    index.fill(&place, &mut listing);
+    assert_eq!(listing.entries[0].folder_size, Some(Total::Bytes(3)));
+    let alias = Place {
+        resolved: Some(root.to_owned()),
+        ..Place::at(root.join("alias"))
+    };
+    listing.entries[0].path = alias.folder.join("recent");
+    listing.entries[0].folder_size = None;
+    index.fill(&alias, &mut listing);
+    assert_eq!(listing.entries[0].folder_size, Some(Total::Bytes(3)));
+    assert_eq!(index.usage.len(), 2);
+    index.insert(saved(next, vec![i32::MAX]));
+    assert!(!index.entries.contains_key(&old));
+    assert!(index.entries.contains_key(&recent));
+    assert_eq!(index.usage.len(), 2);
+    index.invalidate(HashSet::from([1, i32::MAX]));
+    assert!(index.entries.is_empty() && index.usage.is_empty());
+    assert_eq!(index.watches, 0);
 }
