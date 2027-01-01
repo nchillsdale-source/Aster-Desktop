@@ -54,20 +54,8 @@ if ! aster_read_displays "$compositor" "$ASTER_SESSION_DIR" "$mode"; then
 fi
 export XDG_CONFIG_HOME="$profile" ASTER_COMPOSITOR_PID=$compositor
 
-# Plasma's shared defaults may give this private profile a scheme name
-# without the matching color groups normally written to KDE's kdeglobals.
-# Then Qt can draw dark toolbar text on a dark background. Supply the
-# selected system palette at the *lowest* priority for missing values only.
-# Neither copy personal Plasma files nor overwrite a nested app preference.
-if [[ -x /usr/bin/kreadconfig6 ]]; then
-    scheme=$(/usr/bin/kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || :)
-    if [[ $scheme =~ ^[a-zA-Z0-9_-]+$ && -r /usr/share/color-schemes/$scheme.colors ]]; then
-        palette="$XDG_RUNTIME_DIR/palette"
-        mkdir -p "$palette"
-        ln -s -- "/usr/share/color-schemes/$scheme.colors" "$palette/kdeglobals"
-        export XDG_CONFIG_DIRS="${XDG_CONFIG_DIRS:-/etc/xdg}:$palette"
-    fi
-fi
+# Respect the host's selected scheme on the preview's private bus.
+aster_qt_palette "$XDG_RUNTIME_DIR/palette" ""
 # D-Bus services started for the nested desktop must also see the inner
 # display. Update only this invocation's private bus, never systemd's bus.
 dbus-update-activation-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CONFIG_HOME ${XDG_CONFIG_DIRS:+XDG_CONFIG_DIRS}
