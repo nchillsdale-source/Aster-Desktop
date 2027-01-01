@@ -87,7 +87,7 @@ impl Layout {
 struct Browser {
     launcher: Launcher,
     workspace: Weak<u64>,
-    apps: Rc<Vec<catalog::App>>,
+    apps: Rc<catalog::Apps>,
     matches: RefCell<Vec<Hit>>,
     cursor: Cell<usize>,
     view: Cell<View>,
@@ -876,7 +876,7 @@ impl Browser {
         };
         if let Err(error) = self
             .launcher
-            .launch(&self.apps[index], &self.entry.display(), &[])
+            .launch_id(&self.apps[index].id, &self.entry.display())
         {
             self.error(&format!("{} · {error}", tr("Couldn’t launch")));
             return;
