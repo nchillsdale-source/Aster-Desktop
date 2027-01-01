@@ -57,22 +57,31 @@ After snapping to one side, drag the inside edge to set the width. Minimize the 
 
 Automatic placement stores app IDs, display connectors, geometry and window state locally. It does not save window titles, document names or contents, start apps at login or reopen files. The Aster login keeps its history in `$XDG_STATE_HOME/aster-desktop/window-positions.json` (normally `~/.local/state/aster-desktop/window-positions.json`). It stays out of portable backups.
 
+## Window appearance
+
+In **Settings → Desktop → Theme Studio → Windows**, choose title bar height, corner radius, button side and style. **Glass** controls tint transparency, background blur, reflection and shadow. [Preview and share a theme](appearance.md) before applying it to Aster and Lumen.
+
 ## Desktop Effects
 
 Open **Aster Settings → Desktop → Desktop Effects**. The sidebar shortens the name to **Effects**. You can also search Settings for **wobble** or **opacity**. Try dragging the Settings title bar, then minimize, restore and maximize the window. Changes apply as you edit and are shared by all projects in this profile.
 
-[![Desktop Effects with the renderer under the main switch, drag opacity, spring controls and animation styles](media/desktop-effects.png)](media/desktop-effects.png)
+[![Desktop Effects with independent controls for window animations, workspace transitions and Alt+Tab](media/switching.png)](media/switching.png)
 
 | Setting | Default | What to try |
 | --- | --- | --- |
 | **Enable Desktop Effects** | On | Turn it off for instant window changes, no wobble and no added transparency. Aster remembers the individual settings. |
-| **Drag Opacity** | 92% | Choose 35–100%. The window returns to its usual opacity on release. Set 100% to keep that opacity throughout the drag. |
+| **Drag Opacity** | 92% | Choose 35–100%. The window returns to its usual appearance on release, even while it wobbles. Set 100% to keep the same opacity throughout the drag. [Glass](appearance.md) keeps its own transparency setting. |
 | **Wobbly Windows** | On | The free edge trails the pointer and settles when you stop. Disable this to keep edges straight while dragging. |
 | **Strength** | 38% | Raise it for a deeper bend. Range 1–100%. |
 | **Damping** | 62% | Raise it to settle more quickly. Range 1–100%. |
 | **Minimize** | Zoom | Choose **Off**, **Zoom**, **Fade** or **Slide** toward the panel. |
 | **Maximize** | Zoom | Choose **Off**, **Zoom**, **Fade** or **Spring** for a small bounce. |
-| **Duration** | 200 ms | Set 80–500 ms for both window transitions. Wobble uses its own spring settings. |
+| **Window Animations → Duration** | 200 ms | Set 80–500 ms for minimize, restore and maximize. Wobble uses its own spring settings. |
+| **Switching → Workspace** | Slide | Switch projects with **Ctrl+Alt+Left** or **Ctrl+Alt+Right**. Each screen animates its own wallpaper. |
+| **Switching → Alt+Tab** | Zoom | Identify the focused window with an animated indicator. Reverse with **Alt+Shift+Tab**. |
+| **Switching → Duration** | 200 ms | Set 80–500 ms for the two switching effects. |
+
+Choose **Off**, **Fade**, **Slide** or **Zoom** independently for [workspace changes](workspaces.md) and [Alt+Tab](overview.md). Disabling **Desktop Effects**, enabling **Reduce Motion** or entering **Gaming Mode** pauses both animations. A static Alt+Tab indicator remains available.
 
 **Minimize** controls how a window disappears. **Maximize** also controls how it returns from the taskbar or Dock and how it leaves a maximized state. For example, choose **Fade** for Minimize and **Spring** for Maximize to fade out and bounce back at the previous size. Set either row to **Off** for an instant transition in that direction. With the keyboard, move focus to a style and press **Space** to choose it. **Use Defaults** resets the effects page.
 
