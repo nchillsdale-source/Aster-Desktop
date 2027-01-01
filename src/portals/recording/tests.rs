@@ -6,10 +6,9 @@ fn request(folder: &Path) -> Request {
     Request {
         source: String::new(),
         cursor: false,
-        fps: 30,
+        options: Options::default(),
         folder: folder.to_owned(),
-        crop: Some((13, 17, 81, 49)),
-        source_size: Some((128, 96)),
+        region: Some(((13, 17, 81, 49), (128, 96))),
     }
 }
 
@@ -22,32 +21,62 @@ fn sample() -> Frame {
 }
 
 #[test]
+fn recording_dimensions_follow_the_selection_at_each_scale() {
+    for (scale, wide, portrait) in [
+        (100, (3440, 1440), (49, 81)),
+        (75, (2580, 1080), (37, 61)),
+        (50, (1720, 720), (25, 41)),
+    ] {
+        let options = Options {
+            scale,
+            ..Default::default()
+        };
+        assert_eq!(options.dimensions(3440, 1440), wide);
+        assert_eq!(options.dimensions(49, 81), portrait);
+        assert_eq!(options.dimensions(1, 1), (1, 1));
+    }
+    let invalid = Options {
+        scale: u32::MAX,
+        fps: 0,
+        ..Default::default()
+    };
+    assert_eq!(invalid.normalized(), Options::default());
+    assert_eq!(invalid.dimensions(3440, 1440), (3440, 1440));
+}
+
+#[test]
 fn crop_is_bounded_to_the_selected_source_pixels() {
-    let mut request = request(Path::new("/"));
+    let request = request(Path::new("/"));
     let mut frame = sample();
     let selected = [10, 60, 120, 255].repeat(81);
     for y in 17..66 {
         let start = (y * 128 + 13) * 4;
         frame.rgba[start..start + selected.len()].copy_from_slice(&selected);
     }
-    let area = Area::new(&request, &frame).unwrap();
-    assert_eq!(area.pixels(&mut frame).unwrap(), selected.repeat(49));
+    let mut cropped = frames::sample_region(frame, request.region.unwrap()).unwrap();
+    validate(&cropped).unwrap();
+    assert_eq!(cropped.rgba, selected.repeat(49));
     for crop in [
         (0, 0, 0, 1),
         (127, 95, 2, 2),
         (u32::MAX, 5, 10, 10),
         (0, u32::MAX, 10, 10),
     ] {
-        request.crop = Some(crop);
-        assert!(matches!(Area::new(&request, &frame), Err(AREA)));
+        assert!(matches!(
+            frames::sample_region(sample(), (crop, (128, 96))),
+            Err(frames::CHANGED)
+        ));
     }
-    request.crop = None;
-    request.source_size = Some((127, 96));
-    assert!(matches!(Area::new(&request, &frame), Err(RESIZE)));
-    frame.rgba.pop();
-    assert_eq!(area.pixels(&mut frame), Err(LOST));
-    frame.height = 95;
-    assert_eq!(area.pixels(&mut frame), Err(CHANGED));
+    assert!(matches!(
+        frames::sample_region(sample(), ((0, 0, 5, 5), (127, 96))),
+        Err(frames::CHANGED)
+    ));
+    cropped.rgba.pop();
+    assert_eq!(validate(&cropped), Err(LOST));
+    for width in [0, 16_384, u32::MAX] {
+        cropped.width = width;
+        assert_eq!(validate(&cropped), Err(AREA));
+    }
 }
 
 #[test]
@@ -84,11 +113,157 @@ fn inspect(path: &Path) -> serde_json::Value {
 
 #[test]
 #[ignore = "synthetic video fixture requires FFmpeg with VP8 and FFprobe"]
+fn recording_presets_change_encoded_detail() {
+    // Repeated fine lines scroll past a fixed edge. Compare the decoded
+    // luminance at identical resolution and timestamps, not just the flags.
+    const W: usize = 640;
+    const H: usize = 360;
+    let root = tempdir().unwrap();
+    let discard = AtomicBool::new(false);
+    let pattern = |i: usize, frame: usize| {
+        let x = i % W;
+        let y = i / W + 5 * frame;
+        let shade = (x * 13 + y * 31 + (x / 7) * (y / 9)) % 35;
+        let line = x > 85 && y % 17 < 11 && (x + y / 17) % 9 < 3;
+        (shade + if line { 210 } else { 12 }) as u8
+    };
+    let mut results = Vec::new();
+    for quality in [Quality::SmallerFile, Quality::Balanced, Quality::HighDetail] {
+        let options = Options {
+            quality,
+            ..Options::default()
+        };
+        let output = Output::new(root.path()).unwrap();
+        let mut encoder = Encoder::new(&output, W as u32, H as u32, options).unwrap();
+        let mut rgba = vec![255; W * H * 4];
+        for frame in 0..30 {
+            for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                p[..3].fill(pattern(i, frame));
+            }
+            encoder
+                .frame(
+                    &rgba,
+                    Duration::from_millis((frame * 1000 / 30) as u64),
+                    &discard,
+                )
+                .unwrap();
+        }
+        encoder.finish(&discard).unwrap();
+        let file = output.publish(&discard).unwrap();
+        let decoded = Command::new(FFMPEG)
+            .env_clear()
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(&file)
+            .args([
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(decoded.status.success());
+        assert_eq!(decoded.stdout.len(), W * H * 30);
+        let error: u64 = decoded
+            .stdout
+            .iter()
+            .enumerate()
+            .map(|(i, p)| u64::from(p.abs_diff(pattern(i % (W * H), i / (W * H)))).pow(2))
+            .sum();
+        let bytes = file.metadata().unwrap().len();
+        eprintln!("{quality:?} {bytes} bytes, squared error {error}");
+        results.push((bytes, error));
+    }
+    for pair in results.windows(2) {
+        assert!(
+            pair[0].0 < pair[1].0 && pair[0].1 > pair[1].1,
+            "{results:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "synthetic video fixture requires FFmpeg with VP8 and FFprobe"]
+fn recording_scaled_video_uses_the_crop_and_preserves_timing() {
+    let root = tempdir().unwrap();
+    let discard = AtomicBool::new(false);
+    for (quality, scale, fps, size) in [
+        (Quality::SmallerFile, 50, 15, (41, 25)),
+        (Quality::Balanced, 75, 24, (61, 37)),
+        (Quality::HighDetail, 100, 30, (81, 49)),
+        (Quality::HighDetail, 50, 60, (41, 25)),
+    ] {
+        let options = Options {
+            quality,
+            scale,
+            fps,
+        };
+        let output = Output::new(root.path()).unwrap();
+        let request = request(root.path());
+        let mut frame = sample();
+        // Red surrounds a green selection. Scaling before cropping would
+        // expose unselected pixels at the edge.
+        for y in 17..66 {
+            let row = (128 * y + 13) * 4;
+            frame.rgba[row..row + 81 * 4].copy_from_slice(&[0, 255, 0, 255].repeat(81));
+        }
+        let frame = frames::sample_region(frame, request.region.unwrap()).unwrap();
+        let pixels = &frame.rgba;
+        let mut encoder = Encoder::new(&output, frame.width, frame.height, options).unwrap();
+        assert_eq!(encoder.fps, fps);
+        for ms in [0, 80, 1240] {
+            encoder
+                .frame(pixels, Duration::from_millis(ms), &discard)
+                .unwrap();
+        }
+        encoder.finish(&discard).unwrap();
+        let file = output.publish(&discard).unwrap();
+        let details = inspect(&file);
+        let stream = &details["streams"][0];
+        assert_eq!(stream["width"], size.0);
+        assert_eq!(stream["height"], size.1);
+        assert_eq!(stream["codec_name"], "vp8");
+        assert_eq!(details["streams"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            details["frames"][2]["best_effort_timestamp_time"],
+            "1.240000"
+        );
+        let decoded = Command::new(FFMPEG)
+            .env_clear()
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(file)
+            .args([
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(decoded.status.success());
+        assert_eq!(decoded.stdout.len(), (size.0 * size.1 * 3) as usize);
+        assert!(decoded
+            .stdout
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|p| p[0] < 24 && p[1] > 230 && p[2] < 24));
+    }
+}
+
+#[test]
+#[ignore = "synthetic video fixture requires FFmpeg with VP8 and FFprobe"]
 fn recording_synthetic_webm() {
     let root = tempdir().unwrap();
     let output = Output::new(root.path()).unwrap();
     let discard = AtomicBool::new(false);
-    let mut encoder = Encoder::new(&output, 81, 49, 30).unwrap();
+    let mut encoder = Encoder::new(&output, 81, 49, Options::default()).unwrap();
     for (ms, color) in [
         (0, [210, 18, 32, 255]),
         (35, [55, 161, 190, 255]),
@@ -142,20 +317,19 @@ fn recording_static_stop_and_source_loss() {
         let output = Output::new(&request.folder).unwrap();
         let discard = AtomicBool::new(false);
         let stop = AtomicBool::new(false);
-        let first = sample();
-        let area = Area::new(&request, &first).unwrap();
-        let mut encoder = Encoder::new(&output, area.width, area.height, request.fps).unwrap();
+        let first = frames::sample_region(sample(), request.region.unwrap()).unwrap();
+        let mut encoder =
+            Encoder::new(&output, first.width, first.height, request.options).unwrap();
         let mut calls = 0;
         let result = capture(
             &mut encoder,
             &stop,
             &discard,
             first,
-            area,
             || {},
             |_| {
                 calls += 1;
-                let mut frame = sample();
+                let mut frame = frames::sample_region(sample(), request.region.unwrap()).unwrap();
                 if calls == 5 {
                     match mode {
                         "stop" => stop.store(true, Ordering::Release),
@@ -214,9 +388,11 @@ fn capture_native_recording() {
             source: source.id.clone(),
             cursor: crop.is_none(),
             folder: dir.path().join("Videos"),
-            fps: 15,
-            crop,
-            source_size: crop.map(|_| (1600, 1000)),
+            options: Options {
+                fps: 15,
+                ..Default::default()
+            },
+            region: crop.map(|rect| (rect, (1600, 1000))),
         };
         let mut timer = None;
         let (path, reason) = run(request, stop, Arc::new(AtomicBool::new(false)), || {
