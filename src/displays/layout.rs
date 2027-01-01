@@ -82,6 +82,17 @@ pub(super) struct Choice {
 }
 
 impl Choice {
+    /// Desktop coordinates use logical dimensions after rotation and scale.
+    pub fn logical(self) -> (i32, i32) {
+        let scaled = |n| (f64::from(n) * 1000. / f64::from(self.scale.max(1))).round() as i32;
+        let (w, h) = (scaled(self.mode.w), scaled(self.mode.h));
+        if self.transform & 1 == 1 {
+            (h, w)
+        } else {
+            (w, h)
+        }
+    }
+
     /// Compare a snapshot to a request. Enabling a previously disabled
     /// connector reveals its policy for the first time. Accept that value
     /// only when the request omitted it, never when a policy was specified.
@@ -134,16 +145,6 @@ impl Output {
     pub fn can_restore_sync(&self, previous: Choice) -> bool {
         // Disabled outputs retain their policy inside the compositor.
         !self.current.on || !previous.on || self.validate_sync(previous).is_ok()
-    }
-
-    pub fn logical(&self, value: Choice) -> (i32, i32) {
-        let scaled = |n| (f64::from(n) * 1000. / f64::from(value.scale.max(1))).round() as i32;
-        let (w, h) = (scaled(value.mode.w), scaled(value.mode.h));
-        if value.transform & 1 == 1 {
-            (h, w)
-        } else {
-            (w, h)
-        }
     }
 }
 
@@ -244,20 +245,18 @@ impl Layout {
                 return Err("Arrange the displays closer together.");
             }
         }
-        self.check_geometry(values)
+        Self::check_geometry(values)
     }
 
     /// Shared by new drafts and partial restores. A monitor can have a
     /// valid mode and position in isolation but strand its neighbour once
     /// combined with the new dimensions of another display.
-    fn check_geometry(&self, values: &[Choice]) -> Check {
-        let rectangles: Vec<_> = self
-            .outputs
+    fn check_geometry(values: &[Choice]) -> Check {
+        let rectangles: Vec<_> = values
             .iter()
-            .zip(values)
-            .filter(|(_, value)| value.on)
-            .map(|(output, &value)| {
-                let (w, h) = output.logical(value);
+            .filter(|value| value.on)
+            .map(|value| {
+                let (w, h) = value.logical();
                 (value.x, value.y, value.x + w, value.y + h)
             })
             .collect();
@@ -364,7 +363,7 @@ impl Layout {
         // old and new positions or move an unrelated head to make it fit.
         if scope == Scope::Login
             && !(self.same_heads(old) && old.matches(&result))
-            && self.check_geometry(&result).is_err()
+            && Self::check_geometry(&result).is_err()
         {
             return None;
         }
@@ -391,10 +390,10 @@ impl Layout {
             .collect()
     }
 
-    pub fn arrange(&self, values: &mut [Choice], vertical: bool) {
+    pub fn arrange(values: &mut [Choice], vertical: bool) {
         let mut offset = 0;
-        for (o, v) in self.outputs.iter().zip(values).filter(|(_, v)| v.on) {
-            let (w, h) = o.logical(*v);
+        for v in values.iter_mut().filter(|v| v.on) {
+            let (w, h) = v.logical();
             (v.x, v.y) = if vertical { (0, offset) } else { (offset, 0) };
             offset += if vertical { h } else { w };
         }
@@ -404,12 +403,10 @@ impl Layout {
         if enabled {
             // Add the new screen alongside the rightmost neighbour. Keep
             // an existing stacked or staggered arrangement where possible.
-            let right = self
-                .outputs
+            let right = values
                 .iter()
-                .zip(values.iter())
-                .filter(|(_, v)| v.on)
-                .map(|(o, v)| (v.x + o.logical(*v).0, v.y))
+                .filter(|v| v.on)
+                .map(|v| (v.x + v.logical().0, v.y))
                 .max()
                 .unwrap_or_default();
             (values[index].x, values[index].y) = right;
@@ -423,18 +420,17 @@ impl Layout {
         normalize(values);
         if !enabled && self.validate(Scope::Login, values).is_err() {
             // Removing the middle of a chain would strand a neighbour.
-            self.arrange(values, false);
+            Self::arrange(values, false);
         }
     }
 
-    pub fn adapt(&self, values: &mut [Choice], index: usize, before: Choice) {
+    pub fn adapt(values: &mut [Choice], index: usize, before: Choice) {
         let now = values[index];
         if !before.on || !now.on {
             return;
         }
-        let output = &self.outputs[index];
-        let (w, h) = output.logical(before);
-        let (nw, nh) = output.logical(now);
+        let (w, h) = before.logical();
+        let (nw, nh) = now.logical();
         if (w, h) == (nw, nh) {
             return;
         }
