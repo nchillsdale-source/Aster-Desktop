@@ -6,10 +6,11 @@ pub(crate) mod actions;
 mod browser;
 mod catalog;
 mod folders;
+mod index;
 mod order;
 pub(crate) use order::Shortcut;
 mod pins;
-pub(crate) use catalog::{fold, score, App};
+pub(crate) use catalog::{fold, score, App, Apps};
 pub(crate) use pins::{Change, Observer};
 mod settings;
 #[cfg(test)]
