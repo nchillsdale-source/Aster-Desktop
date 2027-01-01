@@ -1,6 +1,7 @@
 //! A short, user-requested sample of the current account's process leaders.
 //! No command lines or environment variables. Name groups in the overview
 //! are never targets. A review holds exactly one kernel process handle.
+use super::super::readings::displayable;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
@@ -104,12 +105,6 @@ fn stat(line: &str, pid: i32) -> Option<Stat> {
         start,
         ticks: user.checked_add(system)?,
         resident,
-    })
-}
-
-fn displayable(name: &str) -> bool {
-    !name.trim().is_empty() && !name.chars().any(|c| {
-        c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
     })
 }
 
