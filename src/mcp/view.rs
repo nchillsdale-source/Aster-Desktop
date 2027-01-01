@@ -134,7 +134,7 @@ fn review_card(shell: &Shell, request: &Pending) -> gtk::Box {
         Tool::Native(action) if matches!(action.target,Target::Panel(_)) =>
             "Affects all workspaces in this desktop. Change it back in Taskbar & Dock with Ctrl+Alt+P.",
         Tool::CenteredDock => "Affects all workspaces in this desktop. Change it back in Taskbar & Dock with Ctrl+Alt+P.",
-        Tool::Wallpaper(_) => "Changes this workspace only. Your imported SVG stays saved.",
+        Tool::Wallpaper(_) => "Changes the workspace default. Individual display choices and imported files stay saved.",
         Tool::Terminal(_) | Tool::Widget(Kind::GitOverview) => {
             if let Guard::Plan(plan) = &request.guard {
                 card.add(&ui::paragraph(&plan.detail, "pref-help"));
