@@ -31,7 +31,7 @@ impl Frame {
         };
         ui::window::native_size(window, size, (530, 380));
         window.style_context().add_class("lumen");
-        let header = ui::window::native("Lumen", "folder-open-symbolic", false);
+        let header = ui::window::native(window, "Lumen", "folder-open-symbolic", false);
         let tabs = gtk::Stack::new();
         tabs.set_homogeneous(false);
         header.pack_start(&tabs);
@@ -46,7 +46,6 @@ impl Frame {
         header.pack_end(&tools);
         header.pack_end(&dual);
         header.show_all();
-        window.set_titlebar(Some(&header));
         let root = ui::vbox(0);
         let columns = gtk::Paned::new(gtk::Orientation::Horizontal);
         columns.set_widget_name("lumen-panes");
@@ -165,9 +164,7 @@ pub(super) fn modal(
     window.set_modal(true);
     window.style_context().add_class("lumen");
     window.connect_delete_event(dismiss_tooltip);
-    let header = ui::window::native(title, icon, true);
-    header.show_all();
-    window.set_titlebar(Some(&header));
+    ui::window::native(window, title, icon, true).show_all();
     ui::window::native_size(window, size, (320, -1));
 }
 
