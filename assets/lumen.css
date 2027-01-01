@@ -78,6 +78,8 @@
     background-color: #493934;
     outline: 0;
 }
+/* Keep the keyboard target distinct from the rest of a selection. */
+.lumen treeview.view:focus:selected { outline: 1px solid #ffbf9e; outline-offset: -1px; }
 .lumen iconview.view { font-size: 13px; }
 .lumen rubberband {
     background-color: rgba(255, 189, 150, .16);
