@@ -324,6 +324,15 @@ pub(super) enum Commit {
     Late,
 }
 
+// poll(2) interprets zero as a nonblocking check. Rounding down the
+// last fraction of a millisecond spins through the modeset watchdog.
+fn poll_timeout(remaining: Duration) -> i32 {
+    remaining
+        .as_nanos()
+        .div_ceil(1_000_000)
+        .min(i32::MAX as u128) as i32
+}
+
 impl Wire {
     pub fn open(socket: UnixStream) -> Result<Self> {
         let conn = Connection::from_socket(socket).map_err(|_| LOST)?;
@@ -398,10 +407,7 @@ impl Wire {
         ];
         if let Some(read) = self.queue.prepare_read() {
             let ms = deadline.map_or(-1, |until| {
-                until
-                    .saturating_duration_since(Instant::now())
-                    .as_millis()
-                    .min(i32::MAX as u128) as i32
+                poll_timeout(until.saturating_duration_since(Instant::now()))
             });
             // SAFETY: fds contains exactly two live descriptors, or -1
             // for the second while waiting on a compositor transaction.
