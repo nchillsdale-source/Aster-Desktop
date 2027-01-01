@@ -1,5 +1,5 @@
 //! The widget canvas contains no desktop-file scanner or application icons.
-//! The board owns one persistent GTK canvas and refresh timer. Its workspace
+//! The board owns one persistent GTK canvas. Its workspace
 //! owns the cards, their saved state and the currently playing wallpaper.
 mod activity;
 mod calculator;
@@ -16,7 +16,9 @@ mod views;
 pub(crate) mod wallpaper;
 mod watch;
 
-use crate::{config, landscape};
+use crate::config;
+#[cfg(test)]
+use crate::landscape;
 use data::Readings;
 use gtk::prelude::*;
 pub(crate) use model::Kind;
@@ -65,6 +67,7 @@ struct Workspace {
     reflow_queued: Cell<bool>,
     views: RefCell<Vec<views::View>>,
     metrics: RefCell<Readings>,
+    sampling: RefCell<Option<Rc<data::Sampler>>>,
     open: Rc<dyn Fn(Option<usize>)>,
     countdown: Cell<Option<glib::SourceId>>,
     pending_write: RefCell<Option<glib::SourceId>>,
@@ -205,25 +208,17 @@ impl Board {
         board
             .canvas
             .connect_map(glib::clone!(@weak board => move |_| {
-                board.active.borrow().sync_timers();
+                let active = board.active.borrow();
+                active.sync_timers();
+                active.refresh();
             }));
         board
             .canvas
             .connect_unmap(glib::clone!(@weak board => move |_| {
-                board.active.borrow().sync_timers();
+                let active = board.active.borrow();
+                active.sync_timers();
+                active.stop_sampling();
             }));
-        // One sample timer for the whole board, regardless of widget count.
-        // An invisible board never requests samples from /proc or redraws.
-        let weak = Rc::downgrade(&board);
-        glib::timeout_add_seconds_local(3, move || {
-            let Some(board) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if board.canvas.is_mapped() {
-                board.active.borrow().refresh();
-            }
-            glib::ControlFlow::Continue
-        });
         board
     }
 
@@ -232,6 +227,15 @@ impl Board {
     /// sample sensors, refresh Git metadata or interrupt an in-progress note.
     pub(crate) fn refresh_clock(&self) {
         self.active.borrow().refresh_clock();
+    }
+
+    /// Clock faces and template fields only show minutes. Use the panel's
+    /// existing clock wakeup, even when this board has no system monitor.
+    pub(crate) fn tick_clock(&self) {
+        let active = self.active.borrow();
+        if self.canvas.is_mapped() && !active.wall.background_paused.get() {
+            active.refresh_clock();
+        }
     }
 
     pub fn panel(&self, index: Option<usize>, close: Rc<dyn Fn()>) -> gtk::Widget {
@@ -267,6 +271,7 @@ impl Board {
                 return;
             }
             current.drag.set(None);
+            current.stop_sampling();
             if let Some(source) = current.countdown.take() {
                 source.remove();
             }
@@ -283,8 +288,8 @@ impl Board {
         // Drop the old player and its frame clock before swapping children.
         // Reuse the overlay and layout so shell parenting and insets survive.
         self.active.replace(next.clone());
-        self.update_coverage();
         next.restore_wallpaper();
+        self.update_coverage();
         next.rebuild();
     }
 
@@ -318,6 +323,7 @@ impl Workspace {
             reflow_queued: Cell::new(false),
             views: RefCell::new(Vec::new()),
             metrics: RefCell::new(Readings::default()),
+            sampling: RefCell::default(),
             open,
             report,
             countdown: Cell::new(None),
@@ -331,15 +337,6 @@ impl Workspace {
             self.layout.allocated_width(),
             self.layout.allocated_height(),
         )
-    }
-
-    fn background(&self, style: landscape::Wallpaper) {
-        if let Some(old) = self.canvas.child() {
-            self.canvas.remove(&old);
-        }
-        let wallpaper = landscape::wallpaper(style);
-        self.canvas.add(&wallpaper);
-        wallpaper.show();
     }
 
     fn rebuild(self: &Rc<Self>) {
@@ -489,29 +486,43 @@ impl Workspace {
             return;
         }
         let metrics = self.metrics.borrow();
-        let desktop = self.desktop.borrow();
-        let views = self.views.borrow();
-        for (card, view) in desktop.widgets.iter().zip(views.iter()) {
-            if matches!(card.recipe.kind, model::Kind::Clock | model::Kind::Custom) {
+        for view in self.views.borrow().iter() {
+            if view.shows_clock {
                 (view.refresh)(&metrics);
             }
         }
     }
 
-    fn refresh(&self) {
-        // A background layer can stay mapped beneath a fullscreen app.
-        // Do not repaint hidden clocks and gauges or sample /proc there.
-        // Event-driven project watchers and note saves stay independent.
+    fn stop_sampling(&self) {
+        self.sampling.take();
+        self.metrics.borrow_mut().skip_interval();
+    }
+
+    fn refresh(self: &Rc<Self>) {
         if self.wall.background_paused.get() {
-            self.metrics.borrow_mut().skip_interval();
             return;
         }
-        let views = self.views.borrow();
-        let mut metrics = self.metrics.borrow_mut();
-        if views.iter().any(|view| view.samples_metrics) {
-            metrics.update();
+        if self.canvas.is_mapped() {
+            let sources = self
+                .views
+                .borrow()
+                .iter()
+                .fold(data::Sources::default(), |all, view| {
+                    all.combine(view.sources)
+                });
+            // Keep the current CPU baseline when unrelated cards change.
+            let current = self
+                .sampling
+                .borrow()
+                .as_ref()
+                .map(|sampler| sampler.sources);
+            if current != Some(sources) {
+                self.stop_sampling();
+                self.sampling.replace(data::Sampler::start(self, sources));
+            }
         }
-        for view in views.iter() {
+        let metrics = *self.metrics.borrow();
+        for view in self.views.borrow().iter() {
             (view.refresh)(&metrics);
         }
     }
@@ -630,13 +641,9 @@ fn drag_handle(
     handle
 }
 
-pub fn clock_text() -> (String, String) {
-    (data::date("%-I:%M %p"), data::date("%a, %b %-d"))
-}
-
 #[cfg(test)]
 impl Workspace {
-    pub fn refresh_for_test(&self) {
+    pub fn refresh_for_test(self: &Rc<Self>) {
         self.refresh();
         let positions = self.desktop.borrow().layout(self.space());
         let mut bounds = Vec::new();
