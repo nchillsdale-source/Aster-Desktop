@@ -5,15 +5,19 @@ mod appimage;
 mod calculator;
 mod capture;
 mod dates;
+mod decorations;
 pub(crate) mod devices;
 mod diagnostics;
 mod extract;
 mod gaming;
 mod history;
 mod launcher;
+mod scenes;
 mod settings_forms;
 mod spanish;
 mod startup_apps;
+mod studio;
+mod transitions;
 mod tray;
 mod widgets;
 mod window_tools;
@@ -40,8 +44,12 @@ fn additional_spanish(text: &str) -> &str {
         gaming::tr,
         history::tr,
         launcher::tr,
+        scenes::tr,
         settings_forms::tr,
         startup_apps::tr,
+        studio::tr,
+        decorations::tr,
+        transitions::tr,
         tray::tr,
         widgets::tr,
         window_tools::tr,
