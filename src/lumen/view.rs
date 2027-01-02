@@ -82,6 +82,7 @@ pub(super) struct View {
     pub search_row: gtk::Box,
     pub search: gtk::SearchEntry,
     pub below: gtk::CheckButton,
+    pub filters: gtk::Button,
     pub split: gtk::Paned,
     pub body: gtk::Stack,
     pub table: gtk::TreeView,
@@ -287,7 +288,15 @@ fn continue_header(scroll: &gtk::ScrolledWindow, tree: &gtk::TreeView) {
     }));
 }
 
-fn table() -> gtk::TreeView {
+/// GTK cell renderers have no CSS node. Keep metadata on the shared stack
+/// so a theme change also reaches the layout that is currently hidden.
+fn metadata_color(body: &gtk::Stack, cell: &gtk::CellRendererText) {
+    body.connect_style_updated(glib::clone!(@weak cell => move |body| {
+        cell.set_foreground_rgba(Some(&body.style_context().color(gtk::StateFlags::NORMAL)));
+    }));
+}
+
+fn table(body: &gtk::Stack) -> gtk::TreeView {
     use gtk::prelude::TreeViewColumnExt as Column;
     let tree = gtk::TreeView::new();
     tree.set_widget_name("lumen-list");
@@ -334,7 +343,7 @@ fn table() -> gtk::TreeView {
         text.set_ellipsize(pango::EllipsizeMode::End);
         text.set_padding(5, 6);
         if number != 0 {
-            text.set_foreground(Some("#b7bfce"));
+            metadata_color(body, &text);
         }
         Column::pack_start(&column, &text, true);
         if number == 0 {
@@ -510,11 +519,35 @@ impl View {
         )));
         let clear = button("clear", "window-close-symbolic", tr("Close Search · Esc"));
         clear.connect_clicked(glib::clone!(@weak search => move |_| search.emit_stop_search()));
+        let filters = ui::button(tr("Filters"), "secondary");
+        filters.set_widget_name("lumen-filters");
+        let help = tr("Advanced File Search · Ctrl+G");
+        ui::accessible_name(&filters, help);
+        filters.set_tooltip_text(Some(help));
+        // In a narrow split, keep enough room to read and edit the
+        // search words. The controls wrap together onto a second row.
+        let options = ui::hbox(2);
+        if let Some(text) = below.child().and_downcast::<gtk::Label>() {
+            text.set_ellipsize(pango::EllipsizeMode::End);
+        }
+        options.pack_start(&below, true, true, 0);
+        options.add(&filters);
+        options.add(&clear);
+        search_row.set_orientation(gtk::Orientation::Vertical);
         search_row.pack_start(&search, true, true, 0);
-        search_row.add(&below);
-        search_row.add(&clear);
+        search_row.add(&options);
+        search_row.connect_size_allocate(|row,bounds|{
+            let mode=if bounds.width()<460{gtk::Orientation::Vertical}else{gtk::Orientation::Horizontal};
+            if row.orientation()!=mode {
+                glib::idle_add_local_once(glib::clone!(@weak row=>move ||{
+                    let narrow=row.allocated_width()<460;
+                    row.set_orientation(if narrow{gtk::Orientation::Vertical}else{gtk::Orientation::Horizontal});
+                }));
+            }
+        });
         center.add(&search_row);
         let body = gtk::Stack::new();
+        body.style_context().add_class("lumen-file-view");
         body.set_homogeneous(false);
         let model = gtk::ListStore::new(&[
             gdk_pixbuf::Pixbuf::static_type(),
@@ -526,7 +559,7 @@ impl View {
             String::static_type(), // Optional, plain-text metadata for Tiles.
             String::static_type(), // Escaped name and optional color tag.
         ]);
-        let table = table();
+        let table = table(&body);
         ui::accessible_name(&table, tr("Files and Folders"));
         let details = scroller(&table, false);
         details.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
@@ -549,7 +582,7 @@ impl View {
         let metadata = gtk::CellRendererText::new();
         metadata.set_ellipsize(pango::EllipsizeMode::End);
         metadata.set_single_paragraph_mode(true);
-        metadata.set_foreground(Some("#b7bfce"));
+        metadata_color(&body, &metadata);
         CellRendererExt::set_alignment(&metadata, 0.5, 0.5);
         metadata.set_visible(false);
         icons.pack_start(&metadata, false);
@@ -631,6 +664,7 @@ impl View {
             search_row,
             search,
             below,
+            filters,
             split,
             body,
             table,
