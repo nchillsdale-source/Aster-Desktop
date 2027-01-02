@@ -6,8 +6,9 @@ mod hardware;
 mod history;
 pub(crate) use history::{Readout, SensorReader};
 mod readings;
-pub(crate) use readings::{memory_sample, storage, Cpu};
+pub(crate) use readings::{displayable as process_label_safe, memory_sample, storage, Cpu};
 mod tasks;
+pub(crate) use tasks::process::{process_info, ProcessInfo};
 
 use crate::{locale::tr, ui};
 use gtk::prelude::*;
@@ -104,6 +105,16 @@ pub(crate) fn monitor(
         board.set_margin_end(10);
         board
     };
+    if let Some(contents) = board.downcast_ref::<gtk::Box>() {
+        let startup = ui::button(tr("Startup Insights"), "system-action");
+        startup.set_widget_name("system-startup-insights");
+        startup.set_height_request(44);
+        startup.set_tooltip_text(Some(tr("Compare sign-ins and inspect current processes")));
+        startup.connect_clicked(glib::clone!(@weak shell => move |button| {
+            if button.is_mapped() { shell.show_setting("startup-insights"); }
+        }));
+        contents.add(&startup);
+    }
     let details = ui::scroll(&board);
     summary.pack_start(&details, true, true, 0);
     stack.add_named(&summary, "overview");
