@@ -1,12 +1,14 @@
 # Start and Quick Launcher
 
-With Aster focused, press **Super+A** (the Start or Windows key plus A). A small centered panel opens with the search field ready for typing. Every edit updates the matches immediately. **Enter** opens the highlighted app. **Escape** dismisses the panel.
+Press **Super+A** (Win+A) to open the full [Command Palette](#command-palette) by default. To use **Quick Launcher** for that shortcut instead, go to **Aster Settings → Input & Access → Keyboard Shortcuts → Super+A opens**. The choice applies immediately across workspaces.
 
-If Plasma handles **Super+A** before Aster receives it, focus Aster and use **Ctrl+Space**, or click **Search Apps**. In other applications **Ctrl+Space** remains available for their own shortcuts. The keyboard button in the panel controls focused shortcut capture.
+For **Quick Launcher**, press **Ctrl+Space** with Aster focused, click **Search Apps** or run `./run --launcher`. Type part of an app name, then use the arrow keys and **Enter** to open it. **Escape** dismisses the panel. Other applications keep their own **Ctrl+Space** shortcuts.
 
 Click the **Aster** button at the left of the panel to open Start and browse installed applications. Click the star on an app to add it to **Favorites**. Click the pin beside the star to add a shortcut to the taskbar or Dock. Both choices keep the widget board free of icons.
 
-Beside Start’s search field, **Aster User Guide** opens [offline help](aster-guide.md), **Window Overview** opens the [window switcher](overview.md) and **Command Palette** searches more than installed apps. Choose **Aster Settings** for all desktop preferences or the sliders at the far right to customize Start.
+Beside Start’s search field, **Aster User Guide** opens [offline help](aster-guide.md), **Window Overview** opens the [window switcher](overview.md) and **Command Palette** searches more than installed apps. Choose **Aster Settings** for all desktop preferences or the sliders beside it to customize Start.
+
+In an Aster login, choose [**Start → Power**](media/start-power.png) or press **Ctrl+Alt+Delete**. **Lock Now** locks immediately. **Suspend**, **Sign Out**, **Restart** and **Shut Down** each ask for confirmation. Press **Esc** to dismiss the menu. In a preview these actions stay disabled so your host desktop keeps control.
 
 ### Browse apps
 
@@ -31,9 +33,9 @@ In Quick Launcher or a global Start search, type `guide` or `help` to open the *
 
 ## Command Palette
 
-Press **Ctrl+Shift+P** with Aster focused, click **Command Palette** in Start or Quick Launcher, or run `./run --palette`. In nested Aster and an Aster login, **Super+Shift+P** works from managed apps. Editors can still use **Ctrl+Shift+P** for their own commands.
+Press **Super+A** to start typing in the full palette. If Plasma takes the shortcut first or you changed its destination, press **Ctrl+Shift+P** with Aster focused, click **Command Palette** in Start or Quick Launcher, or run `./run --palette`. In nested Aster and an Aster login, **Super+Shift+P** always opens the palette from managed apps. Editors keep **Ctrl+Shift+P** for their own commands.
 
-Type a few words. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through **All**, **Actions**, **Apps**, **Settings**, **Projects** and **Windows**. With the search field focused, use **↑** or **↓** to select a result, **Page Up** or **Page Down** to move a page and **Enter** to open the selection. **Esc** closes the palette.
+Type a few words. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through **All**, **Actions**, **Apps**, **Files**, **Settings**, **Projects** and **Windows**. With the search field focused, use **↑** or **↓** to select a result, **Page Up** or **Page Down** to move a page and **Enter** to open the selection. **Esc** closes the palette.
 
 | Try typing | What to choose |
 | --- | --- |
@@ -46,6 +48,42 @@ Type a few words. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through **All**, **A
 In **All**, typing `Lumen` opens the file browser when you press **Enter**. To find its settings, type `Lumen thumbnails` or search for `Lumen` in **Settings**.
 
 To make a task from your words, choose **Draft Task** or press **Ctrl+Enter** with a nonempty query. This copies the query to [Agent Center](agents.md) for review. You need an empty draft and an enabled destination in **Workspace & AI**. Check the destination before sending. Drafting alone sends nothing.
+
+### Find files and drives
+
+Open the palette with **Win+A**. In **All**, file matches appear after three non-space characters, alongside apps and commands. Press **Ctrl+F** in the search field or choose [**Files**](media/palette-files.png) to search just files, folders and mounted drives, even with a single letter.
+
+| Try typing | What it finds |
+| --- | --- |
+| `harbor` | Files, folders and mounted drive names containing “harbor” |
+| `.pdf` | Names containing that extension |
+| `trips map` | Names with both words, or a map within a path containing “trips” |
+| `~/Documents/Trips/` | Indexed items directly inside that folder |
+
+**Enter** opens a document in its usual app, or a folder or drive in Lumen. **Shift+Enter** shows the selected item in Lumen. Executables, desktop launchers and AppImages are always shown in their folder. If the list reaches 120 matches, add another word to narrow it down.
+
+The first file query starts a low-priority scan. You can search while it runs. Aster keeps a private index of names and paths on this computer. It never reads document contents to index them. Each local volume has its own index, so connecting a USB drive can leave the others in place. Mount an external drive in Lumen before searching it. Unmounted volumes drop out of results.
+
+The next search refreshes an index more than six hours old. For recently moved or renamed items, press **F5** in the search field or choose **Refresh Index** in Settings. Aster also checks for recent changes directly inside common folders such as Downloads and at the top level of a drive.
+
+Under **Aster Settings → Apps & Tools → File Search**, turn off **Include System Folders and Mounted Drives** to limit results to Home. **Include Hidden Files and Folders** is off by default. Results require read access. Network shares, symbolic links, virtual device trees and the Recycle Bin are excluded. **Show Files in All** controls the mixed list. **Clear Index** removes the saved names and paths and leaves your files alone. Disabling File Search clears the index and prevents new scans.
+
+### Advanced file search
+
+With the palette’s search field focused, press **Ctrl+G** or choose **Files → Filters**. Try leaving **Name** empty, choosing a project under **Search in**, setting **File type** to **Images**, **Modified** to **Last 7 days** and **Minimum size** to `1 MB`. Press **Enter** in a field or choose **Search**. Every result must match all the conditions.
+
+| Filter | How it works |
+| --- | --- |
+| **Search in** | Choose all indexed locations, Home, a mounted local drive or an unarchived project. A single location stays on its own volume. File Search settings still apply. Selecting a project leaves the active workspace and AI permissions unchanged. |
+| **File type** | Choose files, folders, or a group such as PDF, documents, images, audio, video, archives or source code. Groups use filename extensions, ignoring case. |
+| **Modified** | Today, Yesterday, This week, This month and the last 7 or 30 days use local calendar days. Multi-day periods include today. **This week** follows the first day chosen in Settings. For **Custom dates**, enter either or both dates in `YYYY-MM-DD` format. Both dates count. |
+| **Minimum size** and **Maximum size** | Enter whole bytes or a number with a unit, such as `100 KB`, `2 MiB` or `1 GB`. Both limits count. Size applies to files only. |
+
+**Filters** shows how many conditions are active. Return to **Filters** to review them. **Esc** cancels an edit. **Reset Filters → Search** keeps your typed name and clears the conditions. The filters apply to the Files tab for this visit. Closing the palette discards them.
+
+If a drive disconnects or a project moves, press **Ctrl+G** to choose another location. The previous selection appears as **Unavailable**. Even if a new drive uses the same path, Aster waits for you to select it.
+
+The index still stores only names and paths. Aster checks size and modification times on demand, so a broad date or size search may take longer. Choose a location or type a few letters to narrow it. To reuse a search, [save it in Lumen](lumen.md#advanced-and-saved-searches).
 
 ## Project workspaces
 
@@ -65,6 +103,7 @@ Right-click **Aster**, click **Customize Start Menu** or choose **Aster Settings
 | Open To | All Apps, Favorites, Categories or A–Z. |
 | After Launch | Dismiss Start or keep it open to choose more applications. |
 | Accent | Apricot, Sky, Mint or Lilac. The accent also applies to Quick Launcher. |
+| Show Power Button | Show or hide **Power** in this workspace’s Start menu. The tray button and **Ctrl+Alt+Delete** work independently. |
 
 For a compact favorites menu, star a few apps, then choose **Grid**, **Compact**, and **Favorites**. **Reset Defaults** keeps your stars and pins. Settings save as you change them, including when you leave with Escape. If a write fails, Aster shows an error and retries on the next edit or project switch.
 
@@ -139,6 +178,8 @@ Run the model tests without a display.
 
 ```sh
 ./dev cargo test --bin aster-desktop launcher::
+./dev cargo test --bin aster-desktop file_search::
+./dev cargo test --bin aster-desktop lumen::search::
 ./dev cargo test --bin aster-desktop tasks::
 ```
 
@@ -147,6 +188,10 @@ Run the GTK checks on a private Wayland desktop. Add `--nested` before the filte
 ```sh
 scripts/test-wayland launcher_on_wayland
 scripts/test-wayland command_palette
+scripts/test-wayland palette_advanced_search
+scripts/test-wayland palette_advanced_scaled
+scripts/test-wayland lumen_advanced_search
+scripts/test-wayland lumen_advanced_scaled
 scripts/test-wayland keyboard_panel_and_start
 scripts/test-wayland live_settings_previews
 scripts/test-wayland tasks::tests::launches
