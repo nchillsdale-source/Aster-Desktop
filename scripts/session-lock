@@ -3,6 +3,9 @@
 # owns a single lock. A second request waits for the same readiness signal.
 set -euo pipefail
 [[ ${XDG_CURRENT_DESKTOP:-} == Aster && ${XDG_SESSION_TYPE:-} == wayland ]] || exit 1
+# Use the session's named display. A stale inherited file descriptor could
+# alias the ready pipe, and protocol traces can include authentication keys.
+unset WAYLAND_SOCKET WAYLAND_DEBUG
 hint() {
     /usr/bin/busctl --timeout=500ms call org.freedesktop.login1 \
         /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetLockedHint b "$1" || :
@@ -32,7 +35,10 @@ fi
 # Use a dedicated pipe. Diagnostic output must never count as the newline
 # sent after ext_session_lock_v1.locked. No acknowledgement, no suspend.
 start_locker() {
-    exec 3< <(exec "$1" -C /dev/null --ready-fd 3 \
+    # Both helpers must wait for authentication. Block the optional
+    # external-unlock signal even in the system fallback. Only this
+    # supervisor sends the service readiness notification.
+    exec 3< <(exec /usr/bin/env -u NOTIFY_SOCKET --block-signal=USR1 "$1" -C /dev/null --ready-fd 3 \
         --color 151823 "${background[@]}" --indicator-caps-lock "${layout[@]}" \
         --ring-color ffb78e --inside-color 1d212b --line-color 151823 \
         --key-hl-color 9bccff --separator-color 151823 --text-color f4f5fb \
@@ -56,6 +62,9 @@ helper=$app/dist/aster-swaylock
 if [[ -x $helper && -f $helper && ! -L $helper ]] &&
     [[ $(/usr/bin/stat -c %u:%a -- "$helper") == 0:755 ]]; then
     if ! start_locker "$helper"; then
+        # EOF may arrive just before a failed helper finishes exiting.
+        # Give cleanup one bounded grace period, then refuse any overlap.
+        if kill -0 "$locker" 2>/dev/null; then /usr/bin/sleep 0.05; fi
         if kill -0 "$locker" 2>/dev/null; then exit 1; fi
         wait "$locker" || :
         background=()
@@ -69,7 +78,12 @@ fi
 /usr/bin/busctl --user --auto-start=no --timeout=300ms call io.asterdesktop.Shell \
     /io/asterdesktop/Shell org.gtk.Actions Activate 'sava{sv}' stop-capture 0 0 || :
 hint true
-trap 'hint false' EXIT
-kill -0 "$locker"
+# The compositor retains a lock when its client fails. Keep the positive
+# hint through a service restart and clear it only after a clean unlock.
+if ! kill -0 "$locker" 2>/dev/null; then
+    if wait "$locker"; then hint false; fi
+    exit 1
+fi
 /usr/bin/systemd-notify --ready --status="Locked by the Wayland compositor"
 wait "$locker"
+hint false
