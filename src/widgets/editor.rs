@@ -176,6 +176,11 @@ impl Workspace {
     pub(super) fn library(self: &Rc<Self>, page: &gtk::Box, origin: Origin) {
         let (head, body) = origin.frame(page, "Widgets", super::ICON);
         let fields = origin.fields(&body);
+        let placement = self.placement(page);
+        if !origin.standalone() {
+            fields.add(&placement);
+            fields.reorder_child(&placement, 0);
+        }
         let available = ui::vbox(9);
         if !origin.standalone() {
             available.style_context().add_class("pref-group");
@@ -279,6 +284,9 @@ impl Workspace {
             if !presets.children().is_empty() {
                 available.add(&presets);
             }
+        }
+        if origin.standalone() {
+            fields.add(&placement);
         }
         let deck = self.desktop.borrow();
         let status = ui::hbox(6);
@@ -384,7 +392,7 @@ impl Workspace {
         body.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         body.add(&self.wallpaper_row(page, origin));
         body.add(&ui::paragraph(
-            tr("Drag a title to move a widget. Right-click it to edit."),
+            tr("Drag a title or clock face to move it. You can also focus it with Tab and use the arrow keys. Right-click or press Enter to edit."),
             "caption",
         ));
         page.show_all();
