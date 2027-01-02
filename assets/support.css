@@ -1,0 +1,14 @@
+/* TextView owns keyboard focus, its viewport does not. */
+#support-description:focus, #support-review:focus {
+  box-shadow: inset 0 0 0 2px #ffb38b;
+  outline: 2px solid #ffb38b;
+  outline-offset: -2px;
+}
+#explain-input, #explain-answer { background: #171b25; color: #f3f5fb; }
+#explain-answer text, #explain-input text { background: #171b25; color: #f3f5fb; }
+#explanation button:focus { box-shadow: inset 0 0 0 2px #ffb38b; }
+#explanation button.primary:focus { box-shadow: inset 0 0 0 2px #392419; }
+#explanation .explanation-text { border: 2px solid #606d85; }
+#explanation .explanation-text.focused { border-color: #ffbf91; }
+#explanation combobox button { background: #252c3a; border: 1px solid #6d7994; color: #f5f7ff; }
+#explain-error { color: #ffc3bf; }
