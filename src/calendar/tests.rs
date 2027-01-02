@@ -575,3 +575,20 @@ fn calendar_clock_round_trips_each_minute_without_changing_the_day() {
         }
     }
 }
+
+#[test]
+fn a_shared_calendar_is_protected_from_automatic_reminders_and_saves() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("calendar.json");
+    crate::config::write(&path, &super::model::Agenda::default()).unwrap();
+    assert!(super::load_at(&path).is_ok());
+    let before = fs::read(&path).unwrap();
+    let link = root.path().join("another");
+    fs::hard_link(&path, &link).unwrap();
+    assert!(super::load_at(&path).is_err());
+    fs::remove_file(&link).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(super::load_at(&path).is_err());
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
