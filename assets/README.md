@@ -40,7 +40,7 @@ The [Aster flower](aster.svg) is an editable 128 × 128 vector. It represents th
 | Family | Where it appears | How to extend it |
 | --- | --- | --- |
 | [159 Lumen icons](lumen-icons/README.md) | Files, folders, places and devices. Lumen scales the 48 × 48 artwork to the user’s [selected layout and icon size](../docs/lumen.md#choose-a-file-view) and substitutes a thumbnail when available. | Use paths for lettering. Register the drawing in [the Lumen catalog](../src/lumen/icons.rs) and add a [type mapping](../src/lumen/icons/classify.rs). Check both a matching file and a similarly named folder. |
-| [82 system icons](system-icons/) | Shell, tray and Settings controls, including Wi-Fi strength, battery charge and audio states. | Use a 24 × 24 view box with paths, circles and rectangles. Register a name and a theme fallback in [the system catalog](../src/ui/system_icons.rs). Call it with the `aster-` prefix. Add a `lookup` alias only for an exact external status name. |
+| [95 system icons](system-icons/) | Shell, tray and Settings controls, including Wi-Fi strength, battery charge and audio states. | Use a 24 × 24 view box with paths, circles and rectangles. Register a name and a theme fallback in [the system catalog](../src/ui/system_icons.rs). Call it with the `aster-` prefix. Add a `lookup` alias only for an exact external status name. |
 | [Four window controls](icons/Aster/16x16/actions/) | Close, minimize, maximize and restore on frames drawn by `aster-comp`. | Keep the 16 × 16 view box. The [private theme](icons/Aster/index.theme) scales symbols from 8 to 128 px and inherits Adwaita and hicolor. Update [the staging list](../scripts/stage-session) for any new file. |
 | [Aster](aster.svg) and [Lumen](lumen.svg) | The desktop and file manager launchers. Lumen also embeds its folder icon in [the application](../src/lumen.rs). | Packaging installs both SVGs under `/usr/share/icons/hicolor/scalable/apps` using their application IDs. |
 
@@ -77,7 +77,7 @@ The windowed preview runs under the host compositor. [Nested Aster](../scripts/n
 
 | Mode | How to test a change |
 | --- | --- |
-| Nested | Restart `./run --nested` to load the checkout’s shortcuts and window controls. Try **Super+A** for Quick Launch or **F12** for the terminal. |
+| Nested | Restart `./run --nested` to load the checkout’s shortcuts and window controls. Try **Super+A** for the default Command Palette or **F12** for the terminal. |
 | Installed login | [Stage and rebuild the package](../docs/packaging.md), install it and start a new Aster session. The login adds **Super+L** to lock and **Ctrl+Alt+Delete** to open the session menu. |
 
 The [fallback shortcuts](cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults), [system actions](cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions) and [tiling exceptions](cosmic/com.system76.CosmicSettings.WindowRules/v1/tiling_exception_defaults) are compositor data. Both startup paths write empty overrides for these three files so Aster's own bindings and window rules take precedence.
