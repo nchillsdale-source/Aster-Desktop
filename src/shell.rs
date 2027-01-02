@@ -1,6 +1,7 @@
 //! Window-level coordination. Feature modules build content while this
 //! layer manages popup ownership, keyboard routing and focus restoration.
 pub(crate) mod actions;
+mod canvas;
 mod desktop;
 mod frame;
 mod gaming;
@@ -10,14 +11,19 @@ mod keyboard;
 mod layout;
 mod overview;
 mod palette;
+mod presentation;
 mod projects;
+mod reports;
 mod session;
 mod settings;
 pub(crate) use settings::windows::{
-    frame_probe, remember_app_windows, send_appearance, send_effects, FrameStats,
+    frame_probe, remember_app_windows, send_appearance, send_effects, valid_layout, FrameStats,
+    Slot,
 };
 mod stack;
 mod status;
+mod time_machine;
+mod transfers;
 mod welcome;
 use crate::{
     assistant::Assistant, launcher::Launcher, nested::Layers, panel::Panel, shortcuts::Capture,
@@ -58,6 +64,7 @@ pub enum Page {
     Quick,
     Palette,
     Overview,
+    Canvas,
     Clipboard,
     Status(bool),
     Trash,
@@ -68,6 +75,8 @@ pub enum Page {
     WorkspaceSettings(u64, bool),
     Agents,
     ModelMonitor,
+    Support(crate::support::Mode),
+    Explanation,
     Handoff,
     Welcome,
     LocalMcp,
@@ -101,6 +110,7 @@ pub struct Shell {
     terminal: Terminal,
     launcher: Launcher,
     assistant: Assistant,
+    explanation: crate::assistant::explain::Slot,
     agents: Rc<crate::agents::Center>,
     bridge: Rc<crate::mcp::Bridge>,
     workspaces: RefCell<crate::workspaces::Registry>,
@@ -114,6 +124,9 @@ pub struct Shell {
     handoff_heading: glib::WeakRef<gtk::Label>,
     pub tray: Tray,
     notifications: Rc<crate::tray::notifications::Notifications>,
+    audio_profiles: Rc<crate::devices::AudioProfiles>,
+    timeline: time_machine::Watch,
+    presentation: presentation::State,
     gaming: gaming::State,
     calendar: Rc<crate::calendar::Calendar>,
     unread: Cell<usize>,
@@ -133,7 +146,9 @@ pub struct Shell {
     super_a: Cell<keyboard::SuperA>,
     file_search: std::sync::Arc<crate::file_search::Search>,
     guide_search: glib::WeakRef<gtk::SearchEntry>,
+    guide_prompt: glib::WeakRef<gtk::Label>,
     palette_search: glib::WeakRef<gtk::Entry>,
+    canvas: canvas::Canvas,
     overview: overview::Overview,
     settings_browser: RefCell<Weak<settings::Browser>>,
     pub capture_button: glib::WeakRef<gtk::Button>,
@@ -171,6 +186,7 @@ impl Shell {
                 terminal: Terminal::new(),
                 launcher: Launcher::new(),
                 assistant: Assistant::new(weak.clone()),
+                explanation: Default::default(),
                 agents: crate::agents::Center::new(weak.clone()),
                 bridge: crate::mcp::Bridge::new(weak.clone()),
                 workspaces: RefCell::new(registry),
@@ -181,6 +197,9 @@ impl Shell {
                 handoff_heading: glib::WeakRef::new(),
                 tray: Tray::new(),
                 notifications: crate::tray::notifications::Notifications::new(nested),
+                audio_profiles: crate::devices::AudioProfiles::new(),
+                timeline: Default::default(),
+                presentation: Default::default(),
                 gaming: gaming::State::default(),
                 calendar: crate::calendar::Calendar::new(),
                 unread: Cell::new(0),
@@ -197,7 +216,9 @@ impl Shell {
                 super_a: Cell::new(crate::config::load("super-a")),
                 file_search: crate::file_search::Search::new(),
                 guide_search: glib::WeakRef::new(),
+                guide_prompt: glib::WeakRef::new(),
                 palette_search: glib::WeakRef::new(),
+                canvas: canvas::Canvas::default(),
                 overview: overview::Overview::default(),
                 settings_browser: RefCell::default(),
                 capture_button: glib::WeakRef::new(),
@@ -252,7 +273,10 @@ impl Shell {
         shell.layout();
         shell.board.track_fullscreen(shell.taskbar().windows());
         shell.bind_overview();
+        shell.bind_canvas();
         shell.attach();
+        shell.bind_timeline();
+        shell.bind_presentation();
         shell.setup_status();
         shell.bind_gaming();
         if let Ok(now) = glib::DateTime::now_local() {
@@ -310,6 +334,9 @@ impl Shell {
     }
 
     pub(crate) fn startup_page(self: &Rc<Self>, welcome: bool) {
+        if self.presenting() {
+            return;
+        }
         if welcome {
             self.show(Page::Welcome);
         } else {
@@ -324,6 +351,10 @@ impl Shell {
             "launcher" => self.show(Page::Quick),
             "palette" => self.show(Page::Palette),
             "overview" => self.show(Page::Overview),
+            "canvas" => self.show_canvas(),
+            "transfers" => self.show_transfers(false),
+            "downloads" => self.show_transfers(true),
+            "transfer-settings" => self.show_setting("transfers"),
             "taskbar" => self.show(Page::Taskbar),
             "settings" => self.show(Page::Settings),
             "workspaces" => self.show(Page::Workspaces),
@@ -344,6 +375,9 @@ impl Shell {
     /// KDE may intercept Meta+A and F12 before they reach the GTK event
     /// queue. Keep both normal shortcuts and local alternatives available.
     fn key(self: &Rc<Self>, host: &gtk::Window, event: &gdk::EventKey) -> bool {
+        if event.keyval() == key::Escape && self.dismiss_carousel() {
+            return true;
+        }
         let state = event.state();
         let k = event.keyval().to_lower();
         let ctrl = state.contains(Mod::CONTROL_MASK);
@@ -370,12 +404,27 @@ impl Shell {
             ));
             return true;
         }
+        if self.active_page() == Some(Page::Canvas) && self.canvas_key(event) {
+            return true;
+        }
+        if meta && shift && !ctrl && !alt && matches!(k, key::space | key::j) {
+            if k == key::space {
+                self.toggle(Page::Canvas);
+            } else {
+                self.show_transfers(false);
+            }
+            return true;
+        }
         if meta && !ctrl && !alt && !shift && k == key::Tab {
             self.toggle(Page::Overview);
             return true;
         }
         if shift && !alt && (ctrl != meta) && k == key::p {
             self.toggle(Page::Palette);
+            return true;
+        }
+        if meta && shift && !alt && !ctrl && k == key::t {
+            self.show_setting("time-machine");
             return true;
         }
         if meta && shift && !alt && !ctrl && (k == key::g || k == key::o) {
@@ -424,6 +473,10 @@ impl Shell {
                 key::w => self.toggle(Page::Workspaces),
                 key::e => self.files(),
                 key::a => self.toggle(Page::Agents),
+                key::u => self.show_setting("audio-profiles"),
+                key::d => self.show_setting("display-profiles"),
+                key::h => self.toggle_presentation_mode(),
+                key::b => self.report_bug(),
                 key::j => self.troubleshoot(""),
                 key::m => self.toggle(Page::LocalMcp),
                 key::n => self.toggle_status(),
@@ -588,6 +641,10 @@ impl Shell {
     }
 
     pub fn terminal(self: &Rc<Self>) {
+        if self.block_project_access() {
+            return;
+        }
+        self.end_cycle();
         self.park_active();
         if !self.terminal.is_visible() {
             self.stage.reorder_overlay(&self.terminal.widget(), -1);
@@ -602,6 +659,9 @@ impl Shell {
     /// Lumen lives on its own toplevel and reads only the requested folder.
     /// No GTK browser, thumbnailer or directory monitor is created here.
     pub fn files(self: &Rc<Self>) {
+        if self.block_project_access() {
+            return;
+        }
         let project = self.project();
         if let Err(error) = project.check_folder() {
             self.message(&error);
@@ -652,6 +712,21 @@ impl Shell {
         }
     }
 
+    pub(crate) fn show_canvas(self: &Rc<Self>) {
+        self.show(Page::Canvas);
+    }
+
+    pub(crate) fn show_transfers(self: &Rc<Self>, browser: bool) {
+        if self.block_project_access() {
+            return;
+        }
+        let tool = if browser { "downloads" } else { "transfers" };
+        match crate::launch_view("--lumen-tool", std::path::Path::new(tool)) {
+            Ok(_) => self.application_launched(),
+            Err(_) => self.message(crate::locale::tr("Could not open Transfer Manager.")),
+        }
+    }
+
     pub fn show(self: &Rc<Self>, page: Page) {
         self.show_at(page, None);
     }
@@ -659,6 +734,10 @@ impl Shell {
     // A direct Settings link must choose its page before the window maps.
     // Mapping another page first would start its observers just to stop them.
     fn show_at(self: &Rc<Self>, page: Page, setting: settings::Destination) {
+        if self.block_private_tool(page) {
+            return;
+        }
+        self.end_cycle();
         self.park_active();
         if self.nested && page.frame().is_some() {
             self.release_for_tool();
@@ -696,6 +775,7 @@ impl Shell {
             Page::Taskbar => self.taskbar().preferences_window(close.clone()),
             Page::Quick => self.launcher.quick(launched()),
             Page::Palette => self.command_palette(),
+            Page::Canvas => self.canvas_panel(),
             Page::Overview => self.overview_panel(),
             Page::Widgets(index) => self.board.panel(index, close.clone()),
             Page::Clipboard => self.tray.clipboard(close.clone()),
@@ -703,6 +783,8 @@ impl Shell {
             Page::Trash => self.tray.trash(close.clone()),
             Page::Calendar => self.calendar.panel(self.taskbar().hours24()),
             Page::Assistant => self.assistant.panel(),
+            Page::Support(mode) => self.support_panel(mode),
+            Page::Explanation => self.explanation.panel(self),
             Page::Workspaces => self.workspace_panel(None),
             Page::WorkspaceSettings(id, back) => self.workspace_panel(Some((id, back))),
             Page::Agents => self.agents.panel(&self.project()),
@@ -721,7 +803,7 @@ impl Shell {
             Page::Quit => self.quit_menu(),
         };
         let frame = page.frame();
-        let wide = frame.is_some() || matches!(page, Page::Overview | Page::Palette);
+        let wide = frame.is_some() || matches!(page, Page::Overview | Page::Canvas | Page::Palette);
         let layer = gtk::Overlay::new();
         layer.set_widget_name("aster-tool-layer");
         // Only menus and switchers capture the whole workspace. Frame
@@ -761,10 +843,12 @@ impl Shell {
         if let Page::Desktop(x, y) = page {
             surface.style_context().add_class("desktop-menu");
             self.anchor_desktop_menu(&layer, x, y);
-        } else if matches!(page, Page::Palette | Page::Overview) {
+        } else if matches!(page, Page::Palette | Page::Overview | Page::Canvas) {
             self.fit_center(
                 &layer,
-                if page == Page::Overview {
+                if page == Page::Canvas {
+                    (1152, 732)
+                } else if page == Page::Overview {
                     (870, 550)
                 } else {
                     (670, 536)
@@ -822,6 +906,11 @@ impl Shell {
         // tab chain here would silently move the caret to the close button.
         match page {
             Page::Status(true) => self.notifications.focus_close(),
+            // Report forms focus the description on map. Advancing the tab
+            // chain would move the caret to the next evidence checkbox.
+            Page::Support(_) => {}
+            Page::Explanation => self.explanation.focus(),
+            Page::Canvas => self.focus_canvas(),
             Page::Overview => self.focus_overview(),
             Page::Calendar => self.calendar.focus_selected(),
             Page::Guide(_) => {
@@ -851,6 +940,9 @@ impl Shell {
     }
 
     pub(crate) fn troubleshoot(self: &Rc<Self>, text: &str) {
+        if self.block_project_access() {
+            return;
+        }
         match self.agents.troubleshoot(&self.project(), text) {
             Ok(()) => self.show(Page::Agents),
             Err(error) => self.message(&error),
@@ -858,6 +950,11 @@ impl Shell {
     }
 
     pub(crate) fn stage_agent_task(self: &Rc<Self>, text: &str) -> Result<(), String> {
+        if self.presenting() {
+            return Err(
+                crate::locale::tr("End Presentation Mode before preparing an agent task.").into(),
+            );
+        }
         self.agents.stage_draft(&self.project(), text)?;
         self.show(Page::Agents);
         Ok(())
@@ -884,6 +981,12 @@ impl Shell {
     }
 
     pub fn message(&self, message: &str) {
+        if !self.presenting() {
+            self.feedback(message);
+        }
+    }
+
+    fn feedback(&self, message: &str) {
         if let Some(old) = self.toast.upgrade() {
             if let Some(parent) = old
                 .parent()
