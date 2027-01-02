@@ -1,4 +1,4 @@
-# Aster Desktop 1.0 Alpha 4 maintainer references
+# Aster Desktop 1.0 Alpha 5 maintainer references
 
 Use this guide to trace a change from Aster’s implementation to its upstream specification and choose a regression check. The [development guide](development.md) covers the build and private Wayland test environment.
 
@@ -29,6 +29,8 @@ Follow the [ScreenCast sequence](https://flatpak.github.io/xdg-desktop-portal/do
 The [Fedora 45 x86-64 package](packaging.md) starts as an unsigned local build. [`update-session`](../scripts/update-session) uses [`rpmkeys`](https://rpm.org/docs/latest/man/rpmkeys.8) with a temporary keyring and an independently trusted fingerprint. Verification alone installs nothing. Before applying a change, the helper checks the installed version, verifies the requested action and runs an [RPM test transaction](https://rpm.org/docs/latest/man/rpm.8). Run the [signed fixture tests](updates.md#regression-checks) after changing these checks.
 
 ## Graphics and performance
+
+For [HDR10 and monitor profiles](compositor.md#display-output-and-recovery), record the display mode, the compositor’s reported color space and the driver’s connector status. The [reference strip](displays.md#calibrate-hdr) compares standard white with a PQ-tagged surface. A screenshot can document the settings, but measuring light output requires calibrated hardware. See the [physical display check](verification.md#physical-display-check) for the scope of the Alpha 5 test.
 
 | Question | Evidence to collect |
 | --- | --- |
