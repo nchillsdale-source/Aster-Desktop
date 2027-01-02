@@ -6,7 +6,9 @@ These are Fedora 45 x86-64 prereleases. Use the source, shell, compositor and lo
 
 ## Beta 1 RC 1
 
-This local candidate brings together Aster Studio, desktop profiles, Lumen transfers, Aster Canvas and the live window carousel. [See the new screens](preview.md#beta-1-rc-1) or read the [verification report](verification.md#beta-1-rc-1).
+[Download Beta 1 RC 1](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-beta.1.rc.1) · [Verify both signatures](updates.md#verify-the-beta-1-candidate) · [Screenshots](preview.md#beta-1-rc-1) · [Release checks](verification.md#beta-1-rc-1) · [Changes since Alpha 5](https://github.com/nchillsdale-source/Aster-Desktop/compare/v1.0.0-alpha.5...v1.0.0-beta.1.rc.1)
+
+This first signed candidate brings together [Aster Studio](#alpha-6-development-notes), [desktop profiles and recovery](#alpha-7-development-notes), [Lumen transfers, Aster Canvas and the live window carousel](#alpha-8-development-notes).
 
 - **Signed updates.** [Verify the RPM and checksum list](updates.md#verify-the-beta-1-candidate) before installing. In an already trusted beta, **Settings → System → Updates → Use Aster Beta Key** supplies the public key and full primary fingerprint. Installation remains a separate, confirmed step.
 - **Setup and keyboard access.** Quick Setup and Accessibility keep explanations with the controls they describe. Settings shows the search count and navigation keys. A language change preserves your place in the desktop.
@@ -38,8 +40,6 @@ Upgrade the shell and compositor together. An older compositor cannot confirm ac
 
 The [development build](README.md#profiles-presentation-and-recovery) adds four searchable pages. [Desktop Time Machine](time-machine.md) starts with automatic history off. [Presentation Mode](presentation-mode.md) lasts for the current sign-in. [Audio Profiles](audio-profiles.md) affects only apps you save. [Display Profiles](display-profiles.md) requires a confirmed preview to switch setups.
 
-The Alpha 6 tools for [Aster Studio](studio-images.md), [reports](bug-report.md) and [troubleshooting](troubleshooting.md) remain available. Alpha 5 is the published download.
-
 **Before returning to an earlier build**, finish or cancel pending restores in **System → Backup & Restore**. If you want to undo an Alpha 7 selective restore, complete the undo in Alpha 7 first. Earlier builds cannot read plans with individual setting selections. Export a portable backup before switching versions.
 
 ### Private settings after an upgrade
@@ -58,6 +58,13 @@ Keep the following files private to your account. Use ordinary files with a sing
 | Checkpoints or a scheduled restore | `desktop-checkpoints.json` and `restore-plan.json` |
 
 If Aster cannot read the saved clipboard preference, collection starts paused. An unreadable workspace index leaves Home available and project editing blocked. Keep a copy before repairing a file. Verify where it came from and who owns it. If you are unsure, restore a known good private copy. Sign back in after repairs so Aster can reread the choices.
+
+## Alpha 6 development notes
+
+- [Aster Studio](studio-images.md) lets you highlight or redact a screenshot and recognize text offline. Choose [audio and instant replay](studio-recording.md) when recording, then [trim the result or export a GIF](studio-clips.md).
+- Press **Ctrl+Alt+B** to [prepare a bug report](bug-report.md), choose evidence and review a draft before sharing. You can also [ask Assistant to explain selected evidence](troubleshooting.md).
+
+See the [Alpha 6 test results](verification.md#alpha-6-development-checks) for the tested capture, export and privacy workflows.
 
 ## 1.0 Alpha 5
 
