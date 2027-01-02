@@ -4,7 +4,7 @@
 
 ## Beta 1 RC 1
 
-This is a local Fedora 45 x86-64 candidate. Verify the [signed checksums and RPM](updates.md#verify-the-beta-1-candidate). The shell reports `1.0.0-beta.1.rc.1`, the compositor reports `1.12.0-aster.6` and the lock helper reports `1.8.6 Aster.2`.
+These results cover the [signed Fedora 45 x86-64 candidate](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-beta.1.rc.1). Verify the [signed checksums and RPM](updates.md#verify-the-beta-1-candidate). The shell reports `1.0.0-beta.1.rc.1`, the compositor reports `1.12.0-aster.6` and the lock helper reports `1.8.6 Aster.2`.
 
 ### What passed
 
@@ -42,7 +42,7 @@ Use sample files and keep another desktop available for recovery. Save your work
 
 ## Alpha 8 development checks
 
-These results cover the local Fedora 45 x86-64 development build. See [Alpha 8 tests](../tests/README.md#alpha-8-workflows) to reproduce the checks. [Alpha 5](#alpha-5) remains the published download.
+These results cover the local Fedora 45 x86-64 development build. See [Alpha 8 tests](../tests/README.md#alpha-8-workflows) to reproduce the checks.
 
 | Workflow | What was verified |
 | --- | --- |
@@ -58,7 +58,7 @@ The isolated 3D tests use a test-only renderer setting. A separate physical RTX 
 
 ## Alpha 7 development checks
 
-These checks cover the local Fedora 45 x86-64 development build. [Alpha 5](#alpha-5) remains the published download. See [Alpha 7 tests](../tests/README.md#alpha-7-workflows) for commands and a manual checklist.
+These checks cover the local Fedora 45 x86-64 development build. See [Alpha 7 tests](../tests/README.md#alpha-7-workflows) for commands and a manual checklist.
 
 | Workflow | What was verified |
 | --- | --- |
@@ -73,7 +73,7 @@ Physical monitor changes, HDR output, real audio devices, Bluetooth handoffs, ha
 
 ## Alpha 6 development checks
 
-These results cover the local Fedora 45 x86-64 development build. [Alpha 5](#alpha-5) remains the published download. See [the Alpha 6 test commands](../tests/README.md#alpha-6-workflows) for the new workflows.
+These results cover the local Fedora 45 x86-64 development build. See [the Alpha 6 test commands](../tests/README.md#alpha-6-workflows) for the new workflows.
 
 | Workflow | What was verified |
 | --- | --- |
