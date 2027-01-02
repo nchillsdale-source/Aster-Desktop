@@ -328,11 +328,13 @@ fn parse(parameters: &Variant) -> (u32, Notice) {
         let pair = hints.child_value(i);
         match pair.child_value(0).str() {
             Some("transient") => {
+                // If a client tried to opt out of retention with a
+                // non-boolean hint, err on the side of discarding it.
                 notice.transient |= pair
                     .child_value(1)
                     .as_variant()
                     .and_then(|v| v.get())
-                    .unwrap_or(false);
+                    .unwrap_or(true);
             }
             Some("urgency") => {
                 notice.urgency = pair
@@ -429,6 +431,29 @@ mod tests {
         assert!(!private_runtime(outer, &alias, "wayland-1"));
         fs::set_permissions(&inner, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!private_runtime(outer, &inner, "wayland-1"));
+    }
+
+    #[test]
+    fn ambiguous_transient_hints_are_not_retained_after_expiry() {
+        for (value, expected) in [
+            (false.to_variant(), false),
+            (true.to_variant(), true),
+            (1u32.to_variant(), true),
+            ("true".to_variant(), true),
+        ] {
+            let request = (
+                "Example",
+                0u32,
+                "",
+                "Notice",
+                "Private",
+                Vec::<String>::new(),
+                std::collections::BTreeMap::from([("transient", value)]),
+                10i32,
+            )
+                .to_variant();
+            assert_eq!(parse(&request).1.transient, expected);
+        }
     }
 
     #[test]
