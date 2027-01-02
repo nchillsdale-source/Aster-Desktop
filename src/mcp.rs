@@ -151,12 +151,36 @@ impl Bridge {
         self.invalidate("Local MCP was disabled.");
     }
 
+    fn set_grants(&self, names: bool, controls: bool) {
+        if (self.share_names.get(), self.controls.get()) == (names, controls) {
+            return;
+        }
+        self.share_names.set(names);
+        self.controls.set(controls);
+        // A frame can take several reads. A request accepted under the
+        // old policy must not inherit a later grant, even after a toggle
+        // off and back on while the reader finishes.
+        self.invalidate("Local MCP access changed. Retry the request.");
+    }
+
     /// A socket may already be accepted but still be assembling a request
     /// on a worker. Invalidate those readers as well as the visible approval
     /// so no old call can be interpreted in the next workspace.
     pub(crate) fn invalidate(&self, reason: &str) {
         self.generation.set(self.generation.get().wrapping_add(1));
         self.cancel_pending(reason);
+    }
+
+    /// A lock or privacy cover ends the current approval without changing
+    /// the session's explicit grants. Retire accepted readers too. A covered
+    /// form will rebuild on map and a visible one must lose its buttons now.
+    pub(crate) fn interrupt_reviews(self: &Rc<Self>) {
+        let waiting = self.waiting();
+        self.invalidate("This request is no longer active. Retry the request.");
+        if waiting {
+            self.notice.take();
+            self.render();
+        }
     }
 
     fn accept(self: &Rc<Self>, stream: UnixStream) {
@@ -235,6 +259,10 @@ impl Bridge {
             _ if !self.controls.get() => respond(
                 stream,
                 Err("Read-only connection. Enable desktop requests in Local MCP first.".into()),
+            ),
+            _ if shell.presenting() => respond(
+                stream,
+                Err("Desktop approvals are unavailable. Try again later.".into()),
             ),
             _ if self.waiting() => respond(
                 stream,
@@ -355,6 +383,7 @@ impl Bridge {
             return;
         };
         let current = allowed
+            && !shell.presenting()
             && self.enabled()
             && self.controls.get()
             && req.origin == shell.project().id
@@ -389,5 +418,32 @@ impl Pending {
         if let Ok(stream) = self.channel.try_clone() {
             respond(stream, result);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_flight_readers_cannot_inherit_new_grants_or_survive_a_regrant() {
+        let bridge = Bridge::new(Weak::new());
+        let original = bridge.generation.get();
+        bridge.set_grants(true, false);
+        let names = bridge.generation.get();
+        assert_ne!(names, original);
+        bridge.set_grants(true, true);
+        let controls = bridge.generation.get();
+        assert_ne!(controls, names);
+        bridge.set_grants(true, true);
+        assert_eq!(bridge.generation.get(), controls);
+        bridge.set_grants(false, false);
+        assert_ne!(bridge.generation.get(), original);
+        bridge.set_grants(true, true);
+        assert_ne!(bridge.generation.get(), controls);
+        let granted = bridge.generation.get();
+        bridge.interrupt_reviews();
+        assert_ne!(bridge.generation.get(), granted);
+        assert!(bridge.share_names.get() && bridge.controls.get());
     }
 }
