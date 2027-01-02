@@ -5,6 +5,8 @@ set -euo pipefail
 unset CDPATH
 cd -P -- "${BASH_SOURCE[0]%/*}/.."
 bash tests/check-private-bus.sh
+bash tests/session/supervision.sh
+bash tests/session/portal.sh
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # The path and the expected desktop entries contain a literal dollar sign.
@@ -12,13 +14,13 @@ trap 'rm -rf -- "$work"' EXIT
 tree="$work/"'source \ $50% off'
 mkdir -p "$tree"/{scripts,assets,dist} "$work"/{home,bin}
 cp run lumen aster-mcp LICENSE.txt "$tree/"
-cp scripts/{launchers,stage-session,doctor,start-aster,compositor-settings,session-environment,update-session,session-idle,session-lock} "$tree/scripts/"
+cp scripts/{launchers,stage-session,doctor,start-aster,compositor-settings,session-environment,update-session,session-idle,session-lock,lumen-browser-host} "$tree/scripts/"
 cp -R packaging "$tree/"
 mkdir -p "$tree/compositor" "$tree/locker/swaylock-1.8.6"
 cp locker/swaylock-1.8.6/LICENSE "$tree/locker/swaylock-1.8.6/"
 cp locker/LICENSE.wayland "$tree/locker/"
 cp -R compositor/licenses "$tree/compositor/"
-cp -R assets/{cosmic,icons,aster.svg,lumen.svg,lock-screen.png,shortcuts.ron} "$tree/assets/"
+cp -R assets/{cosmic,icons,aster-prerelease.asc,aster.svg,lumen.svg,lock-screen.png,shortcuts.ron} "$tree/assets/"
 cd "$work"
 clean=(env -i PATH=/usr/bin:/bin HOME="$work/home" TMPDIR="$work" CODEX_API_KEY=fixture
     ANTHROPIC_API_KEY=fixture GEMINI_API_KEY=fixture)
@@ -27,7 +29,7 @@ display=(WAYLAND_DISPLAY=fixture XDG_RUNTIME_DIR="$work/home")
 # A damaged profile must never redirect shortcut writes or block login.
 profile="$work/managed preferences"
 keys="$profile/cosmic/com.system76.CosmicSettings.Shortcuts/v1"
-mkdir -p "$keys"
+(umask 022 && mkdir -p "$keys")
 printf 'unrelated\n' > "$work/note"
 ln -s "$work/note" "$keys/custom"
 ln "$work/note" "$keys/defaults"
@@ -38,6 +40,14 @@ mkfifo "$keys/system_actions"
 grep -Fq 'aster-lock.service' "$keys/custom"
 "${clean[@]}" "$tree/scripts/compositor-settings" "$profile"
 cmp "$tree/assets/shortcuts.ron" "$keys/custom"
+for dir in "$keys" "$profile/cosmic" "$profile"; do
+    for mode in 0770 0702; do
+        chmod "$mode" "$dir"
+        if "${clean[@]}" "$tree/scripts/compositor-settings" "$profile" login; then exit 1; fi
+        cmp "$tree/assets/shortcuts.ron" "$keys/custom"
+    done
+    chmod 0700 "$dir"
+done
 mv "$keys" "$work/redirected"
 ln -s "$work/redirected" "$keys"
 if "${clean[@]}" "$tree/scripts/compositor-settings" "$profile" login; then exit 1; fi
@@ -142,6 +152,13 @@ helpers=$(sed -n 's/^Wants=//p' "$session" | tr ' ' '\n' | grep -F '@autostart.s
 [[ -r $app/scripts/session-environment && -r "login tree/usr/share/wayland-sessions/aster-safe.desktop" ]]
 cmp "$tree/compositor/licenses/LICENSE" "login tree/usr/share/licenses/aster-desktop/aster-comp/LICENSE"
 [[ -f "$app/assets/icons/Aster/16x16/actions/window-minimize-symbolic.svg" ]]
+cmp "$tree/assets/aster-prerelease.asc" "$app/assets/aster-prerelease.asc"
+[[ $(stat -c %a "$app/assets/aster-prerelease.asc") == 644 ]]
+cmp "$tree/scripts/lumen-browser-host" "$app/scripts/lumen-browser-host"
+[[ -x "$app/scripts/lumen-browser-host" ]]
+# Browser permission and per-user registrations are created only on request.
+[[ ! -e "login tree/etc/opt/chrome/native-messaging-hosts/io.asterdesktop.lumen.json" ]]
+[[ ! -e "login tree/usr/lib64/mozilla/native-messaging-hosts/io.asterdesktop.lumen.json" ]]
 [[ ! -e "$app/assets/icons/Aster/.directory" && ! -e "login tree/usr/lib/systemd/user/aster-private.service" ]]
 if "${clean[@]}" "$tree/scripts/stage-session" "login tree" >log 2>&1; then exit 1; fi
 mkdir empty
