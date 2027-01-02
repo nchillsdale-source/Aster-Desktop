@@ -26,7 +26,7 @@ Follow the [ScreenCast sequence](https://flatpak.github.io/xdg-desktop-portal/do
 
 ## Packaging and updates
 
-The [Fedora 45 x86-64 package](packaging.md) starts as an unsigned local build. [`update-session`](../scripts/update-session) uses [`rpmkeys`](https://rpm.org/docs/latest/man/rpmkeys.8) with a temporary keyring and an independently trusted fingerprint. Verification alone installs nothing. Before applying a change, the helper checks the installed version, verifies the requested action and runs an [RPM test transaction](https://rpm.org/docs/latest/man/rpm.8). Run the [signed fixture tests](updates.md#regression-checks) after changing these checks.
+A [Fedora 45 x86-64 package](packaging.md) built from source starts unsigned. The [Beta 1 RC 1 release](updates.md#verify-the-beta-1-candidate) includes a signed RPM and a signed checksum list. [`update-session`](../scripts/update-session) uses [`rpmkeys`](https://rpm.org/docs/latest/man/rpmkeys.8) with a temporary keyring and an independently trusted fingerprint. Verification alone installs nothing. Before applying a change, the helper checks the installed version, verifies the requested action and runs an [RPM test transaction](https://rpm.org/docs/latest/man/rpm.8). Run the [signed fixture tests](updates.md#regression-checks) after changing these checks.
 
 ## Graphics and performance
 
