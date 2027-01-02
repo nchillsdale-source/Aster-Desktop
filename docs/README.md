@@ -4,7 +4,7 @@
 
 Start with [Using Aster](usage.md) for keyboard shortcuts and everyday tasks. Press **F1** in the shell to search the [Aster User Guide](aster-guide.md) offline. Reopen [Quick Setup](settings.md#help-and-quick-setup) in **Aster Settings → System → Help & Setup**.
 
-**[Aster Desktop 1.0 Beta 1 RC 1](releases.md#beta-1-rc-1)** is a local test build. [Verify its signatures](updates.md#verify-the-beta-1-candidate) and read the [test results and limitations](verification.md#beta-1-rc-1) before changing your login.
+**[Aster Desktop 1.0 Beta 1 RC 1](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-beta.1.rc.1)** is a signed prerelease for Fedora 45 x86-64. See [what changed](releases.md#beta-1-rc-1), [verify the downloads](updates.md#verify-the-beta-1-candidate) and review the [test results and limitations](verification.md#beta-1-rc-1) before changing your login.
 
 The desktop includes [HDR10 output and calibration](displays.md#calibrate-hdr), [monitor color profiles](displays.md#color-and-brightness) and [precise fractional scaling](displays.md#change-the-layout). You can now [move windows between projects](overview.md#move-a-window-between-projects), [save a search in Lumen](lumen.md#advanced-and-saved-searches) and [compare memory at sign-in](startup.md#compare-sign-ins).
 
@@ -37,14 +37,14 @@ The desktop includes [HDR10 output and calibration](displays.md#calibrate-hdr), 
 
 ## Try the candidate
 
-The [file list](packaging.md#release-files) explains which files you need for the offline preview, a signed session installation or an offline source build. The [published Alpha 5 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) is an earlier unsigned version.
+Use the [release file list](packaging.md#release-files) to choose the downloads for your setup. [Check the signed list](updates.md#verify-the-beta-1-candidate) before opening files or building from source.
 
 | Goal | First step |
 | --- | --- |
-| Explore without installing | Extract `Aster-Desktop-1.0-Alpha-5.zip` and open [Preview.html](../Preview.html) locally. |
+| Explore without installing | Open the standalone `Aster-preview.html` or `Lumen.html` tour. For the full gallery, extract `Aster-Desktop-1.0-Beta-1-RC1.zip` and open [Preview.html](../Preview.html). |
 | Run inside Plasma | On Fedora 45 x86-64, [build a windowed preview](../README.md#try-it-on-plasma). Your current desktop keeps managing applications. |
-| Test a separate login | Read the [installation](packaging.md#try-the-package-in-a-test-machine) and [recovery](packaging.md#recover-a-session) steps first. The Fedora RPM is unsigned. Use a disposable VM and keep a working fallback desktop. |
-| Upgrade a login | [Save your preferences](backups.md) and sign out of Aster before [upgrading from another desktop](updates.md#upgrading-an-unsigned-alpha). |
+| Test a separate login | [Verify the signed RPM](updates.md#verify-from-a-terminal) and read the [installation](packaging.md#try-the-package-in-a-test-machine) and [recovery](packaging.md#recover-a-session) steps. Use a disposable VM and keep a working fallback desktop. |
+| Upgrade a login | [Export preferences](backups.md), back up your full profile and files, then sign out of Aster before [upgrading from another desktop](updates.md#upgrading-an-unsigned-alpha). |
 
 ## Work on a project
 
@@ -101,7 +101,7 @@ The [file list](packaging.md#release-files) explains which files you need for th
 | [Language and time](language.md) | Choose a language and set a consistent 12- or 24-hour clock. |
 | [Default apps](default-apps.md) | Inspect application associations and choose handlers. |
 | [Backups](backups.md) | Export preferences, review the contents and restore a profile. |
-| [Updates and recovery](updates.md) | Verify a signed local release, preview a change, roll back or start in safe mode. |
+| [Updates and recovery](updates.md) | Verify a downloaded RPM, preview a change, roll back or start in safe mode. |
 
 ## Build, test and extend
 
