@@ -2,6 +2,7 @@
 //! Check the staged result and keep enough information to notice later
 //! changes on either side before asking GIO to trash the original.
 use super::engine::{checkpoint, failed, Result, Stamp};
+use super::transfers::flow::Progress;
 use gio::prelude::*;
 use std::{
     fs,
@@ -48,7 +49,7 @@ impl Manifest {
         source: &Path,
         target: &Path,
         published: Option<Stamp>,
-        cancel: &gio::Cancellable,
+        progress: &Progress<'_>,
     ) -> std::result::Result<(), String> {
         const CHANGED: &str = "The destination changed. The original was kept.";
         if let Some(reason) = self.keep {
@@ -65,7 +66,7 @@ impl Manifest {
             return Err(CHANGED.into());
         }
         for member in &self.members {
-            if cancel.is_cancelled() {
+            if progress.checkpoint().is_err() {
                 return Err("Cancelled after copying. The original was kept.".into());
             }
             if member.original.check(&member.source).is_err() {
@@ -121,8 +122,8 @@ fn link_time(target: &Path, meta: &fs::Metadata) -> bool {
     }
 }
 
-/// GIO's ordinary file copy handles timestamps and user attributes but can
-/// omit POSIX ACLs. For directories apply metadata *after* creating their
+/// Streamed files already have their mode and timestamp. Apply only user
+/// attributes and POSIX ACLs. Set directory metadata *after* creating the
 /// children, so child creation cannot change the final modification time.
 /// Never transplant credentials, capabilities or system security labels.
 pub(super) fn finish(
@@ -147,14 +148,15 @@ pub(super) fn finish(
     } else {
         let fields = if meta.is_dir() {
             "unix::mode,time::modified,time::modified-usec,time::modified-nsec,xattr::*,xattr-sys::system.posix_acl_access,xattr-sys::system.posix_acl_default"
-        } else if manifest.is_some() {
-            "xattr::*,xattr-sys::system.posix_acl_access"
         } else {
-            ACL
+            "xattr::*,xattr-sys::system.posix_acl_access"
         };
         let from = gio::File::for_path(source).query_info(fields, FLAGS, Some(cancel))?;
         let file = gio::File::for_path(target);
-        if meta.is_dir() || from.has_attribute(ACL) {
+        if meta.is_dir()
+            || from.has_attribute(ACL)
+            || !from.list_attributes(Some("xattr")).is_empty()
+        {
             complete = file
                 .set_attributes_from_info(&from, FLAGS, Some(cancel))
                 .is_ok();
@@ -174,16 +176,6 @@ pub(super) fn finish(
                 .list_attributes(Some("xattr"))
                 .iter()
                 .all(|key| from.attribute_as_string(key) == to.attribute_as_string(key));
-        }
-        if meta.is_file() && meta.mode() & 0o6000 != 0 {
-            // A copy can have a different owner or group. Never create
-            // a new setuid/setgid executable on a user's behalf.
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            let copy = fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(target)?;
-            copy.set_permissions(fs::Permissions::from_mode(meta.mode() & 0o777))?;
         }
     }
     original.check(source)?;
