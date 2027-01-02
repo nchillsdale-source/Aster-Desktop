@@ -22,6 +22,10 @@ When readings overlap, the report can identify the busiest process during the se
 
 **To investigate an app**, open [System Monitor → Tasks](tray.md#tasks), refresh the list and match its name and PID. The report is a snapshot. The original process may have exited and a new app can use the same PID. Save work in that app before requesting **End Task…**.
 
+## Ask about a result
+
+Choose **Explain Results** to open an [Assistant review](troubleshooting.md). It starts with a short summary of delays, frames, peak readings and process names, without PIDs. Edit or remove any line before **Ask Assistant**. An existing completed check can also be selected in [Report a Bug](bug-report.md). Clearing the check leaves copies you have already made in other windows.
+
 ## Missing readings and privacy
 
 Frame timings require a dedicated Aster login with kernel mode setting (KMS) timing support. In a preview or nested desktop, the shell and process checks still work. An idle display may have no frames to sample. Try moving a window during the check. These measurements cover compositor work and cannot tell you the exact frame rate a game or monitor displayed.
