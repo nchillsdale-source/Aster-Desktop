@@ -2,7 +2,7 @@
 # exact tree produced by scripts/stage-session, never a checkout or profile.
 Name:           aster-desktop
 Version:        %{aster_version}
-Release:        1%{?dist}
+Release:        5%{?dist}
 Summary:        Aster Wayland desktop session and Lumen file browser
 License:        GPL-3.0-only AND MIT
 Source0:        aster-session.tar
@@ -25,7 +25,9 @@ Recommends:     adwaita-icon-theme, google-noto-sans-mono-fonts, xfce-polkit
 Recommends:     xdg-desktop-portal, xdg-desktop-portal-gtk, xdg-desktop-portal-cosmic
 Recommends:     mesa-dri-drivers, mesa-libEGL, libglvnd-gles
 Recommends:     pipewire, pipewire-pulseaudio, wireplumber, gvfs, bubblewrap
-Suggests:       poppler-utils, ffmpeg-free, pulseaudio-utils
+Suggests:       poppler-utils, ffmpeg-free, pulseaudio-utils, pipewire-utils
+# On-device text recognition works with installed language data only.
+Suggests:       tesseract-libs, tesseract-langpack-eng, tesseract-langpack-spa
 # Lumen uses the standard library in a Bubblewrap reader for ZIP and TAR.
 Recommends:     python3
 # Only requested connections need these optional network bridges.
