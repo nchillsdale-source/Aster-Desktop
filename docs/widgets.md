@@ -104,6 +104,14 @@ While the board is visible, CPU and RAM update about every three seconds and dis
 
 Fields are case-sensitive and may be repeated. They expand only in the body of a custom widget. Unknown fields, markup and shell expressions display as plain text. Aster does not execute widget text or send it to an AI provider.
 
+## Align widgets
+
+Open **Aster Settings → Desktop → Widgets → Widget Placement** or search Settings for **snap to grid**. Turn on **Snap to Grid** and choose [**Grid Spacing**](media/widget-grid.png). Try 8 px for a small adjustment, 16 or 24 px for a row of cards, or 32, 48 or 64 px for wider steps. The preview updates as you choose.
+
+Drag a title or clock face to see the guide dots. You can also press **Tab** to focus it and move with the **arrow keys**. **Enter** opens the editor. Aster aligns new and moved widgets, keeping them inside the desktop. If there is no free grid point, it can use an open gap between cards.
+
+Each workspace remembers its choice. Snapping starts off, with 16 px selected. Changing the spacing leaves existing widgets in place. Turn off **Lock Positions** before moving widgets.
+
 ## Arrange and edit
 
 - Choose **Clock**, **System Monitor** or **Quick Note** in the library for a ready-made widget. Drag the clock face or a card title to move it. Right-click the clock face to change its size or time format.
