@@ -89,8 +89,8 @@ if [[ $mode == --archive ]]; then
     done
     (
         cd "$stage"
-        files=(scripts/build-locker locker/{README.md,LICENSE.wayland,aster-prompt.patch,headers.sha256,upstream.sha256}
-            locker/{prompt.c,prompt.h,prompt-test.c,indicator.c,indicator-test.c})
+        files=(scripts/build-locker locker/{README.md,LICENSE.wayland,aster-prompt.patch,aster-lock-policy.patch,headers.sha256,upstream.sha256}
+            locker/{prompt.c,prompt.h,prompt-test.c,indicator.c,indicator-test.c,lock-policy-test.c})
         while read -r _ name; do
             [[ $name =~ ^locker/(swaylock-1\.8\.6/(include/)?[a-zA-Z.-]+|ext-session-lock-v1\.xml)$ ]] ||
                 fail 'Unexpected upstream file.'
@@ -117,15 +117,16 @@ fi
     cp locker/prompt.{c,h} locker/indicator.c src/
     cd src
     "${clean[@]}" patch --batch --forward --fuzz=0 -p1 <../locker/aster-prompt.patch
+    "${clean[@]}" patch --batch --forward --fuzz=0 -p1 <../locker/aster-lock-policy.patch
     "${clean[@]}" wayland-scanner client-header ../locker/ext-session-lock-v1.xml include/ext-session-lock-v1-client-protocol.h
     "${clean[@]}" wayland-scanner private-code ../locker/ext-session-lock-v1.xml ext-session-lock-v1-protocol.c
     cat >include/config.h <<'CONFIG'
 #define HAVE_GDK_PIXBUF 0
 #define SYSCONFDIR "/etc"
-#define SWAYLOCK_VERSION "1.8.6 Aster"
+#define SWAYLOCK_VERSION "1.8.6 Aster.2"
 CONFIG
     flags=(-std=c11 -D_POSIX_C_SOURCE=200809L -O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong
-        -fstack-clash-protection -fcf-protection -fPIE -pie -Wl,-z,relro,-z,now,-z,noexecstack
+        -fstack-clash-protection -fcf-protection -fPIE -pie '-Wl,-z,relro,-z,now,-z,noexecstack'
         -Wall -Wextra -Wformat=2 -Werror=format-security -Wno-unused-parameter -Wvla -Wundef
         -I. -Iinclude -I../usr/include)
     "${clean[@]}" cc "${flags[@]}" -Werror prompt.c ../locker/prompt-test.c -l:libcairo.so.2 -lm -o ../prompt-test
@@ -133,6 +134,11 @@ CONFIG
     "${clean[@]}" cc "${flags[@]}" -Werror indicator.c password.c unicode.c \
         ../locker/indicator-test.c -l:libcairo.so.2 -lm -o ../indicator-test
     "${clean[@]}" ../indicator-test
+    # Drop all unreferenced code, including the upstream entry points. The
+    # fixture must link without PAM, a Wayland client or an input backend.
+    "${clean[@]}" cc "${flags[@]}" -Werror -Wno-unused-result -fno-inline -ffunction-sections -fdata-sections -Wl,--gc-sections \
+        ../locker/lock-policy-test.c prompt.c log.c -o ../lock-policy-test
+    "${clean[@]}" ../lock-policy-test
     "${clean[@]}" cc "${flags[@]}" -Wno-unused-result background-image.c cairo.c comm.c log.c loop.c main.c \
         pam.c password.c password-buffer.c pool-buffer.c render.c seat.c unicode.c \
         ext-session-lock-v1-protocol.c prompt.c indicator.c -lwayland-client -lxkbcommon \
