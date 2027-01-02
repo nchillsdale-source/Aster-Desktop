@@ -53,6 +53,7 @@ GUARD
         --ro-bind "$PWD/scripts/sign-session" /project/scripts/sign-session \
         --ro-bind "$PWD/scripts/update-session" /project/scripts/update-session \
         --ro-bind "$PWD/tests/updates.sh" /project/tests/updates.sh \
+        --ro-bind "$PWD/assets/aster-prerelease.asc" /project/assets/aster-prerelease.asc \
         --bind "$work/inputs" /outputs \
         --dir /tmp/home --setenv PATH /usr/bin:/bin --setenv HOME /tmp/home \
         --setenv LC_ALL C --setenv GNUPGHOME /tmp/home/keys --chdir /tmp \
@@ -92,6 +93,14 @@ reject() {
         die "expected refusal before transaction for $*"
     fi
 }
+
+# Verify the shipped public certificate separately from the temporary
+# signers. Its full primary fingerprint is pinned in Settings.
+prerelease=BE68205C2C3D8CCCDD91F3C7FFDA460996520F13
+certificate=/project/assets/aster-prerelease.asc
+[[ $(head -n 1 "$certificate") == '-----BEGIN PGP PUBLIC KEY BLOCK-----' ]]
+[[ $(gpg --no-options --batch --show-keys --with-colons "$certificate" |
+    awk -F: '$1=="pub" {primary=1} $1=="fpr" && primary {print $10; primary=0}') == "$prerelease" ]]
 
 # Exercise a primary certificate with a distinct signing subkey and an
 # unrelated signing identity. Never export a secret key or reach the host.
@@ -143,6 +152,15 @@ sed -i 's/^Version: .*/Version: 1.0.0~alpha.1/' fixture.spec
 build aster-desktop
 "$sign" "$key" build/RPMS/x86_64/aster-desktop-1.0.0~alpha.1-1.fc45.x86_64.rpm second
 cp -- second/*.rpm /outputs/second.rpm
+# A rebuilt candidate must replace its earlier package. Resetting the
+# release number for the final beta must still produce an upgrade.
+for fixture in rc:1.0.0~beta.1~rc.1:1 rebuilt:1.0.0~beta.1~rc.1:2 fixed:1.0.0~beta.1~rc.1:3 tuned:1.0.0~beta.1~rc.1:4 focus:1.0.0~beta.1~rc.1:5 beta:1.0.0~beta.1:1; do
+    IFS=: read -r label version release <<< "$fixture"
+    sed -i -e "s/^Version: .*/Version: $version/" -e "s/^Release: .*/Release: $release.fc45/" fixture.spec
+    build aster-desktop
+    "$sign" "$key" "build/RPMS/x86_64/aster-desktop-$version-$release.fc45.x86_64.rpm" "$label"
+    cp -- "$label"/*.rpm "/outputs/$label.rpm"
+done
 sed -i 's/^Version: .*/Version: 0.10.0~alpha.1/' fixture.spec
 [[ -s $pkg && -s $cert && $(stat -c %a "$out") == 700 ]]
 verified=$("$update" verify "${key,,}" "$cert" "$pkg")
@@ -152,6 +170,7 @@ reject 'unsigned Fedora' "$sign" "$key" "$pkg" again
 reject 'full primary' "$update" verify "${key: -16}" "$cert" "$pkg"
 reject 'pinned primary' "$update" verify "$other" "$cert" "$pkg"
 reject 'signature or digest' "$update" verify "$other" other.asc "$pkg"
+reject 'signature or digest' "$update" verify "$prerelease" "$certificate" "$pkg"
 reject 'signature or digest' "$update" verify "$key" "$cert" "$unsigned"
 cat "$cert" other.asc > bundle.asc
 reject 'pinned primary' "$update" verify "$key" bundle.asc "$pkg"
