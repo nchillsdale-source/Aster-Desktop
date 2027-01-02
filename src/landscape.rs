@@ -6,6 +6,7 @@
 //! scales the last image until the new allocation settles.
 
 pub(crate) mod daylight;
+pub(crate) mod workers;
 
 use cairo::{Context, Format, ImageSurface, LinearGradient, RadialGradient};
 use gtk::prelude::*;
@@ -219,7 +220,12 @@ impl Landscape {
                 let renderer = cache.renderer.borrow().clone();
                 (size, renderer, cache.revision.get())
             };
-            let result = gio::spawn_blocking(move || renderer(size)).await;
+            let jobs = workers::current();
+            let result = gio::spawn_blocking(move || {
+                let _drawing = jobs.begin()?;
+                renderer(size)
+            })
+            .await;
             let (Some(cache), Some(area)) = (owner.upgrade(), area.upgrade()) else {
                 return;
             };
