@@ -1,6 +1,10 @@
 //! Startup Manager is scoped to Aster sign-in across all workspaces.
 //! Application selection uses the same catalog as Start. Opening the page
 //! or choosing an app must never launch anything.
+mod helpers;
+pub(in crate::shell::settings) mod insights;
+#[cfg(test)]
+pub(in crate::shell) use insights::install_fixture;
 mod login;
 mod model;
 
@@ -17,6 +21,30 @@ use std::path::PathBuf;
 
 const BATCH: usize = 24;
 
+/// Project Apps must skip both Aster’s named helpers and launcher aliases.
+pub(in crate::shell) fn managed_helper(id: &str) -> bool {
+    helpers::managed(id, App::installed(id).as_ref())
+}
+
+/// Only automatic, reviewed Project Apps launches supply a PID here.
+pub(in crate::shell) fn project_started(pid: i32, name: &str) {
+    insights::launched(pid, name, true);
+}
+
+fn startup_scroll(content: &gtk::Box) -> gtk::ScrolledWindow {
+    let scroll = ui::scroll(content);
+    scroll.set_widget_name("startup-list");
+    ui::accessible_name(&scroll, tr("Startup Manager"));
+    // A keyboard user must be able to read the last status even when
+    // all visible rows are labels. Add a tab stop only on overflow.
+    scroll
+        .vadjustment()
+        .connect_changed(clone!(@weak scroll => move |a| {
+            scroll.set_can_focus(a.upper() > a.page_size() + 1.0);
+        }));
+    scroll
+}
+
 pub(super) fn page(shell: &Rc<Shell>) -> gtk::Widget {
     let root = ui::vbox(10);
     root.set_widget_name("startup-apps");
@@ -27,7 +55,8 @@ pub(super) fn page(shell: &Rc<Shell>) -> gtk::Widget {
             tr("Safe Mode skips startup apps. Sign in normally to edit your list."),
             "pref-help",
         ));
-        return ui::scroll(&root).upcast();
+        root.add(&helpers::group());
+        return startup_scroll(&root).upcast();
     }
 
     // Keep search, Add and Cancel reachable regardless of list height.
@@ -37,6 +66,14 @@ pub(super) fn page(shell: &Rc<Shell>) -> gtk::Widget {
     let count = ui::short("", "pref-title", 28);
     count.set_widget_name("startup-count");
     saved.pack_start(&count, true, true, 0);
+    let insights = ui::button(tr("Startup Insights"), "secondary");
+    insights.set_widget_name("startup-open-insights");
+    insights.set_height_request(44);
+    insights.set_tooltip_text(Some(tr("Compare sign-ins and inspect current processes")));
+    insights.connect_clicked(clone!(@weak shell => move |button| {
+        if button.is_mapped() { shell.show_setting("startup-insights"); }
+    }));
+    saved.add(&insights);
     let add = ui::button(tr("Add App"), "primary");
     add.set_widget_name("startup-add");
     add.set_height_request(44);
@@ -64,7 +101,7 @@ pub(super) fn page(shell: &Rc<Shell>) -> gtk::Widget {
     root.add(&error);
     let list = ui::vbox(7);
     list.set_margin_end(4);
-    let scroll = ui::scroll(&list);
+    let scroll = startup_scroll(&list);
     root.pack_start(&scroll, true, true, 0);
 
     let view = Rc::new(Manager {
@@ -157,6 +194,7 @@ impl Manager {
                     if view.add.is_sensitive() { view.add.grab_focus(); }
                 }));
                 self.list.add(&retry);
+                self.list.add(&helpers::group());
                 self.list.show_all();
             }
         }
@@ -200,9 +238,16 @@ impl Manager {
         clear(&self.list);
         self.first.set(gtk::Button::NONE);
         let choices = self.choices.borrow().clone();
-        let enabled = choices.apps.iter().filter(|item| item.enabled).count();
+        let apps = self.launcher.apps();
+        let enabled = choices
+            .apps
+            .iter()
+            .filter(|item| {
+                item.enabled && !helpers::managed(&item.desktop_id, apps.by_id(&item.desktop_id))
+            })
+            .count();
         let title = if choices.apps.is_empty() {
-            tr("Startup Apps").to_owned()
+            tr("Your Startup Apps").to_owned()
         } else {
             format!(
                 "{} · {enabled} / {}",
@@ -227,7 +272,12 @@ impl Manager {
     }
 
     fn selected(self: &Rc<Self>, choices: &Choices, report: &Report) {
-        self.list.add(&ui::paragraph(tr("Checked apps open when you sign in to Aster. Removing an app from this list leaves it installed."), "pref-help"));
+        let scope = ui::paragraph(
+            tr("Checked apps open when you sign in to Aster. KDE Plasma has its own startup list."),
+            "pref-help",
+        );
+        scope.set_widget_name("startup-scope");
+        self.list.add(&scope);
         if !session::standalone() {
             self.list.add(&ui::paragraph(
                 tr("Preview only. Apps never start automatically here."),
@@ -235,7 +285,7 @@ impl Manager {
             ));
         }
         if choices.apps.is_empty() {
-            let empty = ui::preferences::group(tr("No startup apps yet"));
+            let empty = ui::preferences::group(tr("No apps added"));
             empty.add(&ui::paragraph(
                 tr("Choose Add App to pick an installed application."),
                 "pref-help",
@@ -251,15 +301,20 @@ impl Manager {
         let apps = self.launcher.apps();
         for (index, choice) in choices.apps.iter().enumerate() {
             let id = &choice.desktop_id;
-            let app = apps.iter().find(|app| app.id == *id);
+            let app = apps.by_id(id);
+            let managed = helpers::managed(id, app);
             let name = app.map_or(id, |app| &app.name);
             let row = app_row();
             let check = gtk::CheckButton::new();
             check.set_widget_name(&format!("startup-enable-{id}"));
             check.set_height_request(44);
-            check.set_active(choice.enabled);
+            // An entry saved before this helper became session-managed can
+            // still be removed without rewriting the rest of the list.
+            check.set_active(choice.enabled && !managed);
+            check.set_sensitive(!managed);
             let result = report.requests.get(id);
             let status = match result.map(|r| r.kind) {
+                _ if managed => Some((tr("Managed separately by Aster"), "pref-help")),
                 _ if app.is_none() => Some((tr("Unavailable"), "warning")),
                 Some(ResultKind::Failed) => Some((tr("Request failed"), "warning")),
                 Some(ResultKind::Unavailable) => Some((tr("Unavailable at sign-in"), "warning")),
@@ -283,7 +338,7 @@ impl Manager {
                 );
             }
             check.connect_toggled(clone!(@weak self as view, @strong id => move |b| {
-                if !b.is_mapped() { return; }
+                if !b.is_mapped() || !b.is_sensitive() { return; }
                 view.edit(|list| {
                     if let Some(item) = list.apps.iter_mut().find(|app| app.desktop_id == id) {
                         item.enabled = b.is_active();
@@ -302,7 +357,14 @@ impl Manager {
                 .apps
                 .get(index + 1)
                 .or_else(|| index.checked_sub(1).and_then(|i| choices.apps.get(i)))
-                .map(|item| format!("startup-enable-{}", item.desktop_id));
+                .map(|item| {
+                    let id = &item.desktop_id;
+                    if helpers::managed(id, apps.by_id(id)) {
+                        format!("startup-remove-{id}")
+                    } else {
+                        format!("startup-enable-{id}")
+                    }
+                });
             remove.connect_clicked(clone!(@weak self as view, @strong id => move |b| {
                 if b.is_mapped() {
                     view.edit(|list| list.apps.retain(|item| item.desktop_id != id), neighbor.as_deref());
@@ -331,6 +393,7 @@ impl Manager {
             ));
             self.list.add(&summary);
         }
+        self.list.add(&helpers::group());
     }
 
     fn candidates(self: &Rc<Self>, choices: &Choices) {
@@ -343,7 +406,10 @@ impl Manager {
         let mut matches: Vec<_> = apps
             .iter()
             .filter_map(|app| {
-                if !model::valid_id(&app.id) || choices.selected(&app.id) {
+                if !model::valid_id(&app.id)
+                    || choices.selected(&app.id)
+                    || helpers::managed(&app.id, Some(app))
+                {
                     return None;
                 }
                 let rank = app
@@ -373,7 +439,7 @@ impl Manager {
             }
             add.connect_clicked(clone!(@weak self as view, @strong id => move |button| {
                 if !button.is_mapped() { return; }
-                if App::installed(&id).is_none() {
+                if App::installed(&id).is_none_or(|app| helpers::managed(&id, Some(&app))) {
                     view.error.set_text(tr("This app is no longer available."));
                     view.error.show();
                     return;
