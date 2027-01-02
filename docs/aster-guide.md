@@ -11,19 +11,32 @@ Press **F1** on the desktop to open this offline guide. **Ctrl+F** searches it. 
 
 Press **Ctrl+Alt+S** for Settings. **Ctrl+F** searches in English and Spanish. Try “wifi” and press Enter. **Alt+Left/Right** goes back or forward. **Alt+Home** lists categories and pages from A to Z. Check each page for when changes take effect.
 
-- **Apps & Tools** has App Compatibility, Clipboard & Trash, Default Apps, File Search, Lumen, Startup Insights, Startup Manager and Terminal.
+- **Apps & Tools** has App Compatibility, Clipboard & Trash, Default Apps, File Search, Lumen, Startup Insights, Startup Manager, Terminal and Transfer Manager.
 - **Connections** has Bluetooth, Network & Wi-Fi and Screen Sharing.
-- **Desktop** has Desktop Effects, Lock Screen, Snap Zones, Start Menu, Taskbar & Dock, Theme Studio, Wallpaper, Widgets, Window Management and Window Tools.
-- **Devices** has Displays, Graphics, Power & Battery and Sound.
+- **Desktop** has Aster Canvas, Desktop Effects, Lock Screen, Snap Zones, Start Menu, Taskbar & Dock, Theme Studio, Wallpaper, Widgets, Window Management and Window Tools.
+- **Devices** has Audio Profiles, Display Profiles, Displays, Graphics, Power & Battery and Sound.
 - **Input & Access** has Accessibility, Keyboard Layouts, Keyboard Shortcuts, Language & Time and Mouse. Choose text size, high contrast, Reduce Motion, English or Español, clock, dates and first weekday. Reopen menus to refresh. Some labels remain English.
 - **Projects & AI** has Agent Activity, AI Tools, Local MCP, Project Apps and Workspace & AI.
-- **System** has Backup & Restore, Gaming, Help & Setup, Lock & Sleep, System Monitor and Updates & Recovery.
+- **System** has Backup & Restore, Desktop Time Machine, Gaming, Help & Setup, Lock & Sleep, Presentation Mode, Reports & Troubleshooting, System Monitor and Updates & Recovery.
+
+Press **Super+Shift+T** for **Desktop Time Machine**. Save a checkpoint or opt into automatic checkpoints. Compare an earlier point with your saved settings, select what to restore and choose **Restore on Next Start**. Use **Cancel Restore** before restarting or **Backup & Restore → Review Undo** afterwards. If you included window positions, **Restore Windows Now** moves matching open windows in that workspace. Press **Super+Ctrl+Z** to undo the move.
+
+Press **Ctrl+Alt+H** to toggle **Presentation Mode**. Check for **End presentation** on the panel before sharing. Aster covers private tools and hides widgets, banners and clipboard previews. Your wallpaper, open apps and their own pop-ups remain visible. Stop sharing before you press the shortcut again.
+
+Press **Ctrl+Alt+U** for **Audio Profiles**. Start playback, choose an app, adjust its volume and preferred output and save the profile. Enable automatic restoration to reuse that choice when the app plays or the output reconnects. Use **Sound** for the current mix.
+
+Press **Ctrl+Alt+D** for **Display Profiles**. Adjust and confirm your screens in **Displays**, then save the setup under a name. Reconnect the same screens, review the differences and choose **Try Profile**. Confirm with **Keep Changes** within 15 seconds or let Aster restore the previous setup.
 
 In **Startup Manager → Add App**, find an installed app, check its desktop ID and choose **Add** for the next Aster login. Uncheck it to pause or use **−** to remove it. **This Sign-In** reports launch requests. Aster keeps its own list and leaves Plasma’s startup choices alone. **Aster Session Helpers** shows the status of network, Bluetooth, X11 sharing, lock and authentication services. Previews and Safe Mode skip personal startup apps.
 
 In **Apps & Tools → Startup Insights**, choose **Processes → Inspect Processes** to see what started your apps. Aster labels uncertain origins. On **Sign-ins**, turn on **Compare memory at sign-in** to compare proportional memory after two normal logins. Aster saves up to five local readings with group totals. A dash marks changes that could not be measured. **Clear History** removes the readings. Inspecting processes does not add history.
 
 **Mouse** sets speed, acceleration, smoothing (initially 0%), primary button, wheel direction and scroll speed for current and future mice in an Aster login. To undo a swap, focus **Swap Left and Right Buttons** and press **Space**. **Use Defaults** resets all mouse settings.
+
+- **Aster Canvas** opens a map of project desktops with **Super+Shift+Space**. Zoom with **Ctrl++** or **Ctrl+-**. Drag a window to a project or focus it and press **Ctrl+M** to choose a destination.
+- Choose **Classic** or **3D Carousel** under **Desktop Effects → Alt+Tab switcher**. The carousel fills the active display behind the taskbar or Dock. Press **Esc** to dismiss it and keep the chosen window active. Aster uses Classic when it cannot confirm hardware acceleration.
+- Search Settings for **Alt+Tab previews**. **Live window previews** starts on for the 3D carousel. Turn it off for app icons. Previews require capture permission in **Connections → Screen Sharing** and stay hidden while locked or presenting. Taskbar previews have their own setting.
+- Press **Super+Shift+J** or **Ctrl+J** in Lumen to open **Transfer Manager**. Manage copies and moves in **Files**. The **Browser** tab needs an opt-in extension for Firefox, Brave, Brave Origin, Chromium or Google Chrome. Under **Settings → Apps & Tools → Transfer Manager**, allow sharing, prepare the extension and follow the browser's instructions. The browser retains control of downloads and safety checks.
 
 ## Theme Studio
 
@@ -45,7 +58,7 @@ In **Apps & Tools → Startup Insights**, choose **Processes → Inspect Process
 
 ## Windows and Desktop Effects
 
-- **Desktop Effects → Switching** sets **Workspace** and **Alt+Tab** separately. Pick Slide, Zoom, Fade or Off. They share a duration. **Ctrl+Alt+Left/Right** switches projects. **Alt+Tab** cycles windows, **Alt+Shift+Tab** goes back. Focus changes immediately. Reduce Motion and Gaming Mode pause both animations.
+- **Desktop Effects → Switching** sets **Workspace** and **Alt+Tab** separately. Choose Slide, Zoom, Fade or Off for workspaces and the Classic indicator. The duration also sets how long a 3D turn takes. **Ctrl+Alt+Left/Right** switches projects. **Alt+Tab** cycles windows, **Alt+Shift+Tab** goes back. Focus changes immediately. Reduce Motion and Gaming Mode pause both animations.
 
 - Keep several tools open. Click one to raise it or drag its header to move it. Desktop clicks dismiss menus and leave tools open. **Super+Tab** opens Window Overview. Search by title, app, project or “minimized” and choose a card to restore it.
 - In the windowed preview, Alt+F9 minimizes, Alt+F10 maximizes and Alt+F4 closes a tool. In nested Aster or an Aster login, tools share the app stack. **Super+M** toggles maximize. Drag to a side, corner or top to snap or maximize. See **Window Management**.
@@ -82,6 +95,8 @@ In **Apps & Tools → Startup Insights**, choose **Processes → Inspect Process
 
 ## Troubleshooting and Model Monitor
 
+- Press **Ctrl+Alt+B** to **Report a Bug**. Describe the problem and choose sources such as recent app errors, compositor events, displays or hardware readings. **Review Draft**, remove private details and check any image before copying. GitHub opens a blank issue for you to fill in. **Draft for Codex** requires External AI and opens an unsent task for review. Changing workspace permissions clears unsent reports. Save any edits you need first.
+- Under **Settings → System**, select **Reports** in the sidebar. In **Reports & Troubleshooting**, choose **Troubleshoot with Assistant**. Choose the evidence, review it, then use **Review in Assistant**. You can also choose **Explain Results** after a System Monitor check. Check the final text and local model before **Ask Assistant**. This requires Local AI. The reply stays separate from chat and cannot run actions.
 - Copy an error from any app. Press **Ctrl+Alt+J** in Aster or use **AI Tools → Troubleshoot an Error**. Paste into the Debugger draft. This action never captures the other app. Enable Local AI and finish or clear existing drafts first.
 - In the drawer, select output and press **Ctrl+Shift+J** or right-click → **Troubleshoot Terminal**. With no selection, paste manually or opt into the last 24 rows in AI Tools. The drawer copies at most the last 6 KiB. Remove secrets before **Review Task → Run Task**. Fixes never run automatically.
 - **AI Tools → Open Model Monitor** requires Local AI. Refresh manually or every 10 seconds while active. Ollama reports loaded size and GPU memory. Outside VRAM estimates the remainder. Actual RAM use and GPU activity vary. Tokens/s measures generation on the last completed Aster reply per model in this workspace. Refresh sends no prompts.
@@ -98,8 +113,8 @@ In **Apps & Tools → Startup Insights**, choose **Processes → Inspect Process
 - **Ctrl+Shift+I** opens Assistant. **Desktop Only** works offline. See **Actions** or try “Open Wi-Fi settings”, “Open three terminal tabs in this project” or “Change my taskbar to a centered Dock”. Review and approve once or cancel. Shells use normal startup files.
 - With a model selected, prefix a desktop request with `/aster` to keep it offline even if unrecognized. Try `/aster help`. Model suggestions require a click. Opening settings grants no permissions.
 - For local chat install Ollama and curl. Check `ollama list`, start `ollama serve` if needed and download a model with `ollama pull MODEL`. Check **Local AI** and `127.0.0.1:11434`. Refresh and select a model. **Enter** sends up to 32 KiB, **Shift+Enter** adds a line. **Stop** cancels, **Clear** forgets chat. Resize from the edge. **Copy Code** copies a block.
-- Chat includes this guide, mode, permissions and up to eight exchanges. Aster never automatically sends clipboard data, terminal output, notes or screenshots. Service logging depends on Ollama.
-- **Workspace & AI → Ollama Context** sets local chat and task capacity. Start at 8K tokens. Shorten large requests or select 16K, 32K or Server Default, then Save Changes. Larger contexts need more memory.
+- Chat includes a reference, mode, permissions and up to eight exchanges. Aster never automatically sends clipboard data, terminal output, notes or screenshots. Service logging depends on Ollama.
+- **Workspace & AI → Ollama Context** sets local chat and task capacity. The 8K default uses a quick reference. Choose 16K, 32K or Server Default for this full guide, then Save Changes. Inspect the reference in F1 → AI Instructions. Larger contexts need more memory.
 
 ## Other AI Clients and Local MCP
 
@@ -157,12 +172,15 @@ In **Apps & Tools → Startup Insights**, choose **Processes → Inspect Process
 ## Screenshots and Screen Recording
 
 - Press **Print Screen** in an Aster login. Choose **Screenshot** or **Record Video**, then **Screen**, **Area** or **Window**. For an area, drag a rectangle and press Enter. **Esc** goes back.
-- Review a screenshot before saving. **Draw** has a pen, arrow and rectangle. Choose the color and width, then drag on the image. **Ctrl+Z** undoes a mark. **Ctrl+C** copies the result and **Ctrl+S** saves a new file in your chosen folder.
+- In **Aster Studio**, choose **Draw** or **Highlight** to call attention to an area. To hide private details, choose **Redact**, select the full area and choose **Apply Redaction**. Check the result. **Ctrl+Z** undoes a mark. **Ctrl+C** copies the flattened result and **Ctrl+S** saves a new file.
+- Choose **Extract Text**, select the area, check **Text Language** and choose **Read Text**. Correct any mistakes before **Copy Text**. Recognition runs offline using installed Tesseract language data.
 - In **Record Video**, choose **Smaller file**, **Balanced** or **High detail**. For small text, use **High detail** at **100%**. To reduce the video dimensions, choose **75%** or **50%**. **Frame rate** sets a limit of 15, 24, 30 or 60 fps. Actual rates depend on motion and system load.
-- **Start Recording** creates a silent WebM video. Use the stop button in the taskbar or dock, or press **Print Screen** again. Find the clip in **Videos → Screencasts**. Recording needs FFmpeg with VP8 support.
+- **Audio & Replay** offers microphone, desktop audio and hardware encoding. Audio starts off. Desktop audio includes other apps even for a single window. Press **Print Screen** again or use the panel to stop. Recordings go to **Videos → Screencasts** as WebM or MKV. FFmpeg with VP8 is required.
+- **Instant Replay** starts only when you confirm. Select 10, 30 or 60 seconds. Stop to save or discard the recent clip. The 64 MiB memory limit can shorten the replay. If saving fails, free up space or check the folder, then choose **Retry Save**. Choose **Discard** before locking to be sure the replay is gone.
+- Choose **Trim or Export GIF**, open a recording, set Start and End and choose **Export Copy**. WebM clips can keep audio and last up to 15 minutes. Silent GIFs can last up to 30 seconds. Look in **Videos → Clips**.
 - For **Picture-in-Picture**, use **Print Screen → PiP** or **Connections → Screen Sharing → Picture-in-Picture**. Choose **Window** for one app or part of it. **Area** shows whatever appears in that part of the screen. Leave room beside the selection for the floating view.
 - Drag the floating view or use the arrow keys. Use **+** or **−** to resize, **P** to pause or resume, and **Esc** or **Print Screen** to close. The view is read-only. No image or video is saved.
-- Choices in **Print Screen** apply only to that capture. Set defaults for quality, scale, frame rate, delay and pointer visibility in **Settings → Connections → Screen Sharing**. **Test Sharing** checks the portal without recording. Previews leave capture to the host.
+- Choices in **Print Screen** apply only to that capture. Set defaults for screenshots, text recognition, recording, audio and replay in **Settings → Connections → Screen Sharing**. **Test Sharing** checks the portal without recording. Previews leave capture to the host.
 
 ## Tray and Calendar
 
@@ -203,9 +221,11 @@ In **Apps & Tools → Startup Insights**, choose **Processes → Inspect Process
 - Startup options include `--setup`, `--guide`, `--settings`, `--taskbar`, `--launcher`, `--palette`, `--overview`, `--terminal`, `--widgets`, `--files [FOLDER]`, `--workspaces`, `--project PATH`, `--assistant`, `--agents`, `--troubleshoot`, `--model-monitor`, `--handoff` and `--local-mcp`.
 - **Updates & Recovery → Use Safe Mode Once** or `./run --safe` uses a temporary profile, still wallpaper and no XWayland.
 
-## Installing and upgrading Alpha 5
+## Installing and upgrading Beta 1
 
-- The Fedora RPM is unsigned. Check its digest against `SHA256SUMS` on the release page. **Verify Package** needs a signed RPM, key and verified fingerprint. For an upgrade, back up your settings and sign out of Aster. Install from another desktop.
+- **Beta 1 RC 1** is a signed Fedora 45 x86-64 test build. Before your first beta, confirm the full prerelease fingerprint with the maintainer separately from the download. Check the signed `SHA256SUMS` and RPM as described in `docs/updates.md`.
+- In **Settings → System → Updates & Recovery**, choose the RPM. In an already trusted beta, select **Use Aster Beta Key**. In an older Aster release, choose `aster.asc` and enter the fingerprint yourself. Select **Verify Package**. **Copy Preview** gives you a terminal command that only checks dependencies.
+- Keep your previous RPM. Back up your settings, save your work and sign out of Aster before upgrading from another desktop. A signed rollback needs a signed older build. For earlier unsigned alphas, see `docs/updates.md`.
 - **Alongside Plasma** on Fedora 45, the optional session RPM adds **Aster** and **Aster (Safe Mode)** to the login screen. Follow `docs/packaging.md` for installation. Save your work and sign out of Plasma completely. Choose **Aster** before signing in. Switching users or locking Plasma leaves the old session running.
 - Press **Ctrl+Alt+Delete → Sign Out** and choose **Plasma** to return. If preferences cause trouble, try **Aster (Safe Mode)**. Its temporary profile still shares files, the Recycle Bin, default apps and system services with your account.
 - **Backup & Restore** exports selected preferences. **Review Backup → Restore on Next Start** excludes files and history. Back up the unencrypted profile separately with Aster closed. Windowed and login profiles use `~/.config/aster-desktop/`. Nested uses its `nested/aster-desktop/` subfolder. `XDG_CONFIG_HOME` replaces `~/.config`.
