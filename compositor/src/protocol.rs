@@ -196,6 +196,8 @@ pub enum Request {
     Appearance(Appearance),
     Mouse(Mouse),
     WindowRenderer,
+    /// Dedicated capability query. Older peers cannot confirm acceleration.
+    DesktopAcceleration,
     FrameProbe {
         id: u64,
         finish: bool,
@@ -218,6 +220,7 @@ pub enum Reply {
         complete: bool,
     },
     WindowRenderer(WindowRenderer),
+    DesktopAcceleration(DesktopAcceleration),
     Frames(FrameStats),
     DisplayTiming(DisplayTiming),
     Windows(Vec<LiveSlot>),
@@ -263,6 +266,15 @@ pub struct DisplayTiming {
 pub enum WindowRenderer {
     OpenGlEs(String),
     PrimaryDrmNode(String),
+    Software,
+}
+
+/// A positive answer requires hardware rendering on the primary device and
+/// every active output. The shell must also verify its own GL context.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DesktopAcceleration {
+    HardwareDrmNode(String),
     Software,
 }
 
