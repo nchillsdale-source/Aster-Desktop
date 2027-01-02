@@ -10,6 +10,8 @@ mod protocol;
 mod recording;
 mod view;
 
+pub(crate) use recording::ClipOutput;
+
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -81,7 +83,7 @@ pub(crate) fn open_capture(
 }
 
 pub(crate) fn stop() {
-    HUB.with(|hub| hub.stop());
+    HUB.with(|hub| hub.revoke());
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -231,11 +233,16 @@ impl Hub {
         self.finish(id, Err(message), true);
     }
 
+    fn revoke(&self) {
+        crate::clip_editor::revoke();
+        self.stop();
+    }
+
     fn stop(&self) {
         self.previews.revoke();
         let tool = self.tool.borrow().clone();
         if let Some(tool) = tool {
-            tool.stop();
+            tool.revoke();
         }
         let id = self
             .current
