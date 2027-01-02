@@ -2,5 +2,10 @@
 Description=Aster graphical session
 Documentation=man:systemd.special(7)
 BindsTo=graphical-session.target
-Wants=graphical-session-pre.target xdg-desktop-autostart.target aster-idle.service aster-authentication.service
+Wants=graphical-session-pre.target aster-idle.service aster-authentication.service
+# Startup Manager owns the app list. Pull in only the supported desktop
+# helpers, leaving the shared XDG autostart group to other desktops. These
+# optional generated units keep their desktop filters and disabled overrides.
+Wants=app-nm\x2dapplet@autostart.service app-blueman@autostart.service
+Wants=app-org.kde.xwaylandvideobridge@autostart.service
 After=graphical-session-pre.target
