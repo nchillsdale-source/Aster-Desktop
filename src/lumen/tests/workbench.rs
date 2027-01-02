@@ -375,7 +375,7 @@ fn lumen_tool_preferences() {
     ready(&browser);
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_default_size(550, 610);
-    let settings = settings::panel();
+    let settings = thumbnail_settings::panel();
     window.add(&ui::scroll(&settings));
     window.show_all();
     pump(240);
@@ -424,10 +424,11 @@ fn lumen_tool_preferences() {
             edit_images: false,
             archives: true,
             appimages: false,
-            tags: false
+            tags: false,
+            saved_searches: true
         }
     );
-    for tool in ["tools", "server", "tags", "shelf"] {
+    for tool in ["tools", "server", "tags", "shelf", "searches"] {
         assert!(button(&settings, &format!("settings-lumen-open-{tool}")).is_mapped());
     }
     assert!(
@@ -435,7 +436,7 @@ fn lumen_tool_preferences() {
         "preference changes affect only new windows"
     );
     capture_window(&window, "tool-settings");
-    // A single file watch feeds all eight controls. External changes must
+    // The two groups share a preference file. External changes must
     // update every toggle without writing the old settings back.
     let custom = settings::options();
     let defaults = settings::Options::default();
@@ -688,6 +689,100 @@ fn lumen_network_backend() {
     assert_eq!(calls.lock().unwrap().len(), 2);
     bus.unregister_object(service).unwrap();
     shutdown(&browser);
+}
+
+#[test]
+#[ignore = "scripts/test-wayland lumen_folder_size_controls"]
+fn lumen_folder_size_controls() {
+    let fixture = batch::fixture::init();
+    let root = fixture.path().join("Projects");
+    fs::create_dir_all(root.join("Studio")).unwrap();
+    fs::write(root.join("Studio/.idea"), b"hidden").unwrap();
+    fs::write(root.join("Notes.txt"), b"note").unwrap();
+    let prefs = settings::Options {
+        drive_space: false,
+        tags: false,
+        ..Default::default()
+    };
+    config::save(settings::KEY, &prefs).unwrap();
+    let panel = thumbnail_settings::panel();
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_default_size(660, 520);
+    window.add(&ui::scroll(&panel));
+    window.show_all();
+    let setting = named(&panel, "settings-lumen-folder-sizes")
+        .unwrap()
+        .downcast::<gtk::CheckButton>()
+        .unwrap();
+    let browser = batch::fixture::open(&root);
+    let folder_size = || cell(&browser, 0, 2);
+    let size = |n| glib::format_size(n).to_string();
+    until(|| setting.is_active() && folder_size() == size(6));
+    select(&browser, "Notes.txt");
+    let open = || {
+        assert!(browser.key(key::F10, M::empty()));
+        let menu = popup(&browser);
+        let check = named(&menu, "lumen-show-folder-sizes")
+            .unwrap()
+            .downcast::<gtk::CheckButton>()
+            .unwrap();
+        let host = browser.window.upgrade().unwrap();
+        named(&menu, "lumen-show-thumbnails").unwrap().grab_focus();
+        menus::keypress(&host, key::Down);
+        assert!(check.is_focus() && check.allocated_height() >= 44);
+        assert_eq!(
+            check.accessible().unwrap().name(),
+            setting.accessible().unwrap().name()
+        );
+        assert_eq!(
+            check.accessible().unwrap().description(),
+            setting.accessible().unwrap().description()
+        );
+        (menu, check)
+    };
+
+    let (menu, check) = open();
+    assert!(check.is_active());
+    pump(170);
+    ui::capture_widget(&menu, "lumen-folder-size-menu");
+    assert!(browser.window.upgrade().unwrap().activate_focus());
+    until(|| !menu.is_mapped() && !setting.is_active() && folder_size() == "—");
+    assert_eq!(
+        settings::options(),
+        settings::Options {
+            folder_sizes: false,
+            ..prefs
+        }
+    );
+    assert_eq!(cell(&browser, 1, 2), size(4));
+    assert!(!cell(&browser, 0, 5).contains(&size(6)));
+    assert_eq!(browser.selected(), [root.join("Notes.txt")]);
+
+    // External changes update an already open menu without dismissing
+    // it or re-saving stale settings. Failure must restore the old state.
+    let (menu, check) = open();
+    assert!(!check.is_active());
+    setting.set_active(true);
+    until(|| check.is_active() && folder_size() == size(6));
+    assert!(menu.is_mapped());
+    let path = config::directory().join("lumen-tools.json");
+    let blocked = path.with_added_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir(&blocked).unwrap();
+    check.set_active(false);
+    until(|| !menu.is_mapped() && browser.view.notice.is_visible());
+    assert!(check.is_active() && setting.is_active());
+    assert_eq!(settings::options(), prefs);
+    assert_eq!(folder_size(), size(6));
+    fs::remove_dir(blocked).unwrap();
+    setting.set_active(false);
+    until(|| folder_size() == "—");
+    shutdown(&browser);
+    let reopened = batch::fixture::open(&root);
+    assert!(!reopened.folder_sizes.enabled.get());
+    assert_eq!(cell(&reopened, 0, 2), "—");
+    assert!(reopened.listing.borrow().entries[0].folder_size.is_none());
+    window.close();
+    shutdown(&reopened);
 }
 
 #[test]
