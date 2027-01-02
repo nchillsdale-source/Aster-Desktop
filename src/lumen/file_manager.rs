@@ -155,14 +155,28 @@ pub(super) fn read_request() -> Option<Vec<String>> {
     Some(uris)
 }
 
+fn within_budget(count: usize, grouped: bool, mut sizes: impl Iterator<Item = usize>) -> bool {
+    let limit = if grouped { MAX_FILES } else { MAX_WINDOWS };
+    count <= limit && sizes.try_fold(MAX_BYTES, usize::checked_sub).is_some()
+}
+
 pub(super) fn open(app: &gtk::Application, files: &[gio::File]) -> bool {
     let Some((first, rest)) = files.split_first() else {
         return false;
     };
+    // GApplication can also receive requests directly. Keep its ordinary
+    // one-window-per-file route and grouped FileManager1 route within the
+    // same limits, before collecting names or opening the first window.
+    if rest.len() > MAX_FILES {
+        return true;
+    }
     let marker = first.uri();
     let Some(method) = marker.strip_prefix(PREFIX) else {
-        return false;
+        return !within_budget(files.len(), false, files.iter().map(|f| f.uri().len()));
     };
+    if !within_budget(rest.len(), true, rest.iter().map(|f| f.uri().len())) {
+        return true;
+    }
     let uris = rest.iter().map(|f| f.uri().to_string()).collect::<Vec<_>>();
     if let Some(places) = locations(method, &uris) {
         for place in places {
@@ -179,7 +193,7 @@ pub(super) fn open(app: &gtk::Application, files: &[gio::File]) -> bool {
 
 pub(super) fn locations(method: &str, uris: &[String]) -> Option<Vec<Place>> {
     if uris.is_empty()
-        || uris.len() > MAX_FILES
+        || !within_budget(uris.len(), true, uris.iter().map(String::len))
         || !matches!(method, "ShowItems" | "ShowFolders" | "ShowItemProperties")
     {
         return None;
@@ -217,6 +231,29 @@ pub(super) fn locations(method: &str, uris: &[String]) -> Option<Vec<Place>> {
         }
     }
     Some(places)
+}
+
+#[test]
+fn application_open_bounds_grouped_and_single_window_requests() {
+    assert!(within_budget(
+        MAX_WINDOWS,
+        false,
+        std::iter::repeat_n(12, MAX_WINDOWS)
+    ));
+    assert!(!within_budget(
+        MAX_WINDOWS + 1,
+        false,
+        std::iter::repeat_n(12, MAX_WINDOWS + 1)
+    ));
+    assert!(within_budget(
+        MAX_FILES,
+        true,
+        std::iter::repeat_n(12, MAX_FILES)
+    ));
+    assert!(!within_budget(2, true, [MAX_BYTES, 1].into_iter()));
+    assert!(!within_budget(2, false, [1, usize::MAX].into_iter()));
+    let long = format!("file:///{}", "a".repeat(MAX_BYTES / 2));
+    assert!(locations("ShowItems", &[long.clone(), long]).is_none());
 }
 
 /// A Lumen selection belongs to one page. Keep the first requested item in
