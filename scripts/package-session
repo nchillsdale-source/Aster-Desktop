@@ -28,6 +28,11 @@ done
 version=$(sed -nE '/^\[package\]/,/^\[/{s/^version = "([^"]+)"$/\1/p;}' "$base/Cargo.toml")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]] || fail 'Unsupported Cargo version.'
 rpm_version=${version/-/\~}
+# 1.0.0-beta.1.rc.1 must upgrade to Beta 1 even if its release number resets.
+# RPM treats a plain trailing ".rc.1" as newer than its parent version.
+if [[ $rpm_version =~ ^([0-9]+\.[0-9]+\.[0-9]+~(alpha|beta)\.[0-9]+)\.rc\.([0-9]+)$ ]]; then
+    rpm_version="${BASH_REMATCH[1]}~rc.${BASH_REMATCH[3]}"
+fi
 work=$(mktemp -d /tmp/aster-rpm.XXXXXXXX)
 pending=
 cleanup() {
@@ -46,13 +51,14 @@ compositor=$work/stage/usr/bin/aster-comp
 locker=$work/stage/usr/libexec/aster-desktop/dist/aster-swaylock
 readelf -h "$locker" | grep -F 'Advanced Micro Devices X86-64' >/dev/null ||
     fail 'Expected the x86_64 Aster lock helper.'
-if ! grep -aFq 'swaylock version 1.8.6 Aster' "$locker" || ! grep -aFq 'ASTER_LOCK_LANG' "$locker" ||
+if ! grep -aFq 'swaylock version 1.8.6 Aster.2' "$locker" || ! grep -aFq 'ASTER_LOCK_LANG' "$locker" ||
     ! readelf -d "$locker" | grep -F 'Shared library: [libpam.so.0]' >/dev/null; then
     fail 'Rebuild the Aster lock helper with scripts/build-locker.'
 fi
 readelf -h "$compositor" | grep -F 'Advanced Micro Devices X86-64' >/dev/null ||
     fail 'Expected the x86_64 Aster compositor.'
-if ! grep -aFq 'io.asterdesktop.Nested' "$compositor" || ! grep -aFq 'ASTER_SESSION_DIR' "$compositor"; then
+if ! grep -aFq 'io.asterdesktop.Nested' "$compositor" || ! grep -aFq 'ASTER_SESSION_DIR' "$compositor" ||
+    ! grep -aFq '1.12.0-aster.6' "$compositor"; then
     fail 'Rebuild the matching compositor with scripts/build-compositor.'
 fi
 # An optimized Rust build can inline CLI flag comparisons and omit those
@@ -81,7 +87,7 @@ query() { "${clean[@]}" rpm --dbpath "$work/db" --nomanifest -qp "$@" "$package"
 # still be wrapped in the wrong package. Keep the release number in sync
 # with packaging/aster-desktop.spec when rebuilding a published version.
 identity=$(query --qf '%{NAME}.%{ARCH} %{OS} %{EPOCHNUM}:%{VERSION}-%{RELEASE}%|SOURCEPACKAGE?{ source}:{}|%|OBSOLETENAME?{ obsoletes}:{}|')
-[[ $identity == "aster-desktop.x86_64 linux 0:$rpm_version-1.fc45" ]] ||
+[[ $identity == "aster-desktop.x86_64 linux 0:$rpm_version-5.fc45" ]] ||
     fail 'Unexpected binary package identity, version, release or obsoletes.'
 # RPM lists file triggers separately from package triggers and scriptlets.
 # Match the checks in sign-session and update-session for unsigned builds too.
