@@ -11,6 +11,7 @@ use crate::ui::{
     preferences::{self as pref, group, rounded},
 };
 use gtk::prelude::*;
+mod animation;
 mod family;
 use std::{cell::Cell, rc::Rc};
 
@@ -41,6 +42,7 @@ fn choice_row(
 struct Form {
     scales: Vec<(gtk::Scale, Number)>,
     switches: Vec<(gtk::CheckButton, Switch)>,
+    magnification: Vec<gtk::RadioButton>,
     changes: Vec<Reflect>,
 }
 
@@ -74,13 +76,17 @@ impl Form {
         select: impl Fn(usize) + 'static,
     ) -> gtk::Box {
         let (row, ordered) = choice_row(caption, options, index(current), select);
+        self.reflect_choices(ordered, index);
+        row
+    }
+
+    fn reflect_choices(&mut self, ordered: Vec<gtk::RadioButton>, index: fn(&Settings) -> usize) {
         self.changes.push(Box::new(move |settings| {
             let choice = &ordered[index(settings)];
             if !choice.is_active() {
                 choice.set_active(true);
             }
         }));
-        row
     }
 }
 
@@ -154,7 +160,7 @@ impl Panel {
         let root = ui::vbox(14);
         root.style_context().add_class("panel-preferences");
         let slot = ui::vbox(12);
-        let form = self.mount(&slot);
+        let form = self.mount(&slot, close.is_none().then_some(&root));
         let seen = Cell::new(self.settings());
         self.observe_preferences(
             &root,
@@ -214,21 +220,26 @@ impl Panel {
         }
     }
 
-    fn mount(self: &Rc<Self>, slot: &gtk::Box) -> Form {
+    fn mount(self: &Rc<Self>, slot: &gtk::Box, search: Option<&gtk::Box>) -> Form {
         let mut form = Form::default();
         let pages = gtk::Stack::new();
         pages.set_homogeneous(false);
         pages.set_transition_type(gtk::StackTransitionType::None);
         let names = ["Appearance", "Behavior", "Items"];
-        pages.add_named(&self.appearance(&mut form), names[0]);
-        pages.add_named(&self.behavior(&mut form), names[1]);
+        let (appearance, taskbar) = self.appearance(&mut form);
+        pages.add_named(&appearance, names[0]);
+        let (behavior, animation) = self.behavior(&mut form);
+        pages.add_named(&behavior, names[1]);
         pages.add_named(&self.items(&mut form), names[2]);
-        let (tabs, _) = choice_row(
+        let (tabs, choices) = choice_row(
             "",
             &names,
             0,
             glib::clone!(@weak pages => move |index| pages.set_visible_child_name(names[index])),
         );
+        if let Some(page) = search {
+            animation::on_search(page, &choices, &animation, &taskbar, &form.magnification);
+        }
         tabs.style_context().add_class("pref-tab");
         slot.add(&tabs);
         slot.add(&pages);
@@ -236,7 +247,7 @@ impl Panel {
         form
     }
 
-    fn appearance(self: &Rc<Self>, form: &mut Form) -> gtk::Box {
+    fn appearance(self: &Rc<Self>, form: &mut Form) -> (gtk::Box, gtk::RadioButton) {
         let body = ui::vbox(14);
         let prefs = self.settings();
         let placement = group("");
@@ -247,13 +258,16 @@ impl Panel {
             glib::clone!(@weak self as panel => move |cr, w, h| draw_layout(cr, w, h, panel.settings())),
         );
         let fields = ui::vbox(8);
-        fields.add(&form.choices(
+        let layout_index = |p: &Settings| usize::from(p.dock);
+        let (layout, buttons) = choice_row(
             "Layout",
             &["Taskbar", "Dock"],
-            &prefs,
-            |p| usize::from(p.dock),
+            layout_index(&prefs),
             glib::clone!(@weak self as panel => move |index| panel.edit(|p| p.dock = index == 1)),
-        ));
+        );
+        let taskbar = buttons[0].clone();
+        form.reflect_choices(buttons, layout_index);
+        fields.add(&layout);
         fields.add(&form.choices(
             "Screen Edge",
             &["Bottom", "Top"],
@@ -303,20 +317,70 @@ impl Panel {
             gap_row.set_visible(settings.dock);
             preview.queue_draw();
         }));
-        size.add(&self.checks(
-            form,
-            &[
-                ("Show Labels", |p| &mut p.look().labels),
-                ("Magnify on Hover", |p| &mut p.look().zoom),
-            ],
-        ));
-        size.add(&ui::paragraph(
-            tr("The bar grows to fit larger icons and text. Taskbar and Dock keep their own appearance."),
+        let toggles = ui::hbox(12);
+        toggles.set_homogeneous(true);
+        toggles.add(&self.checks(form, &[("Show Labels", |p| &mut p.look().labels)]));
+        let bar_zoom = self.checks(form, &[("Magnify on Hover", |p| &mut p.bar_style.zoom)]);
+        toggles.add(&bar_zoom);
+        size.add(&toggles);
+        let size_help = ui::paragraph("", "pref-help");
+        size.add(&size_help);
+        body.add(&size);
+        let magnification = group("");
+        let index = |p: &Settings| {
+            usize::from(p.dock_style.zoom) + usize::from(p.dock_style.zoom && p.dock_style.wave)
+        };
+        let (choices, modes) = choice_row(
+            "Magnify on Hover",
+            &["Off", "Single Icon", "Wave"],
+            index(&prefs),
+            glib::clone!(@weak self as panel => move |index| panel.edit(|p| {
+                p.dock_style.zoom = index != 0;
+                p.dock_style.wave = index == 2;
+            })),
+        );
+        magnification.add(&choices);
+        form.magnification = modes.clone();
+        let scale = pref::slider(
+            &magnification,
+            tr("Wave Size"),
+            140..=220,
+            5,
+            prefs.dock_style.wave_size,
+            "%",
+            glib::clone!(@weak self as panel => move |v| panel.edit(|p| p.dock_style.wave_size = v)),
+        );
+        scale.set_widget_name("Wave Size");
+        let wave_size = scale.parent().expect("slider row");
+        form.scales.push((scale, |p| &mut p.dock_style.wave_size));
+        magnification.add(&ui::paragraph(
+            tr("Wave lifts nearby icons out of the Dock as you move the pointer. Reduce Motion turns off magnification."),
             "pref-help",
         ));
-        body.add(&size);
+        body.add(&magnification);
+        bar_zoom.show_all();
+        magnification.show_all();
+        bar_zoom.set_no_show_all(true);
+        magnification.set_no_show_all(true);
+        wave_size.set_no_show_all(true);
+        let update = move |settings: &Settings| {
+            let choice = &modes[index(settings)];
+            if !choice.is_active() {
+                choice.set_active(true);
+            }
+            bar_zoom.set_visible(!settings.dock);
+            size_help.set_text(tr(if settings.dock {
+                "The bar grows to fit larger icons and text. Taskbar and Dock keep their own appearance."
+            } else {
+                "The bar grows to fit larger icons and text. Choose Dock for Wave magnification."
+            }));
+            magnification.set_visible(settings.dock);
+            wave_size.set_visible(settings.wave());
+        };
+        update(&prefs);
+        form.changes.push(Box::new(update));
         body.add(&self.fonts(form, &prefs));
-        body
+        (body, taskbar)
     }
 
     fn fonts(self: &Rc<Self>, form: &mut Form, prefs: &Settings) -> gtk::Box {
@@ -344,13 +408,16 @@ impl Panel {
         fonts
     }
 
-    fn behavior(self: &Rc<Self>, form: &mut Form) -> gtk::Box {
+    fn behavior(self: &Rc<Self>, form: &mut Form) -> (gtk::Box, gtk::ComboBoxText) {
         let body = ui::vbox(14);
         let hide = group("");
         let row = ui::hbox(8);
         row.pack_start(&ui::label(tr("Visibility"), "pref-title"), true, true, 0);
         let policy = gtk::ComboBoxText::new();
-        policy.set_width_request(252);
+        policy.set_size_request(252, 44);
+        let widths = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        widths.add_widget(&policy);
+        pref::scroll_page_first(&policy);
         policy.set_widget_name("Taskbar visibility");
         if let Some(accessible) = policy.accessible() {
             accessible.set_name(tr("Taskbar Visibility"));
@@ -414,6 +481,8 @@ impl Panel {
         body.add(&hide);
         let timing = group(tr("Hide and Reveal"));
         timing.set_spacing(5);
+        let animation = self.animation_controls(&timing, form, &prefs);
+        widths.add_widget(&animation);
         let mut add = |name, bounds, step, unit, field: Number| {
             let n = *field(&mut self.settings());
             let scale = pref::slider(
@@ -431,13 +500,7 @@ impl Panel {
         add("Hide Delay", 0..=2000, 50, " ms", |p| &mut p.hide_ms);
         add("Reveal Delay", 0..=600, 10, " ms", |p| &mut p.reveal_ms);
         add("Reveal Edge", 2..=14, 1, " px", |p| &mut p.hit_area);
-        timing.add(&self.checks(
-            form,
-            &[
-                ("Slide Animation", |p| &mut p.animate),
-                ("Group App Windows", |p| &mut p.group),
-            ],
-        ));
+        timing.add(&self.checks(form, &[("Group App Windows", |p| &mut p.group)]));
         body.add(&timing);
         let previews = group(tr("Window Previews"));
         let live = gtk::CheckButton::with_label(tr("Live Window Previews"));
@@ -464,7 +527,7 @@ impl Panel {
             "Hide When Covered checks the terminal drawer in this preview. A nested Aster desktop or Aster login also checks app windows."
         };
         body.add(&ui::paragraph(tr(detection), "pref-help"));
-        body
+        (body, animation)
     }
 
     fn items(self: &Rc<Self>, form: &mut Form) -> gtk::Box {
@@ -569,6 +632,17 @@ fn draw_layout(cr: &cairo::Context, w: f64, h: f64, p: Settings) {
     draw_panel(cr, w, h, p);
 }
 
+fn panel_dimensions(p: &Settings) -> (f64, f64) {
+    let look = p.style();
+    let height = (f64::from(look.height) * 0.26).max(f64::from(look.size) * 0.24 + 4.);
+    let gap = if p.dock {
+        f64::from(look.gap) * 0.36
+    } else {
+        0.
+    };
+    (height, gap)
+}
+
 fn draw_panel(cr: &cairo::Context, w: f64, h: f64, p: Settings) {
     let look = p.style();
     let align = match look.align {
@@ -576,14 +650,9 @@ fn draw_panel(cr: &cairo::Context, w: f64, h: f64, p: Settings) {
         Align::Center => 0.5,
         Align::Right => 1.,
     };
-    let gap = if p.dock {
-        f64::from(look.gap) * 0.36
-    } else {
-        0.
-    };
+    let (height, gap) = panel_dimensions(&p);
     let icon = f64::from(look.size) * 0.24;
     let step = icon + 2. + f64::from(look.spacing) * 0.48 + if look.labels { 6. } else { 0. };
-    let height = (f64::from(look.height) * 0.26).max(icon + 4.);
     let width = if p.dock {
         (6. * step + 32.).min(w - 2. * gap)
     } else {
@@ -604,14 +673,31 @@ fn draw_panel(cr: &cairo::Context, w: f64, h: f64, p: Settings) {
     let count = ((width - 30.) / step).floor().clamp(1., 6.) as usize;
     let spare = (width - 30. - count as f64 * step).max(0.);
     let start = x + 6. + if p.dock { spare * 0.5 } else { spare * align };
+    // The dedicated hide/reveal sample has no headroom. Keep its icons
+    // at rest and show the crest in the larger appearance diagram.
+    let wave = p.wave() && h - height - gap >= icon * 1.4;
     for i in 0..count {
         let left = start + i as f64 * step;
-        let s = if look.zoom && i == count / 2 {
-            icon + 3.
+        let (s, dx, dy) = if wave {
+            let crest = super::wave::shape(
+                (i as f64 - (count / 2) as f64) * step,
+                step,
+                icon,
+                height,
+                f64::from(look.wave_size) / 100.,
+                1.,
+            );
+            (
+                crest.size,
+                crest.dx + (icon - crest.size) * 0.5,
+                if p.top { crest.lift } else { -crest.lift },
+            )
+        } else if !p.wave() && look.zoom && i == count / 2 {
+            (icon + 3., 0., 0.)
         } else {
-            icon
+            (icon, 0., 0.)
         };
-        rounded(cr, left, y + (height - s) * 0.5, s, s, s * 0.28);
+        rounded(cr, left + dx, y + dy + (height - s) * 0.5, s, s, s * 0.28);
         if i == 0 {
             cr.set_source_rgb(1., 0.70, 0.55);
         } else {
@@ -619,7 +705,7 @@ fn draw_panel(cr: &cairo::Context, w: f64, h: f64, p: Settings) {
         }
         let _ = cr.fill();
         if look.labels {
-            rounded(cr, left + s + 1., y + height * 0.5 - 1., 4., 2., 1.);
+            rounded(cr, left + icon + 1., y + height * 0.5 - 1., 4., 2., 1.);
             let _ = cr.fill();
         }
     }
