@@ -23,18 +23,29 @@ impl Desk {
                     "Copy the task and Aster guide to paste into your chosen app. Clipboard managers can save this text. Check app permissions and costs before sending it yourself.",
                     "muted",
                 ));
-                body.pack_start(&plain(&expected, "agent-copy-text"), true, true, 0);
+                let preview = self.draft_preview(body, &expected, "agent-copy-text");
                 let foot = ui::hbox(8);
                 foot.add(&edit);
                 let copy = self.action("Copy Prompt", "primary", move |desk| {
+                    // Use the actual preview, so revoking the report also
+                    // clears what a retained button could otherwise hold.
+                    let (start, end) = preview.bounds();
+                    let expected = preview.text(&start, &end, true).unwrap_or_default();
                     if desk.screen.get() != Screen::Copy
-                        || desk.copy_text().as_deref() != Ok(&expected)
+                        || desk.copy_text().as_deref() != Ok(expected.as_str())
                     {
                         desk.go(Screen::New);
                         desk.warn("The draft changed. Review it again before copying.".into());
                         return;
                     }
-                    gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_text(&expected);
+                    if desk.draft.borrow().report_pending() {
+                        if !crate::support::copy_text(expected.into()) {
+                            desk.warn(tr("Could not copy to the clipboard.").into());
+                            return;
+                        }
+                    } else {
+                        gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_text(&expected);
+                    }
                     desk.go(Screen::New);
                     if let Some(shell) = desk.shell() {
                         shell.message("Prompt copied · Nothing sent");
