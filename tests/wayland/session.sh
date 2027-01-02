@@ -160,7 +160,7 @@ for name in "${names[@]}"; do
     case "$name" in
         tray::*|tasks::*|lumen::*|shell::*shortcut_drag|shell::*pointer_at_edge|shell::*dock_wave|shell::*overlay_input_after_rebind|\
         shell::*terminal_anchor|shell::*window_frames|shell::*desktop_menu_stack|\
-        shell::*tool_window_effects|shell::*project_window_overview|shell::*assistant_resize|shell::*resized_assistant_snap|shell::*tool_no_op_activation|\
+        shell::*tool_window_effects|shell::*project_window_overview|shell::*canvas_live_window_moves|shell::*carousel_desktop_input|shell::*assistant_resize|shell::*resized_assistant_snap|shell::*tool_no_op_activation|\
         shell::*display_controls_keyboard|shell::*device_controls_keyboard)
             if [[ ! -p "$ASTER_TEST_PULSE" ]]; then
                 attach_private_seat
@@ -170,7 +170,7 @@ for name in "${names[@]}"; do
     printf '\n%s  %s\n' "$ASTER_TEST_COMPOSITOR" "$name"
     # The namespace has its own loopback interface. Only opt-in tests can
     # reach the deterministic model fixture. Other tests cover offline mode.
-    if [[ $name == shell::tests::agent_center::workflow || $name == shell::tests::agent_center::project_search::workflow || $name == shell::tests::model_monitor::workflow || $name == shell::tests::developer_tools::workflow ]]; then
+    if [[ $name == shell::tests::agent_center::workflow || $name == shell::tests::agent_center::project_search::workflow || $name == shell::tests::model_monitor::workflow || $name == shell::tests::reports::workflow || $name == shell::tests::developer_tools::workflow ]]; then
         # Every run has its own model journal, even in a multi-case batch.
         if [[ -d /case/fixture/model ]]; then mv /case/fixture/model "/case/fixture/model-$name-previous"; fi
         python3 /case/bin/model.py &
@@ -195,7 +195,7 @@ for name in "${names[@]}"; do
     compositor_env=()
     if [[ $ASTER_TEST_COMPOSITOR == cosmic && ( $name == shell::tests::settings::desktop_effect_preferences* ||
           $name == shell::tests::reopen::* || $name == tasks::tests::projects::* ||
-          $name == shell::tests::overview::project_window_overview || $name == shell::tests::overview::project_windows_compact || $name == shell::tests::overview::window_overview_clients ) ]]; then
+          $name == shell::tests::overview::project_window_overview || $name == shell::tests::canvas::canvas_live_window_moves || $name == shell::tests::carousel_panel::carousel_desktop_input || $name == shell::tests::overview::project_windows_compact || $name == shell::tests::overview::window_overview_clients ) ]]; then
         directory=$(mktemp -d "$XDG_RUNTIME_DIR/compositor.XXXXXXXX")
         if [[ $name == shell::tests::reopen::disconnected_display ]]; then
             # Simulate a window saved on a monitor that has been unplugged.
