@@ -33,23 +33,6 @@ impl Folder {
 }
 
 impl Plan {
-    /// Keep launch details in memory for the duration of a review only.
-    /// Changing a launcher override or the program it invokes expires it.
-    fn identity(app: &App) -> Option<serde_json::Value> {
-        let info = app.info.downcast_ref::<gio::DesktopAppInfo>()?;
-        serde_json::to_value((
-            info.filename(),
-            info.display_name().to_string(),
-            info.commandline(),
-            info.boolean("DBusActivatable"),
-            info.boolean("Terminal"),
-            info.supports_files(),
-            info.supports_uris(),
-            info.string("Path").map(|s| s.to_string()),
-        ))
-        .ok()
-    }
-
     fn review(project: &Project, set: &LaunchSet) -> Option<Self> {
         if set.apps.is_empty() || project.archived || project.check_folder().is_err() {
             return None;
@@ -64,7 +47,7 @@ impl Plan {
             {
                 return None;
             }
-            details.push(Self::identity(&app)?);
+            details.push(super::launcher_identity(&app.info)?);
             recipients.push((shortcut.clone(), app));
         }
         let folder = if set.apps.iter().any(|shortcut| shortcut.folder) {
@@ -186,7 +169,10 @@ impl Apps {
         let approved = plan.fingerprint;
         enable.connect_clicked(clone!(@weak self as view => move |button| {
             if !button.is_mapped() || view.current().is_none() { return; }
-            let current = LaunchSet::load(&view.project);
+            let Some(current) = LaunchSet::load(&view.project) else {
+                view.reload();
+                return;
+            };
             if set == current && Plan::review(&view.project, &current)
                 .is_some_and(|plan| plan.fingerprint == approved)
             {
@@ -228,7 +214,9 @@ impl Shell {
     fn queue_project_apps(self: &Rc<Self>, startup_ids: &BTreeSet<String>) {
         let project = self.project();
         let revision = self.workspace_revision.get();
-        let set = LaunchSet::load(&project);
+        let Some(set) = LaunchSet::load(&project) else {
+            return;
+        };
         let Some(approved) = set.reopen.clone() else {
             return;
         };
@@ -240,7 +228,7 @@ impl Shell {
         glib::idle_add_local(
             clone!(@weak self as shell => @default-return ControlFlow::Break, move || {
                 if session::recovery() || shell.workspace_revision.get() != revision
-                    || shell.project().id != project.id || LaunchSet::load(&project) != set
+                    || shell.project().id != project.id || LaunchSet::load(&project).as_ref() != Some(&set)
                 {
                     return ControlFlow::Break;
                 }
@@ -264,7 +252,7 @@ impl Shell {
                 let Some((shortcut, reviewed)) = queue.find(|(shortcut, _)| skip.insert(shortcut.desktop_id.clone()))
                     else { return ControlFlow::Break };
                 let Some(app) = App::installed(&shortcut.desktop_id)
-                    .filter(|app| Plan::identity(app) == Plan::identity(&reviewed)
+                    .filter(|app| super::matches_launcher(&reviewed.info, &app.info)
                         && project.check_folder().is_ok()
                         && folder.is_none_or(|approved| Folder::identity(&project) == Some(approved)))
                     else {
