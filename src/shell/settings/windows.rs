@@ -12,7 +12,7 @@ pub(super) use mouse::Mouse;
 #[path = "../../../compositor/src/protocol.rs"]
 mod protocol;
 pub(in crate::shell) use protocol::DisplayTiming;
-pub(crate) use protocol::FrameStats;
+pub(crate) use protocol::{valid_layout, FrameStats, Slot};
 #[cfg(test)]
 #[path = "../../../compositor/src/performance.rs"]
 mod performance;
@@ -28,6 +28,37 @@ pub(in crate::shell::settings) mod zones;
 
 pub(crate) fn frame_probe(id: u64, finish: bool) -> Option<FrameStats> {
     Endpoint::current()?.frame_probe(id, finish)
+}
+
+/// These requests share the existing compositor lease. No titles or
+/// live surface identifiers are retained by Desktop Time Machine.
+pub(in crate::shell) fn can_arrange() -> bool {
+    Endpoint::current().is_some()
+}
+
+pub(in crate::shell) fn positions(done: impl FnOnce(Option<Vec<Slot>>) + 'static) {
+    let Some(endpoint) = Endpoint::current() else {
+        return done(None);
+    };
+    endpoint.request(Request::Inventory, move |reply| {
+        done(match reply {
+            Reply::Windows(windows) => Some(windows.into_iter().map(|w| w.slot).collect()),
+            _ => None,
+        })
+    });
+}
+
+pub(in crate::shell) fn arrange(slots: Vec<Slot>, done: impl FnOnce(Option<usize>) + 'static) {
+    let Some(endpoint) = Endpoint::current().filter(|_| valid_layout(&slots)) else {
+        return done(None);
+    };
+    let count = slots.len();
+    endpoint.request(Request::Restore(slots), move |reply| {
+        done(match reply {
+            Reply::Moved(moved) if moved <= count => Some(moved),
+            _ => None,
+        });
+    });
 }
 
 pub(in crate::shell) struct DisplayLocked;
@@ -237,6 +268,37 @@ pub(super) fn window_renderer(done: impl FnOnce(String) + 'static) {
     }
 }
 
+/// A reported GL name can be a translated or software implementation.
+/// Only the KMS backend identifies the renderer driving the actual desktop.
+/// The switcher also verifies the EGL device on its own context.
+#[derive(Debug, PartialEq)]
+pub(in crate::shell) enum Device {
+    Drm(String),
+    Software,
+    Unknown,
+}
+
+fn device(reply: Reply) -> Device {
+    match reply {
+        Reply::DesktopAcceleration(DesktopAcceleration::HardwareDrmNode(node))
+            if crate::svg::carousel_gpu::valid_node(&node) =>
+        {
+            Device::Drm(node)
+        }
+        Reply::DesktopAcceleration(DesktopAcceleration::Software) => Device::Software,
+        _ => Device::Unknown,
+    }
+}
+
+pub(in crate::shell) fn carousel_device(done: impl FnOnce(Device) + 'static) {
+    let Some(endpoint) = Endpoint::current() else {
+        return done(Device::Unknown);
+    };
+    endpoint.request(Request::DesktopAcceleration, move |reply| {
+        done(device(reply));
+    });
+}
+
 fn renderer_name(reply: Reply) -> String {
     match reply {
         Reply::WindowRenderer(WindowRenderer::OpenGlEs(name)) if valid_id(&name) => {
@@ -289,6 +351,23 @@ fn entry(title: &str, name: &str, length: i32) -> gtk::Entry {
     input.set_max_length(length);
     input.set_width_chars(12);
     input.set_placeholder_text(Some(tr(title)));
+    // A newly selected tab can receive focus before its entries have a
+    // useful allocation. GTK then scrolls to the old 1×1 rectangle. Use
+    // the updated viewport range and leave any subsequent focus alone.
+    input.connect_size_allocate(|entry, rect| {
+        if !entry.is_focus() || rect.height() <= 1 || rect.width() <= 1 {
+            return;
+        }
+        glib::idle_add_local_once(glib::clone!(@weak entry => move || {
+            if !entry.is_mapped() || !entry.is_focus() { return; }
+            let Some(scroll) = entry.ancestor(gtk::ScrolledWindow::static_type())
+                .and_downcast::<gtk::ScrolledWindow>() else { return; };
+            let Some((_, y)) = entry.translate_coordinates(&scroll, 0, 0) else { return; };
+            let adjustment = scroll.vadjustment();
+            let top = adjustment.value() + f64::from(y);
+            adjustment.clamp_page(top, top + f64::from(entry.allocated_height()).min(adjustment.page_size()));
+        }));
+    });
     if let Some(a) = input.accessible() {
         a.set_name(tr(title));
     }
@@ -756,6 +835,56 @@ impl Controls {
 #[cfg(test)]
 mod renderer_tests {
     use super::*;
+
+    #[test]
+    fn carousel_requires_a_typed_kms_reply_with_a_valid_node() {
+        assert_eq!(
+            serde_json::to_string(&Request::DesktopAcceleration).unwrap(),
+            r#""desktop_acceleration""#
+        );
+        let classify = |value| {
+            let packet = serde_json::to_vec(&Reply::DesktopAcceleration(value)).unwrap();
+            device(serde_json::from_slice(&packet).unwrap())
+        };
+        assert_eq!(
+            classify(DesktopAcceleration::HardwareDrmNode("renderD129".into())),
+            Device::Drm("renderD129".into())
+        );
+        assert_eq!(classify(DesktopAcceleration::Software), Device::Software);
+        for name in ["../card0", "NVIDIA", "llvmpipe", "/dev/dri/renderD128"] {
+            assert_eq!(
+                classify(DesktopAcceleration::HardwareDrmNode(name.into())),
+                Device::Unknown
+            );
+        }
+        assert_eq!(device(Reply::Unavailable), Device::Unknown);
+        assert_eq!(device(Reply::DisplayLocked), Device::Unknown);
+    }
+
+    #[test]
+    fn descriptive_renderer_replies_from_legacy_peers_never_authorize_3d() {
+        // Older compositors report the boot DRM node even if one of the
+        // actual outputs uses software. Preserve the label for diagnostics.
+        let legacy = r#"{"window_renderer":{"primary_drm_node":"renderD128"}}"#;
+        assert_eq!(
+            device(serde_json::from_str(legacy).unwrap()),
+            Device::Unknown
+        );
+        assert_eq!(
+            renderer_name(serde_json::from_str(legacy).unwrap()),
+            "Primary Graphics Device · renderD128"
+        );
+        for name in ["Mesa Intel", "NVIDIA", "llvmpipe", "renderD128"] {
+            assert_eq!(
+                device(Reply::WindowRenderer(WindowRenderer::OpenGlEs(name.into()))),
+                Device::Unknown
+            );
+        }
+        assert_eq!(
+            device(Reply::WindowRenderer(WindowRenderer::Software)),
+            Device::Unknown
+        );
+    }
 
     #[test]
     fn renderer_reply_preserves_the_driver_without_guessing_hardware() {
