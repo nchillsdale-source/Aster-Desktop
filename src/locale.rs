@@ -1,6 +1,7 @@
 //! Language and calendar preferences for this Aster profile. None of these
 //! settings change the process locale, system timezone or a child environment.
 mod adaptive_sync;
+mod advanced_search;
 mod appimage;
 mod calculator;
 mod capture;
@@ -12,10 +13,12 @@ mod extract;
 mod gaming;
 mod history;
 mod launcher;
+mod project_windows;
 mod scenes;
 mod settings_forms;
 mod spanish;
 mod startup_apps;
+mod startup_insights;
 mod studio;
 mod transitions;
 mod tray;
@@ -35,6 +38,7 @@ use std::{
 fn additional_spanish(text: &str) -> &str {
     for lookup in [
         adaptive_sync::tr,
+        advanced_search::tr,
         appimage::tr,
         calculator::tr,
         capture::tr,
@@ -44,9 +48,11 @@ fn additional_spanish(text: &str) -> &str {
         gaming::tr,
         history::tr,
         launcher::tr,
+        project_windows::tr,
         scenes::tr,
         settings_forms::tr,
         startup_apps::tr,
+        startup_insights::tr,
         studio::tr,
         decorations::tr,
         transitions::tr,
