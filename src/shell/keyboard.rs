@@ -1,8 +1,30 @@
 //! A searchable reference shared by Aster Settings and the keyboard tray
-//! button. This view only filters display rows. It never invokes a binding
-//! or reserves a system key while the user is typing.
+//! button. Only Settings can change the destination of Super+A. Searching
+//! never invokes a binding or reserves a system key.
 use super::*;
 use crate::locale::tr;
+use serde::{Deserialize, Serialize};
+
+/// Keep the preferred launcher independent of the workspace's Start layout.
+/// Profiles without a choice use the full palette without a migration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SuperA {
+    #[default]
+    Palette,
+    Quick,
+}
+
+impl SuperA {
+    const OPTIONS: [Self; 2] = [Self::Palette, Self::Quick];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Palette => "Command Palette",
+            Self::Quick => "Quick Launcher",
+        }
+    }
+}
 
 type Section = (&'static str, &'static [(&'static str, &'static str)]);
 
@@ -20,6 +42,7 @@ const LOGIN: Section = (
 const APPLICATIONS: Section = (
     "Application Windows",
     &[
+        ("Move Window in Overview", "Ctrl+M"),
         ("Next Window", "Alt+Tab"),
         ("Previous Window", "Alt+Shift+Tab"),
         ("Move Left", "Super+Shift+←"),
@@ -46,8 +69,8 @@ const GROUPS: &[Section] = &[
         &[
             ("Desktop Menu", "Shift+F10  /  Menu"),
             ("Window Overview", "Super+Tab"),
-            ("Quick Launcher", "Super+A  /  Ctrl+Space"),
-            ("Command Palette", "Ctrl+Shift+P  /  Super+Shift+P"),
+            (SuperA::Palette.label(), "Ctrl+Shift+P  /  Super+Shift+P"),
+            (SuperA::Quick.label(), "Ctrl+Space"),
             ("Gaming Mode", "Super+Shift+G"),
             ("Performance Overlay", "Super+Shift+O"),
             ("Lumen Files", "Super+E  /  Ctrl+Alt+E"),
@@ -97,6 +120,10 @@ const GROUPS: &[Section] = &[
             ("Change Category", "Ctrl+Tab  /  Ctrl+Shift+Tab"),
             ("Open Selection", "Enter"),
             ("Draft an Agent Task", "Ctrl+Enter"),
+            ("Search Files", "Ctrl+F"),
+            ("Advanced File Search", "Ctrl+G"),
+            ("Show in Folder", "Shift+Enter"),
+            ("Refresh File Index", "F5"),
         ],
     ),
     (
@@ -124,6 +151,7 @@ const GROUPS: &[Section] = &[
             ("New File", "Ctrl+Shift+F"),
             ("Edit Location", "Ctrl+L"),
             ("Search Files", "Ctrl+F"),
+            ("Advanced File Search", "Ctrl+G"),
             ("Back or Forward", "Alt+←  /  Alt+→"),
             ("Parent Folder", "Alt+↑  /  Backspace"),
             ("Home Folder", "Alt+Home"),
@@ -246,6 +274,48 @@ impl Index {
 }
 
 impl Shell {
+    /// Both the compositor action and the windowed preview follow this choice.
+    pub(crate) fn toggle_super_a(self: &Rc<Self>) {
+        self.toggle(match self.super_a.get() {
+            SuperA::Palette => Page::Palette,
+            SuperA::Quick => Page::Quick,
+        });
+    }
+
+    fn super_a_picker(self: &Rc<Self>, input: &gtk::SearchEntry) -> gtk::Box {
+        let row = ui::hbox(12);
+        let label = tr("Super+A opens");
+        let choice = gtk::ComboBoxText::new();
+        choice.set_widget_name("shortcut-super-a");
+        ui::accessible_name(&choice, label);
+        ui::preferences::scroll_page_first(&choice);
+        for target in SuperA::OPTIONS {
+            choice.append_text(tr(target.label()));
+        }
+        choice.set_active(Some(self.super_a.get() as u32));
+        choice.connect_changed(glib::clone!(@weak self as shell, @weak input => move |choice| {
+            if !shell.in_front(choice) || !choice.is_sensitive() {
+                return;
+            }
+            let Some(&new) = choice.active().and_then(|i| SuperA::OPTIONS.get(i as usize)) else { return; };
+            let old = shell.super_a.get();
+            if old == new {
+                return;
+            }
+            if crate::config::save("super-a", &new).is_err() {
+                choice.set_active(Some(old as u32));
+                shell.message(tr("Could not save this choice. Check that your profile is writable."));
+                return;
+            }
+            shell.super_a.set(new);
+            // Refresh the binding and the matches even for a live Win+A query.
+            input.emit_by_name::<()>("changed", &[]);
+        }));
+        row.add(&ui::label(label, "pref-caption"));
+        row.pack_start(&choice, true, true, 0);
+        row
+    }
+
     pub(super) fn active_shortcut_search(&self) -> Option<gtk::SearchEntry> {
         let standalone = self.active_page() == Some(Page::Keys);
         self.shortcut_search[usize::from(standalone)].upgrade()
@@ -313,6 +383,7 @@ impl Shell {
             root.add(&header);
             root.add(&input);
         } else {
+            root.add(&self.super_a_picker(&input));
             header.pack_start(&input, true, true, 0);
             header.add(&action);
             root.add(&header);
@@ -352,16 +423,45 @@ impl Shell {
                 let action = ui::label(label, "shortcut-label");
                 action.set_ellipsize(pango::EllipsizeMode::End);
                 row.pack_start(&action, true, true, 0);
-                row.add(&ui::label(binding, "keycap"));
-                row.set_tooltip_text(Some(&format!("{heading} · {label} · {binding}")));
-                section.add(&row);
                 // A shortcut from the English guide still finds its local
                 // label. The actual binding is always indexed separately.
                 let mut terms = format!("{group} {name}");
                 if heading != group || label != name {
                     terms.push_str(&format!(" {heading} {label}"));
                 }
-                entries.push((row, Index::new(&terms, binding)));
+                let keys = ui::label(binding, "keycap");
+                row.add(&keys);
+                row.set_tooltip_text(Some(&format!("{heading} · {label} · {binding}")));
+                // Include Super+A in both the visible keycap and the search
+                // terms of just the selected action, including in the tray.
+                let extra = SuperA::OPTIONS
+                    .into_iter()
+                    .find(|t| t.label() == name)
+                    .map(|target| {
+                        let extended = if target == SuperA::Palette
+                            && crate::accessibility::reading_width(410) < 380
+                        {
+                            format!("Super+A\n{binding}")
+                        } else {
+                            format!("Super+A  /  {binding}")
+                        };
+                        keys.set_justify(gtk::Justification::Right);
+                        let update = move |row: &gtk::Box, selected: SuperA| {
+                            let active = selected == target;
+                            let text = if active { extended.as_str() } else { binding };
+                            if keys.text().as_str() != text {
+                                keys.set_text(text);
+                                row.set_tooltip_text(Some(&format!(
+                                    "{heading} · {label} · {text}"
+                                )));
+                            }
+                            active
+                        };
+                        update(&row, self.super_a.get());
+                        (update, Index::new(&terms, "Super+A"))
+                    });
+                section.add(&row);
+                entries.push((row, Index::new(&terms, binding), extra));
             }
             body.add(&section);
             sections.push((section, entries));
@@ -375,15 +475,18 @@ impl Shell {
         empty.set_no_show_all(true);
         body.add(&empty);
         let adjustment = scroll.vadjustment();
-        input.connect_changed(move |field| {
+        input.connect_changed(glib::clone!(@weak self as shell => move |field| {
             let text = field.text();
             let query = tokens(&text);
             let exact = exact_query(&text);
             let mut found = false;
             for (section, rows) in &sections {
                 let mut matched = false;
-                for (row, index) in rows {
-                    let show = index.matches(&query, exact);
+                for (row, index, extra) in rows {
+                    let active_match = extra.as_ref().is_some_and(|(update, super_a)| {
+                        update(row, shell.super_a.get()) && super_a.matches(&query, exact)
+                    });
+                    let show = active_match || index.matches(&query, exact);
                     row.set_no_show_all(!show);
                     row.set_visible(show);
                     matched |= show;
@@ -394,7 +497,7 @@ impl Shell {
             }
             empty.set_visible(!found);
             adjustment.set_value(adjustment.lower());
-        });
+        }));
         root.pack_start(&scroll, true, true, 0);
         let detail = ui::paragraph(
             tr(if crate::session::standalone() {
