@@ -11,6 +11,7 @@ pub(super) enum Tool {
     MoveAcross,
     OpenAcross,
     Shelf,
+    Transfers,
     Add,
     Tags,
     Tagged,
@@ -34,6 +35,7 @@ impl Tool {
             OpenAcross => "Open in Other Pane",
             Add => "Add to Shelf",
             Shelf => "File Shelf…",
+            Transfers => "Transfer Manager",
             Tags => "Color Tag…",
             Tagged => "Tagged Items…",
             Batch => "Batch Rename…",
@@ -54,6 +56,7 @@ impl Tool {
             MoveAcross => "go-next-symbolic",
             Add => "list-add-symbolic",
             Shelf => "edit-paste-symbolic",
+            Transfers => "folder-download-symbolic",
             Tags | Tagged => "user-bookmarks-symbolic",
             Batch => "document-edit-symbolic",
             Archive => "package-x-generic-symbolic",
@@ -73,6 +76,7 @@ impl Tool {
             MoveAcross => "move-across",
             Add => "add",
             Shelf => "shelf",
+            Transfers => "transfers",
             Tags => "tags",
             Tagged => "tagged",
             Batch => "batch",
@@ -144,6 +148,14 @@ impl Browser {
         if self.closed.get() || !self.view.root.get_visible() {
             return;
         }
+        if matches!(tool, Transfers) {
+            let app = self
+                .window
+                .upgrade()
+                .and_then(|window| window.application());
+            transfers::present(app.as_ref(), false);
+            return;
+        }
         if matches!(tool, Split) {
             self.toggle_split();
             return;
@@ -191,7 +203,7 @@ impl Browser {
             Checksums => inspect::checksum(self, paths),
             Usage => inspect::usage(self, folder.unwrap_or_else(|| self.folder())),
             Duplicates => inspect::duplicates(self, folder.unwrap_or_else(|| self.folder())),
-            Split | Switch | Tagged | Server => {}
+            Split | Switch | Tagged | Server | Transfers => {}
         }
     }
 
@@ -213,12 +225,12 @@ impl Browser {
         use Tool::*;
         let selected = !paths.is_empty() && !self.trash();
         match tool {
-            Server | Tagged | Split => true,
+            Server | Tagged | Split | Transfers => true,
             Switch => self.is_split(),
             CopyAcross | MoveAcross => {
                 selected
                     && self.is_split()
-                    && !self.operations.busy()
+                    && self.operations.accepts_transfer()
                     && self.peer().is_some_and(|p| {
                         if p.trash()
                             || p.listing.borrow().folder_stamp.is_none()
@@ -283,7 +295,7 @@ impl Browser {
                 tool.icon(),
                 &text,
                 glib::clone!(@weak self as browser, @strong paths, @strong guard => move || {
-                    if guard.valid(&browser, &paths, matches!(tool, CopyAcross | MoveAcross)) {
+                    if tool==Transfers || guard.valid(&browser, &paths, matches!(tool, CopyAcross | MoveAcross)) {
                         browser.tool_selection(tool, (*paths).clone());
                     }
                 }),
@@ -305,6 +317,7 @@ impl Browser {
             add(CopyAcross);
             add(MoveAcross);
         }
+        add(Transfers);
         add(Shelf);
         add(Tagged);
         add(Server);
