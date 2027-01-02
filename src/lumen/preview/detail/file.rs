@@ -22,6 +22,8 @@ use std::{
 
 const CHANGED: &str = "The original changed. Reopen it or use Save As to keep your edits.";
 const WRITE: &str = "Could not save the image. Check the folder permissions and free space.";
+const REDIRECTED: &str =
+    "Choose a real folder in Save As. Aster cannot save images through shortcuts.";
 const COPY: &str = "This file cannot be replaced safely. Use Save As to create a copy.";
 const FORMAT: &str = "Use a .png, .jpg or .jpeg filename.";
 const EXISTS: &str = "That name is already in use. Choose another name.";
@@ -140,6 +142,17 @@ struct Staged {
 }
 
 impl Staged {
+    // The creation mode is only a request on some filesystems. Verify
+    // before writing pixels and before publishing a newly saved copy.
+    fn private(&self) -> bool {
+        self.file.metadata().is_ok_and(|meta| {
+            meta.is_file()
+                && meta.uid() == rust_uid()
+                && meta.mode() & 0o077 == 0
+                && meta.nlink() == 1
+        })
+    }
+
     // A file manager or sync client may move the temporary entry too.
     // Never publish or clean up a namesake that replaced our open file.
     fn matches(&self) -> bool {
@@ -208,7 +221,11 @@ fn ensure_capture_folder(folder: &Path) -> Result<()> {
         })?;
         // O_PATH with O_NOFOLLOW can return a descriptor for the link
         // itself. Confirm the next component really is a directory.
-        if !parent.metadata().map_err(|_| WRITE)?.is_dir() {
+        let meta = parent.metadata().map_err(|_| WRITE)?;
+        if meta.is_symlink() {
+            return Err(REDIRECTED);
+        }
+        if !meta.is_dir() {
             return Err(WRITE);
         }
     }
@@ -251,6 +268,9 @@ fn publish(
     // pinned folder for all writes, even if the user moves it during encoding.
     let dir = inspect::pin(parent).map_err(|_| WRITE)?;
     let folder = dir.metadata().map_err(|_| WRITE)?;
+    if folder.is_symlink() {
+        return Err(REDIRECTED);
+    }
     if !folder.is_dir() {
         return Err(WRITE);
     }
@@ -274,6 +294,9 @@ fn publish(
         path: tmp,
         file: output,
     };
+    if !staging.private() {
+        return Err(WRITE);
+    }
     let output = &mut staging.file;
     output.write_all(&bytes).map_err(|_| WRITE)?;
     if let Some((mode, group)) = mode {
@@ -300,6 +323,7 @@ fn publish(
     if (folder.dev(), folder.ino()) != (current.dev(), current.ino())
         || token.stopped()
         || !staging.matches()
+        || replace.is_none() && !staging.private()
     {
         return Err(WRITE);
     }
@@ -329,6 +353,43 @@ mod tests {
     }
 
     #[test]
+    fn both_screenshot_formats_discard_the_covered_pixels_before_encoding() {
+        use super::super::plan::{Mark, Rect};
+        let dir = tempfile::tempdir().unwrap();
+        let source = image(255);
+        let mut data = [112, 54, 89, 255].repeat(24);
+        data[28..36].copy_from_slice(&[251, 201, 198, 255, 26, 29, 16, 255]);
+        let other = Image::new(decode::Pixels {
+            width: 6,
+            height: 4,
+            channels: 4,
+            data,
+        });
+        let mut plan = Plan::new(&source);
+        plan.mark(
+            Mark::Redact,
+            Rect {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            },
+        );
+        for (suffix, kind) in [("png", Format::Png), ("jpg", Format::Jpeg)] {
+            let save = |image, name| {
+                let path = dir.path().join(format!("{name}.{suffix}"));
+                save_capture(image, &plan, &path, false, &Cancel::default()).unwrap();
+                fs::read(path).unwrap()
+            };
+            assert_ne!(
+                encode(&source, kind).unwrap(),
+                encode(&other, kind).unwrap()
+            );
+            assert_eq!(save(&source, "a"), save(&other, "b"));
+        }
+    }
+
+    #[test]
     fn captures_only_create_new_private_files_and_refuse_redirected_destinations() {
         let dir = tempfile::tempdir().unwrap();
         let input = image(255);
@@ -355,10 +416,45 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"keep this one");
         let alias = dir.path().join("alias");
         symlink(dir.path(), &alias).unwrap();
-        assert!(save(&alias.join("elsewhere/shot.png"), true, &ok).is_err());
+        assert_eq!(
+            save(&alias.join("elsewhere/shot.png"), true, &ok),
+            Err(REDIRECTED)
+        );
+        assert_eq!(save(&alias.join("shot.png"), false, &ok), Err(REDIRECTED));
         assert!(!dir.path().join("elsewhere").exists());
         assert!(save(&dir.path().join("unsafe/../shot.png"), true, &ok).is_err());
         assert!(!dir.path().join("unsafe").exists());
+    }
+
+    #[test]
+    fn new_image_staging_requires_an_exclusive_private_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("image");
+        let file = File::create_new(&path).unwrap();
+        let staging = Staged {
+            path: path.clone(),
+            file,
+        };
+        staging
+            .file
+            .set_permissions(Permissions::from_mode(0o600))
+            .unwrap();
+        assert!(staging.private());
+        staging
+            .file
+            .set_permissions(Permissions::from_mode(0o640))
+            .unwrap();
+        assert!(!staging.private());
+        staging
+            .file
+            .set_permissions(Permissions::from_mode(0o600))
+            .unwrap();
+        let alias = dir.path().join("other");
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(!staging.private());
+        fs::remove_file(&alias).unwrap();
+        drop(staging);
+        assert!(!path.exists());
     }
 
     #[test]
