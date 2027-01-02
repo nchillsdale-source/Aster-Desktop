@@ -13,9 +13,12 @@ pub(super) enum Section {
     SnapZones,
     WindowTools,
     Effects,
+    Canvas,
     Compatibility,
     Updates,
     Displays,
+    DisplayProfiles,
+    AudioProfiles,
     Audio,
     Power,
     Graphics,
@@ -32,6 +35,7 @@ pub(super) enum Section {
     StartupInsights,
     FileSearch,
     Lumen,
+    Transfers,
     Terminal,
     Clipboard,
     ProjectApps,
@@ -40,9 +44,12 @@ pub(super) enum Section {
     Activity,
     AiTools,
     Help,
+    Support,
     System,
+    Presentation,
     Gaming,
     Session,
+    TimeMachine,
     Backups,
 }
 
@@ -105,6 +112,23 @@ pub(in crate::shell) struct Entry {
 use Section::*;
 
 impl Entry {
+    /// Keep search and navigation available. Hide pages with user-entered
+    /// names, previous activity, device identifiers or nearby networks.
+    /// Adding a page requires an explicit decision before it can be shared.
+    pub(in crate::shell) fn private_when_presenting(&self) -> bool {
+        match self.section {
+            ThemeStudio | Widgets | Wallpaper | LockScreen | Windows | WindowTools | SnapZones
+            | DisplayProfiles | Displays | Audio | AudioProfiles | Network | Bluetooth
+            | FileSearch | Workspace | ProjectApps | Mcp | Activity | AiTools | TimeMachine
+            | Backups | Support | System | StartupInsights | StartupApps | Canvas | Transfers => {
+                true
+            }
+            Panel | Start | Effects | Compatibility | Updates | Power | Graphics | Portals
+            | Mouse | Layouts | Keyboard | Accessibility | Language | DefaultApps | Lumen
+            | Terminal | Clipboard | Help | Presentation | Gaming | Session => false,
+        }
+    }
+
     /// Shorter labels keep the sidebar and index legible on a laptop.
     /// Search also recognizes them, including translated versions.
     pub(super) fn sidebar_label(&self) -> &'static str {
@@ -112,6 +136,7 @@ impl Entry {
             Windows => "Windows",
             Effects => "Effects",
             Compatibility => "Compatibility",
+            Support => "Reports",
             Updates => "Updates",
             _ => self.label,
         }
@@ -119,6 +144,12 @@ impl Entry {
 
     pub(super) fn index_summary(&self) -> &'static str {
         match self.section {
+            AudioProfiles => "Saved volume and outputs",
+            DisplayProfiles => "Named display setups",
+            Canvas => "Project desktops and windows",
+            Transfers => "File transfers and downloads",
+            TimeMachine => "Checkpoints and restores",
+            Presentation => "Hide private details",
             WindowTools => "Groups, tabs, pins and undo",
             Wallpaper => "Dynamic scenes by display",
             Help => "Guide and setup",
@@ -158,15 +189,24 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
     Entry { section: WindowTools, id: "window-tools", label: "Window Tools", group: 0, icon: "aster-window-tools",
         summary: "Window Groups, tabs, pins and Desktop Undo", scope: "Aster Session", effect: "Applies Immediately",
         terms: "window groups link move together minimize restore combine window tabs tabbed frame stack separate pin pinned always on top desktop undo last position resize group herramientas grupos pestañas de ventanas fijar siempre encima deshacer escritorio" },
+    Entry { section: Canvas, id: "canvas", label: "Aster Canvas", group: 0, icon: "aster-canvas",
+        summary: "Zoom out and move windows between projects", scope: "This Profile", effect: "Applies Immediately",
+        terms: "starting scale motion animation window titles title names include minimized inicial escala movimiento animación animacion título nombres incluir minimizadas project desktops workspaces zoom move drag window map overview super shift space card size titles minimized animate proyectos escritorios mover arrastrar ventanas vista general títulos minimizadas tamaño animar" },
     Entry { section: Effects, id: "effects", label: "Desktop Effects", group: 0, icon: "aster-effects",
         summary: "Wobbly windows, opacity and animations", scope: "This Profile", effect: "Applies Immediately",
-        terms: "workspace workspaces workspace transitions project switching switcher alt tab alt+tab alt+shift+tab window switching transition transitions animations animated espacios de trabajo proyectos cambio cambiar animación animacion transiciones alternar ventanas window renderer gpu opengl es cairo software rendering renderizador de ventanas window effects wobble wobbly windows strength damping bounce spring drag dragging and drop moving opacity transparency transparent minimize maximize restore restoring minimized unminimize zoom fade slide transition duration speed animations motion efectos de escritorio al ventanas gelatinosas elásticas elasticas arrastrar mover opacidad transparencia intensidad amortiguación amortiguacion rebote minimizar maximizar restaurar minimizadas fundido deslizar duración duracion animaciones" },
+        terms: "3d alt-tab classic alt-tab 3d carousel classic gpu hardware acceleration 3d alt+tab carrusel clásico clasico aceleración hardware tarjetas @live window previews @thumbnails @window contents @icons only @icon only @vista previa @vistas previas de ventanas en directo en vivo @miniaturas @contenido @iconos solo alt tab previews carousel previews alt tab thumbnails live alt tab previews vistas previas del carrusel @canvas workspace workspaces workspace transitions project switching switcher alt tab alt+tab alt+shift+tab window switching transition transitions animations animated espacios de trabajo proyectos cambio cambiar animación animacion transiciones alternar ventanas window renderer gpu opengl es cairo software rendering renderizador de ventanas window effects wobble wobbly windows strength damping bounce spring drag dragging and drop moving opacity transparency transparent minimize maximize restore restoring minimized unminimize zoom fade slide transition duration speed animations motion efectos de escritorio al ventanas gelatinosas elásticas elasticas arrastrar mover opacidad transparencia intensidad amortiguación amortiguacion rebote minimizar maximizar restaurar minimizadas fundido deslizar duración duracion animaciones" },
     Entry { section: Displays, id: "displays", label: "Displays", group: 1, icon: "aster-displays",
         summary: "Layout, scale, color and HDR", scope: "Aster Session", effect: "Try Before Keeping",
         terms: "monitor display layout output arrangement fractional scale resolution rotation rotate orientation orientación rotación rotacion girar pantalla escala resolución resolucion frecuencia refresh hz primary vrr variable refresh rate adaptive sync adaptivesync freesync g sync gsync display flicker flickering screen static parpadeo interferencias frecuencia de actualización variable sincronización adaptativa color profile color profiles colour profile colour profiles icc icm srgb color intensity brightness accuracy calibrate calibration hdr hdr10 high dynamic range hdr calibration peak brightness paper white sdr nits luminance gamut pq fullscreen tearing screen tearing @x11 scaling @legacy scaling @xwayland scaling dpi custom scaling exact scale escala exacta display brightness brightness slider software dimming monitor settings perfil de color perfiles de color brillo intensidad srgb precisión precision calibración calibracion calibrar hdr alto rango dinámico dinamico blanco sdr luminancia desgarro de pantalla pantalla completa escalado @x11 aplicaciones antiguas" },
+    Entry { section: DisplayProfiles, id: "display-profiles", label: "Display Profiles", group: 1, icon: "aster-display-profiles",
+        summary: "Save and try named display setups", scope: "Aster Login", effect: "Try Before Keeping",
+        terms: "display profiles monitor presets saved combinations gaming productivity movie night hdr refresh rate brightness scaling profiles layout ctrl alt d perfiles de pantalla ajustes guardados juegos productividad cine" },
     Entry { section: Audio, id: "audio", label: "Sound", group: 1, icon: "aster-speaker",
         summary: "App Mixer, speakers and microphone", scope: "This Computer", effect: "",
-        terms: "audio output input speaker headphones microphone volume default mute unmute per app apps application applications mixer playback device routing move sound browser game music stream mezclador volumen aplicación aplicaciones apps salida audio silenciar reproducción auriculares altavoces" },
+        terms: "audio output input speaker headphones microphone volume default mute unmute per app volume per app apps application applications mixer playback device routing move sound browser game music stream mezclador volumen aplicación aplicaciones apps salida audio silenciar reproducción auriculares altavoces" },
+    Entry { section: AudioProfiles, id: "audio-profiles", label: "Audio Profiles", group: 1, icon: "aster-mixer",
+        summary: "Remember app volume and restore outputs on reconnect", scope: "This Computer", effect: "",
+        terms: "remember restore app volume reconnect device output routing headphones speakers ctrl alt u auriculares perfiles de audio sonido recordar restaurar reconectar salida volumen" },
     Entry { section: Power, id: "power", label: "Power & Battery", group: 1, icon: "aster-battery",
         summary: "Battery, brightness and power mode", scope: "This Computer", effect: "",
         terms: "brightness battery power charge energy performance profiles backlight" },
@@ -181,7 +221,7 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         terms: "bluetooth pair nearby wireless connect headphones devices" },
     Entry { section: Portals, id: "portals", label: "Screen Sharing", group: 2, icon: "aster-share",
         summary: "Screenshots, video recording and sharing", scope: "Aster Session", effect: "",
-        terms: "screen share cast capture picture in picture pip floating view float live video area imagen en imagen vista flotante screenshot screenshots print screen printscreen snip area window region draw annotate markup mark up pen arrow rectangle crop record video recording recorder screencast screencasts webm recording quality video quality smaller file balanced high detail compression bitrate output resolution recording scale 100% 75% 50% fps frame rate 15 24 30 60 fps 60fps calidad de grabación calidad de grabacion calidad de vídeo calidad de video escala de grabación resolución resolucion fotogramas por segundo compresión compresion tamaño detalle pointer mouse cursor timer delay permission privacy portal wayland pipewire captura capturas pantalla imprimir grabar grabación grabacion vídeo video dibujar recortar anotar lápiz lapiz puntero cursor retardo" },
+        terms: "screen share cast capture aster studio screenshot editor highlight highlighter marker permanent redact redaction extract text offline ocr recognition tesseract language privacy video edit trim clip cut gif export microphone mic desktop system sound audio hardware encoder acceleration gpu nvenc va-api vaapi instant replay buffer recorte recortar grabación micrófono microfono sonido audio escritorio aceleración aceleracion repetición repeticion instantánea instantanea grabar exportar gif resaltar censurar ocultar texto reconocer idioma reconocimiento picture in picture pip floating view float live video area imagen en imagen vista flotante screenshot screenshots print screen printscreen snip area window region draw annotate markup mark up pen arrow rectangle crop record video recording recorder screencast screencasts webm recording quality video quality smaller file balanced high detail compression bitrate output resolution recording scale 100% 75% 50% fps frame rate 15 24 30 60 fps 60fps calidad de grabación calidad de grabacion calidad de vídeo calidad de video escala de grabación resolución resolucion fotogramas por segundo compresión compresion tamaño detalle pointer mouse cursor timer delay permission privacy portal wayland pipewire captura capturas pantalla imprimir grabar grabación grabacion vídeo video dibujar recortar anotar lápiz lapiz puntero cursor retardo @review @color @read text @prefer @encoding @revisión @revision @resaltado @extraer @leer @del @sin @conexión @conexion @codificación @codificacion @preferir @por @y" },
     Entry { section: Mouse, id: "mouse", label: "Mouse", group: 3, icon: "aster-mouse",
         summary: "Pointer speed, buttons and scrolling", scope: "Aster Session", effect: "",
         terms: "mouse mice pointer cursor movement speed sensitivity acceleration accelerate adaptive flat smoothing smooth jitter swap buttons primary secondary left right handed click reverse natural scrolling scroll wheel trackball ratón raton puntero velocidad aceleración aceleracion sensibilidad suavizado invertir intercambiar botones derecho izquierdo zurdo clic desplazamiento rueda" },
@@ -209,6 +249,9 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
     Entry { section: FileSearch, id: "file-search", label: "File Search", group: 4, icon: "aster-file-search",
         summary: "Local files and external drives", scope: "This Profile", effect: "Applies Immediately",
         terms: "file search index refresh clear rebuild cache find files folders filename path command palette win super a ctrl f all results enabled hidden home only local system computer mounted removable usb ssd external hard drive drives disk f5 búsqueda buscar archivos nombres carpetas ruta paleta de comandos índice actualizar borrar reconstruir caché ocultos personal locales sistema unidades montadas discos externos disco duro externo advanced file search filters modified date time today yesterday this week file type size minimum maximum project drive saved searches @lumen ctrl g búsqueda avanzada filtros fecha modificación tipo tamaño mínimo máximo proyecto unidad búsquedas guardadas" },
+    Entry { section: Transfers, id: "transfers", label: "Transfer Manager", group: 4, icon: "aster-transfers",
+        summary: "File transfers and browser downloads", scope: "This Profile", effect: "Applies Immediately",
+        terms: "transfers file tools @lumen copy queue simultaneous concurrent concurrency pause resume retry move folder progress speed bandwidth limit conflict compare replace skip rename history verification verify recovery interruptions notify notifications external usb mounted shares drives browser downloads web extension firefox brave origin brave downloads google chrome chromium ctrl j super shift j gestor de transferencias archivos descargas del navegador extensión copiar mover simultáneas cola pausar reanudar velocidad límite ancho de banda historial verificación verificar recuperar avisos notificaciones" },
     Entry { section: Lumen, id: "lumen", label: "Lumen", group: 4, icon: "aster-files",
         summary: "Thumbnails, folder sizes, views and tools", scope: "This Profile", effect: "",
         terms: "show folder sizes size folders hide enable disable turn on off automatic counting activar desactivar ocultar cache cached totals remember folder view views layout per folder default saved memory recordar vista de cada carpeta predeterminada caché tamaños guardar directory directories calculate recursive subfolders contents hidden files tamaño tamaños tamano tamanos carpetas carpeta subcarpetas calcular contenido ocultos drag to select files multiple selection rectangle box marquee rubber band arrastrar seleccionar selección múltiple archivos motion photo ultra hdr gain map still photo fotos con movimiento foto fija image editing edit draw on drawing pen brush markup annotate crop flip rotate save as jpeg jpg png photos editor edición de imágenes editar dibujar pincel lápiz recortar girar voltear guardar como drive drives space remaining free available total capacity usage mounted volume volumes disk storage espacio libre disponible restante capacidad disco unidades almacenamiento places devices sidebar side bar left column panel width resize divider splitter f9 shift drag bookmarks favorites barra lateral lugares dispositivos ancho columna izquierda cambiar tamaño ajustar separador marcadores favoritos appimage appimages .appimage .appimages app image run review portable executable ejecutar aplicaciones portátiles revisar permisos view views layout details compact tiles gallery icon size spacing density zoom vista detalles mosaicos galería tamaño espaciado show file thumbnails icons preview images photos videos audio album covers music portadas álbumes albumes música musica pdf grid list file browser manager tools split view switch dual pane panes folder copy move archive archives browse extraction extract zip tar batch bulk rename renaming live preview find finder duplicate duplicates disk usage space visualization storage color tags tag tagged items checksums checksum hash sha256 sha512 sha 256 512 network shares connect to server remote storage locations smb sftp webdav file shelf f2 f3 f6 f8 herramientas archivos vista dividida paneles extraer comprimidos lote renombrar duplicados uso espacio disco etiquetas color sumas verificación verificacion red compartidos servidor remoto estante mostrar miniaturas de archivos iconos vista previa imágenes imagenes fotos vídeos videos cuadrícula cuadricula lista explorador" },
@@ -226,7 +269,7 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         terms: "application launch workspace windows assign shortcuts folder set project windows hide other projects switch projects show shared windows every workspace move between projects remember focus ctrl m reopen project apps login overview reopen at sign in review apps hide inactive project windows hide windows from other projects show all windows share all windows move to project shared dialogs restore focus return to the last focused window ventanas de proyecto ocultar ventanas de otros proyectos mostrar todas las ventanas compartir todas las ventanas mover diálogos restaurar foco volver a la última ventana activa asignar todos los espacios cambiar enfoque reabrir al iniciar sesión revisar aplicaciones vista general" },
     Entry { section: Workspace, id: "workspace", label: "Workspace & AI", group: 5, icon: "aster-privacy",
         summary: "Workspace name and AI permissions", scope: "This Workspace", effect: "Save to Apply",
-        terms: "search project files literal lines excerpt match case buscar archivos permisos permissions projects folders names file previews edits commands access privacy ollama local ai external clients agent center assistant chat history codex claude gemini antigravity context window length limit tokens 8k 16k 32k 8192 16384 32768 num ctx server default contexto de ventana tamaño longitud límite limite valor del servidor" },
+        terms: "search project files literal lines excerpt match case buscar archivos permisos permissions projects folders names file previews edits commands access privacy ollama local ai external clients agent center assistant chat history codex claude gemini antigravity context window length limit tokens quick reference guía rapida rápida 8k 16k 32k 8192 16384 32768 num ctx server default contexto de ventana tamaño longitud límite limite valor del servidor" },
     Entry { section: AiTools, id: "ai-tools", label: "AI Tools", group: 5, icon: "aster-ai-tools",
         summary: "Troubleshooting, models and handoff", scope: "", effect: "",
         terms: "debug diagnose errors fix troubleshooting terminal selection output ollama ram vram gpu speed tokens model monitor handoff notes resume session tools errores diagnóstico terminal memoria notas sesión" },
@@ -239,21 +282,30 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
     Entry { section: Help, id: "help", label: "Help & Setup", group: 6, icon: "aster-user-guide",
         summary: "Aster User Guide and Quick Setup", scope: "This Profile", effect: "",
         terms: "welcome getting started documentation guide manual tutorial first time quick start setup help F1 tour shortcuts ayuda guía inicio rápido configuración" },
+    Entry { section: Support, id: "support", label: "Reports & Troubleshooting", group: 6, icon: "aster-troubleshoot",
+        summary: "Review errors and ask Assistant", scope: "This Profile", effect: "",
+        terms: "instant bug reporting report a bug file issue github codex ctrl alt b journal logs app errors compositor redact redaction evidence trouble intelligent troubleshooting troubleshoot with assistant local ollama explain hardware readings performance report informe fallos errores registros problema informar diagnóstico diagnostico rendimiento ocultar asistente @results @recent @messages @displays @graphics @open @drafts @for @new @explicar @resultados @de @un @con @el @datos @del @pantallas @gráficos @graficos @y @mensajes @recientes @abrir @formulario @en @revisar @borradores @para @nuevos informes" },
     Entry { section: System, id: "system", label: "System Monitor", group: 6, icon: "aster-computer",
         summary: "CPU, VRAM, tasks and performance", scope: "This Session", effect: "",
-        terms: "system information use resources usage procesos finalizar tareas memoria gráfica grafica temperatura uso información informacion memory ram cpu gpu vram video graphics card nvidia amd intel sensors temperature temperatures thermals heat apps processes storage disk drive ollama tasks end task manager stop process pid running applications historical history graphs chart trends performance check diagnostics stutter stutters stuttering lag freeze spikes slow resource heavy applications bottleneck high peak latency frame times drops fps latencia prueba de rendimiento historial gráficos gráficas diagnóstico tirones lentitud" },
+        terms: "system information use resources usage procesos finalizar tareas memoria gráfica grafica temperatura uso información informacion memory ram cpu gpu vram video graphics card nvidia amd intel sensors temperature temperatures thermals heat apps processes storage disk drive ollama tasks end task manager stop process pid running applications historical history graphs chart trends performance check diagnostics stutter stutters stuttering lag freeze spikes slow resource heavy applications bottleneck high peak latency frame times drops fps latencia prueba de rendimiento historial gráficos gráficas diagnóstico tirones lentitud diagnóstico de rendimiento" },
+    Entry { section: Presentation, id: "presentation", label: "Presentation Mode", group: 6, icon: "aster-presentation",
+        summary: "Hide private details while presenting", scope: "This Session", effect: "Applies Immediately",
+        terms: "presenting present presenter project screen sharing private hide personal details privacy widgets banners clipboard previews ctrl alt h modo presentación presentacion presentar ocultar privacidad notificaciones portapapeles compartir pantalla" },
     Entry { section: Gaming, id: "gaming", label: "Gaming", group: 6, icon: "aster-gaming",
         summary: "Gaming Mode and Performance Overlay", scope: "This Profile", effect: "",
         terms: "game mode games fullscreen pause wallpaper silence notifications overlay hud fps frame times frame rate cpu gpu vram temperatures usage corner compact statistics steam proton modo de juego juegos pantalla completa pausa avisos superposición de rendimiento fps fotogramas tiempos temperaturas" },
     Entry { section: Session, id: "session", label: "Lock & Sleep", group: 6, icon: "aster-lock",
         summary: "Idle timer and lock", scope: "Aster Login", effect: "",
         terms: "suspend power off turn off shutdown sign out log out lock screen autolock timer idle password restart sleep" },
+    Entry { section: TimeMachine, id: "time-machine", label: "Desktop Time Machine", group: 6, icon: "aster-time-machine",
+        summary: "Compare checkpoints and restore settings", scope: "This Profile", effect: "",
+        terms: "time machine history timeline snapshot checkpoints saved restore one setting automatic undo previous window windows positions arrangement differences compare changes revert super shift t máquina maquina del tiempo escritorio puntos de control historial comparar cambios restaurar ajustes opciones recuperar ventanas posiciones automáticos automaticos" },
     Entry { section: Backups, id: "backups", label: "Backup & Restore", group: 6, icon: "aster-restore",
         summary: "Save or load settings", scope: "This Profile", effect: "",
         terms: "backup restore transfer profile preferences export import rollback undo recover" },
     Entry { section: Updates, id: "updates", label: "Updates & Recovery", group: 6, icon: "aster-updates",
         summary: "Packages and safe mode", scope: "This Profile", effect: "",
-        terms: "signed updates releases rpm safe start mode recovery rollback downgrade package signature key upgrade version" },
+        terms: "signed updates releases rpm safe start mode recovery rollback downgrade package signature key upgrade version beta prerelease fingerprint certificate actualizaciones paquete firmado firma clave huella digital certificado recuperación modo seguro arranque" },
 ];
 
 /// Settings supports English and Spanish independently of the host locale.
@@ -368,6 +420,14 @@ pub(super) fn results(query: &str) -> Vec<&'static Entry> {
     // A–Z is the name of one view. Single-letter matches otherwise make
     // unrelated page titles (e.g. Snap Zones) outrank the view itself.
     match words.as_str() {
+        // In Spanish the start of “Perfiles” otherwise wins the English
+        // prefix “per”. Current levels live in Sound in either language.
+        "per app volume" | "volumen por aplicación" | "volumen por aplicacion" => {
+            words = "app mixer".to_owned()
+        }
+        // "File manager" means choosing the app that opens folders.
+        // "Transfer Manager" has a separate queue and browser settings.
+        "file manager" => words = "default file manager".to_owned(),
         "a z" => words = "alphabetical".to_owned(),
         "win a" | "windows a" | "meta a" | "start a" => words = "super a".to_owned(),
         _ => {}
@@ -493,8 +553,40 @@ mod tests {
     }
 
     #[test]
+    fn live_window_previews_find_both_independent_settings() {
+        let hits = results("live window previews");
+        assert_eq!(hits[0].id, "panel");
+        assert!(hits.iter().any(|hit| hit.id == "effects"));
+        assert_eq!(results("taskbar live window previews")[0].id, "panel");
+        assert_eq!(results("Alt+Tab live window previews")[0].id, "effects");
+        assert_eq!(
+            results("vistas previas de ventanas en directo")[0].id,
+            "effects"
+        );
+    }
+
+    #[test]
     fn matches_purpose_and_spelling_across_categories() {
         for (query, target) in [
+            ("beta key", "updates"),
+            ("prerelease fingerprint", "updates"),
+            ("clave beta", "updates"),
+            ("huella digital beta", "updates"),
+            ("desktop time machine", "time-machine"),
+            ("checkpoint", "time-machine"),
+            ("restore one setting", "time-machine"),
+            ("máquina del tiempo", "time-machine"),
+            ("punto de control", "time-machine"),
+            ("presentation mode", "presentation"),
+            ("hide private details", "presentation"),
+            ("modo presentación", "presentation"),
+            ("volumen por aplicación", "audio"),
+            ("remember app volume", "audio-profiles"),
+            ("headphones reconnect", "audio-profiles"),
+            ("perfiles de audio", "audio-profiles"),
+            ("named display setups", "display-profiles"),
+            ("movie night", "display-profiles"),
+            ("perfiles de pantalla", "display-profiles"),
             ("auTo-hide", "panel"),
             ("rotación", "displays"),
             ("show launched apps", "panel"),
@@ -518,6 +610,22 @@ mod tests {
             ("fondos dinámicos", "wallpaper"),
             ("workspace transitions", "effects"),
             ("Alt+Tab animations", "effects"),
+            ("3D Alt-Tab", "effects"),
+            ("Classic Alt-Tab", "effects"),
+            ("3D Alt+Tab", "effects"),
+            ("Alt+Tab previews", "effects"),
+            ("live Alt+Tab previews", "effects"),
+            ("carousel previews", "effects"),
+            ("Alt-Tab thumbnails", "effects"),
+            ("3D window contents", "effects"),
+            ("carousel icons only", "effects"),
+            ("vistas previas del carrusel", "effects"),
+            ("miniaturas de Alt+Tab", "effects"),
+            ("vista previa en vivo 3D", "effects"),
+            ("Aster Canvas", "canvas"),
+            ("Transfer Manager", "transfers"),
+            ("Browser Downloads", "transfers"),
+            ("Descargas del navegador", "transfers"),
             ("Alt+Shift+Tab", "effects"),
             ("lock screen", "lock-screen"),
             ("fingerprint scanner", "lock-screen"),
@@ -574,6 +682,41 @@ mod tests {
             ("performance", "system"),
             ("drag to select", "lumen"),
             ("print screen", "portals"),
+            ("instant bug reporting", "support"),
+            ("report a bug", "support"),
+            ("intelligent troubleshooting", "support"),
+            ("explain logs", "support"),
+            ("Informar de un error", "support"),
+            ("Diagnóstico con el Asistente", "support"),
+            ("Reports", "support"),
+            ("Informes", "support"),
+            ("Explain Results", "support"),
+            ("Explicar resultados", "support"),
+            ("Displays and graphics", "support"),
+            ("Pantallas y gráficos", "support"),
+            ("Recent messages", "support"),
+            ("Mensajes recientes", "support"),
+            ("Draft for Codex", "support"),
+            ("Borrador para Codex", "support"),
+            ("offline ocr", "portals"),
+            ("OCR sin conexión", "portals"),
+            ("Screenshot Review", "portals"),
+            ("Revisión de capturas", "portals"),
+            ("Highlight Color", "portals"),
+            ("Color de resaltado", "portals"),
+            ("Read Text", "portals"),
+            ("Extraer texto", "portals"),
+            ("Prefer hardware encoding", "portals"),
+            ("Preferir codificación por hardware", "portals"),
+            ("instant replay", "portals"),
+            ("aster studio", "portals"),
+            ("trim gif", "portals"),
+            ("desktop audio", "portals"),
+            ("hardware encoder", "portals"),
+            ("color", "theme-studio"),
+            ("displays", "displays"),
+            ("highlight screenshot", "portals"),
+            ("redact screenshot", "portals"),
             ("screen recording", "portals"),
             ("video recording quality", "portals"),
             ("recording scale", "portals"),
@@ -748,7 +891,9 @@ mod tests {
             ("disk usage", "lumen"),
             ("find duplicates", "lumen"),
             ("show in folder", "default-apps"),
-            ("Brave downloads", "default-apps"),
+            ("Brave downloads", "transfers"),
+            ("Brave Origin downloads", "transfers"),
+            ("Brave show in folder", "default-apps"),
             ("descargas", "default-apps"),
             ("file manager", "default-apps"),
             ("file shelf", "lumen"),
