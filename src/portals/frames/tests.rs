@@ -23,6 +23,15 @@ fn pump(ms: u64) {
 }
 
 #[test]
+fn thumbnails_reject_displays_before_opening_a_connection() {
+    let stop = AtomicBool::new(true);
+    for id in ["", "display:12:DP-1", "window:", "Window:test", "output:1"] {
+        assert!(matches!(thumbnail(id, &stop), Err(UNAVAILABLE)));
+    }
+    assert!(matches!(thumbnail("window:one", &stop), Err(CANCELLED)));
+}
+
+#[test]
 fn cancelled_before_discovery() {
     let stop = AtomicBool::new(true);
     assert_eq!(sources(&stop).unwrap_err(), CANCELLED);
