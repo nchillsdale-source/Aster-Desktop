@@ -388,8 +388,11 @@ fn settings_navigation(launcher: &Launcher, window: &gtk::OffscreenWindow) {
         .any(|b| b.label().as_deref() == Some("Done")));
     click(&preferences, "Grid");
     assert!(Launcher::new().prefs.borrow().grid, "save immediately");
+    click(&preferences, "Show Power Button");
+    assert!(Launcher::new().prefs.borrow().hide_power);
     click(&preferences, "Reset Defaults");
     assert!(!Launcher::new().prefs.borrow().grid);
+    assert!(!Launcher::new().prefs.borrow().hide_power);
     assert_eq!(count(&preferences), 0, "Reset stays within Aster Settings");
     window.remove(&preferences);
 
@@ -474,6 +477,7 @@ fn workspace_round_trip(launcher: &Launcher) {
     press(&menu, key::d, true);
     click(&menu, "Customize Start Menu");
     click(&menu, "Grid");
+    click(&menu, "Show Power Button");
     click(&menu, "Done");
     assert_eq!(count(&menu), 12);
     window.remove(&menu);
@@ -488,6 +492,7 @@ fn workspace_round_trip(launcher: &Launcher) {
         .favorites
         .contains("fixture-0.desktop"));
     assert!(!launcher.prefs.borrow().grid);
+    assert!(!launcher.prefs.borrow().hide_power);
     launcher.switch_workspace(73);
     assert_eq!(taskbar.pins(), ["fixture-3.desktop"]);
     assert_eq!(launcher.prefs.borrow().favorites.len(), 1);
@@ -497,6 +502,7 @@ fn workspace_round_trip(launcher: &Launcher) {
         .favorites
         .contains("fixture-1.desktop"));
     assert!(launcher.prefs.borrow().grid);
+    assert!(launcher.prefs.borrow().hide_power);
     let project_pins = vec!["fixture-3.desktop".to_owned()];
     assert_eq!(
         *updates.borrow(),
