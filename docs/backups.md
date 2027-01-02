@@ -10,7 +10,7 @@ Press **Ctrl+Alt+S**, open **System → Backup & Restore**. Use a portable JSON 
 
 | Group | Included settings |
 | --- | --- |
-| Taskbar & Dock | Layout, alignment, sizes, spacing, opacity, labels, visibility, built-in controls and clock format |
+| Taskbar & Dock | Layout, alignment, sizes, spacing, opacity, labels, visibility, built-in controls, clock format, [Wave magnification](taskbar.md#dock-magnification) and hide animations |
 | Home Start Menu | Accent, list or grid, density, search position and opening view, including Categories and A–Z |
 | Terminal | Size and position percentages, font size and opacity |
 | Home wallpaper playback | Fit, smoothing, sampling rate and pause state |
@@ -26,9 +26,11 @@ Press **Ctrl+Alt+S**, open **System → Backup & Restore**. Use a portable JSON 
 
 Lumen’s per-folder choices, size cache, color tags, File Tools preferences and temporary file shelf entries are excluded. The shelf clears when the last Lumen window closes. Lock screen pictures, widget contents and calculator history stay local.
 
+The backup also excludes [saved searches](lumen.md#advanced-and-saved-searches), [Startup Insights](startup.md#startup-insights) preferences and history, launch lists, reopening approvals, project window assignments, saved layouts and Snap Zones. Restoring a settings backup cannot enroll a sign-in app or enable memory sampling.
+
 All groups are independent. An older backup leaves any settings groups it does not contain alone, including Mouse. When transferring preferences to an older Aster version, omit groups that version does not recognize.
 
-Automatic window history, app placement rules, automatic lock, display configurations, network profiles, account-wide application defaults, Quick Setup status and thumbnail permissions stay on the original machine. Project search access, terminal text sharing, session handoffs and model refresh choices also stay local.
+Automatic window history, app placement rules, automatic lock, network profiles, account-wide application defaults, Quick Setup status and thumbnail permissions stay on the original machine. [Display configuration](displays.md#recovery-and-limits) also stays local, including scale, monitor calibration and HDR settings. Keep the original ICC or ICM files if you plan to import them again. Project search access, terminal text sharing, session handoffs and model refresh choices also stay local.
 
 The file contains plain text. It excludes projects, private paths, personal notes, calendar entries, clipboard history, app pins and favorites, font names, wallpaper art, credentials, AI history, commands and approvals. Home settings refer to the Home workspace, even if you export while working in a project. Keep separate copies of any personal files you need.
 
