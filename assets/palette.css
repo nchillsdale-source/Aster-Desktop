@@ -8,3 +8,8 @@
 .command-palette .palette-row.selected image { color: #ffb38b; }
 .command-palette .palette-detail { color: #a5adc0; font-size: 12px; }
 .command-palette .palette-row.selected .palette-detail { color: #f6c9b6; }
+.command-palette flowbox, .command-palette flowboxchild {
+  padding: 0;
+  background-color: transparent;
+}
+.command-palette .palette-row.palette-file { padding: 5px 13px; }
