@@ -3,7 +3,10 @@
 //! mirror state and three-way VRR policy. Keep handles away from GTK.
 use super::{
     layout::{AdaptiveSync, Choice, Layout, Mode, Output, SyncSupport},
+    picture::Picture,
     protocols::{
+        aster_output_head_v1::{self as picture_head, AsterOutputHeadV1 as PictureHead},
+        aster_output_manager_v1::{self as aster, AsterOutputManagerV1 as Aster},
         zcosmic_output_configuration_head_v1::ZcosmicOutputConfigurationHeadV1 as PreciseConfig,
         zcosmic_output_head_v1::{self as ext, ZcosmicOutputHeadV1 as Extension},
         zcosmic_output_manager_v1::ZcosmicOutputManagerV1 as Cosmic,
@@ -85,6 +88,8 @@ struct Rate {
 struct Screen {
     head: Head,
     ext: Extension,
+    picture: Option<PictureHead>,
+    picture_reported: bool,
     // A newly connected head has a WLR done serial before our get_head
     // round trip supplies COSMIC's precise scale and mirror information.
     // Don't let the earlier, incomplete batch become a rollback baseline.
@@ -120,12 +125,14 @@ impl Screen {
 struct Model {
     manager: Manager,
     cosmic: Cosmic,
+    aster: Option<Aster>,
     screens: Vec<Screen>,
     next: u64,
     serial: Option<u32>,
     failed: bool,
     pending: Option<Config>,
     result: Option<bool>,
+    kept: Option<bool>,
 }
 
 impl Dispatch<Manager, ()> for Model {
@@ -143,9 +150,12 @@ impl Dispatch<Manager, ()> for Model {
                 s.serial = None;
                 s.next += 1;
                 let ext = s.cosmic.get_head(&head, q, ());
+                let picture = s.aster.as_ref().map(|a| a.get_head(&head, q, ()));
                 s.screens.push(Screen {
                     head,
                     ext,
+                    picture_reported: picture.is_none(),
+                    picture,
                     precise: false,
                     rates: Vec::new(),
                     active: None,
@@ -156,6 +166,8 @@ impl Dispatch<Manager, ()> for Model {
                         current: Choice::default(),
                         mirrored: false,
                         sync_support: SyncSupport::Unknown,
+                        picture_caps: 0,
+                        recommended_peak: 0,
                         modes: Vec::new(),
                         preferred: None,
                     },
@@ -206,6 +218,9 @@ impl Dispatch<Head, ()> for Model {
             }
             head::Event::Finished => {
                 let removed = s.screens.remove(idx);
+                if let Some(picture) = removed.picture {
+                    picture.destroy();
+                }
                 removed.ext.release();
                 removed.head.release();
             }
@@ -213,6 +228,33 @@ impl Dispatch<Head, ()> for Model {
             // Only connector name and product model cross into the UI.
             _ => {}
         }
+    }
+}
+
+impl Dispatch<PictureHead, ()> for Model {
+    fn event(
+        s: &mut Self,
+        p: &PictureHead,
+        e: picture_head::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(h) = s.screens.iter_mut().find(|o| o.picture.as_ref() == Some(p)) else {
+            return;
+        };
+        let picture_head::Event::State {
+            capabilities,
+            recommended_peak,
+            data,
+        } = e;
+        // This is part of the WLR batch. Never publish a new color state
+        // against the serial belonging to the previous mode or connector.
+        s.serial = None;
+        h.picture_reported = true;
+        h.output.current.picture = Picture::decode(&data);
+        h.output.picture_caps = capabilities;
+        h.output.recommended_peak = recommended_peak;
     }
 }
 
@@ -303,12 +345,33 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Model {
     }
 }
 delegate_noop!(Model: ignore Cosmic);
+impl Dispatch<Aster, ()> for Model {
+    fn event(
+        model: &mut Self,
+        _: &Aster,
+        event: aster::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let aster::Event::Kept { accepted } = event;
+        model.kept = Some(accepted == 1);
+    }
+}
 delegate_noop!(Model: ignore HeadConfig);
 delegate_noop!(Model: ignore PreciseConfig);
 
 pub(super) struct Wire {
     queue: EventQueue<Model>,
     model: Model,
+    preview_owner: Option<Aster>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Operation {
+    Apply,
+    Preview,
+    Refresh,
 }
 
 pub(super) type Result<T> = std::result::Result<T, &'static str>;
@@ -338,27 +401,36 @@ impl Wire {
         let conn = Connection::from_socket(socket).map_err(|_| LOST)?;
         let (globals, mut queue) = registry_queue_init::<Model>(&conn).map_err(|_| LOST)?;
         let q = queue.handle();
-        let manager = globals
+        let manager: Manager = globals
             .bind(&q, 3..=4, ())
             .map_err(|_| "Output management is unavailable.")?;
         let cosmic = globals
             .bind(&q, 1..=3, ())
             .map_err(|_| "The display scaling extension is unavailable.")?;
+        let aster = (manager.version() >= 4)
+            .then(|| globals.bind(&q, 1..=2, ()).ok())
+            .flatten();
         let mut model = Model {
             manager,
             cosmic,
+            aster,
             screens: Vec::new(),
             next: 0,
             serial: None,
             failed: false,
             pending: None,
             result: None,
+            kept: None,
         };
         // The first batch announces heads. Each get_head request issued
         // there causes a second batch with mirroring and precise scale.
         queue.roundtrip(&mut model).map_err(|_| LOST)?;
         queue.roundtrip(&mut model).map_err(|_| LOST)?;
-        let wire = Self { queue, model };
+        let wire = Self {
+            queue,
+            model,
+            preview_owner: None,
+        };
         if !wire.ready() {
             return Err(STALE);
         }
@@ -372,7 +444,7 @@ impl Wire {
                 .model
                 .screens
                 .iter()
-                .all(|s| !s.output.current.on || s.precise)
+                .all(|s| s.picture_reported && (!s.output.current.on || s.precise))
     }
 
     pub fn snapshot(&self) -> Option<Layout> {
@@ -436,24 +508,50 @@ impl Wire {
         Ok(fds[1].revents != 0)
     }
 
-    /// COSMIC 0681eaf can update and persist display state on a successful
-    /// test request. Validate locally instead. Submit once, and require both
-    /// a success event AND an atomic, newer snapshot before offering Keep.
+    /// Recovery and explicit resync are final changes. User edits go through
+    /// preview(), so the previous layout survives even a compositor crash.
     pub fn apply(&mut self, serial: u32, choices: &[Choice]) -> Result<Commit> {
-        self.submit(serial, choices, false)
+        self.submit(serial, choices, Operation::Apply)
+    }
+
+    pub fn preview(&mut self, serial: u32, choices: &[Choice]) -> Result<Commit> {
+        self.submit(serial, choices, Operation::Preview)
+    }
+
+    /// Older sessions and virtual outputs rely on the existing watchdog.
+    /// In a login session, wait for the compositor's acknowledgement before
+    /// telling the user the choice was kept. No second modeset is sent.
+    pub fn keep(&mut self, serial: u32) -> Result<bool> {
+        let Some(manager) = self.preview_owner.take() else {
+            return Ok(true);
+        };
+        self.model.kept = None;
+        manager.keep(serial);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            self.wait(-1, Some(deadline))?;
+            if let Some(kept) = self.model.kept.take() {
+                return Ok(kept);
+            }
+        }
+        Err(TIMED_OUT)
     }
 
     pub fn refresh_modes(&mut self, layout: &Layout) -> Result<()> {
         if self.snapshot().as_ref() != Some(layout) {
             return Err(STALE);
         }
-        match self.submit(layout.serial, &layout.choices(), true)? {
+        match self.submit(layout.serial, &layout.choices(), Operation::Refresh)? {
             Commit::Confirmed(_) => Ok(()),
             Commit::Late => Err(TIMED_OUT),
         }
     }
 
-    fn submit(&mut self, serial: u32, choices: &[Choice], refresh: bool) -> Result<Commit> {
+    fn submit(&mut self, serial: u32, choices: &[Choice], op: Operation) -> Result<Commit> {
+        let refresh = op == Operation::Refresh;
+        // Rollback also passes through this check. Never upload stale
+        // calibration data to a replacement or unsupported connector.
+        self.snapshot().ok_or(STALE)?.validate_pictures(choices)?;
         let model = &mut self.model;
         if model.serial != Some(serial)
             || choices.len() != model.screens.len()
@@ -511,6 +609,25 @@ impl Wire {
                 }
                 precise.release();
             }
+            if value.picture != current.picture {
+                let Some((aster, picture)) = model.aster.as_ref().zip(value.picture) else {
+                    config.destroy();
+                    return Err(STALE);
+                };
+                aster.set_picture(&h, picture.encode());
+            }
+        }
+        self.preview_owner = model
+            .aster
+            .as_ref()
+            .filter(|m| {
+                op == Operation::Preview
+                    && m.version() >= 2
+                    && model.screens.iter().any(|s| s.output.picture_caps != 0)
+            })
+            .cloned();
+        if let Some(manager) = self.preview_owner.as_ref() {
+            manager.preview(&config);
         }
         model.result = None;
         config.apply();
