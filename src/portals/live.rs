@@ -44,7 +44,7 @@ const LOST: &str = "The live view stopped. Select the source again.";
 const RESIZED: &str = "The selected area changed size. Select it again.";
 
 #[derive(Clone, Eq, PartialEq)]
-struct Pixels {
+pub(super) struct Pixels {
     size: (i32, i32),
     bytes: glib::Bytes,
 }
@@ -57,7 +57,15 @@ impl Pixels {
                 return Err(RESIZED);
             }
         }
-        if width == 0
+        Self::fit(frame, view.size())
+    }
+
+    /// Keep only display-sized pixels when crossing back to the GTK thread.
+    pub(super) fn fit(frame: frames::Frame, (max_w, max_h): (i32, i32)) -> Result<Self> {
+        let (width, height) = (frame.width, frame.height);
+        if max_w <= 0
+            || max_h <= 0
+            || width == 0
             || height == 0
             || width
                 .checked_mul(height)
@@ -67,7 +75,6 @@ impl Pixels {
         {
             return Err(LOST);
         }
-        let (max_w, max_h) = view.size();
         // Every frame is tightly packed by the reader before scaling,
         // including regions on rotated or mirrored monitors.
         if width <= max_w as u32 && height <= max_h as u32 {
@@ -104,7 +111,7 @@ impl Pixels {
         })
     }
 
-    fn pixbuf(self) -> Pixbuf {
+    pub(super) fn pixbuf(self) -> Pixbuf {
         Pixbuf::from_bytes(
             &self.bytes,
             Colorspace::Rgb,
