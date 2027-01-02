@@ -144,6 +144,70 @@ fn scaled_preferences_spanish() {
     check_scaled_preferences(true);
 }
 
+fn check_compact_navigation(shell: &Rc<Shell>, prefix: &str) {
+    let index = named(shell, "settings-index").unwrap();
+    for link in tree(&index)
+        .into_iter()
+        .filter(|w| w.widget_name().starts_with("settings-nav-"))
+    {
+        assert!(
+            link.allocated_height() >= 44,
+            "{} has a cramped target",
+            link.widget_name()
+        );
+        for label in tree(&link)
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Label>().ok())
+        {
+            assert!(
+                !label.layout().unwrap().is_ellipsized(),
+                "Truncated index label {}",
+                label.text()
+            );
+        }
+    }
+    press(shell, Mod::CONTROL_MASK, key::f);
+    let query = named(shell, "settings-search")
+        .unwrap()
+        .downcast::<gtk::SearchEntry>()
+        .unwrap();
+    query.set_text("power");
+    pump(100);
+    let keys = named(shell, "settings-result-keys").unwrap();
+    let row = button(shell, "settings-nav-power");
+    let frame = shell.popup.borrow().as_ref().unwrap().surface.clone();
+    assert!(query.is_focus() && keys.is_mapped());
+    row.grab_focus();
+    pump(120);
+    ui::capture_widget(&frame, &format!("{prefix}-results"));
+    let doubled = gtk::CssProvider::new();
+    doubled
+        .load_from_data(
+            b"#aster-settings label {font-size:28px;}
+        #aster-settings .settings-title {font-size:38px;}
+        #aster-settings .pref-help, #aster-settings .settings-scope {font-size:26px;}",
+        )
+        .unwrap();
+    let screen = gdk::Screen::default().unwrap();
+    gtk::StyleContext::add_provider_for_screen(
+        &screen,
+        &doubled,
+        gtk::STYLE_PROVIDER_PRIORITY_USER,
+    );
+    pump(210);
+    ui::capture_widget(&frame, &format!("{prefix}-results-double"));
+    assert!(frame.allocated_width() <= 700 && frame.allocated_height() <= 450);
+    assert!(row.is_focus());
+    let scroll = row.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+    let (x, y) = row.translate_coordinates(&scroll, 0, 0).unwrap();
+    assert!(x >= 0 && x + row.allocated_width() <= scroll.allocated_width());
+    assert!(y >= 0 && y + row.allocated_height() <= scroll.allocated_height() + 1);
+    gtk::StyleContext::remove_provider_for_screen(&screen, &doubled);
+    pump(140);
+    press(shell, Mod::empty(), key::Escape);
+    assert!(query.text().is_empty() && query.is_focus());
+}
+
 fn check_scaled_preferences(spanish: bool) {
     // Both languages can run on one disposable display. Keep their
     // contrast and motion toggles independent when the runner reuses HOME.
@@ -178,6 +242,7 @@ fn check_scaled_preferences(spanish: bool) {
     pump(100);
     super::settings::check_index_order(&shell, spanish);
     screenshot(&shell, &format!("{prefix}-home"));
+    check_compact_navigation(&shell, prefix);
     let mut clipped = Vec::new();
     for entry in crate::shell::settings::ENTRIES {
         shell.show_setting(entry.id);
