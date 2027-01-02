@@ -99,6 +99,9 @@ impl Browser {
                 descending: prefs.descending,
                 query: place.query.clone(),
                 recursive: place.recursive,
+                filters: place.filters.clone(),
+                scope: place.scope.clone(),
+                week_start: crate::locale::week_offset(),
             }
         };
         self.view.spinner.start();
@@ -155,6 +158,9 @@ impl Browser {
                 }
                 other => {
                     let why = match other {
+                        Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotConnected => {
+                            tr(crate::file_search::UNAVAILABLE).into()
+                        }
                         Ok(Err(error)) => error.to_string(),
                         _ => tr("The directory reader stopped.").into(),
                     };
@@ -311,7 +317,7 @@ impl Browser {
             view.details.vadjustment()
         };
         if total == 0 {
-            view.empty_message(if !place.query.is_empty() {
+            view.empty_message(if place.searching() {
                 tr("No matching files")
             } else if self.trash() {
                 tr("The Recycle Bin is empty.")
