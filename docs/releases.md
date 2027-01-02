@@ -4,6 +4,45 @@
 
 These are Fedora 45 x86-64 prereleases. Use the source, shell, compositor and lock helper from one release. Keep a working alternative desktop and a backup before changing a login session.
 
+## 1.0 Alpha 5
+
+[Download Alpha 5](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) · [Screenshots](preview.md#alpha-5) · [Release checks](verification.md#alpha-5) · [Source changes](https://github.com/nchillsdale-source/Aster-Desktop/compare/v1.0.0-alpha.4...v1.0.0-alpha.5)
+
+### Coming from Alpha 4
+
+[Back up your preferences](backups.md), save your work and sign out of Aster. [Upgrade from another desktop](updates.md#upgrading-an-unsigned-alpha) with the unsigned Fedora 45 RPM. Keep a trusted copy of the [previous release](updates.md#returning-from-alpha-5-to-alpha-4). A package downgrade leaves your files and preferences in place.
+
+Check these changes on your first sign-in.
+
+- **Startup apps.** Aster starts its session helpers and your chosen apps separately from the shared desktop startup list. If you relied on an app such as a calendar reminder or phone companion, check that it still runs. Use [Startup Manager](startup.md#your-apps-and-session-helpers) to add its launcher where available. Your Plasma startup choices stay intact.
+- **Keyboard shortcuts.** **Super+A** (Win+A) now opens the full [Command Palette](launcher.md#command-palette) by default. Prefer Quick Launcher? Use **Ctrl+Space** in Aster or change **Input & Access → Keyboard Shortcuts → Super+A opens**.
+- **File search.** The first file query starts a local index of names and paths. By default this includes system folders and mounted local drives. To limit searches to Home, change [Apps & Tools → File Search](launcher.md#find-files-and-drives) before searching.
+
+### Set up each display
+
+Open **Settings → Devices → Displays** in an Aster login. Select a monitor, choose **Apply** after editing and check every screen before selecting **Keep Changes**. The preview reverts after 15 seconds without confirmation.
+
+| Goal | What to try |
+| --- | --- |
+| Use [HDR10](displays.md#calibrate-hdr) | On a compatible display, open **Color & HDR**. Set the peak brightness for that monitor and **SDR white** for standard apps. Move Settings to the selected screen to compare the calibration patches. |
+| Set [SDR colors](displays.md#color-and-brightness) | With HDR off, choose the display’s native colors, sRGB where available or an ICC/ICM RGB monitor profile with a matrix and tone curves. Adjust software brightness or enable dithering. |
+| Scale between presets | Enter an [exact percentage](displays.md#change-the-layout) such as 137.5%. Choose a separate [X11 scaling policy](displays.md#desktop-and-legacy-app-scaling) for legacy apps across all displays. |
+| Tune motion | The **Motion** section groups [Adaptive Sync](displays.md#variable-refresh-rate-and-adaptive-sync) and the new **Allow fullscreen tearing** option. Availability depends on the driver, connection and display mode. |
+
+### Work across projects
+
+- **Assign windows.** Open [Overview](overview.md#move-a-window-between-projects) with **Super+Tab**. Drag a window to a project or use **Ctrl+M** and the arrow keys. Choose **All Workspaces** to keep a reference visible. Returning to a project restores the last focused window when possible.
+- **Keep a layout for each workspace.** Each project has its own [saved layouts](windows.md#save-and-restore-a-layout). Your earlier layouts stay in Home. Projects inherit Home’s [Snap Zones](windows.md#snap-zones) until you customize them. If you disconnect a display, Aster moves windows to a remaining screen and keeps their assignments.
+- **Reopen selected apps.** Review [Project Apps → Reopen at Sign-In](workspaces.md#reopen-apps-at-sign-in) to launch a list once for the active workspace. Reopening starts off. Each app decides which documents to restore.
+- **Save a file search.** Press **Super+A**, then **Ctrl+F** for Files. Press **Ctrl+G** there or in Lumen to [combine type, date, size and location](launcher.md#advanced-file-search). [Save the search in Lumen](lumen.md#advanced-and-saved-searches) to see current results each time.
+
+### See what starts and customize the desktop
+
+- **[Startup Insights](startup.md#startup-insights)** shows which apps and services started processes when there is enough evidence. Opt in to keep up to five local sign-in summaries and compare proportional memory use.
+- **[Lumen](lumen.md#folder-sizes)** follows Theme Studio’s glass settings across Places, file views and Preview. **F10 → Show Folder Sizes** controls background totals in Details and Tiles.
+- **[Taskbar and Dock](taskbar.md#dock-magnification)** offer Wave magnification for the Dock and separate hide and reveal animations for each layout. [Snap to Grid](widgets.md#align-widgets) lets you align widgets independently in each workspace.
+- **[Start → Power](launcher.md#personalize-start)** opens lock, suspend, sign-out, restart and shutdown controls. You can hide this button per workspace.
+
 ## 1.0 Alpha 4
 
 [Download Alpha 4](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4) · [Appearance demo](preview.md#alpha-4) · [Release checks](verification.md#alpha-4) · [Source changes](https://github.com/nchillsdale-source/Aster-Desktop/compare/v1.0.0-alpha.3...v1.0.0-alpha.4)
