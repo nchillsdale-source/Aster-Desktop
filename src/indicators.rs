@@ -171,7 +171,9 @@ impl Strip {
                 let b = ui::icon_button("view-more-symbolic", "More Application Indicators");
                 b.set_widget_name("app-indicators-more");
                 b.connect_clicked(glib::clone!(@weak self as strip => move |b| {
-                    Popup::overflow(&strip,b);
+                    if b.is_mapped() && b.is_sensitive() && strip.visible_items().len() > VISIBLE {
+                        Popup::overflow(&strip,b);
+                    }
                 }));
                 b
             });
@@ -225,7 +227,10 @@ impl Strip {
         // volume or zoom. Directly visible buttons retain the SNI wheel action.
         if !overflow {
             button.add_events(gdk::EventMask::SCROLL_MASK);
-            button.connect_scroll_event(glib::clone!(@weak self as strip,@weak item => @default-return glib::Propagation::Proceed, move |_,event| {
+            button.connect_scroll_event(glib::clone!(@weak self as strip,@weak item => @default-return glib::Propagation::Proceed, move |button,event| {
+                if !button.is_mapped() || !button.is_sensitive() {
+                    return glib::Propagation::Proceed;
+                }
                 let (delta,axis)=match event.direction(){
                     gdk::ScrollDirection::Up=>(120,"vertical"),
                     gdk::ScrollDirection::Down=>(-120,"vertical"),
@@ -241,7 +246,11 @@ impl Strip {
     }
 
     fn action(&self, item: &Rc<Item>, anchor: &gtk::Button, button: u32) {
-        if !self.imp().preferences.shown(item) || !self.imp().preferences.enabled() {
+        if !anchor.is_mapped()
+            || !anchor.is_sensitive()
+            || !self.imp().preferences.shown(item)
+            || !self.imp().preferences.enabled()
+        {
             return;
         }
         let (menu, menu_only) = {
@@ -285,7 +294,17 @@ impl Strip {
         let (Some(conn), Some(owner)) = (self.connection(), item.owner.get()) else {
             return;
         };
-        if !item.visible()
+        // Scroll and delayed menu callbacks reach this endpoint directly.
+        // Recheck the same privacy and visibility decisions as a fresh click.
+        if !self.imp().preferences.enabled()
+            || !self.imp().preferences.shown(item)
+            || !item.visible()
+            || (interface == menu::MENU
+                && !item
+                    .info
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|info| info.menu.as_deref() == Some(path)))
             || !self
                 .imp()
                 .items
