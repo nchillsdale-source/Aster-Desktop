@@ -180,11 +180,12 @@ impl Browser {
         v.up.set_sensitive(place.folder.parent().is_some());
         v.search.set_text(&place.query);
         v.below.set_active(place.recursive);
-        v.search_row.set_visible(!place.query.is_empty());
-        view::state(&v.find, !place.query.is_empty());
+        v.search_row.set_visible(place.searching());
+        view::state(&v.find, place.searching());
         v.path.set_visible_child_name("crumbs");
         drop(tabs);
         self.rendering.set(false);
+        self.search_state();
         self.location_controls();
         // Committing an address or switching tabs hides the old control.
         // Give the new folder a keyboard target now. The scan will carry
@@ -418,7 +419,9 @@ impl Browser {
     pub(super) fn end_search(self: &Rc<Self>) {
         self.view.search_row.hide();
         view::state(&self.view.find, false);
+        self.rendering.set(true);
         self.view.search.set_text("");
+        self.rendering.set(false);
         self.filter();
         self.focus_files();
     }
@@ -431,8 +434,13 @@ impl Browser {
         let recursive = self.view.below.is_active() && !self.trash();
         let mut tabs = self.tabs.borrow_mut();
         let place = &mut tabs[self.active.get()].place;
-        if query == place.query && recursive == place.recursive {
+        let ending = !self.view.search_row.is_visible();
+        if query == place.query && recursive == place.recursive && !(ending && place.searching()) {
             return;
+        }
+        if ending {
+            place.filters = Default::default();
+            place.scope = None;
         }
         place.query = query;
         place.recursive = recursive;
@@ -440,6 +448,7 @@ impl Browser {
         place.page = 0;
         place.scroll = 0.;
         drop(tabs);
+        self.search_state();
         self.clear();
         self.scan();
     }
