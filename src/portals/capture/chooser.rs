@@ -18,6 +18,8 @@ pub(super) struct Chooser {
     reload: gtk::Button,
     video_row: gtk::Box,
     video: VideoControls,
+    pub(super) extra: gtk::Button,
+    pub(super) studio: Cell<recording::Studio>,
     options: gtk::Stack,
     crop: gtk::CheckButton,
     pointer: gtk::CheckButton,
@@ -75,16 +77,21 @@ fn switches<const N: usize>(
 
 impl Chooser {
     pub(super) fn new(mode: Mode) -> Self {
-        let prefs = Preferences::load();
+        let mut prefs = Preferences::load();
+        if crate::session::recovery() {
+            prefs.studio = recording::Studio::default();
+        }
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        let title = tr("Screen Capture");
+        let title = tr("Aster Studio");
         window.set_widget_name("aster-capture");
         window.set_title(title);
         window.set_type_hint(gdk::WindowTypeHint::Dialog);
         window.set_resizable(false);
         window.set_skip_taskbar_hint(true);
         ui::accessible_name(&window, title);
-        ui::window::native(&window, title, "aster-capture", true).show_all();
+        let header = ui::window::native(&window, title, "aster-capture", true);
+        header.pack_end(&studio::editor());
+        header.show_all();
         let body = ui::vbox(13);
         body.set_margin_start(17);
         body.set_margin_end(17);
@@ -181,7 +188,16 @@ impl Chooser {
         let start = ui::button("", "primary");
         start.set_widget_name("capture-start");
         start.set_can_default(true);
-        body.add(&start);
+        let actions = ui::hbox(8);
+        let extra = ui::button(tr("Audio & Replay"), "secondary");
+        extra.set_widget_name("studio-options-open");
+        extra.set_tooltip_text(Some(tr(
+            "Microphone, desktop audio, hardware encoding and Instant Replay",
+        )));
+        extra.set_no_show_all(true);
+        actions.add(&extra);
+        actions.pack_start(&start, true, true, 0);
+        body.add(&actions);
         window.add(&body);
         ui::window::native_size(&window, (420, -1), (416, -1));
         Self {
@@ -195,6 +211,8 @@ impl Chooser {
             reload,
             video_row,
             video,
+            extra,
+            studio: Cell::new(prefs.studio),
             options: details,
             crop,
             pointer,
@@ -260,6 +278,10 @@ impl Chooser {
             }));
         self.reload
             .connect_clicked(glib::clone!(@weak tool =>move |_|tool.list_sources()));
+        self.extra
+            .connect_clicked(glib::clone!(@weak tool=>move |button|{
+                if button.is_mapped() && button.is_sensitive(){ studio::options(&tool); }
+            }));
         self.start
             .connect_clicked(glib::clone!(@weak tool =>move |button|{
                 if button.is_sensitive() && button.is_mapped(){tool.confirm();}
@@ -333,6 +355,8 @@ impl Chooser {
         let picture = self.mode() == Mode::Picture;
         let window = self.scopes[2].is_active();
         self.video_row.set_visible(video);
+        self.extra.set_visible(video && !crate::session::recovery());
+        let studio = self.studio.get();
         self.body.set_spacing(if video { 7 } else { 13 });
         let margin = if video { 12 } else { 17 };
         self.body.set_margin_top(margin);
@@ -358,7 +382,7 @@ impl Chooser {
         self.sources.set_sensitive(!loading && !missing);
         let start = match (area, self.mode()) {
             (true, _) => "Select Area",
-            (_, Mode::Video) => "Start Recording",
+            (_, Mode::Video) => studio::action(studio),
             (_, Mode::Picture) => "Float Window",
             (_, Mode::Photo) => "Take Screenshot",
         };
@@ -382,9 +406,9 @@ impl Chooser {
             "Picture-in-Picture shows whatever appears in the selected area. Leave space beside it for the floating view."
         } else if video {
             output_size = self.display_size();
-            "Silent WebM · Print to stop and save"
+            ""
         } else {
-            "Review and mark up before saving or copying."
+            "Highlight, redact or extract text before saving or copying."
         };
         let style = self.info.style_context();
         if !loading && (missing || no_encoder) {
@@ -392,8 +416,12 @@ impl Chooser {
         } else {
             style.remove_class("capture-error");
         }
-        if let Some((w, h)) = output_size {
-            self.info.set_text(&format!("{w} × {h} · {}", tr(message)));
+        if message.is_empty() {
+            let summary = studio::summary(studio);
+            let prefix = output_size
+                .map(|(w, h)| format!("{w} × {h} · "))
+                .unwrap_or_default();
+            self.info.set_text(&format!("{prefix}{summary}"));
         } else {
             self.info.set_text(tr(message));
         }
@@ -413,6 +441,7 @@ impl Chooser {
             } else {
                 *DELAYS.get(self.delay.active()? as usize)?
             },
+            studio: self.studio.get(),
             video: if self.mode() == Mode::Video {
                 self.video.selected()?
             } else {
