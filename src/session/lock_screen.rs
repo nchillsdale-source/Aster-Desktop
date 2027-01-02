@@ -51,7 +51,7 @@ pub(crate) enum Failure {
 
 // The verified login supervisor created this directory with mktemp. Never
 // create a replacement after logout or inherit a preview's injected path.
-fn runtime() -> Option<PathBuf> {
+pub(crate) fn runtime() -> Option<PathBuf> {
     if cfg!(test) || !super::standalone() {
         return None;
     }
@@ -109,7 +109,7 @@ pub(crate) fn initialize(spanish: bool) {
             let Ok(_guard) = SNAPSHOT.lock() else {
                 return;
             };
-            let saved = read_bounded(&config::directory().join(IMAGE))
+            let saved = saved_picture(&config::directory())
                 .ok()
                 .filter(|data| valid_snapshot(data));
             let _ = publish(&dir, saved.as_deref());
@@ -132,10 +132,17 @@ fn publish(dir: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
     }
 }
 
+// A saved picture is Aster's private copy. A photo selected explicitly
+// for import may be on shared media and has separate checks below.
+fn saved_picture(root: &Path) -> io::Result<Vec<u8>> {
+    let profile = config::ProfileDir::open(root, 0, false)?;
+    config::read_private_bytes(&profile.path().join(IMAGE), MAX_BYTES)
+}
+
 fn read_bounded(path: &Path) -> io::Result<Vec<u8>> {
     let file = File::options()
         .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
         .open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
@@ -171,7 +178,7 @@ fn valid_snapshot(mut bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn current_preview() -> Option<Vec<u8>> {
-    read_bounded(&config::directory().join(IMAGE))
+    saved_picture(&config::directory())
         .ok()
         .and_then(|data| thumbnail(&data))
         .or_else(|| thumbnail(DEFAULT))
@@ -276,7 +283,9 @@ impl Picture {
         let data = self.prepare(size).ok_or(Failure::Picture)?;
         snapshot_size(&data).ok_or(Failure::Picture)?;
         let _guard = SNAPSHOT.lock().map_err(|_| Failure::Save)?;
-        let path = config::directory().join(IMAGE);
+        let profile =
+            config::ProfileDir::open(&config::directory(), 0, true).map_err(|_| Failure::Save)?;
+        let path = profile.path().join(IMAGE);
         let reset = matches!(self, Self::Default);
         if reset {
             remove(&path)
@@ -293,6 +302,26 @@ impl Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_pictures_require_a_private_copy_in_a_trusted_profile() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let file = root.join(IMAGE);
+        let second_name = root.join("shared.png");
+        config::write_bytes(&file, DEFAULT).unwrap();
+        assert_eq!(saved_picture(root).unwrap(), DEFAULT);
+        fs::hard_link(&file, &second_name).unwrap();
+        assert!(saved_picture(root).is_err());
+        fs::remove_file(second_name).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(saved_picture(root).is_err());
+        assert_eq!(read_bounded(&file).unwrap(), DEFAULT);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(saved_picture(root).is_err());
+    }
 
     #[test]
     fn bundled_lock_wallpapers_are_bounded_still_pngs() {
