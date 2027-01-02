@@ -86,6 +86,29 @@ struct Map {
 }
 
 impl Map {
+    fn new(choices: &[Choice], labels: Vec<String>, selected: usize) -> Self {
+        Self {
+            screens: choices
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| v.on)
+                .map(|(index, v)| {
+                    let (w, h) = v.logical();
+                    Rect {
+                        index,
+                        x: v.x,
+                        y: v.y,
+                        w,
+                        h,
+                    }
+                })
+                .collect(),
+            labels,
+            selected,
+            drag: Cell::new(None),
+        }
+    }
+
     /// Keyboard alternative to dragging. An arrow moves this display
     /// outside the corresponding edge of the remaining desktop. Shift
     /// nudges the free axis and reuses the pointer's edge constraints.
@@ -276,6 +299,29 @@ fn rounded(c: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     c.close_path();
 }
 
+/// A saved arrangement uses the editor's scale and numbering, without
+/// installing any gesture, keyboard or live configuration callbacks.
+pub(super) fn saved(
+    choices: &[Choice],
+    labels: Vec<String>,
+    description: &str,
+) -> gtk::DrawingArea {
+    let widget = gtk::DrawingArea::new();
+    widget.set_widget_name("display-profile-diagram");
+    if let Some(a) = widget.accessible() {
+        a.set_role(gtk::atk::Role::Image);
+        a.set_name(tr("Saved display arrangement"));
+        a.set_description(description);
+    }
+    let map = Map::new(choices, labels, usize::MAX);
+    widget.set_height_request(if map.screens.len() > 2 { 142 } else { 104 });
+    widget.connect_draw(move |area, context| {
+        map.draw(area, context);
+        glib::Propagation::Stop
+    });
+    widget
+}
+
 impl Page {
     pub(super) fn diagram(self: &Rc<Self>, d: &Draft) -> gtk::DrawingArea {
         let widget = gtk::DrawingArea::new();
@@ -297,27 +343,11 @@ impl Page {
             ));
             a.set_description(hint);
         }
-        let map = Rc::new(Map {
-            screens: d
-                .choices
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| v.on)
-                .map(|(index, v)| {
-                    let (w, h) = v.logical();
-                    Rect {
-                        index,
-                        x: v.x,
-                        y: v.y,
-                        w,
-                        h,
-                    }
-                })
-                .collect(),
-            labels: d.layout.outputs.iter().map(|o| o.name.clone()).collect(),
-            selected: d.selected,
-            drag: Cell::new(None),
-        });
+        let map = Rc::new(Map::new(
+            &d.choices,
+            d.layout.outputs.iter().map(|o| o.name.clone()).collect(),
+            d.selected,
+        ));
         widget.set_height_request(if map.screens.len() > 2 { 174 } else { 108 });
         widget.connect_draw(clone!(@strong map=>move |a,c|{
             map.draw(a,c);
