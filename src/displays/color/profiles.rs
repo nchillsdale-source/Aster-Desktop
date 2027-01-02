@@ -105,7 +105,7 @@ impl Page {
         }
         if let Some(icc) = draft.profiles[draft.selected].1 {
             ids.push(2);
-            labels.push(format!("ICC · {}", icc.label()));
+            labels.push(icc_label(icc));
         }
         let selected = ids
             .iter()
