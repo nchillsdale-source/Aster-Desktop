@@ -2,6 +2,7 @@
 //! guard. Only choices travel back to the guard. It validates them against
 //! its own current list of outputs and modes, including the layout serial.
 
+use super::picture::{self, Picture};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,6 +80,9 @@ pub(super) struct Choice {
     /// Missing on disabled connectors and older protocol versions. None
     /// means omit the setting entirely, never infer a fixed refresh rate.
     pub sync: Option<AdaptiveSync>,
+    /// Exact calibration as well as settings. A missing or malformed
+    /// extension must never substitute a made-up native profile for it.
+    pub picture: Option<Picture>,
 }
 
 impl Choice {
@@ -117,6 +121,8 @@ pub(super) struct Output {
     pub preferred: Option<Mode>,
     pub mirrored: bool,
     pub sync_support: SyncSupport,
+    pub picture_caps: u32,
+    pub recommended_peak: u32,
     pub current: Choice,
 }
 
@@ -146,6 +152,58 @@ impl Output {
         // Disabled outputs retain their policy inside the compositor.
         !self.current.on || !previous.on || self.validate_sync(previous).is_ok()
     }
+
+    pub fn supports(&self, capability: u32) -> bool {
+        self.picture_caps & capability != 0
+            && self
+                .current
+                .picture
+                .is_some_and(|p| p.valid(self.picture_caps))
+    }
+
+    pub fn validate_picture(&self, next: Choice) -> Check {
+        if next.picture == self.current.picture {
+            return Ok(());
+        }
+        let error = "Choose picture settings supported by this display.";
+        let (Some(old), Some(new)) = (self.current.picture, next.picture) else {
+            return Err(error);
+        };
+        if new.paper_white > new.peak {
+            return Err("Set HDR peak brightness at least as high as SDR white.");
+        }
+        // A disabled connector only participates in the shared X11 policy.
+        // HDR calibration values remain saved when switching back to SDR.
+        if !old.valid(self.picture_caps)
+            || !new.valid(self.picture_caps)
+            || ((!self.current.on || !next.on)
+                && new
+                    != (Picture {
+                        x11_system: new.x11_system,
+                        ..old
+                    }))
+            || ((new.peak, new.paper_white, new.hdr_calibrated)
+                != (old.peak, old.paper_white, old.hdr_calibrated)
+                && self.picture_caps & picture::HDR == 0)
+        {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn can_restore_picture(&self, previous: Choice) -> bool {
+        // An unchanged picture must still be usable after a modeset.
+        // A disabled connector retains its settings without driving it.
+        if self.current.on
+            && self
+                .current
+                .picture
+                .is_some_and(|p| !p.valid(self.picture_caps))
+        {
+            return false;
+        }
+        self.validate_picture(previous).is_ok()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +215,47 @@ pub(super) struct Layout {
 pub(super) type Check = Result<(), &'static str>;
 
 impl Layout {
+    /// Xwayland has one scaling policy for the entire desktop, including
+    /// heads which may be re-enabled in the same transaction.
+    pub fn x11_policy(&self) -> Option<bool> {
+        let policy = self.outputs.first()?.current.picture?.x11_system;
+        self.outputs
+            .iter()
+            .all(|o| {
+                o.supports(picture::X11)
+                    && o.current.picture.is_some_and(|p| p.x11_system == policy)
+            })
+            .then_some(policy)
+    }
+
+    pub fn set_x11_policy(values: &mut [Choice], policy: bool) {
+        for p in values.iter_mut().filter_map(|v| v.picture.as_mut()) {
+            p.x11_system = policy;
+        }
+    }
+
+    pub fn validate_pictures(&self, values: &[Choice]) -> Check {
+        let mut changed_x11 = None;
+        for (o, &next) in self.outputs.iter().zip(values) {
+            o.validate_picture(next)?;
+            if let Some((old, new)) = o.current.picture.zip(next.picture) {
+                if old.x11_system != new.x11_system {
+                    changed_x11 = Some(new.x11_system);
+                }
+            }
+        }
+        if let Some(policy) = changed_x11 {
+            if self.x11_policy().is_none()
+                || !values
+                    .iter()
+                    .all(|v| v.picture.is_some_and(|p| p.x11_system == policy))
+            {
+                return Err("Choose one X11 scaling policy for all displays.");
+            }
+        }
+        Ok(())
+    }
+
     pub fn choices(&self) -> Vec<Choice> {
         self.outputs.iter().map(|o| o.current).collect()
     }
@@ -227,6 +326,7 @@ impl Layout {
                 return Err("Only the virtual display scale can change here.");
             }
         }
+        self.validate_pictures(values)?;
         for (output, &value) in self.outputs.iter().zip(values) {
             output.validate_sync(value)?;
             if !value.on {
@@ -319,7 +419,7 @@ impl Layout {
             } else if !before.current.on || output.modes.contains(&before.current.mode) {
                 // A mode change can force an unchanged policy Off. Require
                 // positive evidence the old policy is no longer offered.
-                // with_available_sync restores the mode first in this case.
+                // recovery_choices restores the mode first in this case.
                 let forced_off = before.current.on
                     && applied.current.on
                     && before.current.mode != applied.current.mode
@@ -328,8 +428,13 @@ impl Layout {
                     && value.sync == Some(AdaptiveSync::Off)
                     && output.sync_support != SyncSupport::Unknown
                     && !output.can_restore_sync(before.current);
-                // A combined rate + VRR request can also come back with only
-                // the rate applied. Still require every other field to match.
+                // A combined mode, VRR and picture request can return a
+                // partial result. Only accept each group at its old or sent
+                // value. An unrelated later profile must survive rollback.
+                let mut observed = *value;
+                if observed.picture == before.current.picture {
+                    observed.picture = applied.current.picture;
+                }
                 let expected = if value.sync == before.current.sync || forced_off {
                     Choice {
                         sync: value.sync,
@@ -338,20 +443,29 @@ impl Layout {
                 } else {
                     applied.current
                 };
-                // Conversely, only the requested policy may have taken
-                // effect. Undo it only if every other field is still at
-                // its original value on the same active connector.
-                let policy_only = before.current.on
+                let policies_only = before.current.on
                     && applied.current.on
-                    && applied.current.sync.is_some()
-                    && *value
+                    && observed
                         == Choice {
-                            sync: applied.current.sync,
+                            sync: expected.sync,
+                            picture: expected.picture,
                             ..before.current
                         };
-                if value.matches(expected) || policy_only {
+                if observed.matches(expected) || policies_only {
                     *value = before.current;
                 }
+            }
+        }
+        // Never impose a global X11 setting on an unrelated output. If
+        // another head changed independently, keep its picture and the
+        // current shared policy while restoring unaffected controls.
+        if let Some(current) = self.x11_policy() {
+            if !self.same_heads(old)
+                || !self.same_heads(trial)
+                || trial.x11_policy() != Some(current)
+                || self.validate_pictures(&result).is_err()
+            {
+                Self::set_x11_policy(&mut result, current);
             }
         }
         if !result.iter().any(|v| v.on) || self.matches(&result) {
@@ -373,21 +487,28 @@ impl Layout {
     /// A mode switch can temporarily make the old policy unavailable.
     /// Recover the previous geometry and Hz first in that case. Never send
     /// a policy the driver currently says it cannot restore.
-    pub fn with_available_sync(&self, target: &[Choice]) -> Vec<Choice> {
-        self.outputs
+    pub fn recovery_choices(&self, target: &[Choice]) -> Vec<Choice> {
+        let mut first = self
+            .outputs
             .iter()
             .zip(target)
-            .map(|(output, &choice)| {
-                if output.can_restore_sync(choice) {
-                    choice
-                } else {
-                    Choice {
-                        sync: output.current.sync,
-                        ..choice
-                    }
+            .map(|(output, &requested)| {
+                let mut choice = requested;
+                if !output.can_restore_sync(choice) {
+                    choice.sync = output.current.sync;
                 }
+                if !output.can_restore_picture(choice) {
+                    choice.picture = output.current.picture;
+                }
+                choice
             })
-            .collect()
+            .collect::<Vec<_>>();
+        if self.validate_pictures(&first).is_err() {
+            for (choice, output) in first.iter_mut().zip(&self.outputs) {
+                choice.picture = output.current.picture;
+            }
+        }
+        first
     }
 
     pub fn arrange(values: &mut [Choice], vertical: bool) {
@@ -415,6 +536,16 @@ impl Layout {
             // Disabling a head sends no policy request. Discard a pending
             // edit so toggling the draft back on reflects the live setting.
             values[index].sync = self.outputs[index].current.sync;
+            if let Some((before, draft)) = self.outputs[index]
+                .current
+                .picture
+                .zip(values[index].picture.as_mut())
+            {
+                *draft = Picture {
+                    x11_system: draft.x11_system,
+                    ..before
+                };
+            }
         }
         values[index].on = enabled;
         normalize(values);
