@@ -293,6 +293,9 @@ pub(crate) fn install(common: &Common) -> Result<()> {
                             // Layout and renderer snapshots are independent.
                             drop(shell);
                             window_renderer(&state.backend)
+                        } else if matches!(request, Request::DesktopAcceleration) {
+                            drop(shell);
+                            desktop_acceleration(&state.backend)
                         } else {
                             shell.aster_request(request)
                         }
@@ -342,13 +345,80 @@ pub(crate) fn renderer_name(
         .flatten()
 }
 
-/// A direct-rendering session can use different devices on different
-/// outputs. Its primary node is an honest identifier, not a measurement of
-/// scanout. KMS render threads own the contexts, so never bind one here.
+/// A boot GPU or an explicit primary node can also be software. Ignore
+/// inactive devices and the offscreen capture fallback. Only report a
+/// hardware path if the primary and all live output devices agree.
+fn software_outputs(primary: Option<bool>, mut active: impl Iterator<Item = bool>) -> Option<bool> {
+    let software = active.next()?;
+    (active.all(|other| other == software)
+        && (primary == Some(software) || (primary.is_none() && software)))
+        .then_some(software)
+}
+
+#[test]
+fn display_acceleration_requires_a_consistent_active_device_set() {
+    let check = |primary, active: &[bool]| software_outputs(primary, active.iter().copied());
+    assert_eq!(check(None, &[]), None);
+    assert_eq!(check(None, &[true]), Some(true));
+    assert_eq!(check(None, &[false]), None);
+    assert_eq!(check(Some(false), &[]), None);
+    assert_eq!(check(Some(true), &[true]), Some(true));
+    assert_eq!(check(Some(true), &[false]), None);
+    assert_eq!(check(Some(false), &[true]), None);
+    assert_eq!(check(Some(false), &[false, true]), None);
+    assert_eq!(check(Some(false), &[false, false]), Some(false));
+}
+
+fn drm_name(node: smithay::backend::drm::DrmNode) -> Option<String> {
+    use smithay::backend::drm::NodeType;
+    let prefix = match node.ty() {
+        NodeType::Render => "renderD",
+        NodeType::Primary => "card",
+        _ => return None,
+    };
+    Some(format!("{prefix}{}", node.minor()))
+}
+
+/// KMS render threads own their contexts, so never bind one here. A busy
+/// state, unknown primary renderer or mixed output set cannot grant 3D.
+fn desktop_acceleration(backend: &crate::state::BackendData) -> Reply {
+    use self::protocol::DesktopAcceleration;
+    let crate::state::BackendData::Kms(state) = backend else {
+        return Reply::Unavailable;
+    };
+    let Ok(primary) = state.primary_node.try_read() else {
+        return Reply::Unavailable;
+    };
+    let primary_software = primary.and_then(|node| {
+        state
+            .drm_devices
+            .values()
+            .find(|d| d.inner.render_node == node)
+            .map(|d| d.inner.is_software)
+    });
+    let active = state
+        .drm_devices
+        .values()
+        .filter(|d| !d.inner.surfaces.is_empty())
+        .map(|d| d.inner.is_software);
+    let result = match software_outputs(primary_software, active) {
+        Some(false) => {
+            let Some(name) = primary.and_then(drm_name) else {
+                return Reply::Unavailable;
+            };
+            DesktopAcceleration::HardwareDrmNode(name)
+        }
+        Some(true) => DesktopAcceleration::Software,
+        None => return Reply::Unavailable,
+    };
+    Reply::DesktopAcceleration(result)
+}
+
+/// Preserve the descriptive renderer query, including the primary device
+/// on mixed configurations where acceleration cannot be confirmed.
 fn window_renderer(backend: &crate::state::BackendData) -> Reply {
     use self::protocol::WindowRenderer;
     use crate::state::BackendData;
-    use smithay::backend::drm::NodeType;
 
     let info = match backend {
         BackendData::Winit(state) => match &state.renderer_name {
@@ -360,22 +430,17 @@ fn window_renderer(backend: &crate::state::BackendData) -> Reply {
                 return Reply::Unavailable;
             };
             if let Some(node) = *primary {
-                let prefix = match node.ty() {
-                    NodeType::Render => "renderD",
-                    NodeType::Primary => "card",
-                    _ => return Reply::Unavailable,
+                let Some(name) = drm_name(node) else {
+                    return Reply::Unavailable;
                 };
-                WindowRenderer::PrimaryDrmNode(format!("{prefix}{}", node.minor()))
+                WindowRenderer::PrimaryDrmNode(name)
             } else {
-                // A fallback renderer for offscreen capture does not imply
-                // all displays are rendered in software. Inspect only devices
-                // with live output surfaces, and leave mixed results unknown.
-                let mut active = state
+                let active = state
                     .drm_devices
                     .values()
                     .filter(|d| !d.inner.surfaces.is_empty())
-                    .peekable();
-                if active.peek().is_none() || !active.all(|d| d.inner.is_software) {
+                    .map(|d| d.inner.is_software);
+                if software_outputs(None, active) != Some(true) {
                     return Reply::Unavailable;
                 }
                 WindowRenderer::Software
