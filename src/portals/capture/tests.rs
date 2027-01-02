@@ -345,7 +345,7 @@ fn capture_dialog_compact() {
     assert!(window.allocated_width() <= 650 && window.allocated_height() <= 495);
     hub.stop();
     pump(150);
-    let options = preferences::settings(None);
+    let (options, _) = preferences::settings(None);
     let host = gtk::Window::new(gtk::WindowType::Toplevel);
     host.set_default_size(448, 560);
     let scroll = ui::scroller();
@@ -580,4 +580,393 @@ fn capture_picture_in_picture() {
     });
     assert!(!destination(false).exists() && !destination(true).exists());
     bg.close();
+}
+
+fn studio_options(tool: &Rc<Tool>) -> gtk::Window {
+    button(&tool.chooser.window, "studio-options-open").clicked();
+    child(tool, "studio-dialog")
+}
+
+#[test]
+#[ignore = "requires the isolated capture seat"]
+fn studio_replay_privacy() {
+    let hub = init(false);
+    let panel = gtk::Window::new(gtk::WindowType::Toplevel);
+    let status = indicator(&hub);
+    panel.add(&status);
+    panel.show_all();
+    let folder = destination(true);
+    let empty = || !folder.exists() || fs::read_dir(&folder).unwrap().count() == 0;
+    for action in ["cancel", "print", "lock"] {
+        let tool = launch(&hub, Mode::Video);
+        let mut choice = tool.chooser.selection().unwrap();
+        if action == "print" {
+            choice.studio.replay_seconds = 10;
+        }
+        tool.studio.set(choice.studio);
+        let message = Rc::new(RefCell::new(None));
+        let received = message.clone();
+        tool.notify.replace(Some(Box::new(move |result| {
+            received.replace(Some(result));
+        })));
+        // Enter the transition synchronously. Even a fast test encoder
+        // cannot post its ready signal while these UI assertions run.
+        tool.chooser.window.hide();
+        tool.record(choice, None);
+        assert!(tool.phase.get() == Phase::Starting);
+        assert_eq!(tool.status().1, "Cancel");
+        assert!(status.label().unwrap().contains("Starting…"));
+        assert!(status
+            .accessible()
+            .unwrap()
+            .name()
+            .unwrap()
+            .contains("Cancel"));
+        let expected = match action {
+            "print" => {
+                open(
+                    &hub,
+                    Mode::Photo,
+                    Box::new(|_| panic!("Print opened another job")),
+                )
+                .unwrap();
+                "Replay canceled."
+            }
+            "lock" => {
+                hub.revoke();
+                ""
+            }
+            _ => {
+                status.clicked();
+                "Recording canceled."
+            }
+        };
+        assert!(tool.discard.load(Ordering::Acquire));
+        if action != "lock" {
+            assert!(tool.phase.get() == Phase::Canceling);
+            assert_eq!(status.label().as_deref(), Some("Canceling…"));
+            assert!(!status.is_sensitive());
+        }
+        until("startup ended", || hub.tool.borrow().is_none());
+        assert_eq!(message.borrow().as_deref(), Some(expected));
+        assert!(!status.get_visible() && empty());
+    }
+    let target = gtk::Window::new(gtk::WindowType::Toplevel);
+    target.set_title("Studio replay source");
+    target.set_default_size(410, 320);
+    let stage = gtk::DrawingArea::new();
+    target.add(&stage);
+    target.show_all();
+    pump(280);
+    for action in ["resize", "lose", "lock", "discard", "revoke", "save"] {
+        let tool = launch(&hub, Mode::Video);
+        let chooser = &tool.chooser.window;
+        assert_eq!(
+            tool.chooser.selection().unwrap().studio,
+            recording::Studio::default()
+        );
+        let options = studio_options(&tool);
+        let replay = combo(&options, "studio-replay");
+        replay.set_active(Some(1));
+        assert_eq!(replay.active_text().as_deref(), Some("10 s"));
+        button(&options, "studio-use").clicked();
+        until("options accepted", || tool.child.borrow().is_none());
+        assert!(button(chooser, "studio-options-open").is_focus());
+        assert_eq!(tool.chooser.selection().unwrap().studio.replay_seconds, 10);
+        assert_eq!(
+            button(chooser, "capture-start").label().as_deref(),
+            Some("Start Replay")
+        );
+        if matches!(action, "resize" | "lose") {
+            button(chooser, "capture-window").clicked();
+            let source = combo(chooser, "capture-source");
+            for i in 0..source.model().unwrap().iter_n_children(None) {
+                source.set_active(Some(i as u32));
+                if source
+                    .active_text()
+                    .is_some_and(|name| name.contains("Studio replay source"))
+                {
+                    break;
+                }
+            }
+            assert!(source
+                .active_text()
+                .unwrap()
+                .contains("Studio replay source"));
+        }
+        combo(chooser, "capture-scale").set_active(Some(2));
+        button(chooser, "capture-start").clicked();
+        until("replay started", || tool.phase.get() == Phase::Record);
+        assert!(status.is_mapped());
+        assert!(status.label().unwrap().contains("Replay"));
+        pump(590);
+        assert!(empty());
+        if matches!(action, "resize" | "lose") {
+            if action == "resize" {
+                let before = (target.allocated_width(), target.allocated_height());
+                target.maximize();
+                until("maximized recording source", || {
+                    (target.allocated_width(), target.allocated_height()) != before
+                });
+                let after = (target.allocated_width(), target.allocated_height());
+                eprintln!("Replay fixture resize {before:?} → {after:?}");
+            } else {
+                target.close();
+            }
+            until("source change discarded replay", || {
+                hub.tool.borrow().is_none()
+            });
+            assert!(tool.child.borrow().is_none());
+            assert!(!status.get_visible() && empty());
+            pump(120);
+            continue;
+        }
+        if action == "lock" {
+            hub.revoke();
+            until("lock discarded replay", || hub.tool.borrow().is_none());
+            pump(230);
+            assert!(tool.discard.load(Ordering::Acquire));
+            assert!(!status.get_visible() && empty());
+            continue;
+        }
+        if action == "save" {
+            open(
+                &hub,
+                Mode::Photo,
+                Box::new(|_| panic!("Print opened another capture")),
+            )
+            .unwrap();
+        } else {
+            status.clicked();
+        }
+        let review = child(&tool, "studio-replay-review");
+        assert!(!status.get_visible() && empty());
+        assert!(button(&review, "studio-discard").is_focus());
+        match action {
+            "revoke" => {
+                hub.allowed.set(false);
+                hub.revoke();
+                hub.allowed.set(true);
+            }
+            "discard" => button(&review, "studio-discard").clicked(),
+            "save" => {
+                ui::capture_widget(&review, "studio-review");
+                button(&review, "studio-save").clicked();
+            }
+            _ => unreachable!(),
+        }
+        until("review ended", || {
+            hub.tool.borrow().is_none() && !review.is_mapped()
+        });
+        assert_eq!(empty(), action != "save");
+    }
+    let paths: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(paths.len(), 1);
+    assert!(paths[0]
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("Replay "));
+    assert!(paths[0].metadata().unwrap().len() > 100);
+    panel.close();
+    pump(80);
+}
+
+#[test]
+#[ignore = "requires the isolated capture seat"]
+fn studio_replay_retry() {
+    let hub = init(true);
+    let folder = destination(true);
+    assert!(folder.starts_with("/case/fixture/home"));
+    fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    // A regular file where Screencasts needs to be is a deterministic,
+    // recoverable destination failure, even on a privileged test system.
+    assert!(!folder.exists());
+    let blocker = b"existing file";
+    fs::write(&folder, blocker).unwrap();
+    for action in ["close", "revoke", "lock", "retry"] {
+        let tool = launch(&hub, Mode::Video);
+        tool.chooser.studio.set(recording::Studio {
+            replay_seconds: 10,
+            ..Default::default()
+        });
+        combo(&tool.chooser.window, "capture-scale").set_active(Some(2));
+        button(&tool.chooser.window, "capture-start").clicked();
+        until("recording replay", || tool.phase.get() == Phase::Record);
+        pump(320);
+        tool.stop();
+        let review = child(&tool, "studio-replay-review");
+        let save = button(&review, "studio-save");
+        save.clicked();
+        assert!(tool.phase.get() == Phase::Finish && !review.is_mapped());
+        if action == "lock" {
+            // Invalidate the worker before its failed write can be delivered.
+            hub.revoke();
+        } else {
+            until("failed save returned to review", || {
+                tool.phase.get() == Phase::Replay && review.is_mapped()
+            });
+            assert_eq!(save.label().as_deref(), Some("Reintentar guardado"));
+            assert!(save.is_focus() && save.is_sensitive());
+            let note = find(&review, "studio-replay-note")
+                .unwrap()
+                .downcast::<gtk::Label>()
+                .unwrap();
+            assert!(note.text().contains("sigue en memoria"));
+            assert_eq!(note.accessible().unwrap().role(), gtk::atk::Role::Alert);
+            assert_eq!(fs::read(&folder).unwrap(), blocker);
+            match action {
+                "close" => review.close(),
+                "revoke" => {
+                    hub.allowed.set(false);
+                    hub.revoke();
+                    hub.allowed.set(true);
+                }
+                "retry" => {
+                    ui::capture_widget(&review, "studio-replay-retry-es");
+                    fs::remove_file(&folder).unwrap();
+                    save.clicked();
+                    save.clicked(); // A queued activation cannot save twice.
+                }
+                _ => unreachable!(),
+            }
+        }
+        until("replay retired", || {
+            hub.tool.borrow().is_none() && !review.is_mapped()
+        });
+        if action != "retry" {
+            assert!(tool.discard.load(Ordering::Acquire));
+            assert_eq!(fs::read(&folder).unwrap(), blocker);
+        }
+    }
+    let mut entries = fs::read_dir(folder).unwrap();
+    let file = entries.next().unwrap().unwrap().path();
+    assert!(entries.next().is_none());
+    assert!(file
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("Replay "));
+    assert_eq!(file.extension().unwrap(), "webm");
+    assert!(fs::read(file)
+        .unwrap()
+        .starts_with(&[0x1a, 0x45, 0xdf, 0xa3]));
+}
+
+#[test]
+#[ignore = "requires the isolated capture seat"]
+fn studio_options_compact() {
+    let hub = init(true);
+    let status = indicator(&hub);
+    let tool = launch(&hub, Mode::Video);
+    let chooser = &tool.chooser.window;
+    let options = studio_options(&tool);
+    for id in ["studio-mic", "studio-desktop", "studio-hardware"] {
+        let toggle = button(&options, id);
+        assert!(toggle.is_mapped() && toggle.is_sensitive());
+        assert!(!toggle.accessible().unwrap().name().unwrap().is_empty());
+        toggle.clicked();
+    }
+    let replay = combo(&options, "studio-replay");
+    replay.set_active(Some(2));
+    replay.grab_focus();
+    pump(140);
+    assert!(
+        replay.is_focus()
+            || options
+                .focused_widget()
+                .is_some_and(|w| w.is_ancestor(&replay))
+    );
+    ui::capture_widget(&options, "studio-options-large");
+    assert!(!status.get_visible() && !destination(true).exists());
+    button(&options, "studio-use").clicked();
+    until("back to chooser", || tool.child.borrow().is_none());
+    pump(120);
+    video_controls(chooser, true);
+    ui::capture_widget(chooser, "studio-chooser-large");
+    let selected = tool.chooser.selection().unwrap().studio;
+    assert!(selected.microphone && selected.desktop_audio && selected.hardware);
+    assert_eq!(selected.replay_seconds, 30);
+    assert_eq!(
+        button(chooser, "capture-start").label().as_deref(),
+        Some("Repetición con audio")
+    );
+    assert_eq!(
+        preferences::Preferences::load().studio,
+        recording::Studio::default()
+    );
+    let options = studio_options(&tool);
+    combo(&options, "studio-replay").set_active(Some(0));
+    options.close();
+    until("options dismissed", || tool.child.borrow().is_none());
+    assert_eq!(tool.chooser.selection().unwrap().studio, selected);
+    // The test binary never connects to a real sound daemon. A requested
+    // but unavailable source must fail without saving a silent substitute.
+    let result = Rc::new(RefCell::new(String::new()));
+    let observed = result.clone();
+    tool.notify.replace(Some(Box::new(move |message| {
+        observed.replace(message);
+    })));
+    button(chooser, "capture-start").clicked();
+    until("audio unavailable", || hub.tool.borrow().is_none());
+    assert!(
+        result.borrow().contains("pw-record"),
+        "{:?}",
+        result.borrow()
+    );
+    assert!(!status.get_visible() && !destination(true).exists());
+    let (card, _) = preferences::settings(None);
+    let host = gtk::Window::new(gtk::WindowType::Toplevel);
+    host.set_default_size(448, 560);
+    let scroll = ui::scroller();
+    scroll.add(&card);
+    host.add(&scroll);
+    host.show_all();
+    pump(120);
+    assert!(scroll.hadjustment().upper() <= scroll.hadjustment().page_size() + 1.);
+    // Browsing the long page must not silently change the next capture.
+    assert!(scroll.vadjustment().upper() > scroll.vadjustment().page_size() + 1.);
+    let mut wheel = gdk::Event::new(gdk::EventType::Scroll);
+    wheel
+        .downcast_mut::<gdk::EventScroll>()
+        .unwrap()
+        .as_mut()
+        .direction = gdk::ffi::GDK_SCROLL_DOWN;
+    for id in [
+        "capture-delay",
+        "capture-quality",
+        "capture-scale",
+        "capture-fps",
+        "studio-replay",
+        "studio-highlight-default",
+        "studio-language-default",
+    ] {
+        let control = combo(&host, id);
+        let before = control.active();
+        assert!(
+            !control.emit_by_name::<bool>("scroll-event", &[&wheel]),
+            "{id}"
+        );
+        assert_eq!(control.active(), before, "{id}");
+    }
+    button(&host, "studio-desktop").clicked();
+    button(&host, "studio-hardware").clicked();
+    combo(&host, "studio-replay").set_active(Some(3));
+    let saved = preferences::Preferences::load().studio;
+    assert!(saved.desktop_audio && !saved.microphone && saved.hardware);
+    assert_eq!(saved.replay_seconds, 60);
+    let file = crate::config::directory().join("capture.json");
+    let backup = file.with_extension("previous");
+    fs::rename(&file, &backup).unwrap();
+    fs::create_dir(&file).unwrap();
+    combo(&host, "studio-replay").set_active(Some(2));
+    assert_eq!(combo(&host, "studio-replay").active(), Some(3));
+    fs::remove_dir(&file).unwrap();
+    fs::rename(&backup, &file).unwrap();
+    host.close();
+    pump(80);
 }
