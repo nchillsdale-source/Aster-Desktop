@@ -1,4 +1,6 @@
-# Aster Desktop 1.0 Alpha 4 on Fedora 45
+# Aster Desktop 1.0 Alpha 5 on Fedora 45
+
+[Download Alpha 5](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) · [Upgrade from Alpha 4](releases.md#coming-from-alpha-4) · [Verify the RPM](verification.md#alpha-5) · [Recovery](#recover-a-session)
 
 **For a preview inside Plasma**, follow the [source build guide](development.md) and use `./run` for one window or `./run --nested` for a desktop with its own compositor. Both leave the login screen unchanged.
 
@@ -6,16 +8,16 @@
 
 ## Release files
 
-Choose the files you need from the [Alpha 4 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4). The desktop ZIP contains source code, executable scripts, artwork and an offline gallery including the [Alpha 4 appearance demo](preview.md#alpha-4), [Lumen recording](preview.md#alpha-3) and older [Alpha 2 walkthrough](preview.md#desktop-walkthrough). For an offline session build, also download all three source supplements and install the listed Fedora build prerequisites in advance.
+For an Aster login, download the **RPM** and **SHA256SUMS** from the [Alpha 5 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5). The **desktop ZIP** contains source, executable scripts, artwork and an offline gallery with [Alpha 5 screenshots](preview.md#alpha-5) and [earlier demos](preview.md#alpha-4). For an offline session build, download the ZIP and all three source supplements. Install the Fedora build prerequisites in advance.
 
 | File | Contents |
 | --- | --- |
-| `Aster-Desktop-1.0-Alpha-4.zip` | Reviewed source tree. Extract it and open `Preview.html` or start with the [source build](development.md). |
-| `Aster-Desktop-1.0.0-alpha.4-shell-sources.tar.gz` | Original locked Rust crate archives, vendored source, licenses and an offline shell build procedure. Extract beside the desktop tree and follow its `README.md`. |
-| `Aster-Compositor-Source-1.0-Alpha-4.zip` | Aster’s patch, compositor modules, Fedora source and development RPMs, build recipe and notices. For a combined offline build, copy its `build/compositor-inputs/` into the matching checkout and run `scripts/build-compositor --offline`. |
-| `Aster-Locker-Source-1.0-Alpha-4.tar.gz` | [Lock helper](../locker/README.md) source, patch, tests, licenses, verified header RPMs and build script. |
+| `Aster-Desktop-1.0-Alpha-5.zip` | Reviewed source tree. Extract it and open `Preview.html` or start with the [source build](development.md). |
+| `Aster-Desktop-1.0.0-alpha.5-shell-sources.tar.gz` | Original locked Rust crate archives, vendored source, licenses and an offline shell build procedure. Extract beside the desktop tree and follow its `README.md`. |
+| `Aster-Compositor-Source-1.0-Alpha-5.zip` | Aster’s patch, compositor modules, Fedora source and development RPMs, build recipe and notices. For a combined offline build, copy its `build/compositor-inputs/` into the matching checkout and run `scripts/build-compositor --offline`. |
+| `Aster-Locker-Source-1.0-Alpha-5.tar.gz` | [Lock helper](../locker/README.md) source, patch, tests, licenses, verified header RPMs and build script. |
 | `THIRD-PARTY-NOTICES.txt` and `Aster-Compositor-NOTICES.txt` | Shell and compositor attribution and license texts, also available in the source supplements. |
-| `Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm` | Unsigned Fedora 45 session build for testing. Includes the shell, file browser, compositor and lock helper. |
+| `Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm` | Unsigned Fedora 45 session build for testing. Includes the shell, file browser, compositor and lock helper. |
 | `SHA256SUMS` | Digests for the attached files. In a folder containing all the attachments, run `sha256sum --check SHA256SUMS`. |
 
 Digests help detect damaged downloads. Verify the origin separately. This Alpha ships without a signing key. If your machine requires signed RPMs, keep that policy and follow the [local signing guide](updates.md#sign-a-local-build) on a build you trust.
@@ -38,14 +40,14 @@ scripts/build-locker
 scripts/package-session build/session-rpms
 ```
 
-To build the [lock helper](../locker/README.md) offline, extract `Aster-Locker-Source-1.0-Alpha-4.tar.gz` into an empty directory. Copy its `build/locker-inputs/` directory into the matching checkout under `build/`. Use `scripts/build-locker --offline` in place of the normal locker build. To prepare your own supplement, run `scripts/build-locker --fetch-only` and `scripts/build-locker --archive`.
+To build the [lock helper](../locker/README.md) offline, extract `Aster-Locker-Source-1.0-Alpha-5.tar.gz` into an empty directory. Copy its `build/locker-inputs/` directory into the matching checkout under `build/`. Use `scripts/build-locker --offline` in place of the normal locker build. To prepare your own supplement, run `scripts/build-locker --fetch-only` and `scripts/build-locker --archive`.
 
-The release download uses the short name `Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm` so the [GitHub asset name](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset) stays consistent with its checksum. The filename produced by a local build is `aster-desktop-1.0.0~alpha.4-1.fc45.x86_64.rpm`. The shell reports `1.0.0-alpha.4`. RPM’s [version ordering](https://rpm.org/docs/latest/man/rpm-version.7) uses `~` to place this prerelease before `1.0.0`.
+The release download uses the short name `Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm` so the [GitHub asset name](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset) stays consistent with its checksum. The filename produced by a local build is `aster-desktop-1.0.0~alpha.5-1.fc45.x86_64.rpm`. The shell reports `1.0.0-alpha.5`. RPM’s [version ordering](https://rpm.org/docs/latest/man/rpm-version.7) uses `~` to place this prerelease before `1.0.0`.
 
 Review the files and required dependencies. The final [RPM query](https://rpm.org/docs/latest/man/rpm.8) should print nothing.
 
 ```sh
-package=build/session-rpms/aster-desktop-1.0.0~alpha.4-1.fc45.x86_64.rpm
+package=build/session-rpms/aster-desktop-1.0.0~alpha.5-1.fc45.x86_64.rpm
 rpm -qpl "$package"
 rpm -qpR "$package"
 rpm -qp --scripts --triggers --filetriggers "$package"
@@ -93,24 +95,24 @@ These steps also apply when adding Aster alongside Fedora KDE Plasma. Leave your
 
 **If Aster is already installed**, [back up your preferences](backups.md), save your work and sign out of Aster. Run the following steps from another desktop. A newer build of the same package appears as an upgrade. Retain the previous RPM for recovery.
 
-Copy the reviewed RPM and `SHA256SUMS` to an empty directory. Compare the RPM digest with the one on the release page. From that directory, use [DNF](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) to review the proposed transaction before accepting it. If your machine requires signed packages, use the [signing workflow](updates.md#sign-a-local-build) and keep that policy enabled.
+Copy the reviewed RPM and `SHA256SUMS` to an empty directory. Compare the RPM digest with the one on the [release page](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) and the [verification report](verification.md#alpha-5). From that directory, use [DNF](https://dnf5.readthedocs.io/en/latest/commands/install.8.html) to review the proposed transaction before accepting it. If your machine requires signed packages, use the [signing workflow](updates.md#sign-a-local-build) and keep that policy enabled.
 
 ```sh
-grep -F '  Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm' SHA256SUMS | sha256sum --check --strict -
-rpm -qp ./Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm
-rpm -qp --scripts --triggers --filetriggers ./Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm
+grep -F '  Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm' SHA256SUMS | sha256sum --check --strict -
+rpm -qp ./Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm
+rpm -qp --scripts --triggers --filetriggers ./Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm
 dnf5 --repo=fedora --repo=updates --assumeno install --no-allow-downgrade \
-  ./Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm
+  ./Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm
 ```
 
-Expect **OK** for this RPM, the package name `aster-desktop-1.0.0~alpha.4-1.fc45.x86_64` and no scriptlets. Stop if any check fails. The DNF preview should stop without installing. Check every proposed package. If you trust this unsigned build and the transaction only adds or upgrades the expected packages, run the installation separately and review it again before confirming.
+Expect **OK** for this RPM, the package name `aster-desktop-1.0.0~alpha.5-1.fc45.x86_64` and no scriptlets. Stop if any check fails. The DNF preview should stop without installing. Check every proposed package. If you trust this unsigned build and the transaction only adds or upgrades the expected packages, run the installation separately and review it again before confirming.
 
 ```sh
 sudo dnf5 --repo=fedora --repo=updates --setopt=defaultyes=False install --no-allow-downgrade \
-  ./Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm
+  ./Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm
 ```
 
-For your own build, substitute the local filename `./aster-desktop-1.0.0~alpha.4-1.fc45.x86_64.rpm`. Stop if verification fails or DNF proposes removing or replacing any part of your existing desktop. Do not disable a system signature requirement.
+For your own build, substitute the local filename `./aster-desktop-1.0.0~alpha.5-1.fc45.x86_64.rpm`. Stop if verification fails or DNF proposes removing or replacing any part of your existing desktop. Do not disable a system signature requirement.
 
 Installation adds two login choices. The display manager selects the session. The package does not change the default desktop, start the compositor or install an AI model.
 
@@ -125,7 +127,7 @@ Choose the components your system needs. Avoid starting two password or pairing 
 | Older X11 applications | `xorg-x11-server-Xwayland` and optionally `xrdb` |
 | Screen sharing for X11 clients | Optional `xwaylandvideobridge` with XWayland, PipeWire and a ScreenCast portal |
 
-The Aster login starts [desktop autostart entries through systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd-xdg-autostart-generator.html). [Desktop filters](https://specifications.freedesktop.org/autostart/latest/) and personal overrides still apply. If a credentials dialog is missing, check that the relevant service and graphical agent are running. Enter credentials only in an expected system prompt. See [device controls](devices.md).
+The Aster login uses [Startup Manager](startup.md) for personal apps. It requests automatic locking, authentication and only three optional [systemd-generated desktop helpers](https://www.freedesktop.org/software/systemd/man/latest/systemd-xdg-autostart-generator.html) for NetworkManager, Blueman and XWayland video sharing. It leaves the general XDG autostart target to other desktops. [Desktop filters](https://specifications.freedesktop.org/autostart/latest/) and personal overrides still apply. If a credentials dialog is missing, check that the relevant service and graphical agent are running. Enter credentials only in an expected system prompt. See [device controls](devices.md).
 
 ## Check the installed system
 
@@ -147,12 +149,14 @@ Save your work, close any nested preview and sign out completely. Locking or swi
 2. Test **Super+L** and password unlock in a disposable session before relying on the lock. **Ctrl+Alt+Delete** opens the session menu. Aster waits for [swaylock’s readiness signal](https://github.com/swaywm/swaylock/blob/master/swaylock.1.scd) before requesting suspend.
 3. In **System → Lock & Sleep**, try **1 minute**, then restore your preferred delay. **Never** disables the idle timer while retaining the logind lock and sleep hooks. Aster checks the watcher’s timer and [sleep delay inhibitor](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html). If the check fails after a change, Aster attempts to restore the previous timer. Lock manually or sign out if the warning persists.
 4. For trusted X11 applications, install the optional XWayland package, enable **Apps & Tools → App Compatibility → Enable XWayland**, then sign out and back in. XWayland starts disabled. If startup fails, Aster can continue with native Wayland apps.
+5. If you upgraded, review [Startup Manager](startup.md#scope-and-storage). Aster now launches your selected apps and its session helpers separately from shared desktop autostart entries.
+6. In **Devices → Displays**, check the selected mode on each screen before trying [fractional scaling](displays.md#change-the-layout), [color profiles](displays.md#color-and-brightness) or [HDR10](displays.md#calibrate-hdr). A virtual monitor may lack these controls.
 
 ### Recover a session
 
 - **A setting prevents startup.** Choose **Aster (Safe Mode)** at the greeter. It uses a temporary profile, a still background and native Wayland apps. To request a single recovery session in advance, use **Aster Settings → System → Updates & Recovery → Use Safe Mode Once**. Changes to that temporary profile are discarded at sign-out. Ordinary edits to your files still persist.
 - **The shell crashes.** The supervisor preserves the compositor and applications through up to two shell retries. The final attempt uses Cairo and a still wallpaper. If the compositor fails or both retries fail, choose your previous desktop at the greeter.
-- **A package update fails.** Use your [previous signed package](updates.md#return-to-the-previous-release), follow the [Alpha 3 rollback steps](updates.md#returning-from-alpha-4-to-alpha-3) for unsigned test builds or restore the VM snapshot. Package rollback cannot restore project files or preferences.
+- **A package update fails.** Use your [previous signed package](updates.md#return-to-the-previous-release), follow the [Alpha 4 rollback steps](updates.md#returning-from-alpha-5-to-alpha-4) for unsigned test builds or restore the VM snapshot. Package rollback cannot restore project files or preferences.
 
 To remove Aster, sign out and use the alternative desktop. Review the [DNF removal transaction](https://dnf5.readthedocs.io/en/latest/commands/remove.8.html) before confirming. Personal profiles stay in place.
 
