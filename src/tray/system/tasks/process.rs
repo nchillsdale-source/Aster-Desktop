@@ -126,9 +126,12 @@ fn process(pid: i32) -> PathBuf {
 }
 
 fn sample(pid: i32, uid: u32) -> Option<(Identity, Stat)> {
-    let path = process(pid);
-    let meta = path.metadata().ok()?;
-    if meta.uid() != uid || !same_user(&read(&path.join("status"))?, uid) {
+    sample_at(&process(pid), pid, uid)
+}
+
+fn sample_at(path: &Path, pid: i32, uid: u32) -> Option<(Identity, Stat)> {
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_dir() || meta.uid() != uid || !same_user(&read(&path.join("status"))?, uid) {
         return None;
     }
     let mut data = stat(&read(&path.join("stat"))?, pid)?;
@@ -139,6 +142,26 @@ fn sample(pid: i32, uid: u32) -> Option<(Identity, Stat)> {
         inode: meta.ino(),
     };
     Some((id, data))
+}
+
+/// Startup Insights uses the same ownership, zombie, text and process
+/// identity checks as Tasks. No pidfd or task-control privileges here.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ProcessInfo {
+    pub name: String,
+    pub parent: i32,
+    pub started: u64,
+    pub inode: u64,
+}
+
+pub(crate) fn process_info(directory: &Path, pid: i32, uid: u32) -> Option<ProcessInfo> {
+    let (id, data) = sample_at(directory, pid, uid)?;
+    Some(ProcessInfo {
+        name: id.name,
+        parent: data.parent,
+        started: id.start,
+        inode: id.inode,
+    })
 }
 
 // The shell, its supervisor and all ancestors, and the compositor (a
