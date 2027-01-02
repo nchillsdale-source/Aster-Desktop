@@ -141,13 +141,7 @@ fn capture(name: &str) {
             "{name} at {x},{y} ({w}×{h}) clipped in {width}×{height}"
         );
     }
-    let image = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).unwrap();
-    let cr = cairo::Context::new(&image).unwrap();
-    panel.draw(&cr);
-    drop(cr);
-    let mode = env::var("ASTER_TEST_COMPOSITOR").unwrap();
-    let mut file = fs::File::create(format!("/case/results/{mode}-action-{name}.png")).unwrap();
-    image.write_to_png(&mut file).unwrap();
+    crate::ui::capture_widget(&panel, &format!("action-{name}"));
 }
 
 /// Answer discovery and one reviewed proposal request. The caller checks
