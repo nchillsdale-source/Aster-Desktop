@@ -144,6 +144,19 @@ def exercise(app):
         note(f"--{page} request ms · first {values[0]:.1f}, warm median {median(values[1:]):.1f}")
     time.sleep(1.2)
     sample("After closing 4 pairs", processes)
+    if NESTED and not MOTION:
+        # Opening the same page repeatedly can miss retired layer surfaces.
+        # Alternate a regular window and a full-output overlay. Sample after
+        # dismissal, outside both timing series above.
+        retired = []
+        for _ in range(8):
+            for page in ("settings", "canvas"):
+                subprocess.run([RUN, "--" + page], env=env, check=True, timeout=5,
+                               stdout=log, stderr=subprocess.STDOUT)
+                time.sleep(0.40)
+                key("e", 0.18)
+            retired.append(footprint(processes["aster-comp"])["Private_Dirty"])
+        note(f"Compositor private dirty after Settings and Canvas (KiB) · {retired}")
     if NESTED:
         for step in ("|" if GPU or SIZE else "7", "b", "u"):
             key(step)
