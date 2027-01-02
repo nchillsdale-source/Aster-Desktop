@@ -9,7 +9,7 @@ use std::{
     io::{self, Read, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{DirBuilderExt, OpenOptionsExt},
+        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -35,17 +35,41 @@ pub fn directory_for(id: u64) -> PathBuf {
 /// project directory may redirect reads or writes into a different profile.
 pub(crate) struct ProfileDir(File);
 
+fn owned(meta: &fs::Metadata) -> bool {
+    // SAFETY: geteuid has no arguments or preconditions.
+    meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0
+}
+
+fn checked_dir(file: File) -> io::Result<File> {
+    if !owned(&file.metadata()?) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "The settings folder must be yours and writable only by you.",
+        ));
+    }
+    Ok(file)
+}
+
+/// The login lock, project lookups and writers must agree on which
+/// directory is trusted. A user-selected XDG directory may be a link.
+pub(crate) fn open_directory(path: &Path, create: bool) -> io::Result<File> {
+    if create {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)?;
+    }
+    checked_dir(
+        File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(path)?,
+    )
+}
+
 impl ProfileDir {
     pub(crate) fn open(root: &Path, id: u64, create: bool) -> io::Result<Self> {
-        if create {
-            ensure_directory(root)?;
-        }
-        let root = Self(
-            File::options()
-                .read(true)
-                .custom_flags(libc::O_DIRECTORY)
-                .open(root)?,
-        );
+        let root = Self(open_directory(root, create)?);
         if id == 0 {
             return Ok(root);
         }
@@ -53,13 +77,17 @@ impl ProfileDir {
             .child(&id.to_string(), create)
     }
 
-    fn child(&self, name: &str, create: bool) -> io::Result<Self> {
+    pub(crate) fn child(&self, name: &str, create: bool) -> io::Result<Self> {
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let path = self.path().join(name);
         let open = || {
             File::options()
                 .read(true)
                 .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
                 .open(&path)
+                .and_then(checked_dir)
                 .map(Self)
         };
         match open() {
@@ -78,6 +106,10 @@ impl ProfileDir {
         Self::open(root, 0, false)?.child("projects", false)
     }
 
+    pub(crate) fn publish_new(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        export::new_in(&self.0, name.as_ref(), bytes)
+    }
+
     pub(crate) fn sync(&self) -> io::Result<()> {
         self.0.sync_all()
     }
@@ -93,12 +125,10 @@ fn with_file<T>(
     create: bool,
     operation: impl FnOnce(&Path) -> io::Result<T>,
 ) -> io::Result<T> {
-    let root = directory();
-    if id == 0 {
-        // No project components to traverse for shared settings or Home.
-        return operation(&root.join(name));
+    if Path::new(name).file_name() != Some(name.as_ref()) {
+        return Err(io::ErrorKind::InvalidInput.into());
     }
-    let dir = ProfileDir::open(&root, id, create)?;
+    let dir = ProfileDir::open(&directory(), id, create)?;
     operation(&dir.path().join(name))
 }
 
@@ -107,12 +137,20 @@ pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
 }
 
 pub fn load_for<T: DeserializeOwned + Default>(id: u64, name: &str) -> T {
+    load_for_limited(id, name, u64::MAX)
+}
+
+pub(crate) fn load_for_limited<T: DeserializeOwned + Default>(
+    id: u64,
+    name: &str,
+    limit: u64,
+) -> T {
     let result = with_file(id, &format!("{name}.json"), false, |path| {
-        let result = read(path);
+        let result = read_limited(path, limit);
         if result
             .as_ref()
             .is_err_and(|e| e.kind() != io::ErrorKind::NotFound)
-            && fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+            && fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && owned(&m) && m.nlink() == 1)
         {
             // Preserve corrupt notes, but never make recovery links to
             // unsupported file types or a redirected project directory.
@@ -129,7 +167,8 @@ pub fn load_for<T: DeserializeOwned + Default>(id: u64, name: &str) -> T {
         Ok(value) => value,
         Err(err) if err.kind() == io::ErrorKind::NotFound => T::default(),
         Err(err) => {
-            eprintln!("Aster: could not read {name} settings ({err})");
+            // Decoder messages can include raw notes, paths or chat text.
+            eprintln!("Aster: could not read {name} settings ({:?})", err.kind());
             T::default()
         }
     }
@@ -149,7 +188,58 @@ fn regular_with_len(path: &Path) -> io::Result<(File, u64)> {
     if !metadata.is_file() {
         return Err(io::Error::other("Expected a regular settings file."));
     }
+    if !owned(&metadata) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     Ok((file, metadata.len()))
+}
+
+/// Private histories and recovery plans have no reason to be shared.
+/// Check the actual object we read, including after a concurrent resize
+/// or a permissions change. Portable, explicitly selected imports have
+/// their own validation and may belong to a different account.
+pub(crate) fn read_private_bytes(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let (file, len) = regular_with_len(path)?;
+    if len > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let check = || -> io::Result<()> {
+        let m = file.metadata()?;
+        if !owned(&m) || m.mode() & 0o077 != 0 || m.nlink() != 1 || m.len() != len {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    };
+    check()?;
+    let mut bytes = Vec::new();
+    (&file)
+        .take(len.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    check()?;
+    if bytes.len() as u64 != len {
+        return Err(io::Error::other("Settings changed while reading."));
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn read_private_limited<T: DeserializeOwned>(path: &Path, limit: u64) -> io::Result<T> {
+    serde_json::from_slice(&read_private_bytes(path, limit)?)
+        .map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+/// An absent profile starts empty. A damaged or shared grant must remain
+/// distinguishable from that state so a later edit cannot overwrite it.
+pub(crate) fn private_profile<T: DeserializeOwned + Default>(
+    id: u64,
+    name: &str,
+    limit: u64,
+) -> io::Result<T> {
+    match with_file(id, &format!("{name}.json"), false, |path| {
+        read_private_limited(path, limit)
+    }) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        other => other,
+    }
 }
 
 pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
@@ -225,19 +315,36 @@ pub(crate) fn write<T: Serialize + ?Sized>(path: &Path, value: &T) -> io::Result
 /// Prepare the same private parent for a writer or an inotify reader.
 /// GIO can only watch an existing directory immediately on first launch.
 pub(crate) fn ensure_directory(dir: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
+    open_directory(dir, true).map(drop)
+}
+
+/// A path in the pinned parent can still be replaced while a save runs.
+/// Check the open file and its name together before publishing or removing
+/// it. Explicit portable exports may live on non-POSIX removable media.
+fn check_stage(file: &File, path: &Path, private: bool) -> io::Result<()> {
+    let open = file.metadata()?;
+    let named = fs::symlink_metadata(path)?;
+    if !open.is_file()
+        || open.nlink() != 1
+        || (open.dev(), open.ino()) != (named.dev(), named.ino())
+        || (private && (!owned(&open) || open.mode() & 0o777 != 0o600))
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
 }
 
 /// The SVG importer uses the same private, atomic replacement for the
 /// original unmodified artwork. Only a fixed profile-local path is supplied.
 pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    ensure_directory(dir)?;
+    let parent = ProfileDir(open_directory(dir, true)?);
+    let destination = parent
+        .path()
+        .join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    let path = &destination;
     match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.is_file() => {
+        Ok(meta) if !meta.is_file() || !owned(&meta) => {
             return Err(io::Error::other("Expected a regular settings file."))
         }
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -252,11 +359,13 @@ pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .mode(0o600)
         .open(&temp)?;
     let result = (|| {
+        check_stage(&file, &temp, true)?;
         file.write_all(bytes)?;
         file.sync_data()?;
+        check_stage(&file, &temp, true)?;
         fs::rename(&temp, path)
     })();
-    if result.is_err() {
+    if result.is_err() && check_stage(&file, &temp, false).is_ok() {
         let _ = fs::remove_file(temp);
     }
     result
@@ -266,6 +375,65 @@ pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn files_are_published_and_cleaned_up_only_under_their_original_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("stage");
+        let file = File::create_new(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(check_stage(&file, &path, true).is_ok());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(check_stage(&file, &path, true).is_err());
+        assert!(check_stage(&file, &path, false).is_ok());
+        let other = temp.path().join("other");
+        fs::hard_link(&path, &other).unwrap();
+        assert!(check_stage(&file, &path, false).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, b"replacement").unwrap();
+        assert!(check_stage(&file, &path, false).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"replacement");
+    }
+
+    #[test]
+    fn private_data_requires_a_single_private_bounded_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let second = dir.path().join("second");
+        write(&path, &true).unwrap();
+        assert!(read_private_limited::<bool>(&path, 5).unwrap());
+        assert!(read_private_limited::<bool>(&path, 4).is_err());
+        for mode in [0o640, 0o602, 0o604, 0o666] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(read_private_limited::<bool>(&path, 5).is_err());
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::hard_link(&path, &second).unwrap();
+        assert!(read_private_limited::<bool>(&path, 5).is_err());
+        fs::remove_file(&second).unwrap();
+        symlink(&path, &second).unwrap();
+        assert!(read_private_limited::<bool>(&second, 5).is_err());
+        assert_eq!(read_private_bytes(&path, 5).unwrap(), b"true\n");
+    }
+
+    #[test]
+    fn shared_writers_cannot_supply_or_replace_profile_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("profile");
+        let path = root.join("state.json");
+        write(&path, &true).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o620)).unwrap();
+        assert!(read::<bool>(&path).is_err());
+        assert!(write(&path, &false).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let p = ProfileDir::open(&root, 1, true).unwrap();
+        fs::set_permissions(p.path(), fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(ProfileDir::open(&root, 1, false).is_err());
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(ProfileDir::open(&root, 0, false).is_err());
+        assert!(write(&path, &false).is_err());
+        assert!(read::<bool>(&path).unwrap());
+    }
 
     #[test]
     fn settings_parse_exact_payloads_and_reject_trailing_or_redirected_data() {
