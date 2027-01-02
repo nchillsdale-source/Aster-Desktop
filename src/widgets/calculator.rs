@@ -82,7 +82,9 @@ fn toggle(label: &str, description: &str) -> gtk::ToggleButton {
 pub(super) fn build(outer: &gtk::Box, card: &Card, binding: Binding) {
     let mut state = card.calculator.clone();
     state.history.retain(|row| {
-        row.result.is_finite() && row.expression.chars().count() <= engine::LIMIT as usize
+        row.result.is_finite()
+            && row.expression.chars().count() <= engine::LIMIT as usize
+            && !row.expression.chars().any(crate::text::invisible)
     });
     state.history.truncate(HISTORY);
     if state.draft.is_none() {
