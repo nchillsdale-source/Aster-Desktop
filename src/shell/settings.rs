@@ -18,25 +18,8 @@ use catalog::{Entry, Section::*};
 
 pub(super) type Destination = Option<&'static Entry>;
 
-pub(super) fn toggle(id: &str, label: &str, description: &str) -> (gtk::CheckButton, gtk::Label) {
-    let button = gtk::CheckButton::new();
-    button.set_widget_name(id);
-    button.style_context().add_class("pref-check");
-    button.set_height_request(44);
-    // Put the explanation inside the hit target. It wraps with the text
-    // size and stays next to its control even in a short Settings window.
-    let text = ui::vbox(3);
-    text.set_valign(gtk::Align::Center);
-    text.add(&ui::paragraph(tr(label), "pref-caption"));
-    let hint = ui::paragraph(tr(description), "pref-help");
-    text.add(&hint);
-    button.add(&text);
-    if let Some(a) = button.accessible() {
-        a.set_name(tr(label));
-        a.set_description(tr(description));
-    }
-    (button, hint)
-}
+pub(super) use crate::ui::preferences::form::explained_check as toggle;
+const SEARCH_KEYS: &str = "↓ Browse results · Enter to open · Esc to clear";
 
 pub(super) struct Browser {
     shell: Weak<Shell>,
@@ -45,12 +28,17 @@ pub(super) struct Browser {
     forward: gtk::Button,
     stack: gtk::Stack,
     results: gtk::Box,
+    result_count: gtk::Label,
+    result_hint: gtk::Label,
+    result_list: gtk::Box,
     first_result: glib::WeakRef<gtk::Button>,
     saved_input: RefCell<Option<navigation::SavedInput>>,
     home: RefCell<Option<navigation::Index>>,
     sidebar: gtk::ScrolledWindow,
     navigation: gtk::Box,
+    work: gtk::Box,
     detail: gtk::Box,
+    presentation_cover: OnceCell<gtk::Box>,
     content: glib::WeakRef<gtk::Widget>,
     header: gtk::Box,
     title: gtk::Label,
@@ -113,6 +101,7 @@ impl Shell {
         search.set_max_length(96);
         if let Some(a) = search.accessible() {
             a.set_name(tr("Search settings"));
+            a.set_description(tr(SEARCH_KEYS));
         }
         search.style_context().add_class("settings-find");
         search.style_context().add_class("aster-search");
@@ -143,10 +132,16 @@ impl Shell {
         let header = ui::hbox(9);
         header.set_no_show_all(true);
         header.style_context().add_class("settings-heading");
-        let heading = ui::label("", "settings-title");
+        let heading = ui::paragraph("", "settings-title");
+        heading.set_lines(2);
         heading.set_ellipsize(pango::EllipsizeMode::End);
+        if let Some(info) = heading.accessible() {
+            info.set_role(gtk::atk::Role::Heading);
+        }
         header.pack_start(&heading, true, true, 0);
-        let scope = ui::label("", "settings-scope");
+        let scope = ui::paragraph("", "settings-scope");
+        scope.set_xalign(1.);
+        scope.set_justify(gtk::Justification::Right);
         header.add(&scope);
         work.add(&header);
         let detail = ui::vbox(0);
@@ -161,10 +156,15 @@ impl Shell {
             navigation,
             stack,
             results,
+            result_count: ui::paragraph("", "settings-title"),
+            result_hint: ui::paragraph("", "pref-help"),
+            result_list: ui::vbox(0),
             first_result: glib::WeakRef::new(),
             saved_input: RefCell::default(),
             home: RefCell::default(),
+            work,
             detail,
+            presentation_cover: OnceCell::new(),
             content: glib::WeakRef::new(),
             header,
             title: heading,
@@ -204,6 +204,67 @@ fn clear(container: &gtk::Box) {
 }
 
 impl Browser {
+    // The Settings header and search stay usable while an editor's values
+    // are hidden. Never open a sensitive page solely to cover it. A page
+    // already in use keeps its controls and unsaved edits across the toggle.
+    fn cover_private_settings(&self, shell: &Rc<Shell>) -> bool {
+        let covered = shell.presenting()
+            && self
+                .selected
+                .get()
+                .is_some_and(|item| item.private_when_presenting());
+        self.detail.set_no_show_all(covered);
+        self.detail.set_visible(!covered);
+        if covered {
+            let cover = self.presentation_cover.get_or_init(|| {
+                let cover = shell.presentation_guard();
+                self.work.pack_start(&cover, true, true, 0);
+                cover.show_all();
+                cover.set_no_show_all(true);
+                cover
+            });
+            cover.show();
+        } else if let Some(cover) = self.presentation_cover.get() {
+            cover.hide();
+        }
+        covered
+    }
+
+    pub(in crate::shell) fn presentation_changed(self: &Rc<Self>) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let Some(item) = self
+            .selected
+            .get()
+            .filter(|item| item.private_when_presenting())
+        else {
+            return;
+        };
+        // Display Profiles closes its editor and reverts any trial on
+        // unmap, keeping only the typed name. Cancelling first loses it.
+        // The timeline's inline Back button also handles Escape. Keep its
+        // unscheduled selection when the whole page is briefly covered.
+        if !matches!(item.section, DisplayProfiles | TimeMachine) {
+            if let Some(picker) = ui::picker::actions(&self.detail) {
+                picker.activate_action("cancel", None);
+            }
+        }
+        let focused = self.detail.focus_child().is_some()
+            || self
+                .presentation_cover
+                .get()
+                .is_some_and(|cover| cover.focus_child().is_some());
+        if !self.cover_private_settings(&shell) && self.content.upgrade().is_none() {
+            self.display(Some(item));
+        }
+        if focused {
+            if let Some(search) = self.search.upgrade().filter(|w| w.is_mapped()) {
+                search.grab_focus_without_selecting();
+            }
+        }
+    }
+
     fn display(self: &Rc<Self>, target: Destination) {
         let Some(shell) = self.shell.upgrade() else {
             return;
@@ -225,6 +286,7 @@ impl Browser {
         self.sidebar
             .set_visible(target.is_some() && !self.compact.get());
         self.header.set_visible(target.is_some());
+        let covered = self.cover_private_settings(&shell);
         let Some(item) = target else {
             self.index();
             self.navigation_state();
@@ -233,9 +295,13 @@ impl Browser {
         self.detail
             .set_widget_name(&format!("settings-page-{}", item.id));
         self.title.set_text(tr(item.label));
+        self.title.set_tooltip_text(Some(tr(item.label)));
         self.expanded.set(item.group);
         self.navigation_state();
         self.sections();
+        if covered {
+            return;
+        }
         let content = match item.section {
             Panel => shell.taskbar().preferences(None),
             Start => shell.launcher.preferences(None),
@@ -254,22 +320,37 @@ impl Browser {
             StartupInsights => startup_apps::insights::page(&shell),
             FileSearch => shell.file_search.panel(),
             Lumen => crate::lumen::thumbnail_settings::panel(),
+            Transfers => crate::lumen::transfers::panel(),
+            Canvas => shell.canvas_preferences(),
             Terminal => shell.terminal.preferences().upcast(),
             Mouse => mouse::panel(),
             Keyboard => shell.keyboard_menu(false),
             Clipboard => clipboard(&shell),
             ProjectApps => shell.project_apps(),
+            Support => crate::support::preferences(
+                glib::clone!(@weak shell => move |mode| shell.show(Page::Support(mode))),
+            ),
             System => crate::tray::system::monitor(&shell, None),
+            Presentation => shell.presentation_panel(),
             Gaming => shell.gaming_panel(),
-            Displays => crate::displays::panel(shell.nested),
+            Displays => crate::displays::panel(
+                shell.nested,
+                glib::clone!(@weak shell => move || shell.show_setting("display-profiles")),
+            ),
+            DisplayProfiles => crate::displays::profiles_panel(
+                shell.nested,
+                glib::clone!(@weak shell => move || shell.show_setting("displays")),
+            ),
             Portals => crate::portals::panel(
                 glib::clone!(@weak shell => move |mode| shell.open_capture(mode)),
             ),
             Session => shell.lock_preferences(),
+            TimeMachine => shell.timeline_panel(),
             Backups => crate::backups::panel(),
             Layouts => crate::layouts::panel(shell.nested).upcast(),
             Network => crate::devices::network(),
             Bluetooth => crate::devices::bluetooth(),
+            AudioProfiles => shell.audio_profiles.panel(),
             Audio => crate::devices::audio(),
             Power => crate::devices::power(),
             Workspace => self
@@ -295,8 +376,11 @@ impl Browser {
             Workspace
                 | Mcp
                 | Keyboard
+                | Presentation
                 | Displays
+                | DisplayProfiles
                 | System
+                | Support
                 | StartupApps
                 | StartupInsights
                 | ThemeStudio
