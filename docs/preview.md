@@ -2,6 +2,52 @@
 
 [Project home](../README.md) · [User guides](README.md) · [Test report](verification.md) · [Offline gallery](../Preview.html)
 
+## Alpha 5
+
+[![Jellylight behind the clock, System Monitor, a Field Notes reminder and a centered Dock with two icons lifted by Wave](media/alpha5-desktop.png)](media/alpha5-desktop.png)
+
+The pictures and clips use Aster in isolated Wayland sessions with sample files and virtual displays. Select a screenshot for the original size.
+
+### Alpha 5 screenshots
+
+| [Calibrate HDR10](displays.md#calibrate-hdr) | [Select an SDR color profile](displays.md#color-and-brightness) |
+| --- | --- |
+| [![HDR peak brightness, SDR white and sRGB color intensity on a simulated display](media/display-hdr.png)](media/display-hdr.png) | [![A monitor ICC profile selected with HDR turned off](media/display-icc.png)](media/display-icc.png) |
+
+In **Devices → Displays**, compare [125% fractional scaling](media/display-scale.png) with the screen’s native resolution. The virtual display has 2560 × 1080 pixels and gives apps 2048 × 864 logical pixels. [Motion and Desktop](media/display-motion.png) show Adaptive Sync, fullscreen tearing and X11 scaling.
+
+The [Spanish confirmation dialog](media/display-trial.png) shows the timer and the labels for the HDR white steps. This SDR screenshot captures the first white patch. The separate PQ reference strip appears black in the image. To judge the steps, use the [live trial on a compatible HDR display](displays.md#calibrate-hdr).
+
+| [Field Notes](media/project-field.png) | [Travel Plans](media/project-travel.png) |
+| --- | --- |
+| [![Field Notes and Reference fill equal halves of the screen](media/project-field.png)](media/project-field.png) | [![Travel Plans takes the left third and Reference keeps the right half](media/project-travel.png)](media/project-travel.png) |
+
+The shared Reference window stays put when you switch projects. Press **Super+Tab** to [move a window in Overview](media/project-overview.png). Drag the title of its card to a project, or press **Ctrl+M**, use the arrow keys and press **Enter**. Choose **All Workspaces** to share it.
+
+| Try this | What to look for |
+| --- | --- |
+| [Review Project Apps](media/project-reopen.png) | Check which apps will [reopen at sign-in](workspaces.md#reopen-apps-at-sign-in) and which ones will receive the project folder. |
+| [Compare sign-ins](media/startup-insights.png) | [Startup Insights](startup.md#startup-insights) measured 35 of 37 processes in this test session. Only groups with complete readings show a change. |
+| [Check why Lumen opened](media/startup-process.png) | Search Processes for “Lumen”. In this session, Project Apps launched it at sign-in. |
+| [Change the glass effect](media/lumen-glass.png) | The Glass controls in [Theme Studio](appearance.md) sit beside Lumen’s Gallery and a preview of the harbor survey. |
+| [Find files in the Command Palette](media/palette-files.png) | Press **Super+A**, then **Ctrl+F**. [Show in Folder](launcher.md#find-files-and-drives) selects the file in Lumen. |
+| [Filter documents in Field Notes](media/lumen-advanced-search.png) | Press **Ctrl+G** in Lumen. This search includes subfolders and looks for documents modified today, between 1 and 20 KB, with “harbor” in their names. |
+| [Open a saved search](media/lumen-saved-search.png) | Running **Harbor documents** again finds [five matching files](media/lumen-search-results.png), including the new `Harbor update.txt`. |
+| [Show folder sizes](media/lumen-folder-sizes.png) | Open the **F10** menu in Lumen to toggle [background folder totals](lumen.md#folder-sizes). |
+| [Align widgets](media/widget-grid.png) | With [Snap to Grid](widgets.md#align-widgets) enabled, dots guide the clock as you drag it. |
+| [Find Power in Start](media/start-power.png) | Use the Power button beside the Start settings shortcut or press **Ctrl+Alt+Delete** in an Aster login. |
+
+### Watch the Dock and taskbar
+
+[![The Dock raises the icon under the pointer and its neighbors](media/dock-wave-cover.webp)](media/dock-wave.mp4)
+
+- [Dock Wave, 6 seconds](media/dock-wave.mp4) · [Timed descriptions](media/dock-wave.vtt). The icons rise and settle as the pointer travels along the Dock. Adjust [Wave Size](taskbar.md#dock-magnification) or turn magnification off.
+- [Hide and reveal, 9.6 seconds](media/hide-and-reveal.mp4) · [Timed descriptions](media/hide-and-reveal.vtt). Four synchronized rows compare **Slide**, **Fade**, **Slide and Fade** and **Instant** at normal and quarter speed. The Dock appears first, followed by the [taskbar](taskbar.md#behavior). Both videos are silent.
+
+### Browse offline
+
+Extract the [Alpha 5 desktop ZIP](packaging.md#release-files) and open [Preview.html](../Preview.html) in a browser. It includes **126 screenshots and seven videos**. Search for **Alpha 5** to see the 22 new entries. On a narrow screen, choose **Browse** to open the index. Use the left and right arrows outside the search box and video player to move between previews. Choose **Full size** to inspect a screenshot or select a chapter and press Play.
+
 ## Alpha 4
 
 [![Theme Studio with a sample window, accent choices and controls to save and share a design](media/theme-studio.png)](media/aster-appearance.mp4)
@@ -27,10 +73,6 @@ This silent recording shows a 3440 × 1440 virtual Aster desktop. It opens [Sett
 | [Wallpaper for each display](media/display-scenes.png) | Assign Daybreak to the [second display](wallpapers.md#choose-a-display). Choose **Use default** to restore the workspace wallpaper. |
 | [Workspace and Alt+Tab transitions](media/switching.png) | Pick separate animations in [Desktop Effects](windows.md#desktop-effects) and adjust their shared duration. |
 | [Recording quality](media/recording-quality.png) | Check the expected frame size in [Record Video](portals.md#record-a-video). This example uses Balanced quality, 100% scale and a 30 fps limit. |
-
-### Browse offline
-
-Extract the [Alpha 4 desktop ZIP](packaging.md#release-files) and open [Preview.html](../Preview.html) locally. It includes **106 screenshots and five videos**. Search for **Alpha 4** to see this release’s six entries. Choose a chapter to seek, then press Play. Outside the player and search box, use the left and right arrows to browse.
 
 ## Alpha 3
 
@@ -117,7 +159,7 @@ This earlier silent reel shows four of the bundled SVG scenes at 3440 × 1440 an
 
 Choose an image to see it at full size. For keyboard navigation, extract the repository and open [Preview.html](../Preview.html) in your browser. It works offline.
 
-These images come from the virtual login and isolated Wayland tests on KWin and Aster. See [Alpha 4 screenshots](#alpha-4-screenshots), [Alpha 3 additions](#alpha-3) and [Quick Setup and desktop effects](#setup-and-window-effects) above. Some earlier screenshots show older controls. Project names, files, network devices, calendar entries and AI replies are examples.
+These images come from the virtual login and isolated Wayland tests on KWin and Aster. See [Alpha 5 screenshots](#alpha-5-screenshots), [Alpha 4 screenshots](#alpha-4-screenshots), [Alpha 3 additions](#alpha-3) and [Quick Setup and desktop effects](#setup-and-window-effects) above. Some earlier screenshots show older controls. Project names, files, network devices, calendar entries and AI replies are examples.
 
 ### On the desktop
 
@@ -128,9 +170,9 @@ These images come from the virtual login and isolated Wayland tests on KWin and 
 - [Widget desktop](media/dock.png) · Starveil behind a project note, clock, system monitor and centered Dock.
 - [Full-width Taskbar](media/taskbar.png) · Start and apps sit on the left. Tray controls and the clock sit on the right.
 - [Panel behavior](media/panel-behavior.png) · Choose when the Dock hides, then adjust the delay and speed.
-- [Quick launcher](media/quick.png) · Press Super+A and type part of a name to narrow the list of applications.
+- [Quick launcher](media/quick.png) · Press Ctrl+Space in Aster and type part of a name to narrow the list of applications.
 - [Customize Start](media/start-editor-grid.png) · Try the compact grid and choose the search position, menu behavior and accent.
-- [Command palette](media/palette.png) · Search for an agent action in the command palette with Super+Shift+P.
+- [Command palette](media/palette.png) · Press Super+A to search for actions, apps, settings, projects and windows.
 - [Widget library](media/widgets.png) · Add a clock, a system monitor or a quick note without putting files on the desktop.
 - [Development widgets](media/development-live.png) · Track agent tasks, the Git branch and recent project file changes.
 - [Create a widget](media/quick-note.png) · Edit the fields of a reusable date widget in the template editor.
