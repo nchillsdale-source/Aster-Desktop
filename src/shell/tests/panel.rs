@@ -2,6 +2,8 @@
 //! Run in both display modes. Only nested COSMIC places real client
 //! windows between the wallpaper and the shell's controls layer.
 use super::*;
+mod motion;
+mod wave;
 
 fn visibility(shell: &Shell, index: u32) {
     let combo = all_widgets(shell)
@@ -1297,32 +1299,150 @@ fn panel_client_area() {
     window.close();
 }
 
+fn press_in_window(host: &gtk::Window, key: gdk::keys::Key, modifiers: Mod) {
+    use glib::translate::ToGlibPtr;
+    let mut event = gdk::Event::new(gdk::EventType::KeyPress)
+        .downcast::<gdk::EventKey>()
+        .unwrap();
+    // GTK drops events without a realized surface before propagation.
+    // The event owns the reference and releases it on drop.
+    event.as_mut().window = host.window().unwrap().to_glib_full();
+    event.set_device(host.display().default_seat().unwrap().keyboard().as_ref());
+    event.as_mut().keyval = *key;
+    event.as_mut().hardware_keycode = gdk::Keymap::for_display(&host.display())
+        .unwrap()
+        .entries_for_keyval(*key)[0]
+        .keycode() as u16;
+    event.as_mut().state = modifiers.bits();
+    // Include the shell's toplevel handler. Dispatching straight to
+    // focus would bypass a desktop shortcut stealing the context key.
+    assert!(host.emit_by_name::<bool>("key-press-event", &[&*event]));
+    pump(85);
+}
+
+/// Test the Start route in a preview only. No login action is invoked.
+#[test]
+#[ignore = "scripts/test-wayland [--cosmic] start_power"]
+fn start_power() {
+    let shell = private_shell_at("start-power", 720, 510);
+    assert!(!crate::session::standalone());
+    shell.show(Page::Menu);
+    pump(180);
+    let browser = named(&shell, "application-browser").unwrap();
+    let power = button(&shell, "start-power");
+    assert_eq!(power.accessible().unwrap().name().as_deref(), Some("Power"));
+    assert!(power.allocated_height() >= 44 && power.allocated_width() >= 44);
+    shell.focus_host().set_focus_visible(true);
+    for _ in 0..8 {
+        if power.is_focus() {
+            break;
+        }
+        assert!(browser.child_focus(gtk::DirectionType::TabForward));
+    }
+    assert!(power.is_focus());
+    screenshot(&shell, "start-power");
+    press_in_window(shell.controls(), key::Return, Mod::empty());
+    until("Session & Power", || {
+        named(&shell, "session-menu").is_some()
+    });
+    assert_eq!(opened(&shell), Some(Page::Power));
+    assert!(named(&shell, "session-power-preview").is_some());
+    assert!(button(&shell, "session-cancel").is_focus());
+    for (id, label) in [
+        ("lock", "Lock Now"),
+        ("suspend", "Suspend"),
+        ("sign-out", "Sign Out"),
+        ("restart", "Restart"),
+        ("shut-down", "Shut Down"),
+    ] {
+        let action = button(&shell, &format!("session-{id}"));
+        assert_eq!(action.accessible().unwrap().name().as_deref(), Some(label));
+        assert!(
+            !action.is_sensitive(),
+            "{id} must stay disabled in a preview"
+        );
+    }
+    screenshot(&shell, "start-power-actions");
+    press(&shell, Mod::empty(), key::Escape);
+    power.clicked();
+    assert!(opened(&shell).is_none(), "ignore a dismissed Start button");
+    shell.show(Page::Quick);
+    pump(100);
+    assert!(named(&shell, "start-power").is_none());
+    shell.close();
+
+    crate::config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+    crate::locale::initialize();
+    shell.show_setting("accessibility");
+    pump(150);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    let search = named(&shell, "settings-search")
+        .unwrap()
+        .downcast::<gtk::SearchEntry>()
+        .unwrap();
+    search.set_text("botón de energía");
+    search.emit_activate();
+    until("reveal Power preference", || {
+        named(&shell, "start-show-power").is_some_and(|w| w.is_focus())
+    });
+    shell.focus_host().set_focus_visible(true);
+    screenshot(&shell, "start-power-setting-es");
+    let check = button(&shell, "start-show-power");
+    let viewport = check.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+    let (_, y) = check.translate_coordinates(&viewport, 0, 0).unwrap();
+    assert!(y >= 0 && y + check.allocated_height() <= viewport.allocated_height());
+    click(&shell, "start-show-power");
+    shell.close();
+    shell.show(Page::Menu);
+    pump(120);
+    assert!(named(&shell, "start-power").is_none());
+    shell.show(Page::MenuSettings);
+    pump(130);
+    click(&shell, "start-show-power");
+    click(&shell, "Bottom");
+    click(&shell, crate::locale::tr("Done"));
+    pump(180);
+    let power = button(&shell, "start-power");
+    assert_eq!(power.label().as_deref(), Some("Energía"));
+    power.grab_focus();
+    shell.focus_host().set_focus_visible(true);
+    screenshot(&shell, "start-power-es");
+    let (x, y) = power.translate_coordinates(&shell.stage, 0, 0).unwrap();
+    assert!(x >= 0 && x + power.allocated_width() <= shell.stage.allocated_width());
+    assert!(
+        y >= 0
+            && y + power.allocated_height()
+                <= shell.stage.allocated_height() - shell.taskbar().height()
+    );
+    click(&shell, "start-power");
+    assert_eq!(
+        button(&shell, "session-sign-out")
+            .accessible()
+            .unwrap()
+            .name()
+            .as_deref(),
+        Some("Cerrar sesión")
+    );
+    screenshot(&shell, "start-power-actions-es");
+    let menu = named(&shell, "session-menu").unwrap();
+    let (_, y) = menu.translate_coordinates(&shell.stage, 0, 0).unwrap();
+    assert!(
+        y >= 0
+            && y + menu.allocated_height()
+                <= shell.stage.allocated_height() - shell.taskbar().height()
+    );
+    click(&shell, "session-cancel");
+    assert!(opened(&shell).is_none());
+    shell.window.close();
+}
+
 /// Use GTK focus traversal in a private shell, never global input. The
 /// search field owns selection navigation while the highlight moves.
 #[test]
 #[ignore = "scripts/test-wayland [--cosmic] keyboard_panel_and_start"]
 fn keyboard_panel_and_start() {
     let shell = private_shell("keyboard-panel");
-    let fire = |host: &gtk::Window, key: gdk::keys::Key, modifiers: Mod| {
-        use glib::translate::ToGlibPtr;
-        let mut event = gdk::Event::new(gdk::EventType::KeyPress)
-            .downcast::<gdk::EventKey>()
-            .unwrap();
-        // GTK drops events without a realized surface before propagation.
-        // The event owns the reference and releases it on drop.
-        event.as_mut().window = host.window().unwrap().to_glib_full();
-        event.set_device(host.display().default_seat().unwrap().keyboard().as_ref());
-        event.as_mut().keyval = *key;
-        event.as_mut().hardware_keycode = gdk::Keymap::for_display(&host.display())
-            .unwrap()
-            .entries_for_keyval(*key)[0]
-            .keycode() as u16;
-        event.as_mut().state = modifiers.bits();
-        // Include the shell's toplevel handler. Dispatching straight to
-        // focus would bypass a desktop shortcut stealing the context key.
-        assert!(host.emit_by_name::<bool>("key-press-event", &[&*event]));
-        pump(85);
-    };
     let forward = gtk::DirectionType::TabForward;
     let back = gtk::DirectionType::TabBackward;
     for page in [Page::Menu, Page::Quick] {
@@ -1350,12 +1470,12 @@ fn keyboard_panel_and_start() {
         assert!(entry.is_focus());
         entry.set_text("test text");
         assert!(browser.child_focus(forward));
-        fire(shell.controls(), key::f, Mod::CONTROL_MASK);
+        press_in_window(shell.controls(), key::f, Mod::CONTROL_MASK);
         assert!(entry.is_focus());
         assert_eq!(entry.selection_bounds(), Some((0, 9)));
         entry.set_text("");
         if page == Page::Menu {
-            fire(shell.controls(), key::F10, Mod::SHIFT_MASK);
+            press_in_window(shell.controls(), key::F10, Mod::SHIFT_MASK);
             let action = shell.controls().focused_widget().unwrap();
             assert!(
                 action.style_context().has_class("app-action"),
@@ -1376,7 +1496,7 @@ fn keyboard_panel_and_start() {
     let host = shell.layers.as_ref().map_or(&shell.window, |l| &l.panel);
     for (key, modifiers) in [(key::Menu, Mod::empty()), (key::F10, Mod::SHIFT_MASK)] {
         button(&shell, "Recycle Bin").grab_focus();
-        fire(host, key, modifiers);
+        press_in_window(host, key, modifiers);
         assert_eq!(opened(&shell), Some(Page::Trash));
         assert!(button(&shell, "Open Bin").is_focus());
         shell.close();
