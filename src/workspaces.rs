@@ -12,6 +12,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// The index contains persistent folder and assistant permissions. Use the
+// same generous ceiling for reads and writes, including archived projects.
+const INDEX_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Permissions are per project. File selection is deliberately off until
 /// enabled, and enabling it still does not send anything to a model.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -193,7 +197,7 @@ impl Registry {
     }
 
     fn load_at(file: &Path) -> (Self, Option<String>) {
-        let mut registry = match config::read::<Self>(file) {
+        let mut registry = match config::read_private_limited::<Self>(file, INDEX_BYTES) {
             Ok(book) if book.valid() => book,
             Err(e) if e.kind()==io::ErrorKind::NotFound => return (Self::default(), None),
             _ => return (Self::default(), Some("Workspace index is unreadable. Home is still available. Check workspaces.json before editing projects.".into())),
@@ -250,7 +254,7 @@ impl Registry {
     }
 
     fn save_at(&mut self, path: &Path, previous: &Self) -> Result<(), String> {
-        let existing = match config::read::<Self>(path) {
+        let existing = match config::read_private_limited::<Self>(path, INDEX_BYTES) {
             Ok(existing) if existing.valid() => existing,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
             _ => return Err(
@@ -267,7 +271,13 @@ impl Registry {
         if !self.valid() {
             return Err("Could not validate the new workspace settings.".into());
         }
-        config::write(path, self).map_err(|e| format!("Could not save workspaces. {e}"))?;
+        let mut bytes = serde_json::to_vec_pretty(self)
+            .map_err(|_| "Could not validate the new workspace settings.")?;
+        bytes.push(b'\n');
+        if bytes.len() as u64 > INDEX_BYTES {
+            return Err("The workspace index is full. Your previous settings were kept.".into());
+        }
+        config::write_bytes(path, &bytes).map_err(|e| format!("Could not save workspaces. {e}"))?;
         self.fallback_from = None;
         Ok(())
     }
@@ -406,7 +416,27 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn shared_workspace_grants_remain_untouched_until_private_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("workspaces.json");
+        let mut original = Registry::default();
+        let mut access = original.active().access;
+        access.external_ai = true;
+        original.update(0, "Home", access).unwrap();
+        original.save_at(&file, &Registry::default()).unwrap();
+        let bytes = fs::read(&file).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        let (mut home, message) = Registry::load_at(&file);
+        assert!(message.is_some());
+        assert!(!home.active().access.external_ai);
+        assert!(home.save_at(&file, &original).is_err());
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(Registry::load_at(&file), (original, None));
+    }
 
     #[test]
     fn stale_drafts_cannot_restore_grants_or_drop_cleanup_requests() {
