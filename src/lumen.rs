@@ -16,13 +16,15 @@ mod inspect;
 mod listing;
 mod menu;
 mod model;
-mod mount;
+pub(crate) mod mount;
 mod navigation;
 mod network;
 mod operations;
 mod places;
 mod preview;
+mod search;
 mod settings;
+pub(crate) use settings::search_controls;
 mod shelf;
 mod split;
 mod tags;
@@ -36,8 +38,10 @@ mod views;
 use crate::{config, locale::tr, ui};
 pub(crate) use folder_sizes::session::keep as keep_folder_cache;
 use gtk::prelude::*;
+pub(crate) use icons::Cache as SearchIcons;
 use model::{basename, display, Listing, Order, Place, Preferences, Scan, Tab};
 use operations::Operations;
+pub(crate) use operations::TrashPaths;
 pub(crate) use preview::review_screenshot;
 use preview::Preview;
 use std::{
@@ -164,6 +168,8 @@ struct Browser {
     prefs: RefCell<Preferences>,
     views: Cell<views::Options>,
     remember_views: Cell<bool>,
+    show_searches: Cell<bool>,
+    search_dialog: Cell<bool>,
     views_watch: RefCell<Option<gio::FileMonitor>>,
     tools_watch: RefCell<Option<gio::FileMonitor>>,
     tabs: RefCell<Vec<Tab>>,
@@ -268,6 +274,8 @@ impl Browser {
             prefs: RefCell::new(prefs),
             views: Cell::default(),
             remember_views: Cell::new(settings::options().remember_views),
+            show_searches: Cell::new(true),
+            search_dialog: Cell::new(false),
             views_watch: RefCell::default(),
             tools_watch: RefCell::default(),
             active: Cell::new(0),
@@ -468,8 +476,7 @@ impl Browser {
         v.preview.set_visible(width >= 520);
         v.forward.set_visible(width >= 340);
         v.find.set_visible(width >= 340);
-        v.below
-            .set_label(if width >= 430 { tr("Subfolders") } else { "" });
+
         v.sidebar.set_visible(places);
         self.preview.root.set_visible(preview);
         view::state(&v.toggle, places);
