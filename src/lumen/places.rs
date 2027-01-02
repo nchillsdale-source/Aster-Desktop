@@ -101,6 +101,10 @@ impl Browser {
         let pixbuf = self.icons.borrow_mut().get(symbol, Size::Sidebar);
         body.add(&gtk::Image::from_pixbuf(pixbuf.as_ref()));
         let label = ui::short(title, "lumen-place-name", if compact { 10 } else { 14 });
+        if symbol == Icon::Bookmarks && !compact {
+            label.set_line_wrap(true);
+            label.set_lines(2);
+        }
         body.pack_start(&label, true, true, 0);
         if let Some(detail) = detail {
             // Use the entire button width for storage, even in a narrow
@@ -174,6 +178,17 @@ impl Browser {
             operations::trash_root(),
             false,
         );
+        if self.show_searches.get() {
+            let title = tr("Saved Searches");
+            let (row, button) = self.place_row(title, Icon::Bookmarks, false, None);
+            button.set_widget_name("lumen-saved-searches");
+            button.set_tooltip_text(Some(title));
+            ui::accessible_name(&button, title);
+            button.connect_clicked(
+                glib::clone!(@weak self as browser=>move |_|browser.saved_searches()),
+            );
+            area.add(&row);
+        }
         let prefs = self.prefs.borrow();
         if !prefs.favorites.is_empty() {
             heading("BOOKMARKS");
