@@ -158,9 +158,9 @@ for name in "${names[@]}"; do
     # Attach the virtual keyboard even when running a single matching
     # case. A missing FIFO would turn a write into an ordinary file.
     case "$name" in
-        tray::*|tasks::*|lumen::*|shell::*shortcut_drag|shell::*pointer_at_edge|shell::*overlay_input_after_rebind|\
+        tray::*|tasks::*|lumen::*|shell::*shortcut_drag|shell::*pointer_at_edge|shell::*dock_wave|shell::*overlay_input_after_rebind|\
         shell::*terminal_anchor|shell::*window_frames|shell::*desktop_menu_stack|\
-        shell::*tool_window_effects|shell::*assistant_resize|shell::*resized_assistant_snap|shell::*tool_no_op_activation|\
+        shell::*tool_window_effects|shell::*project_window_overview|shell::*assistant_resize|shell::*resized_assistant_snap|shell::*tool_no_op_activation|\
         shell::*display_controls_keyboard|shell::*device_controls_keyboard)
             if [[ ! -p "$ASTER_TEST_PULSE" ]]; then
                 attach_private_seat
@@ -194,7 +194,8 @@ for name in "${names[@]}"; do
     # Keep other fixtures free to supply their own synthetic peer.
     compositor_env=()
     if [[ $ASTER_TEST_COMPOSITOR == cosmic && ( $name == shell::tests::settings::desktop_effect_preferences* ||
-          $name == shell::tests::reopen::* ) ]]; then
+          $name == shell::tests::reopen::* || $name == tasks::tests::projects::* ||
+          $name == shell::tests::overview::project_window_overview || $name == shell::tests::overview::project_windows_compact || $name == shell::tests::overview::window_overview_clients ) ]]; then
         directory=$(mktemp -d "$XDG_RUNTIME_DIR/compositor.XXXXXXXX")
         if [[ $name == shell::tests::reopen::disconnected_display ]]; then
             # Simulate a window saved on a monitor that has been unplugged.
@@ -203,6 +204,18 @@ for name in "${names[@]}"; do
         fi
         compositor_env=(env "ASTER_SESSION_DIR=$directory" "ASTER_WINDOW_STATE_DIR=$directory"
                         ASTER_SHELL_EXE=/case/bin/tests ASTER_NESTED=1)
+    fi
+    if [[ ${ASTER_TEST_LOCAL_COMPOSITOR:-} == 1 ]]; then
+        case "$name" in
+            shell::tests::displays::display_controls_layout|shell::tests::displays::display_controls_timeout)
+                # Only the private test executable can attach picture data
+                # to an output configuration on this nested compositor.
+                compositor_env=(env ASTER_SHELL_EXE=/case/bin/tests ASTER_TEST_PICTURE_PROTOCOL=1)
+                ;;
+            displays::tests::display_controls_confirmation)
+                client_env=(env ASTER_TEST_COLOR_MANAGER=1)
+                ;;
+        esac
     fi
     command_line=(timeout --kill-after=3s 90s "${compositor_env[@]}" "${prefix[@]}" "${client_env[@]}"
         /case/bin/tests --exact "$name" --ignored --test-threads=1 --nocapture)
