@@ -43,6 +43,7 @@ fn local_offer(source: Option<&gtk::Widget>) -> Option<Weak<Offer>> {
 }
 
 struct Pending {
+    operations: Rc<Operations>,
     context: glib::WeakRef<gdk::DragContext>,
     token: gio::Cancellable,
     source: Option<Weak<Offer>>,
@@ -400,12 +401,13 @@ impl Browser {
                 browser.notice(tr("The destination changed. Choose the folder again."));
                 return false;
             };
-            if browser.operations.busy() || dir.starts_with(operations::trash_root()) {
+            if !browser.operations.accepts_transfer() || dir.starts_with(operations::trash_root()) {
                 browser.notice("Choose a writable folder after the current operation finishes.");
                 return false;
             }
-            let Some(token) = browser.operations.begin_read(&dir) else { return false };
-            pending.replace(Some(Pending {context: context.downgrade(), token, source, dir, stamp, moving}));
+            let Some(operations)=browser.operations.port() else{return false};
+            let Some(token) = operations.begin_read(&dir) else { return false };
+            pending.replace(Some(Pending {operations,context: context.downgrade(), token, source, dir, stamp, moving}));
             w.drag_get_data(context, &target, time);
             true
         }));
@@ -417,7 +419,7 @@ impl Browser {
             }
             let accepted = pending.take().is_some_and(|p| {
                 let (paths, sources) = bind_rows(p.source, operations::drop_paths(data));
-                !browser.closed.get() && browser.operations.receive_drop(p.token, paths, p.dir, p.moving, sources, p.stamp)
+                !browser.closed.get() && p.operations.receive_drop(p.token, paths, p.dir, p.moving, sources, p.stamp)
             });
             context.drag_finish(accepted, false, time);
         }));
