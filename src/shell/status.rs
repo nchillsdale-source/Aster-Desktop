@@ -128,7 +128,7 @@ impl Shell {
             self.stage.remove(&old);
         }
         self.banner.set(None);
-        if ms == 0 || self.has_popup() {
+        if ms == 0 || self.presenting() || self.has_popup() {
             return;
         }
         let block = ui::vbox(5);
