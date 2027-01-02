@@ -80,7 +80,9 @@ Open **Aster Settings → Desktop → Desktop Effects**. The sidebar shortens th
 | **Maximize** | Zoom | Choose **Off**, **Zoom**, **Fade** or **Spring** for a small bounce. |
 | **Window Animations → Duration** | 200 ms | Set 80–500 ms for minimize, restore and maximize. Wobble uses its own spring settings. |
 | **Switching → Workspace** | Slide | Switch projects with **Ctrl+Alt+Left** or **Ctrl+Alt+Right**. Each screen animates its own wallpaper. |
-| **Switching → Alt+Tab** | Zoom | Identify the focused window with an animated indicator. Reverse with **Alt+Shift+Tab**. |
+| **Alt+Tab switcher** | 3D Carousel when available | Choose the [full-screen carousel](carousel.md) or Classic. Without verified hardware acceleration, Aster uses Classic. |
+| **Live window previews** | On for 3D Carousel | Show windows when [Screen Sharing](portals.md) allows capture. Turn off for app icons. [Taskbar previews](taskbar.md) have a separate switch. |
+| **Switching → Alt+Tab** | Zoom | Animate the Classic indicator. Off keeps the indicator still and pauses 3D. Reverse with **Alt+Shift+Tab**. |
 | **Switching → Duration** | 200 ms | Set 80–500 ms for the two switching effects. |
 
 Choose **Off**, **Fade**, **Slide** or **Zoom** independently for [workspace changes](workspaces.md) and [Alt+Tab](overview.md). Disabling **Desktop Effects**, enabling **Reduce Motion** or entering **Gaming Mode** pauses both animations. A static Alt+Tab indicator remains available.
