@@ -3,12 +3,7 @@
 //! serialized through these types. Neither file is part of Settings backup.
 use crate::config;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::{self, Read},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
-};
+use std::{fs, io, path::Path};
 
 pub(super) const PREF: &str = "startup-insights.json";
 pub(super) const RECORDS: &str = "startup-insights-history.json";
@@ -215,28 +210,10 @@ impl Default for History {
 // Both files authorize or contain private measurements. Only Aster's
 // own private regular files are eligible. A named pipe cannot stall login.
 fn read<T: serde::de::DeserializeOwned + Default>(path: &Path, cap: u64) -> io::Result<T> {
-    let file = match fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)
-    {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
-        result => result?,
-    };
-    let info = file.metadata()?;
-    // SAFETY: geteuid reads this process's effective UID without arguments.
-    if !info.is_file() || info.uid() != unsafe { libc::geteuid() } || info.mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
+    match config::read_private_limited(path, cap) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        result => result,
     }
-    if info.len() > cap {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let mut bytes = Vec::with_capacity(info.len() as usize + 1);
-    file.take(info.len() + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != info.len() {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
 
 pub(super) fn enabled(root: &Path) -> io::Result<bool> {
@@ -405,6 +382,10 @@ mod tests {
         let sample = sample(10, Some(1));
         let entry = SignIn::summarize(66, [sample; 3]).unwrap();
         set_enabled(root, true).unwrap();
+        fs::hard_link(&pref, &record).unwrap();
+        assert!(enabled(root).is_err());
+        assert!(History::record(root, entry).is_err());
+        fs::remove_file(&record).unwrap();
         symlink(&pref, &record).unwrap();
         assert!(History::load(root).is_err());
         assert!(History::record(root, entry).is_err());
