@@ -169,6 +169,18 @@ contains 'io.asterdesktop.Lumen.svg'
 contains 'solid background'
 contains 'Fingerprint prompts unavailable'
 excludes NEED
+contains 'Aster beta public key file missing or unsafe'
+contains 'Local package checks missing or unsafe'
+contains 'Optional Lumen browser connector missing or unsafe'
+stub "$app/scripts/lumen-browser-host" "$bin"/{rpm,rpmkeys,od,tr,dd}
+printf 'fixture\n' > "$app/assets/aster-prerelease.asc"
+expect 0 --session
+contains 'OK    Aster beta public key file'
+contains 'OK    Local package checks'
+contains 'OK    Optional Lumen browser connector'
+untrusted=$app/assets/aster-prerelease.asc expect 0 --session
+contains 'Aster beta public key file missing or unsafe'
+excludes NEED
 stub "$app/dist/aster-swaylock"
 expect 0 --session
 excludes 'Fingerprint prompts unavailable'
