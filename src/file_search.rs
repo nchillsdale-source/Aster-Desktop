@@ -298,7 +298,7 @@ impl Search {
 
     fn build(&self, plan: &Plan, request: Request, epoch: u64) -> io::Result<()> {
         let stop = || self.epoch.load(Ordering::Relaxed) != epoch;
-        let cache = Cache::open(&plan.cache)?;
+        let mut cache = Cache::open(&plan.cache)?;
         let volumes = plan.volumes();
         let mut indexes = HashMap::new();
         let mut pending = vec![];
@@ -488,7 +488,8 @@ impl Search {
 
 struct Cache {
     dir: PathBuf,
-    _lock: File,
+    lock: File,
+    staged: Option<File>,
 }
 
 impl Cache {
@@ -499,17 +500,32 @@ impl Cache {
             .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
             .open(dir)?;
         let meta = lock.metadata()?;
-        // SAFETY: geteuid takes no arguments. flock holds this private
-        // directory only while publishing or removing a cache generation.
+        // SAFETY: geteuid takes no arguments and cannot fail.
         if meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() } {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         use std::os::fd::AsRawFd;
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(io::Error::last_os_error());
+        lock.try_lock()?;
+        let cache = Self {
+            dir: PathBuf::from(format!("/proc/self/fd/{}", lock.as_raw_fd())),
+            lock,
+            staged: None,
+        };
+        // A crash can leave our last partial generation behind. Never
+        // follow or remove a link or a foreign object occupying this slot.
+        let building = cache.dir.join("building");
+        if fs::symlink_metadata(&building).is_ok_and(|m| Self::private(&m)) {
+            fs::remove_file(building)?;
         }
-        let dir = PathBuf::from(format!("/proc/self/fd/{}", lock.as_raw_fd()));
-        Ok(Self { dir, _lock: lock })
+        Ok(cache)
+    }
+
+    fn private(meta: &fs::Metadata) -> bool {
+        // SAFETY: geteuid takes no arguments and cannot fail.
+        meta.is_file()
+            && meta.nlink() == 1
+            && meta.mode() & 0o077 == 0
+            && meta.uid() == unsafe { libc::geteuid() }
     }
 
     fn name(&self, key: u64) -> PathBuf {
@@ -538,34 +554,50 @@ impl Cache {
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(self.name(key))?;
         let meta = file.metadata()?;
-        if !meta.is_file() || meta.mode() & 0o077 != 0 {
+        if !Self::private(&meta) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Index::load(file, key)
     }
 
-    fn stage(&self) -> io::Result<File> {
+    fn stage(&mut self) -> io::Result<File> {
         let path = self.dir.join("building");
-        if let Err(e) = fs::remove_file(&path) {
-            if e.kind() != io::ErrorKind::NotFound {
-                return Err(e);
-            }
-        }
-        OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(path)
+            .open(path)?;
+        self.staged = Some(file.try_clone()?);
+        if !Self::private(&file.metadata()?) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(file)
     }
 
-    fn commit(&self, key: u64) -> io::Result<()> {
-        fs::rename(self.dir.join("building"), self.name(key))
+    fn staged_entry(&self) -> Option<fs::Metadata> {
+        let file = self.staged.as_ref()?.metadata().ok()?;
+        let entry = fs::symlink_metadata(self.dir.join("building")).ok()?;
+        ((file.dev(), file.ino()) == (entry.dev(), entry.ino())).then_some(entry)
+    }
+
+    fn commit(&mut self, key: u64) -> io::Result<()> {
+        if !self.staged_entry().as_ref().is_some_and(Self::private) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        fs::rename(self.dir.join("building"), self.name(key))?;
+        self.staged = None;
+        Ok(())
     }
 }
 
 impl Drop for Cache {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.dir.join("building"));
+        if self.staged_entry().is_some() {
+            let _ = fs::remove_file(self.dir.join("building"));
+        }
+        // A concurrent fork can hold this descriptor until exec. Release
+        // the writer lock as soon as cleanup finishes, even in that case.
+        let _ = self.lock.unlock();
     }
 }
