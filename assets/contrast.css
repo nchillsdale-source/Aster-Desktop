@@ -19,7 +19,7 @@ window, .aster { color: #ffffff; }
     box-shadow: inset 0 0 0 1px #77849c;
 }
 .pref-help, .caption, .muted, .settings-scope, .settings-subpage,
-.panel-date, .shortcut-label, .lumen-place-name, .lumen-status {
+.panel-date, .shortcut-label, .lumen-place-name, .lumen-status, .lumen-file-view {
     color: #e4ebff;
 }
 .pref-value, .accent, .index-group, .window-name { color: #ffcca9; }
@@ -57,12 +57,22 @@ scrollbar slider:disabled { background-color: transparent; }
 /* This provider overrides the panel skin, including its pointer rule. */
 .desktop-panel button:focus { outline: 0; box-shadow: none; }
 .desktop-panel button:active, .desktop-panel.keyboard-focus button:focus,
-button:focus, entry:focus, spinbutton:focus, .field:focus, row:focus, checkbutton:focus,
+button:focus, entry:focus, .field:focus, row:focus, checkbutton:focus,
 radiobutton:focus, scale:focus, textview:focus, switch:focus {
     outline: 2px solid #fff0ac;
     outline-offset: -2px;
     box-shadow: inset 0 0 0 2px #fff0ac;
 }
+/* Keep the high-contrast focus treatment on the entire numeric control. */
+spinbutton { border-color: #8d9bb3; color: #ffffff; }
+spinbutton:focus { border-color: #fff0ac; box-shadow: inset 0 0 0 1px #fff0ac; }
+spinbutton:focus > entry selection { background-color: #fff0ac; color: #211326; }
+spinbutton > entry, spinbutton > entry:focus, spinbutton > button:focus {
+    outline: 0;
+    box-shadow: none;
+}
+spinbutton > button:hover, spinbutton > button:active { color: #fff0ac; }
+spinbutton:disabled, spinbutton > button:disabled { color: #aeb9cd; }
 button.primary:focus, button.calc-equals:focus, .calendar-panel button.calendar-day.chosen:focus,
 .portal-page button.portal-stop:focus {
     outline: 2px solid #211326;
