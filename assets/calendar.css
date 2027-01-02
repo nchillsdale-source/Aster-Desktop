@@ -57,8 +57,7 @@
     padding: 10px;
 }
 .calendar-panel .calendar-field { color: #c3cad7; }
-.calendar-panel combobox button, .calendar-panel spinbutton { background: #2a303c; border-radius: 7px; color: #eef1f8; }
-.calendar-panel spinbutton button { color: #c4cde1; }
+.calendar-panel combobox button { background: #2a303c; border-radius: 7px; color: #eef1f8; }
 .calendar-panel button.selected { background: rgba(255,179,139,.18); color: #ffc09d; }
 .calendar-panel button.calendar-length { background: #282d37; color: #ccd3de; padding: 6px; font-size: 12px; }
 .calendar-panel button.calendar-length:hover { background: #383d48; color: #ffbd96; }
