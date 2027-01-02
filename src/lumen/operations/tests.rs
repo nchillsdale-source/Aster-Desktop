@@ -489,3 +489,159 @@ fn moving_a_link_preserves_raw_text_without_touching_the_referent() {
     );
     unchanged.check(&referent).unwrap();
 }
+
+fn resolve(item: &Item, resolution: Resolution) -> Result<Output> {
+    item.perform_transfer(
+        &resolution,
+        &transfers::flow::Progress {
+            token: &gio::Cancellable::new(),
+            bytes: &AtomicU64::default(),
+            flow: None,
+        },
+    )
+}
+
+#[test]
+fn conflict_review_compares_bytes_and_keeps_both_replaced_versions() {
+    use transfers::conflict::Review;
+    for action in [Action::Copy, Action::Move] {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("to");
+        fs::create_dir(&folder).unwrap();
+        let source = root.path().join("note.txt");
+        let target = folder.join("note.txt");
+        fs::write(&source, b"incoming").unwrap();
+        fs::write(&target, b"existing").unwrap();
+        let previous = folder.join("note.txt.previous");
+        fs::write(&previous, b"earlier backup").unwrap();
+        let plan = item(action, &source, &folder);
+        let review = Review::inspect(&plan).unwrap();
+        assert!(
+            !review.compare(&gio::Cancellable::new()).unwrap(),
+            "equal size isn't equal content"
+        );
+        let approval = review.replacement.unwrap();
+        let backup = approval.backup.clone();
+        assert_ne!(previous, backup);
+        assert!(
+            matches!(resolve(&plan,Resolution::Replace(approval)),Ok(Output::Created(ref path)) if path==&target)
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"incoming");
+        assert_eq!(fs::read(&backup).unwrap(), b"existing");
+        assert_eq!(fs::read(&previous).unwrap(), b"earlier backup");
+        assert_eq!(source.exists(), action == Action::Copy);
+        if source.exists() {
+            let review = Review::inspect(&plan).unwrap();
+            assert!(review.compare(&gio::Cancellable::new()).unwrap());
+        }
+    }
+}
+
+#[test]
+fn explicit_conflict_names_are_single_components_and_never_replace_occupants() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("to");
+    fs::create_dir(&folder).unwrap();
+    let source = root.path().join("photo");
+    let dest = folder.join("photo");
+    fs::write(&source, b"incoming").unwrap();
+    fs::write(&dest, b"existing").unwrap();
+    let plan = item(Action::Copy, &source, &folder);
+    for invalid in [
+        "../escape",
+        "/absolute",
+        "a/b",
+        ".",
+        "..",
+        "photo",
+        "foo\nbar",
+    ] {
+        assert!(resolve(&plan, Resolution::Rename(invalid.to_owned())).is_err());
+    }
+    resolve(&plan, Resolution::Rename("photo-new".to_owned())).unwrap();
+    assert_eq!(fs::read(folder.join("photo-new")).unwrap(), b"incoming");
+    assert_eq!(fs::read(dest).unwrap(), b"existing");
+    assert!(!root.path().join("escape").exists());
+}
+
+#[test]
+fn a_new_occupant_invalidates_replace_approval_and_backup_rollback_is_exclusive() {
+    use transfers::conflict::{Backup, Review};
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("to");
+    fs::create_dir(&folder).unwrap();
+    let source = root.path().join("file");
+    let dest = folder.join("file");
+    fs::write(&source, b"incoming").unwrap();
+    fs::write(&dest, b"existing").unwrap();
+    let plan = item(Action::Copy, &source, &folder);
+    let review = || Review::inspect(&plan).unwrap().replacement.unwrap();
+    let before = review();
+    fs::rename(&dest, folder.join("old")).unwrap();
+    fs::write(&dest, b"replacement").unwrap();
+    assert!(resolve(&plan, Resolution::Replace(before)).is_err());
+    assert_eq!(fs::read(&dest).unwrap(), b"replacement");
+    let approval = review();
+    fs::write(&approval.backup, b"backup became occupied").unwrap();
+    assert!(resolve(&plan, Resolution::Replace(approval.clone())).is_err());
+    assert_eq!(
+        fs::read(&approval.backup).unwrap(),
+        b"backup became occupied"
+    );
+    let approval = review();
+    drop(Backup::make(&dest, Some(&approval)).unwrap());
+    assert_eq!(fs::read(&dest).unwrap(), b"replacement");
+    assert!(!approval.backup.exists());
+    let approval = review();
+    let guard = Backup::make(&dest, Some(&approval)).unwrap();
+    fs::write(&dest, b"arrival").unwrap();
+    drop(guard);
+    assert_eq!(fs::read(&dest).unwrap(), b"arrival");
+    assert_eq!(fs::read(&approval.backup).unwrap(), b"replacement");
+    assert_eq!(fs::read(source).unwrap(), b"incoming");
+}
+
+#[test]
+fn conflict_replacement_is_never_available_for_a_link_folder_or_same_file() {
+    use transfers::conflict::Review;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("to");
+    fs::create_dir(&folder).unwrap();
+    let source = root.path().join("file");
+    let dest = folder.join("file");
+    fs::write(&source, b"untouched").unwrap();
+    let review = || Review::inspect(&item(Action::Copy, &source, &folder));
+    symlink(&source, &dest).unwrap();
+    assert!(review().is_none());
+    fs::remove_file(&dest).unwrap();
+    fs::create_dir(&dest).unwrap();
+    assert!(review().is_none());
+    fs::remove_dir(&dest).unwrap();
+    fs::hard_link(&source, &dest).unwrap();
+    assert!(review().unwrap().replacement.is_none());
+    fs::remove_file(&dest).unwrap();
+    let same = item(Action::Copy, &source, root.path());
+    assert!(Review::inspect(&same).unwrap().replacement.is_none());
+}
+
+#[test]
+fn streaming_restores_user_file_metadata_without_privileged_bits() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::time::{Duration, UNIX_EPOCH};
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("utility");
+    let folder = root.path().join("to");
+    let target = folder.join("utility");
+    fs::create_dir(&folder).unwrap();
+    fs::write(&source, b"fixture").unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o6750)).unwrap();
+    let modified = UNIX_EPOCH + Duration::new(1_650_000_000, 624_120_000);
+    fs::File::open(&source)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    run(&item(Action::Copy, &source, &folder), false).unwrap();
+    let meta = fs::metadata(target).unwrap();
+    assert_eq!(meta.modified().unwrap(), modified);
+    assert_eq!(meta.mode() & 0o7777, 0o750);
+}
