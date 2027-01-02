@@ -2,7 +2,7 @@
 //! all access one tag file. Enqueue transactions in UI order, then do the
 //! full read/modify/atomic write away from GTK. No worker when idle.
 use super::*;
-use std::{collections::VecDeque, io::Read, os::unix::fs::OpenOptionsExt};
+use std::collections::VecDeque;
 
 pub(super) enum Request {
     Read,
@@ -115,24 +115,10 @@ fn transaction(request: Request) -> Reply {
 }
 
 fn load(path: &Path) -> io::Result<Tags> {
-    let file = match fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+    let rows: Rows = match config::read_private_limited(path, BYTES as u64) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Tags::new()),
         result => result?,
     };
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.len() > BYTES as u64 {
-        return Err(io::Error::other("Invalid tag file."));
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > BYTES {
-        return Err(io::Error::other("Tag storage limit."));
-    }
-    let rows: Rows = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     if rows.len() > LIMIT {
         return Err(io::Error::other("Too many tags."));
     }
@@ -171,10 +157,11 @@ mod tests {
     use super::*;
     #[test]
     fn reject_redirects_overflow_and_malformed_tags() {
+        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("tags");
         assert!(load(&path).unwrap().is_empty());
-        fs::write(&path, br#"[["file:///home/u/part%20one", "blue"]]"#).unwrap();
+        config::write_bytes(&path, br#"[["file:///home/u/part%20one", "blue"]]"#).unwrap();
         assert_eq!(
             load(&path).unwrap()[Path::new("/home/u/part one")],
             Color::Blue
@@ -182,6 +169,13 @@ mod tests {
         let link = temp.path().join("link");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(load(&link).is_err());
+        fs::remove_file(&link).unwrap();
+        fs::hard_link(&path, &link).unwrap();
+        assert!(load(&path).is_err());
+        fs::remove_file(&link).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(load(&path).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         for record in [
             "invalid",
             r#"[["file:///home/u/../other","red"]]"#,
