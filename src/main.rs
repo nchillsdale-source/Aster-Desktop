@@ -7,10 +7,12 @@ mod assistant;
 mod backups;
 mod calendar;
 mod clients;
+mod clip_editor;
 mod config;
 mod default_apps;
 mod devices;
 mod displays;
+mod downloads;
 mod effects;
 mod file_search;
 mod guidance;
@@ -27,6 +29,7 @@ mod portals;
 mod session;
 mod shell;
 mod shortcuts;
+mod support;
 mod svg;
 mod tasks;
 mod terminal;
@@ -98,9 +101,19 @@ const STYLE: &str = concat!(
     "\n",
     include_str!("../assets/overview.css"),
     "\n",
+    include_str!("../assets/canvas.css"),
+    "\n",
+    include_str!("../assets/carousel.css"),
+    "\n",
+    include_str!("../assets/transfers.css"),
+    "\n",
+    include_str!("../assets/downloads.css"),
+    "\n",
     include_str!("../assets/portals.css"),
     "\n",
     include_str!("../assets/capture.css"),
+    include_str!("../assets/clip-editor.css"),
+    include_str!("../assets/support.css"),
     "\n",
     include_str!("../assets/lumen-preview.css"),
     "\n",
@@ -139,10 +152,29 @@ fn create_shell(app: &gtk::Application) -> Rc<Shell> {
         ui::window::preview_titlebar(&window);
     }
     let shell = Shell::build(&window, nested);
+    shell.watch_transfers(app);
     displays::watch_resume(&window);
+    session::power::lock_hint::watch(&window, &shell);
     shell.check_idle_watcher();
     window.show_all();
     shell
+}
+
+#[derive(Debug)]
+struct ProfileLock(std::fs::File);
+
+impl std::os::fd::AsRawFd for ProfileLock {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.0.as_raw_fd()
+    }
+}
+
+impl Drop for ProfileLock {
+    fn drop(&mut self) {
+        // A child between fork and exec can briefly share the open file
+        // description. End our lock now, even if that child is still alive.
+        let _ = self.0.unlock();
+    }
 }
 
 /// GTK forwards repeat invocations on the same session bus, but independent
@@ -153,18 +185,10 @@ fn create_shell(app: &gtk::Application) -> Rc<Shell> {
 /// Lock the existing directory inode, never a JSON file replaced by rename.
 /// A crash releases the lock automatically. Opening the directory with
 /// close-on-exec also keeps launched applications from prolonging its life.
-fn lock_profile(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)?;
-    let profile = std::fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY)
-        .open(path)?;
+fn lock_profile(path: &std::path::Path) -> std::io::Result<ProfileLock> {
+    let profile = config::open_directory(path, true)?;
     profile.try_lock()?;
-    Ok(profile)
+    Ok(ProfileLock(profile))
 }
 
 #[test]
@@ -177,12 +201,26 @@ fn profile_lock_is_exclusive_per_directory_and_released_on_drop() {
         lock_profile(&profile).unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+    // Model a child between fork and exec without racing a real process.
+    let inherited = lock.0.try_clone().unwrap();
     drop(lock);
+    let next = lock_profile(&profile).unwrap();
+    drop(inherited);
+    assert_eq!(
+        lock_profile(&profile).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    drop(next);
     lock_profile(&profile).unwrap();
 }
 
 fn main() -> glib::ExitCode {
     let arg = std::env::args().nth(1).unwrap_or_default();
+    if arg == "--lumen-browser-host" {
+        // Native messaging uses only stdio and the current session bus. Never
+        // start a desktop or initialize GTK on behalf of a browser extension.
+        return downloads::host();
+    }
     if arg == "--idle-seconds" {
         println!("{}", session::idle_minutes() * 60);
         return glib::ExitCode::SUCCESS;
@@ -237,10 +275,28 @@ fn main() -> glib::ExitCode {
     }
     let action = match arg.as_str() {
         "" => "desktop",
-        "--terminal" | "--overview" | "--palette" | "--launcher" | "--widgets" | "--assistant"
-        | "--taskbar" | "--settings" | "--fullscreen" | "--agents" | "--workspaces"
-        | "--project" | "--local-mcp" | "--guide" | "--setup" | "--troubleshoot"
-        | "--model-monitor" | "--handoff" => &arg[2..],
+        "--terminal"
+        | "--overview"
+        | "--canvas"
+        | "--transfers"
+        | "--transfer-settings"
+        | "--downloads"
+        | "--palette"
+        | "--launcher"
+        | "--widgets"
+        | "--assistant"
+        | "--taskbar"
+        | "--settings"
+        | "--fullscreen"
+        | "--agents"
+        | "--workspaces"
+        | "--project"
+        | "--local-mcp"
+        | "--guide"
+        | "--setup"
+        | "--troubleshoot"
+        | "--model-monitor"
+        | "--handoff" => &arg[2..],
         "--version" | "-V" => {
             println!("Aster Desktop {}", env!("CARGO_PKG_VERSION"));
             return glib::ExitCode::SUCCESS;
@@ -251,7 +307,7 @@ fn main() -> glib::ExitCode {
             // strings is unreliable after rustc inlines short comparisons.
             const HELP: &str = concat!(
                 "Aster Desktop ", env!("CARGO_PKG_VERSION"), " · Wayland session interface 1\n",
-                "Usage: aster-desktop [--files [FOLDER] | --launcher | --overview | --palette | --terminal | --widgets | --assistant | --settings | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --setup | --troubleshoot | --model-monitor | --handoff | --version]"
+                "Usage: aster-desktop [--files [FOLDER] | --launcher | --overview | --canvas | --transfers | --transfer-settings | --downloads | --palette | --terminal | --widgets | --assistant | --settings | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --setup | --troubleshoot | --model-monitor | --handoff | --version]"
             );
             eprintln!("{HELP}");
             return if arg == "--help" || arg == "-h" {
@@ -297,6 +353,8 @@ fn main() -> glib::ExitCode {
             "gaming-mode",
             "performance-overlay",
             "overview",
+            "canvas",
+            "transfers",
             "window-next",
             "window-previous",
             "window-tools",
@@ -325,6 +383,11 @@ fn main() -> glib::ExitCode {
             "agents",
             "settings",
             "local-mcp",
+            "audio-profiles",
+            "display-profiles",
+            "presentation-mode",
+            "time-machine",
+            "report-bug",
             "troubleshoot",
             "previous",
             "next",
@@ -340,6 +403,8 @@ fn main() -> glib::ExitCode {
                         "gaming-mode" => shell.toggle_gaming_mode(),
                         "performance-overlay" => shell.toggle_performance_overlay(),
                         "overview" => shell.toggle(Page::Overview),
+                        "canvas" => shell.toggle(Page::Canvas),
+                        "transfers" => shell.show_transfers(false),
                         "window-tools" | "snap-zones" => shell.show_setting(name),
                         "window-pin" | "desktop-undo" | "tab-next" | "tab-previous" => {
                             shell.window_action(name)
@@ -349,11 +414,7 @@ fn main() -> glib::ExitCode {
                             shell.cycle_window(name == "window-previous")
                         }
                         "screenshot" => shell.capture_screen(),
-                        "stop-capture" => {
-                            shell.end_transitions();
-                            shell.hide_performance_overlay();
-                            portals::stop();
-                        }
+                        "stop-capture" => shell.lock_private_tools(),
                         "session-menu" => {
                             if session::standalone() {
                                 shell.toggle(Page::Power);
@@ -366,6 +427,11 @@ fn main() -> glib::ExitCode {
                         "agents" => shell.toggle(Page::Agents),
                         "settings" => shell.toggle(Page::Settings),
                         "local-mcp" => shell.toggle(Page::LocalMcp),
+                        "audio-profiles" | "display-profiles" | "time-machine" => {
+                            shell.show_setting(name)
+                        }
+                        "presentation-mode" => shell.toggle_presentation_mode(),
+                        "report-bug" => shell.report_bug(),
                         "troubleshoot" => shell.troubleshoot(""),
                         "previous" | "next" => shell.cycle(name == "next"),
                         _ => unreachable!("registered actions have a fixed name"),
