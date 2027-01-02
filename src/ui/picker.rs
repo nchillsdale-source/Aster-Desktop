@@ -194,8 +194,8 @@ pub fn browser(
     frame.add(&files);
     root.pack_start(&frame, true, true, 0);
 
-    // Show exactly what the action will use, including when selecting
-    // the current directory itself. A long path must never widen the form.
+    // Controls in a filename must not reorder or split adjacent text.
+    // The actual operation keeps the original bytes in Choice.
     let path = short("", "caption", 60);
     path.set_ellipsize(pango::EllipsizeMode::Middle);
     root.add(&path);
@@ -207,7 +207,7 @@ pub fn browser(
     files.connect_selection_changed(
         clone!(@weak path, @weak accept, @strong choice => move |files| {
             let selected = files.filename();
-            let text = selected.as_deref().map(|p| p.to_string_lossy()).unwrap_or_default();
+            let text = selected.as_deref().map(|p| crate::text::clean(&p.to_string_lossy())).unwrap_or_default();
             path.set_text(&text);
             path.set_tooltip_text(Some(&text));
             accept.set_sensitive(false);
@@ -257,6 +257,34 @@ pub fn browser(
 
     bind_cancel(&cancel);
     root.connect_map(clone!(@weak files => move |_| { files.grab_focus(); }));
+    if matches!(kind, Kind::LocalFile { .. }) {
+        // The toplevel can focus Cancel after the map callback. Moving
+        // focus forward would land in Places, where Ctrl+L does nothing.
+        // Start in GTK 3's file list so Enter opens the selected file.
+        fn file_list(widget: &gtk::Widget) -> Option<gtk::TreeView> {
+            if !widget.is_mapped() || !widget.is_sensitive() {
+                return None;
+            }
+            if let Some(view) = widget.downcast_ref::<gtk::TreeView>() {
+                return Some(view.clone());
+            }
+            widget
+                .downcast_ref::<gtk::Container>()?
+                .children()
+                .iter()
+                .find_map(file_list)
+        }
+        root.connect_map(clone!(@weak files, @weak cancel => move |_| {
+            glib::idle_add_local_once(clone!(@weak files, @weak cancel => move || {
+                if !files.is_mapped() { return; }
+                if let Some(view) = file_list(files.upcast_ref()) {
+                    view.grab_focus();
+                } else if cancel.is_focus() {
+                    files.child_focus(gtk::DirectionType::TabForward);
+                }
+            }));
+        }));
+    }
     root.connect_unmap(move |_| choice.borrow_mut().activated = false);
     if standalone {
         super::window::wrap(&header, &root)
