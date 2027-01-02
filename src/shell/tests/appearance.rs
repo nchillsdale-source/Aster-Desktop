@@ -65,6 +65,17 @@ fn theme_studio() {
     assert_eq!(accent.text(), "#6be0b5");
     let name: gtk::Entry = get(&s, "theme-name");
     name.set_text("Mint Ice");
+    let save = button(&s, "theme-save");
+    let apply = button(&s, "theme-apply");
+    s.toggle_presentation_mode();
+    pump(120);
+    assert!(!save.is_mapped() && !apply.is_mapped());
+    save.clicked();
+    apply.clicked();
+    assert!(!path.exists());
+    s.toggle_presentation_mode();
+    pump(120);
+    assert_eq!(name.text(), "Mint Ice");
     click(&s, "theme-save");
     let stored = || config::read::<serde_json::Value>(&path).unwrap();
     assert_eq!(stored()["current"]["glass"]["enabled"], false);
