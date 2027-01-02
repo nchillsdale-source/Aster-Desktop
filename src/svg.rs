@@ -109,6 +109,7 @@ enum Pixels {
 }
 
 pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepared, String> {
+    let jobs = crate::landscape::workers::current();
     gio::spawn_blocking(move || {
         let from_file = |file: std::fs::File| -> Result<_, String> {
             if !file
@@ -142,6 +143,7 @@ pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepare
                 from_file(file)?
             }
         };
+        let _drawing = jobs.begin().ok_or("The desktop is shutting down")?;
         let scene = Arc::new(scene);
         let animated = !scene.finished(0.);
         let frame = || scene.render(0., player::frame_size(size, animated), fit);
