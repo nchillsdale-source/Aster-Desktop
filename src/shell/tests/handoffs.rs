@@ -91,6 +91,22 @@ fn desktop_commands() {
     let detached = button(&shell, "assistant-action-approve");
     assert_eq!(shell.panel_status(), before);
     screenshot(&shell, "desktop-review");
+    // A queued activation may arrive while the original card remains
+    // mapped underneath another Aster tool.
+    shell.show(Page::Palette);
+    until("palette over command review", || {
+        shell
+            .palette_search
+            .upgrade()
+            .is_some_and(|entry| entry.has_focus())
+    });
+    assert!(detached.is_mapped() && !shell.in_front(&detached));
+    detached.clicked();
+    assert_eq!(shell.panel_status(), before);
+    shell.show(Page::Assistant);
+    until("return to command review", || {
+        shell.sensitive_action(&detached)
+    });
     click(&shell, "assistant-action-back");
     assert_eq!(text_content(&shell, "assistant-prompt"), example);
     detached.clicked();
