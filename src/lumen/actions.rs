@@ -486,6 +486,7 @@ impl Browser {
                 }),
             );
             body.add(&thumbnails);
+            body.add(&self.folder_size_menu(&popover));
             item("Toggle Preview", ui::symbolic::PREVIEW_PANE, Preview);
             item("Toggle Places", "sidebar-show-symbolic", Sidebar);
             line();
