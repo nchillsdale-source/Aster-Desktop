@@ -14,7 +14,7 @@ while (( $# )); do
     shift
 done
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    echo 'Usage: ./run [--nested] [--safe] [--files [FOLDER] | --launcher | --overview | --palette | --terminal | --widgets | --assistant | --settings | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --setup | --troubleshoot | --model-monitor | --handoff]'
+    echo 'Usage: ./run [--nested] [--safe] [--files [FOLDER] | --launcher | --overview | --canvas | --transfers | --transfer-settings | --downloads | --palette | --terminal | --widgets | --assistant | --settings | --taskbar | --fullscreen | --workspaces | --project PATH | --agents | --local-mcp | --guide | --setup | --troubleshoot | --model-monitor | --handoff]'
     echo 'Default: a Wayland window. --nested: a private Aster desktop (--cosmic is an alias).'
     echo '--safe starts with temporary settings and XWayland off.'
     exit
