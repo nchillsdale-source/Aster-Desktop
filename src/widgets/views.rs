@@ -36,7 +36,7 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
     };
     if recipe.kind == Kind::Clock {
         let (face, refresh) = clock(recipe);
-        outer.add(&drag_handle(board, index, &face));
+        outer.add(&drag_handle(board, index, recipe.display_title(), &face));
         view.refresh = refresh;
         return view;
     }
@@ -70,7 +70,12 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
     head.add(&mark);
     head.pack_start(&title, true, true, 0);
     let row = ui::hbox(0);
-    row.pack_start(&drag_handle(board, index, &head), true, true, 0);
+    row.pack_start(
+        &drag_handle(board, index, recipe.display_title(), &head),
+        true,
+        true,
+        0,
+    );
     let menu = ui::icon_button(
         "view-more-horizontal-symbolic",
         crate::locale::tr("Edit Widget"),
