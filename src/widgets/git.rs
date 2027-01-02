@@ -185,7 +185,7 @@ impl State {
         self.reset();
     }
 
-    fn reset(self: &Rc<Self>) {
+    pub(super) fn reset(self: &Rc<Self>) {
         self.feed.take();
         self.snapshot.take();
         let enabled = self.root.borrow().is_some();
@@ -245,6 +245,9 @@ impl State {
         let (Some(label), Some(button)) = (self.label.upgrade(), self.button.upgrade()) else {
             return;
         };
+        if !button.is_mapped() {
+            return;
+        }
         let Some(root) = self.root.borrow().clone() else {
             return;
         };
