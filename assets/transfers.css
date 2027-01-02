@@ -1,0 +1,69 @@
+/* Lumen's on-demand Transfer Manager. Keep browser controls under their
+ * own style classes so the two pages can evolve independently. */
+.transfers .transfer-top {
+    padding: 10px 14px;
+    background-color: #1d212b;
+    border-bottom: 1px solid #363d4d;
+}
+.transfers stackswitcher button {
+    color: #c7cfe1;
+    background-color: #252b38;
+    padding: 7px 6px;
+    border: 1px solid #41495b;
+}
+.transfers stackswitcher button:hover { background-color: #343b4c; }
+.transfers stackswitcher button:checked {
+    font-weight: 600;
+    color: #ffe0ca;
+    background-color: #543e35;
+    border-color: #ffb58c;
+}
+.transfers .transfer-card,
+.transfers .transfer-history-item,
+.transfers .transfer-empty {
+    background-color: #202530;
+    border-radius: 12px;
+    padding: 12px;
+}
+.transfers .transfer-empty { padding: 28px 16px; color: #ffbc95; }
+.transfers .transfer-history-item { padding: 9px 12px; }
+.transfers .transfer-heading { font-size: 1.14em; font-weight: 600; color: #f4f6fc; }
+.transfers .transfer-name { color: #f4f6fc; font-weight: 600; }
+.transfers .transfer-path { color: #f4f6fc; }
+.transfers .transfer-state { color: #ffc19c; font-weight: 600; }
+.transfers .transfer-detail, dialog .transfer-detail { color: #c0cadc; }
+.transfers .transfer-speed { background-color: #161a24; border-radius: 6px; }
+.transfers .transfer-card progressbar trough {
+    min-height: 8px;
+    background-color: #48576c;
+    border: none;
+    border-radius: 4px;
+}
+.transfers .transfer-card progressbar progress {
+    min-height: 8px;
+    background-color: #ffb58c;
+    border: none;
+    border-radius: 4px;
+}
+.transfers .transfer-card expander { color: #cad4e6; padding: 6px; }
+.transfers .transfer-card expander title { min-height: 32px; }
+.transfers .transfer-card button.icon-button { background-color: #303746; }
+.transfers .transfer-card button.icon-button:hover { background-color: #40495e; }
+.transfers .transfer-card button.icon-button:disabled { background-color: #252a36; }
+.transfers #lumen-transfer-cancel { color: #ffb4ae; }
+.transfers #lumen-transfer-cancel:disabled { color: #ab959a; }
+.transfers .transfer-card button:focus,
+.transfers .transfer-card expander:focus,
+.transfers .transfer-top button:focus,
+.transfers #lumen-transfer-clear:focus,
+#lumen-conflict button.secondary:focus,
+#lumen-transfer-review button.secondary:focus,
+#lumen-operations-transfers:focus,
+.aster-settings #settings-transfers-verify:focus,
+.aster-settings #settings-transfers-notify:focus,
+.aster-settings #settings-transfers-recovery:focus,
+.aster-settings #settings-transfers-history:focus,
+.aster-settings #settings-lumen-open-transfers:focus,
+.aster-settings #settings-transfers-open:focus { box-shadow: inset 0 0 0 2px #ffc59f; }
+#lumen-operations #lumen-operations-transfers { padding: 5px; }
+#lumen-conflict .transfer-version { font-weight: 600; color: #f4f6fc; }
