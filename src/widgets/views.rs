@@ -6,7 +6,7 @@ use super::{
     model::{Card, Kind, Recipe, Size},
     Binding, Workspace,
 };
-use crate::ui;
+use crate::{locale::tr, ui};
 use gtk::prelude::*;
 use std::{
     cell::Cell,
@@ -36,7 +36,7 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
     };
     if recipe.kind == Kind::Clock {
         let (face, refresh) = clock(recipe);
-        outer.add(&drag_handle(board, index, recipe.display_title(), &face));
+        outer.add(&drag_handle(board, index, &face));
         view.refresh = refresh;
         return view;
     }
@@ -65,20 +65,21 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
     let mark = ui::icon(recipe.kind.icon(), 17);
     mark.style_context().add_class("tint");
     let title = ui::label(recipe.display_title(), "widget-title");
-    title.set_tooltip_text(Some(recipe.display_title()));
     title.set_ellipsize(pango::EllipsizeMode::End);
     head.add(&mark);
     head.pack_start(&title, true, true, 0);
     let row = ui::hbox(0);
-    row.pack_start(
-        &drag_handle(board, index, recipe.display_title(), &head),
-        true,
-        true,
-        0,
-    );
-    let menu = ui::icon_button(
-        "view-more-horizontal-symbolic",
-        crate::locale::tr("Edit Widget"),
+    row.pack_start(&drag_handle(board, index, &head), true, true, 0);
+    let menu = ui::icon_button("view-more-horizontal-symbolic", tr("Edit Widget"));
+    board.observe_title(
+        &outer,
+        index,
+        glib::clone!(@weak title, @weak menu => move |name| {
+            update(&title, name);
+            title.set_tooltip_text(Some(name));
+            menu.set_tooltip_text(Some(tr("Edit Widget")));
+            ui::accessible_name(&menu, tr("Edit Widget"));
+        }),
     );
     menu.style_context().add_class("widget-edit");
     let weak = Rc::downgrade(board);
@@ -96,7 +97,7 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
         Kind::Converter => super::converter::build(&outer, card, binding()),
         Kind::Calculator => super::calculator::build(&outer, card, binding()),
         Kind::Monitor => {
-            let (monitor, refresh) = monitor(recipe);
+            let (monitor, refresh) = monitor(recipe, board);
             outer.pack_start(&monitor, true, true, 0);
             view.refresh = refresh;
             view.sources = Sources::ALL;
@@ -118,7 +119,7 @@ pub(super) fn build(board: &Rc<Workspace>, index: usize, card: &Card) -> View {
             body.set_max_width_chars(1);
             body.set_yalign(0.);
             outer.pack_start(&body, true, true, 0);
-            let text = recipe.text.clone();
+            let text = recipe.display_text().into_owned();
             view.sources = Sources::for_template(&text);
             view.shows_clock = data::FIELDS[..3].iter().any(|(_, t)| text.contains(t));
             // Populate even a static card mounted during Gaming Mode.
@@ -175,7 +176,12 @@ fn clock(recipe: &Recipe) -> Live {
 
 /// The rings are plain Cairo paths, redrawn only when a percentage changes.
 /// The text equivalent is also exposed as a tooltip for each reading.
-fn monitor(recipe: &Recipe) -> Live {
+fn monitor(recipe: &Recipe, board: &Workspace) -> Live {
+    fn describe(label: &gtk::Label, usage: &str) {
+        let detail = format!("{} · {}", tr(usage), label.text());
+        label.set_tooltip_text(Some(&detail));
+        ui::accessible_name(label, &detail);
+    }
     let row = ui::hbox(2);
     row.set_homogeneous(true);
     row.set_valign(gtk::Align::Center);
@@ -185,10 +191,10 @@ fn monitor(recipe: &Recipe) -> Live {
         Size::Medium => 61,
         Size::Large => 78,
     };
-    for (name, color) in [
-        ("CPU", (1., 0.70, 0.54)),
-        ("RAM", (0.61, 0.79, 1.)),
-        ("Disk", (0.58, 0.855, 0.77)),
+    for (name, usage, color) in [
+        ("CPU", "CPU usage", (1., 0.70, 0.54)),
+        ("RAM", "RAM usage", (0.61, 0.79, 1.)),
+        ("Disk", "Disk usage", (0.58, 0.855, 0.77)),
     ] {
         let dial = gtk::Overlay::new();
         let gauge = gtk::DrawingArea::new();
@@ -216,20 +222,27 @@ fn monitor(recipe: &Recipe) -> Live {
         dial.add_overlay(&percent);
         let col = ui::vbox(7);
         col.add(&dial);
-        let caption = ui::label(name, "gauge-label");
+        let caption = ui::label(tr(name), "gauge-label");
+        board.language.observe(
+            &col,
+            glib::clone!(@weak caption, @weak percent => move || {
+                update(&caption, tr(name));
+                describe(&percent, usage);
+            }),
+        );
         caption.set_xalign(0.5);
         col.add(&caption);
         row.add(&col);
-        rings.push((reading, gauge, percent, name));
+        rings.push((reading, gauge, percent, usage));
     }
     (
         row,
         Box::new(move |metrics| {
-            for (i, (old, gauge, label, name)) in rings.iter().enumerate() {
+            for (i, (old, gauge, label, usage)) in rings.iter().enumerate() {
                 if old.replace(metrics.values[i]) != metrics.values[i] {
                     let value = metrics.format(i);
                     label.set_text(&value);
-                    label.set_tooltip_text(Some(&format!("{name} usage · {value}")));
+                    describe(label, usage);
                     gauge.queue_draw();
                 }
             }
@@ -245,11 +258,19 @@ fn note(parent: &gtk::Box, recipe: &Recipe, board: &Rc<Workspace>, index: usize)
     text.set_pixels_below_lines(4);
     text.style_context().add_class("note-text");
     let buffer = text.buffer().expect("GTK creates a text buffer");
-    buffer.set_text(&recipe.text);
+    buffer.set_text(&recipe.display_text());
     let scroll = crate::ui::scroller();
     scroll.add(&text);
     area.add(&scroll);
-    let hint = ui::label(crate::locale::tr("Write a note…"), "note-placeholder");
+    let hint = ui::label(tr("Write a note…"), "note-placeholder");
+    board.observe_title(
+        &area,
+        index,
+        glib::clone!(@weak hint, @weak text => move |name| {
+            update(&hint, tr("Write a note…"));
+            ui::accessible_name(&text, name);
+        }),
+    );
     hint.set_valign(gtk::Align::Start);
     hint.set_no_show_all(true);
     hint.set_visible(recipe.text.is_empty());
