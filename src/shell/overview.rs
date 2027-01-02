@@ -3,6 +3,7 @@
 //! icons and project labels are needed only while the user is choosing.
 //! Never capture a surface, inspect a client process or persist focus history.
 
+mod carousel;
 mod projects;
 mod transitions;
 use super::*;
@@ -15,6 +16,7 @@ pub(super) struct Overview {
     history: RefCell<History>,
     panel: RefCell<Weak<Grid>>,
     hint: RefCell<Option<Rc<Indicator>>>,
+    carousel: carousel::Carousel,
     timeout: RefCell<Option<glib::SourceId>>,
 }
 
@@ -85,6 +87,7 @@ impl History {
 
 impl Shell {
     pub(super) fn bind_overview(self: &Rc<Self>) {
+        self.bind_carousel();
         let windows = self.taskbar().windows();
         self.overview
             .history
@@ -102,7 +105,7 @@ impl Shell {
                 history.focus(windows.active_id());
                 history.selected
             };
-            if selected.is_some_and(|id| !windows.tracks(id)) {
+            if selected.is_some_and(|id| !windows.tracks(id)) || !shell.reconcile_carousel() {
                 shell.end_cycle();
             }
             if let Some(panel) = shell.overview.panel.borrow().upgrade() {
@@ -113,6 +116,7 @@ impl Shell {
 
     pub(super) fn end_cycle(&self) {
         self.overview.history.borrow_mut().reset();
+        self.overview.carousel.hide();
         if let Some(timeout) = self.overview.timeout.take() {
             timeout.remove();
         }
@@ -172,11 +176,12 @@ impl Shell {
             return;
         }
         let ids = self.taskbar().tasks().cycle_ids();
+        let active = windows.active_id();
         let next = self
             .overview
             .history
             .borrow_mut()
-            .step(&ids, windows.active_id(), reverse);
+            .step(&ids, active, reverse);
         let Some((id, index)) = next else {
             self.end_cycle();
             self.message(tr("No application windows in this workspace."));
@@ -193,20 +198,13 @@ impl Shell {
             self.end_cycle();
             return;
         }
-        let hint = self
-            .overview
-            .hint
-            .borrow_mut()
-            .get_or_insert_with(|| Indicator::new(self))
-            .clone();
-        let title = if title.is_empty() {
-            tr("Window").into()
-        } else {
-            caption(&title)
-        };
-        hint.present(self, id, index, ids.len(), reverse, &title);
-        if let Some(layers) = &self.layers {
-            layers.show_hint();
+        let title = self.switcher_caption(&title);
+        // Keep Classic throughout a burst if the GPU is still warming up
+        // or the effect became unavailable. Activation never waits for it.
+        if self.overview.hint.borrow().is_some()
+            || !self.present_carousel(active, id, index, ids.len(), reverse, &title)
+        {
+            self.classic_hint(id, index, ids.len(), reverse, &title);
         }
         if let Some(timeout) = self.overview.timeout.take() {
             timeout.remove();
@@ -220,6 +218,34 @@ impl Shell {
                     shell.end_cycle();
                 }),
             )));
+    }
+
+    fn switcher_caption(&self, title: &str) -> String {
+        if self.presenting() || title.is_empty() {
+            tr("Window").into()
+        } else {
+            caption(title)
+        }
+    }
+
+    fn classic_hint(
+        self: &Rc<Self>,
+        id: u32,
+        index: usize,
+        count: usize,
+        reverse: bool,
+        title: &str,
+    ) {
+        let hint = self
+            .overview
+            .hint
+            .borrow_mut()
+            .get_or_insert_with(|| Indicator::new(self))
+            .clone();
+        hint.present(self, id, index, count, reverse, title);
+        if let Some(layers) = &self.layers {
+            layers.show_hint();
+        }
     }
 
     pub(super) fn focus_overview(&self) {
@@ -281,6 +307,7 @@ fn tool_icon(page: Page) -> &'static str {
 }
 
 fn cards(shell: &Shell) -> Vec<Card> {
+    let presenting = shell.presenting();
     let clients = shell
         .taskbar()
         .tasks()
@@ -296,19 +323,32 @@ fn cards(shell: &Shell) -> Vec<Card> {
             let Some(window) = snapshots.remove(&id) else {
                 continue;
             };
+            if presenting
+                && window
+                    .project
+                    .is_some_and(|id| id != shell.workspaces.borrow().active().id)
+            {
+                continue;
+            }
             let app = apps.for_window(&window.app_id);
             let fallback = if window.app_id == crate::SHELL_ID {
                 "Aster Desktop"
             } else if window.app_id == crate::lumen::APP_ID {
                 "Lumen"
-            } else if window.app_id.is_empty() {
+            } else if presenting || window.app_id.is_empty() {
                 tr("Application")
             } else {
                 &window.app_id
             };
             let application = caption(app.map_or(fallback, |app| app.name.as_str()));
-            let title = window.title;
-            let workspace = caption(&window.label);
+            let (title, workspace) = if presenting {
+                (
+                    format!("{} {}", tr("Window"), cards.len() + 1),
+                    tr("Presentation Mode").into(),
+                )
+            } else {
+                (window.title, caption(&window.label))
+            };
             let state = if window.minimized {
                 "Minimized"
             } else if window.active {
@@ -319,7 +359,11 @@ fn cards(shell: &Shell) -> Vec<Card> {
             let terms = fold(&format!(
                 "{title} {application} {workspace} {state} {} {}",
                 tr(state),
-                caption(&window.app_id)
+                if presenting {
+                    String::new()
+                } else {
+                    caption(&window.app_id)
+                }
             ));
             cards.push(Card {
                 target: Target::Window(id, window.project),
@@ -329,7 +373,7 @@ fn cards(shell: &Shell) -> Vec<Card> {
                 active: window.active,
                 minimized: window.minimized,
                 hidden: window.hidden,
-                assignable: window.app_id != crate::SHELL_ID,
+                assignable: !presenting && window.app_id != crate::SHELL_ID,
                 icon: app
                     .and_then(|app| app.info.icon())
                     .or_else(|| crate::ui::system_icons::application_icon(&window.app_id)),
@@ -350,7 +394,14 @@ fn cards(shell: &Shell) -> Vec<Card> {
         let Some(frame) = popup.page.frame() else {
             continue;
         };
-        let workspace = caption(&shell.workspaces.borrow().active().name);
+        if presenting && popup.page.private_when_presenting() {
+            continue;
+        }
+        let workspace = if presenting {
+            tr("Presentation Mode").into()
+        } else {
+            caption(&shell.workspaces.borrow().active().name)
+        };
         let state = if minimized { "Minimized" } else { "Open" };
         cards.push(Card {
             target: Target::Tool(popup.page),
@@ -401,7 +452,11 @@ impl Grid {
         header.add(&ui::label(tr("Overview"), "overview-title"));
         let entry = gtk::Entry::new();
         entry.set_widget_name("overview-search");
-        let prompt = tr("Search windows, apps or workspaces");
+        let prompt = tr(if shell.presenting() {
+            "Search applications"
+        } else {
+            "Search windows, apps or workspaces"
+        });
         entry.style_context().add_class("aster-search");
         entry.set_placeholder_text(Some(prompt));
         if let Some(accessible) = entry.accessible() {
@@ -410,6 +465,18 @@ impl Grid {
         entry.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("edit-find-symbolic"));
         entry.set_max_length(250);
         header.pack_start(&entry, true, true, 0);
+        if !shell.presenting() {
+            let hint = format!("{} · Super+Shift+Space", tr("Open Canvas"));
+            let canvas = ui::button(tr("Aster Canvas"), "secondary");
+            canvas.set_widget_name("overview-canvas");
+            canvas.set_height_request(44);
+            canvas.set_tooltip_text(Some(&hint));
+            ui::accessible_name(&canvas, &hint);
+            canvas.connect_clicked(glib::clone!(@weak shell => move |button| {
+                if button.is_mapped() && !shell.presenting() { shell.show_canvas(); }
+            }));
+            header.add(&canvas);
+        }
         let close = ui::icon_button("window-close-symbolic", tr("Close Overview · Esc"));
         close.connect_clicked(glib::clone!(@weak shell => move |_| shell.close()));
         header.add(&close);
@@ -419,7 +486,7 @@ impl Grid {
 
         let footer = ui::hbox(8);
         let help = ui::short(
-            if shell.taskbar().windows().supported() {
+            if shell.taskbar().windows().supported() && !shell.presenting() {
                 tr("Drag a window to a workspace    ·    Ctrl+M to move    ·    Enter to open")
             } else {
                 tr("Arrow keys to select    ·    Enter to open    ·    Esc to return")
@@ -451,7 +518,9 @@ impl Grid {
             pending: Cell::new(false),
             moves: OnceCell::new(),
         });
-        panel.add_move_bar(&root, shell);
+        if !shell.presenting() {
+            panel.add_move_bar(&root, shell);
+        }
         shell.overview.panel.replace(Rc::downgrade(&panel));
         entry.connect_changed(glib::clone!(@strong panel => move |_|panel.filter(None)));
         entry.connect_activate(
