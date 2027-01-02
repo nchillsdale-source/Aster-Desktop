@@ -36,6 +36,7 @@ pub(crate) struct Notifications {
     inbox: RefCell<Inbox>,
     silent: Cell<bool>,
     gaming: Cell<bool>,
+    presenting: Cell<bool>,
     badge: RefCell<Option<Badge>>,
     last_count: Cell<usize>,
     toast: RefCell<Option<Toast>>,
@@ -66,6 +67,7 @@ impl Notifications {
             inbox: RefCell::default(),
             silent: Cell::new(false),
             gaming: Cell::default(),
+            presenting: Cell::default(),
             badge: RefCell::default(),
             last_count: Cell::new(0),
             toast: RefCell::default(),
@@ -118,7 +120,15 @@ impl Notifications {
     // Keep Do Not Disturb independently editable while Gaming Mode is
     // active. Leaving a game must respect changes made during the game.
     fn quiet(&self) -> bool {
-        self.silent.get() || self.gaming.get()
+        self.silent.get() || self.gaming.get() || self.presenting.get()
+    }
+
+    /// Invalidate the pending delivery as well as the current banner, so
+    /// rapidly starting and ending a presentation cannot replay a message.
+    pub(crate) fn set_presenting(&self, enabled: bool) {
+        if self.presenting.replace(enabled) != enabled && enabled {
+            self.hide_banner();
+        }
     }
 
     pub(crate) fn set_gaming(self: &Rc<Self>, enabled: bool) {
@@ -164,6 +174,29 @@ impl Notifications {
         if sound && !self.quiet() {
             alarm_sound();
         }
+    }
+
+    /// Lumen reports outcomes without any file, URL or directory names.
+    /// Use the same inbox and Do Not Disturb controls as other local notices.
+    pub(crate) fn transfer(self: &Rc<Self>, success: bool) {
+        use crate::locale::tr;
+        self.receive(
+            "",
+            0,
+            Notice {
+                app: "Lumen".to_owned(),
+                heading: tr(if success {
+                    "Transfer complete"
+                } else {
+                    "Transfer needs attention"
+                })
+                .to_owned(),
+                body: tr("Open Transfer Manager with Super+Shift+J.").to_owned(),
+                transient: false,
+                urgency: 1,
+                requested: 4500,
+            },
+        );
     }
 
     fn open_view(&self) -> Option<Rc<View>> {
