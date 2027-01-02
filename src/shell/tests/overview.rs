@@ -593,3 +593,305 @@ fn window_overview_motion() {
     first.close();
     shell.window.close();
 }
+
+#[test]
+#[ignore = "scripts/test-wayland --nested project_window_overview"]
+fn project_window_overview() {
+    use super::frames::{event, point, position};
+    let shell = private_shell("project-move-overview");
+    if !shell.nested {
+        return;
+    }
+    let tasks = shell.taskbar().tasks();
+    let windows = shell.taskbar().windows();
+    assert!(windows.manages_projects());
+    let project = |name: &str| {
+        let folder = glib::home_dir().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        shell.open_project(&folder, name).unwrap();
+        shell.project().id
+    };
+    let studio = project("Studio");
+    let field = project("Field Notes");
+    shell.switch_workspace(studio).unwrap();
+    let client = |title: &str| {
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        window.set_title(title);
+        window.set_default_size(340, 225);
+        window.show_all();
+        until(title, || {
+            windows
+                .active_id()
+                .and_then(|id| windows.title(id))
+                .as_deref()
+                == Some(title)
+        });
+        (window, windows.active_id().unwrap())
+    };
+    let (sketch, first) = client("Design sketches");
+    let (editor, second) = client("Editing notes");
+    assert!(tasks.assign(first, Some(studio)));
+    shell.show(Page::Overview);
+    pump(340);
+    let entry = search(&shell);
+    let target = format!("overview-target-{field}");
+    let source_index = if title(&shell, 0).contains("sketches") {
+        0
+    } else {
+        1
+    };
+    let source = format!("overview-open-{source_index}");
+    assert!(title(&shell, source_index).contains("sketches"));
+    screenshot(&shell, "overview-projects");
+    let center = |name: &str| {
+        let (x, y, w, h) = position(&shell, &button(&shell, name));
+        assert!(w >= 24 && h >= 24, "{name} only {w}×{h}");
+        (x + w / 2, y + h / 2)
+    };
+    let (x, y) = center(&source);
+    let (tx, ty) = center(&target);
+    println!("Drag {source} at {x}, {y} to {target} at {tx}, {ty}");
+    let source_button = button(&shell, &source);
+    let destination_button = button(&shell, &target);
+    // A new nested surface needs an initial pointer enter before a
+    // press. Prime it at a nearby point even if the center has not moved.
+    point(x - 10, y);
+    point(x, y);
+    until("pointer entered the source card", || {
+        source_button
+            .state_flags()
+            .contains(gtk::StateFlags::PRELIGHT)
+    });
+    event(b'b');
+    point(x + 16, y - 12);
+    until("card started moving", || {
+        source_button.style_context().has_class("task-moving")
+    });
+    point((x + tx) / 2, (y + ty) / 2);
+    point(tx, ty);
+    point(tx + 2, ty);
+    until("drop target highlighted", || {
+        destination_button.style_context().has_class("task-drop")
+    });
+    event(b'u');
+    until("real window drag to workspace", || {
+        tasks.matches_window(first, Some(field))
+    });
+    until("window parked after drag", || {
+        windows
+            .list()
+            .iter()
+            .any(|w| w.id == first && w.project_hidden)
+    });
+    assert_eq!(shell.project().id, studio);
+    assert_eq!(opened(&shell), Some(Page::Overview));
+    assert!(tasks.matches_window(second, None));
+    entry.set_text("sketches");
+    until("updated project name", || {
+        title(&shell, 0).contains("Field Notes")
+    });
+    let mut ctrl_m = gdk::Event::new(gdk::EventType::KeyPress);
+    let key = ctrl_m.downcast_mut::<gdk::EventKey>().unwrap();
+    key.as_mut().keyval = *key::m;
+    key.as_mut().state = Mod::CONTROL_MASK.bits();
+    assert!(entry.emit_by_name::<bool>("key-press-event", &[&ctrl_m]));
+    assert!(button(&shell, &target).is_focus());
+    let home = button(&shell, "overview-target-all");
+    let mut key_home = gdk::Event::new(gdk::EventType::KeyPress);
+    key_home
+        .downcast_mut::<gdk::EventKey>()
+        .unwrap()
+        .as_mut()
+        .keyval = *key::Home;
+    assert!(button(&shell, &target).emit_by_name::<bool>("key-press-event", &[&key_home]));
+    assert!(home.is_focus());
+    screenshot(&shell, "overview-project-focus");
+    home.clicked();
+    until("keyboard reassignment returns to search", || {
+        entry.is_focus()
+            && tasks.matches_window(first, None)
+            && windows.list().iter().any(|w| w.id == first && !w.minimized)
+    });
+    click(&shell, "overview-move-0");
+    assert!(home.is_focus());
+    click(&shell, &target);
+    until("hidden after clicking a move target", || {
+        tasks.matches_window(first, Some(field))
+            && windows
+                .list()
+                .iter()
+                .any(|w| w.id == first && w.project_hidden)
+            && title(&shell, 0).contains("Field Notes")
+    });
+    let stale = button(&shell, &target);
+    // Closing the application during a drag must not destroy the grabbed
+    // button, leave a stale card after cancellation or move the next app.
+    pump(320);
+    let (x, y) = center("overview-open-0");
+    let closing = button(&shell, "overview-open-0");
+    point(x - 10, y);
+    point(x, y);
+    until("pointer entered the closing card", || {
+        closing.state_flags().contains(gtk::StateFlags::PRELIGHT)
+    });
+    event(b'b');
+    point(x + 16, y - 12);
+    point(x + 38, y - 20);
+    assert!(
+        closing.is_mapped(),
+        "closing card replaced during pointer entry"
+    );
+    until("dragging before close", || {
+        closing.style_context().has_class("task-moving")
+    });
+    sketch.close();
+    until("client gone during drag", || !windows.tracks(first));
+    pump(200);
+    assert!(closing.is_mapped());
+    event(b'u');
+    until("reconcile closed drag source", || {
+        named(&shell, "overview-open-0").is_none()
+    });
+    assert!(!stale.is_sensitive());
+    stale.clicked();
+    assert!(tasks.matches_window(second, None));
+    assert_eq!(shell.project().id, studio);
+    shell.close();
+    editor.close();
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "scripts/test-wayland --nested project_windows_compact"]
+fn project_windows_compact() {
+    use crate::config;
+    use serde_json::json;
+
+    assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+    let root = tempfile::tempdir_in("/case/fixture").unwrap();
+    env::set_var("XDG_DATA_HOME", root.path());
+    let apps = root.path().join("applications");
+    fs::create_dir(&apps).unwrap();
+    fs::write(
+        apps.join("fixture-project.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Editor de proyectos de investigación\nExec=/usr/bin/true %f\n",
+    ).unwrap();
+    let shell = private_shell("compact-project-windows");
+    config::save("language", &json!({"language":"spanish"})).unwrap();
+    crate::locale::initialize();
+    config::save("settings-window", &json!({"width":700,"height":450})).unwrap();
+    let folder = root
+        .path()
+        .join("Material de referencia para los proyectos de investigación");
+    fs::create_dir(&folder).unwrap();
+    shell.open_project(&folder, "Investigación").unwrap();
+    let current = shell.project().id;
+    config::save_for(
+        current,
+        "project-apps",
+        &json!({
+            "apps": [{"desktop_id":"fixture-project.desktop","folder":true}]
+        }),
+    )
+    .unwrap();
+    shell.show_setting("accessibility");
+    pump(210);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    click(&shell, "access-motion");
+    let field = shell.settings_search.upgrade().unwrap();
+    field.set_text("reabrir al iniciar sesión");
+    field.emit_activate();
+    until("Startup review via Spanish Settings search", || {
+        named(&shell, "project-reopen-action").is_some_and(|w| w.is_focus())
+    });
+    click(&shell, "project-reopen-action");
+    until("review keeps focus on Cancel", || {
+        named(&shell, "project-reopen-cancel").is_some_and(|w| w.is_focus())
+    });
+    let fits = |name: &str| {
+        let widget = named(&shell, name).unwrap();
+        widget.grab_focus();
+        pump(145);
+        let view = widget
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .unwrap()
+            .downcast::<gtk::ScrolledWindow>()
+            .unwrap();
+        let (x, y) = widget.translate_coordinates(&view, 0, 0).unwrap();
+        assert!(
+            x >= 0 && x + widget.allocated_width() <= view.allocated_width(),
+            "{name} clipped horizontally"
+        );
+        assert!(
+            y >= 0 && y + widget.allocated_height() <= view.allocated_height(),
+            "{name} clipped vertically"
+        );
+        assert!(
+            widget.allocated_height() >= 24,
+            "{name} below 24px target height"
+        );
+        assert!(!widget.accessible().unwrap().name().unwrap().is_empty());
+        view.hadjustment()
+    };
+    let scroll = fits("project-reopen-enable");
+    assert!(
+        scroll.upper() <= scroll.page_size() + 1.,
+        "launch options need horizontal scrolling"
+    );
+    screenshot(&shell, "project-review-compact-es");
+    click(&shell, "project-reopen-cancel");
+    field.set_text("Volver a la última ventana activa");
+    field.emit_activate();
+    until("focus preference via Spanish Settings search", || {
+        named(&shell, "project-restore-focus").is_some_and(|w| w.is_focus())
+    });
+    let hide = named(&shell, "project-hide-others").unwrap();
+    assert_eq!(
+        hide.accessible().unwrap().name().as_deref(),
+        Some("Ocultar ventanas de otros proyectos")
+    );
+    fits("project-hide-others");
+    fits("project-restore-focus");
+    click(&shell, "project-hide-others");
+    assert_eq!(shell.taskbar().tasks().project_options(), (false, true));
+    click(&shell, "project-restore-focus");
+    assert_eq!(shell.taskbar().tasks().project_options(), (false, false));
+    screenshot(&shell, "project-behavior-compact-es");
+    shell.close();
+    if shell.nested {
+        for i in 0..10 {
+            let folder = root.path().join(format!("project-{i}"));
+            fs::create_dir(&folder).unwrap();
+            shell
+                .open_project(&folder, &format!("Investigación y diseño {i}"))
+                .unwrap();
+        }
+        let last = shell.project().id;
+        let viewer = gtk::Window::new(gtk::WindowType::Toplevel);
+        viewer.set_title("Informe de investigación de la comunidad");
+        viewer.set_default_size(350, 225);
+        viewer.show_all();
+        until("viewer mapped", || {
+            let live = shell.taskbar().windows();
+            live.active_id().and_then(|id| live.title(id)).as_deref()
+                == Some("Informe de investigación de la comunidad")
+        });
+        let id = shell.taskbar().windows().active_id().unwrap();
+        assert!(shell.taskbar().tasks().assign(id, Some(last)));
+        shell.show(Page::Overview);
+        pump(270);
+        click(&shell, "overview-move-0");
+        let name = format!("overview-target-{last}");
+        assert!(button(&shell, &name).is_focus());
+        let scroll = fits(&name);
+        assert!(scroll.value() > 0., "focus reaches offscreen workspaces");
+        assert!(
+            button(&shell, &name).allocated_width() > 120,
+            "workspace name collapsed to an ellipsis"
+        );
+        screenshot(&shell, "overview-long-projects-es");
+        viewer.close();
+    }
+    shell.window.close();
+}
