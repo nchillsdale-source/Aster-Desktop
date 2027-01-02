@@ -148,6 +148,9 @@ capture_output terminal-popup
 step f
 step b
 step u
+# The searchable font picker opens on the search entry. The first Down
+# focuses the selected row. The second selects an installed font.
+step d
 step d
 step r
 step j
