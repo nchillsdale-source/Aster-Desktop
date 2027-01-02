@@ -212,6 +212,15 @@ impl Tool {
             .args
             .as_object()
             .ok_or("Arguments must be a JSON object.")?;
+        // Both task and calendar drafts display client-supplied text.
+        // Reject misleading controls before creating a review or editor.
+        if data
+            .values()
+            .filter_map(Value::as_str)
+            .any(|s| !crate::support::reviewable(s))
+        {
+            return Err("Use readable plain text in desktop requests.".into());
+        }
         let arg = |key: &str| {
             data.get(key)
                 .and_then(Value::as_str)
@@ -253,9 +262,6 @@ impl Tool {
                 if !matches!(role, "Planner" | "Reviewer" | "Debugger")
                     || prompt.len() > 8192
                     || prompt.trim().is_empty()
-                    || prompt
-                        .chars()
-                        .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
                 {
                     return Err(
                         "Expected a supported role and a readable draft up to 8 KiB.".into(),
@@ -367,6 +373,32 @@ mod tests {
             })
             .is_err());
         }
+    }
+
+    #[test]
+    fn incoming_drafts_must_be_readable_without_rewriting_the_request() {
+        let draft = |prompt: &str| {
+            Tool::parse(Call {
+                name: "aster_prepare_task".into(),
+                args: json!({"role":"Reviewer", "prompt":prompt}),
+            })
+        };
+        for prompt in [
+            "one\rtwo",
+            "a\u{202e}b",
+            "a\u{2067}b",
+            "a\u{200b}b",
+            "a\u{ad}b",
+        ] {
+            assert!(draft(prompt).is_err(), "{prompt:?}");
+        }
+        let prompt = "عائلة 👩\u{200d}💻\r\n\té";
+        assert!(matches!(draft(prompt), Ok(Tool::Draft { text, .. }) if text == prompt));
+        assert!(Tool::parse(Call {
+            name: "aster_prepare_calendar".into(),
+            args: json!({"kind":"task","title":"A\u{200b}B","date":"2032-02-01"}),
+        })
+        .is_err());
     }
 
     #[test]
