@@ -1,0 +1,14 @@
+WEBVTT
+
+00:00.000 --> 00:01.733
+Four rows compare the Dock hiding and returning at normal speed.
+
+00:01.733 --> 00:04.800
+At quarter speed, Slide moves the Dock, Fade changes its opacity,
+Slide and Fade combines both, and Instant switches in one step.
+
+00:04.800 --> 00:06.533
+The full-width taskbar hides and returns at normal speed.
+
+00:06.533 --> 00:09.600
+The same four taskbar animations repeat at quarter speed.
