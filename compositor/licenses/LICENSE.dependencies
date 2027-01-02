@@ -37,7 +37,7 @@ Apache-2.0 OR MIT: kurbo v0.11.3
 Apache-2.0 OR MIT: linebender_resource_handle v0.1.1
 Apache-2.0 OR MIT: object v0.40.0
 Apache-2.0 OR MIT: pin-project v1.1.13
-Apache-2.0 OR MIT: pin-project-lite v0.2.17
+Apache-2.0 OR MIT: pin-project-lite v0.2.19
 Apache-2.0 OR MIT: polling v3.11.0
 Apache-2.0 OR MIT: portable-atomic v1.15.0
 Apache-2.0 OR MIT: portable-atomic-util v0.2.8
@@ -66,6 +66,7 @@ Apache-2.0: approx v0.5.1
 Apache-2.0: clipboard_macos v0.1.0 (https: OR  OR github.com OR pop-os OR window_clipboard.git?tag=sctk-0.20#f68595ee)
 Apache-2.0: clipboard_wayland v0.2.2 (https: OR  OR github.com OR pop-os OR window_clipboard.git?tag=sctk-0.20#f68595ee)
 Apache-2.0: gethostname v1.1.0
+Apache-2.0: owned_ttf_parser v0.25.3
 Apache-2.0: unicode-linebreak v0.1.5
 Apache-2.0: winit v0.31.0-beta.3
 Apache-2.0: winit-android v0.31.0-beta.3
@@ -153,7 +154,7 @@ MIT OR Apache-2.0: font-types v0.11.3
 MIT OR Apache-2.0: font-types v0.12.7
 MIT OR Apache-2.0: foreign-types v0.5.0
 MIT OR Apache-2.0: foreign-types-shared v0.3.1
-MIT OR Apache-2.0: form_urlencoded v1.2.2
+MIT OR Apache-2.0: form_urlencoded v1.2.3
 MIT OR Apache-2.0: futures v0.3.34
 MIT OR Apache-2.0: futures-channel v0.3.34
 MIT OR Apache-2.0: futures-core v0.3.34
@@ -230,9 +231,10 @@ MIT OR Apache-2.0: roxmltree v0.21.2
 MIT OR Apache-2.0: rustc-demangle v0.1.28
 MIT OR Apache-2.0: scoped-tls v1.0.1
 MIT OR Apache-2.0: scopeguard v1.2.0
-MIT OR Apache-2.0: serde v1.0.229
-MIT OR Apache-2.0: serde_core v1.0.229
-MIT OR Apache-2.0: serde_json v1.0.154
+MIT OR Apache-2.0: serde v1.0.230
+MIT OR Apache-2.0: serde_core v1.0.230
+MIT OR Apache-2.0: serde_derive v1.0.230
+MIT OR Apache-2.0: serde_json v1.0.157
 MIT OR Apache-2.0: serde_with v3.24.0
 MIT OR Apache-2.0: sha2 v0.10.9
 MIT OR Apache-2.0: sha2 v0.11.1
@@ -266,7 +268,7 @@ MIT OR Apache-2.0: unicode-ccc v0.4.0
 MIT OR Apache-2.0: unicode-script v0.5.9
 MIT OR Apache-2.0: unicode-segmentation v1.13.3
 MIT OR Apache-2.0: unicode-vo v0.1.0
-MIT OR Apache-2.0: url v2.5.8
+MIT OR Apache-2.0: url v2.5.9
 MIT OR Apache-2.0: wasm-bindgen v0.2.130
 MIT OR Apache-2.0: wasm-bindgen-futures v0.4.80
 MIT OR Apache-2.0: wasm-bindgen-shared v0.2.130
@@ -275,9 +277,11 @@ MIT OR Apache-2.0: web-time v1.1.0
 MIT OR Apache-2.0: weezl v0.1.12
 MIT OR Apache-2.0: windows-core v0.100.0
 MIT OR Apache-2.0: windows-link v0.100.0
+MIT OR Apache-2.0: windows-link v0.101.0
 MIT OR Apache-2.0: windows-link v0.2.1
 MIT OR Apache-2.0: windows-result v0.100.0
 MIT OR Apache-2.0: windows-strings v0.100.0
+MIT OR Apache-2.0: windows-sys v0.101.0
 MIT OR Apache-2.0: windows-sys v0.48.0
 MIT OR Apache-2.0: windows-sys v0.52.0
 MIT OR Apache-2.0: windows-sys v0.59.0
@@ -436,11 +440,14 @@ MIT: xcursor v0.3.11
 MIT: xkbcommon v0.9.0
 MIT: xkbcommon-dl v0.4.2
 MIT: xmlwriter v0.1.0
-MIT: zbus v6.2.1
-MIT: zbus_utils v6.1.0
-MIT: zcheapstr v1.2.0
+MIT: zbus v6.12.0
+MIT: zbus_macros v6.12.0
+MIT: zbus_utils v6.3.0
+MIT: zcheapstr v1.4.0
 MIT: zmij v1.0.23
-MIT: zruntime v0.2.2
+MIT: zocket v0.3.0
+MIT: zoter v0.3.1
+MIT: zruntime v0.3.1
 MPL-2.0: cosmic-login1-zbus v1.0.0 (https: OR  OR github.com OR pop-os OR dbus-settings-bindings#6ccc9fbf)
 MPL-2.0: cosmic-settings-daemon-zbus v1.0.0 (https: OR  OR github.com OR pop-os OR dbus-settings-bindings#6ccc9fbf)
 MPL-2.0: option-ext v0.2.0
