@@ -57,6 +57,9 @@ impl Browser {
                 let first=browser.listing.borrow().entries.first().map(|e|e.path.clone());
                 if let Some(path)=first {browser.activate(path);}
             }));
+        v.filters.connect_clicked(
+            glib::clone!(@weak self as browser=>move |_|browser.advanced_search()),
+        );
         v.below
             .connect_toggled(glib::clone!(@weak self as browser => move |_|browser.filter()));
         v.back
@@ -144,9 +147,12 @@ impl Browser {
             place.scroll = 0.;
             place.page = 0;
             place.query.clear();
+            place.filters = Default::default();
+            place.scope = None;
             // Clearing an entry can synchronously fire search-changed.
             // Never keep a mutable tab borrow across a GTK callback.
             drop(tabs);
+            self.search_state();
             self.view.search.set_text("");
         }
         self.scan();
@@ -203,7 +209,7 @@ impl Browser {
             let tab_shortcut = ctrl
                 && !alt
                 && (matches!(k, key::Tab | key::ISO_Left_Tab)
-                    || !shift && matches!(k, key::w | key::t | key::n | key::l | key::f));
+                    || !shift && matches!(k, key::w | key::t | key::n | key::l | key::f | key::g));
             if !window_shortcut && !tab_shortcut {
                 return false;
             }
@@ -241,6 +247,7 @@ impl Browser {
                 key::w => self.close_tab(self.active.get()),
                 key::l => self.edit_location(),
                 key::f => self.find(),
+                key::g => self.advanced_search(),
                 key::r => self.act(Action::Refresh),
                 key::h => self.act(Action::Hidden),
                 key::d => self.toggle_bookmark(),
