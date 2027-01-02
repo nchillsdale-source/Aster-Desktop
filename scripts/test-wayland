@@ -59,7 +59,11 @@ if [[ ${1:-} == --nested || ${1:-} == --cosmic ]]; then
     shift
     mode=cosmic
     cosmic="$PWD/dist/aster-comp"
-    if [[ ! -x "$cosmic" ]]; then
+    if [[ -x "$cosmic" ]]; then
+        # The source build includes Aster's picture and color protocols.
+        # Older installed compositors can still exercise the fallback UI.
+        render_env+=(ASTER_TEST_LOCAL_COMPOSITOR=1)
+    else
         cosmic="$(command -v aster-comp || true)"
     fi
     if [[ ! -x "$cosmic" ]]; then
