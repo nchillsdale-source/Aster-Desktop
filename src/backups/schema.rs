@@ -223,6 +223,13 @@ const BAR_APPEARANCE: Rules = &[
     ("session", Switch),
     ("indicators", Switch),
 ];
+const HIDE_ANIMATIONS: &[&str] = &["slide", "fade", "slide_fade", "instant"];
+const BAR_EFFECTS: Rules = &[
+    ("bar_style.hide_animation", Word(HIDE_ANIMATIONS)),
+    ("dock_style.hide_animation", Word(HIDE_ANIMATIONS)),
+    ("dock_style.wave", Switch),
+    ("dock_style.wave_size", Range(140, 220)),
+];
 const MENU: Rules = &[
     ("grid", Switch),
     ("compact", Switch),
@@ -316,11 +323,13 @@ fn rules(file: &str) -> impl Iterator<Item = &'static (&'static str, Kind)> {
         f if Group::Windows.files().contains(&f) => FRAME,
         _ => &[],
     };
-    base.iter().chain(match file {
-        "taskbar" => BAR_APPEARANCE,
-        "launcher" => MENU_GROUP,
-        _ => &[],
-    })
+    base.iter()
+        .chain(match file {
+            "taskbar" => BAR_APPEARANCE,
+            "launcher" => MENU_GROUP,
+            _ => &[],
+        })
+        .chain(if file == "taskbar" { BAR_EFFECTS } else { &[] })
 }
 
 pub(super) type Fields = BTreeMap<String, Value>;
@@ -332,15 +341,19 @@ fn read_settings<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<BTreeMap<String, Fields>, D::Error> {
     let mut settings = BTreeMap::<String, Fields>::deserialize(input)?;
-    for (file, original, added) in [
-        ("taskbar", BAR, BAR_APPEARANCE),
-        ("launcher", MENU, MENU_GROUP),
+    for (file, original, previous, added) in [
+        ("taskbar", BAR, &[][..], BAR_APPEARANCE),
+        ("taskbar", BAR, BAR_APPEARANCE, BAR_EFFECTS),
+        ("launcher", MENU, &[][..], MENU_GROUP),
     ] {
         let Some(fields) = settings.get_mut(file) else {
             continue;
         };
-        if fields.len() == original.len()
-            && original.iter().all(|(key, _)| fields.contains_key(*key))
+        if fields.len() == original.len() + previous.len()
+            && original
+                .iter()
+                .chain(previous)
+                .all(|(key, _)| fields.contains_key(*key))
         {
             for (key, _) in added {
                 fields.insert((*key).to_owned(), Value::Null);
