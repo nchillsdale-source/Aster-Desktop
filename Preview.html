@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>Aster Desktop 1.0 Alpha 4 · Preview Gallery</title>
+  <title>Aster Desktop 1.0 Alpha 5 · Preview Gallery</title>
   <link rel="icon" href="assets/aster.svg">
   <style>
     :root {
@@ -61,11 +61,12 @@
     #matches { display: block; font-size: .85rem; padding: .25rem .2rem 0; color: var(--muted); }
     #matches:empty { padding: 0; }
     main { padding: 0 var(--edge) 2rem; width: 100%; max-width: 106rem; margin: auto; margin-top: 0; }
-    header { display: flex; gap: .8rem; justify-content: space-between; align-items: center; margin: 1.6rem 0 1.3rem; }
+    header { display: flex; flex-wrap: wrap; gap: .8rem; justify-content: space-between; align-items: center; margin: 1.6rem 0 1.3rem; }
+    header > div:first-child { flex: 1 1 17rem; min-width: 0; }
     h1 { font-size: clamp(1.42rem, 2.25vw, 2.45rem); line-height: 1.24; letter-spacing: -.02em; margin-top: .28rem; }
-    .arrows { display: flex; gap: .4rem; align-items: center; }
-    .arrows button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; }
-    .arrows svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.7; }
+    .arrows { display: flex; gap: min(.4rem, 8px); align-items: center; }
+    .arrows button { display: grid; place-items: center; width: clamp(44px, 2.75rem, 48px); min-height: 44px; aspect-ratio: 1; padding: 0; }
+    .arrows svg { width: min(1.3rem, 36px); height: min(1.3rem, 36px); fill: none; stroke: currentColor; stroke-width: 1.7; }
     #counter, time { font-variant-numeric: tabular-nums; }
     #counter { color: var(--muted); font-size: .88rem; white-space: nowrap; margin-right: .55rem; }
     .stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
@@ -75,6 +76,8 @@
     }
     .stage video { width: 100%; object-fit: contain; }
     .stage img { margin-inline: auto; }
+    #dock-wave-film { aspect-ratio: 1260/300; max-width: 1260px; min-height: 8rem; }
+    #hide-and-reveal-film { aspect-ratio: 1360/720; width: min(100%, max(28.33rem, 124.67vh)); }
     #tour-film { aspect-ratio: 1440/984; width: min(100%, max(21.95rem, 96.59vh)); }
     #lumen-screen-capture-film, #effects-film { aspect-ratio: 1600/1000; width: min(100%, max(24rem, 105.6vh)); }
     #scenes-film { aspect-ratio: 3440/1440; width: min(100%, max(35.84rem, 157.67vh)); }
@@ -103,7 +106,7 @@
       figcaption { display: grid; grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 37rem) {
-      header, .brand { flex-wrap: wrap; }
+      .brand { flex-wrap: wrap; }
       .brand > div { flex: 1 1 8rem; }
       .arrows { flex: 1 0 100%; }
       #counter { margin-right: auto; }
@@ -127,7 +130,7 @@
   <aside>
     <div class="brand">
       <img src="assets/aster.svg" width="40" height="40" alt="">
-      <div><strong>Aster Desktop</strong><small>Alpha 4 · Preview Gallery</small></div>
+      <div><strong>Aster Desktop</strong><small>Alpha 5 · Preview Gallery</small></div>
       <button type="button" id="toggle" aria-controls="library" aria-expanded="false">Browse</button>
     </div>
     <nav id="library" aria-label="Gallery">
@@ -135,6 +138,37 @@
         <input id="find" type="search" placeholder="Find a preview" aria-label="Find a preview" autocomplete="off">
         <output id="matches" for="find" aria-live="polite"></output>
       </div>
+      <section>
+        <h2>Alpha 5 · Desktop and displays</h2>
+        <a href="docs/media/alpha5-desktop.png" data-slide="alpha5-desktop" data-caption="A clock, System Monitor and Quick Note line the left edge. Wave lifts the Aster and Search icons above the Dock.">Jellylight and Dock Wave</a>
+        <a href="docs/media/display-hdr.png" data-slide="display-hdr" data-caption="On a simulated display, Color &amp; HDR shows an 800-nit peak, 300-nit SDR white and 28% sRGB color intensity. Match the peak to your monitor’s specifications.">HDR10 calibration</a>
+        <a href="docs/media/display-icc.png" data-slide="display-icc" data-caption="With HDR off, the simulated display uses the Studio Display RGB Calibrated 01 profile. Choose ICC lets you select an ICC or ICM file for your monitor.">ICC color profile</a>
+        <a href="docs/media/display-scale.png" data-slide="display-scale" data-caption="At 125% scale, this 2560 × 1080 virtual monitor gives the desktop 2048 × 864 logical pixels. Enter a precise percentage under Exact scale.">Fractional scaling</a>
+        <a href="docs/media/display-motion.png" data-slide="display-motion" data-caption="The simulated display has Adaptive Sync off, allows fullscreen tearing and lets Aster scale legacy X11 apps. Native Wayland apps keep their own scale.">Motion and X11 scaling</a>
+        <a href="docs/media/display-trial.png" data-slide="display-trial" data-caption="This Spanish confirmation shows nine seconds left on a simulated HDR trial. The screenshot captures the labels and SDR white. The separate PQ reference strip is absent.">Keep or revert a trial</a>
+        <a href="docs/media/dock-wave.mp4" data-slide="dock-wave" data-caption="The nearest icons rise as the pointer crosses the Dock, then settle when it leaves. This silent close-up lasts six seconds.">Dock Wave in motion</a>
+        <a href="docs/media/hide-and-reveal.mp4" data-slide="hide-and-reveal" data-caption="Compare four styles at normal and quarter speed, from a gradual slide or fade to an instant switch. The silent clip shows the Dock first, then the taskbar.">Hide and reveal</a>
+        <a href="docs/media/widget-grid.png" data-slide="widget-grid" data-caption="Dots guide the clock into place while it moves. Change Snap to Grid and Grid Spacing in Settings under Desktop → Widgets.">Snap widgets to a grid</a>
+        <a href="docs/media/start-power.png" data-slide="start-power" data-caption="The Power button sits beside the Start settings shortcut. Open it for Lock Now, Suspend, Sign Out, Restart or Shut Down.">Power in Start</a>
+      </section>
+      <section>
+        <h2>Alpha 5 · Project windows and sign-in</h2>
+        <a href="docs/media/project-overview.png" data-slide="project-overview" data-caption="In Overview, drag a window card to Travel Plans or choose All Workspaces to share it. Use Ctrl+M, the arrow keys and Enter for the same action.">Move or share a window</a>
+        <a href="docs/media/project-field.png" data-slide="project-field" data-caption="Two Lumen windows split the screen evenly. Field Notes is on the left. Reference is shared across workspaces on the right.">Field Notes workspace</a>
+        <a href="docs/media/project-travel.png" data-slide="project-travel" data-caption="Travel Plans uses the left third of the desktop. The shared Reference window keeps the same position and width on the right.">Travel Plans workspace</a>
+        <a href="docs/media/project-reopen.png" data-slide="project-reopen" data-caption="Study Notes and Lumen are on the list for Field Notes. Only Lumen will receive the folder. Review the list before enabling Reopen at Sign-In.">Review Project Apps</a>
+        <a href="docs/media/startup-insights.png" data-slide="startup-insights" data-caption="The test desktop measured 35 of 37 processes. The sign-in comparison shows memory changes for groups with complete readings.">Startup Insights</a>
+        <a href="docs/media/startup-process.png" data-slide="startup-process" data-caption="Filtering Processes for Lumen shows that Project Apps launched it at sign-in. This snapshot stays separate from sign-in history.">Why is Lumen running?</a>
+      </section>
+      <section>
+        <h2>Alpha 5 · Lumen and file search</h2>
+        <a href="docs/media/lumen-glass.png" data-slide="lumen-glass" data-caption="Theme Studio’s Glass controls sit beside Lumen. The Jellylight wallpaper shows through the Gallery while Preview displays a harbor survey.">Glass in Lumen</a>
+        <a href="docs/media/palette-files.png" data-slide="palette-files" data-caption="Press Super+A, then Ctrl+F for Files. The Command Palette finds matching names and shows the folder for each result. Shift+Enter selects the item in Lumen.">Search from the desktop</a>
+        <a href="docs/media/lumen-advanced-search.png" data-slide="lumen-advanced-search" data-caption="Ctrl+G opens filters in Lumen or the palette’s Files category. This search finds documents in Field Notes and its subfolders with “harbor” in their names, modified today and between 1 and 20 KB.">Advanced File Search</a>
+        <a href="docs/media/lumen-saved-search.png" data-slide="lumen-saved-search" data-caption="The saved search “Harbor documents” keeps the filters and project path. Relative dates such as Today update each time you open it.">Save a search</a>
+        <a href="docs/media/lumen-search-results.png" data-slide="lumen-search-results" data-caption="The same search now finds five documents, including the new Harbor update.txt. Choose Filters to review the criteria.">Run the search again</a>
+        <a href="docs/media/lumen-folder-sizes.png" data-slide="lumen-folder-sizes" data-caption="Lumen’s F10 menu shows thumbnails and folder sizes enabled. Turn off Show Folder Sizes to stop counting folder contents.">Show Folder Sizes</a>
+      </section>
       <section>
         <h2>Alpha 4 · Appearance and recording</h2>
         <a href="docs/media/aster-appearance.mp4" data-slide="aster-appearance" data-caption="Preview Orchid, adjust glass and title buttons, switch windows with Alt+Tab and change the lighting on Breakwater. The demo is silent.">Appearance in 34 seconds</a>
@@ -203,9 +237,9 @@
         <a href="docs/media/dock.png" data-slide="dock" data-caption="Starveil behind a project note, clock, system monitor and centered Dock.">Widget desktop</a>
         <a href="docs/media/taskbar.png" data-slide="taskbar" data-caption="Start and apps sit on the left. Tray controls and the clock sit on the right.">Full-width Taskbar</a>
         <a href="docs/media/panel-behavior.png" data-slide="panel-behavior" data-caption="Choose when the Dock hides, then adjust the delay and speed.">Panel behavior</a>
-        <a href="docs/media/quick.png" data-slide="quick" data-caption="Press Super+A and type part of a name to narrow the list of applications.">Quick launcher</a>
+        <a href="docs/media/quick.png" data-slide="quick" data-caption="Press Ctrl+Space in Aster and type part of a name to narrow the list of applications.">Quick launcher</a>
         <a href="docs/media/start-editor-grid.png" data-slide="start-editor-grid" data-caption="Try the compact grid and choose the search position, menu behavior and accent.">Customize Start</a>
-        <a href="docs/media/palette.png" data-slide="palette" data-caption="Search for an agent action in the command palette with Super+Shift+P.">Command palette</a>
+        <a href="docs/media/palette.png" data-slide="palette" data-caption="Press Super+A to search for actions, apps, settings, projects and windows.">Command palette</a>
         <a href="docs/media/widgets.png" data-slide="widgets" data-caption="Add a clock, a system monitor or a quick note without putting files on the desktop.">Widget library</a>
         <a href="docs/media/development-live.png" data-slide="development-live" data-caption="Track agent tasks, the Git branch and recent project file changes.">Development widgets</a>
         <a href="docs/media/quick-note.png" data-slide="quick-note" data-caption="Edit the fields of a reusable date widget in the template editor.">Create a widget</a>
@@ -287,8 +321,8 @@
   <main id="viewer" tabindex="-1">
     <header>
       <div aria-live="polite" aria-atomic="true">
-        <p class="eyebrow" id="group">Alpha 4 · Appearance and recording</p>
-        <h1 id="title">Appearance in 34 seconds</h1>
+        <p class="eyebrow" id="group">Alpha 5 · Desktop and displays</p>
+        <h1 id="title">Jellylight and Dock Wave</h1>
       </div>
       <div class="arrows" hidden>
         <span id="counter"></span>
@@ -302,7 +336,17 @@
     </header>
     <figure>
       <div class="stage">
-        <video id="aster-appearance-film" controls playsinline preload="metadata" width="3440" poster="docs/media/theme-studio.png"
+        <video id="dock-wave-film" controls playsinline preload="none" hidden width="1260" poster="docs/media/dock-wave-cover.webp"
+               aria-label="Silent demonstration of Wave magnification on the Dock" src="docs/media/dock-wave.mp4">
+          <track kind="chapters" src="docs/media/dock-wave.vtt" srclang="en" label="Wave magnification on the Dock">
+          <a href="docs/media/dock-wave.mp4">Open the video</a>
+        </video>
+        <video id="hide-and-reveal-film" controls playsinline preload="none" hidden width="1360" poster="docs/media/hide-and-reveal-cover.webp"
+               aria-label="Silent demonstration of Dock and taskbar hide animations at normal and quarter speed" src="docs/media/hide-and-reveal.mp4">
+          <track kind="chapters" src="docs/media/hide-and-reveal.vtt" srclang="en" label="Dock and taskbar hide animations at normal and quarter speed">
+          <a href="docs/media/hide-and-reveal.mp4">Open the video</a>
+        </video>
+        <video id="aster-appearance-film" controls playsinline preload="none" hidden width="3440" poster="docs/media/theme-studio.png"
                aria-label="Silent demonstration of Theme Studio, Alt+Tab and workspace wallpapers" src="docs/media/aster-appearance.mp4">
           <track kind="chapters" src="docs/media/aster-appearance.vtt" srclang="en" label="Appearance and switching">
           <a href="docs/media/aster-appearance.mp4">Open the appearance video</a>
@@ -326,16 +370,33 @@
           <track kind="chapters" src="docs/media/aster-effects.vtt" srclang="en" label="Window effects">
           <a href="docs/media/aster-effects.mp4">Open the window effects video</a>
         </video>
-        <img id="shot" alt="" hidden>
+        <img id="shot" src="docs/media/alpha5-desktop.png" alt="A clock, System Monitor and Quick Note line the left edge. Wave lifts the Aster and Search icons above the Dock.">
       </div>
       <figcaption>
-        <p id="caption">Preview Orchid, adjust glass and title buttons, switch windows with Alt+Tab and change the lighting on Breakwater. The demo is silent.</p>
+        <p id="caption">A clock, System Monitor and Quick Note line the left edge. Wave lifts the Aster and Search icons above the Dock.</p>
         <div class="media-links">
-          <a id="original" href="docs/media/aster-appearance.mp4">Open MP4</a>
-          <a id="descriptions" href="docs/media/aster-appearance.vtt">Timed descriptions</a>
+          <a id="original" href="docs/media/alpha5-desktop.png">Full size</a>
+          <a id="descriptions" href="docs/media/aster-appearance.vtt" hidden>Timed descriptions</a>
         </div>
       </figcaption>
     </figure>
+    <details id="dock-wave-chapters" open hidden>
+      <summary>Follow the pointer across the Dock</summary>
+      <div class="times">
+        <button type="button" data-time="0"><time datetime="PT0S">0:00</time> Icons rise</button>
+        <button type="button" data-time="3"><time datetime="PT3S">0:03</time> The wave reverses</button>
+        <button type="button" data-time="5.5"><time datetime="PT5.5S">0:05</time> Icons settle</button>
+      </div>
+    </details>
+    <details id="hide-and-reveal-chapters" open hidden>
+      <summary>Compare the Dock and the taskbar</summary>
+      <div class="times">
+        <button type="button" data-time="0"><time datetime="PT0S">0:00</time> Dock</button>
+        <button type="button" data-time="1.733"><time datetime="PT1.733S">0:01</time> Dock at quarter speed</button>
+        <button type="button" data-time="4.8"><time datetime="PT4.8S">0:04</time> Taskbar</button>
+        <button type="button" data-time="6.533"><time datetime="PT6.533S">0:06</time> Taskbar at quarter speed</button>
+      </div>
+    </details>
     <details id="aster-appearance-chapters" open hidden>
       <summary>Jump to a step in the appearance demo</summary>
       <div class="times">
@@ -411,7 +472,7 @@
   // scripts disabled. With scripts enabled, load only the selected screenshot.
   const byId = id => document.getElementById(id);
   const links = Array.from(document.querySelectorAll('[data-slide]'));
-  const films = ['aster-appearance', 'lumen-screen-capture', 'tour', 'scenes', 'effects'];
+  const films = ['dock-wave', 'hide-and-reveal', 'aster-appearance', 'lumen-screen-capture', 'tour', 'scenes', 'effects'];
   const compact = window.matchMedia('(max-width: 56rem)');
   const toggle = byId('toggle');
   const field = byId('find');
@@ -468,7 +529,7 @@
     const openFilm = item.href.endsWith('.webm') ? 'Open WebM' : 'Open MP4';
     byId('original').textContent = isFilm ? openFilm : 'Full size';
     byId('original').href = item.href;
-    document.title = item.textContent + ' · Aster Desktop Alpha 4 Gallery';
+    document.title = item.textContent + ' · Aster Desktop Alpha 5 Gallery';
     // Keep the selected row visible without scrolling the viewer with it.
     if (!compact.matches && !item.hidden) {
       if (document.activeElement.matches('[data-slide]')) {
