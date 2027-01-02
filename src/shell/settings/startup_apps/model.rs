@@ -2,13 +2,7 @@
 //! Store no command lines, arguments, file paths or environment overrides.
 use crate::config;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashSet,
-    fs::File,
-    io::{self, Read},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
-};
+use std::{collections::HashSet, io, path::Path};
 
 pub(super) const FILE: &str = "startup-apps.json";
 pub(super) const LIMIT: usize = 128;
@@ -28,13 +22,7 @@ pub(super) struct Choice {
 }
 
 pub(super) fn valid_id(id: &str) -> bool {
-    id.len() <= 255
-        && id != "io.asterdesktop.Shell.desktop"
-        && id
-            .strip_suffix(".desktop")
-            .is_some_and(|name| !name.is_empty())
-        && !id.contains('/')
-        && !id.contains(char::is_control)
+    id.len() <= 255 && id != "io.asterdesktop.Shell.desktop" && crate::launcher::App::valid_id(id)
 }
 
 impl Choices {
@@ -54,31 +42,25 @@ impl Choices {
     // This file grants ongoing launch permission. A malformed list must
     // fail closed and opening Settings must never replace it with defaults.
     pub fn read(path: &Path) -> io::Result<Self> {
-        let file = match File::options()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(path)
-        {
+        let current: Self = match config::read_private_limited(path, MAX_BYTES) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             other => other?,
         };
-        let meta = file.metadata()?;
-        // SAFETY: geteuid takes no parameters and returns the process's effective UID.
-        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o022 != 0 {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        let current: Self = serde_json::from_slice(&bytes)?;
         current.validate()?;
         Ok(current)
     }
 
     pub fn selected(&self, id: &str) -> bool {
         self.apps.iter().any(|choice| choice.desktop_id == id)
+    }
+
+    // Requests are dispatched one at a time. A revocation or a newly
+    // unreadable file must take effect before the next idle callback.
+    pub fn still_enabled(path: &Path, id: &str) -> io::Result<bool> {
+        Ok(Self::read(path)?
+            .apps
+            .iter()
+            .any(|item| item.enabled && item.desktop_id == id))
     }
 
     /// Do not overwrite an externally edited file with choices from a
@@ -97,7 +79,7 @@ mod tests {
     use super::*;
     use std::{
         fs,
-        os::unix::fs::{symlink, PermissionsExt},
+        os::unix::fs::{symlink, MetadataExt, PermissionsExt},
     };
 
     fn example() -> Choices {
@@ -124,6 +106,7 @@ mod tests {
             "apps/name.desktop",
             "a\0b.desktop",
             "a\nb.desktop",
+            "hidden\u{2066}key.desktop",
             "io.asterdesktop.Shell.desktop",
         ] {
             assert!(!valid_id(invalid), "{invalid:?}");
@@ -160,8 +143,11 @@ mod tests {
         disabled.apps[0].enabled = false;
         Choices::default().save(&path, &first).unwrap();
         assert_eq!(Choices::read(&path).unwrap(), first);
+        let queued = &first.apps[0].desktop_id;
+        assert!(Choices::still_enabled(&path, queued).unwrap());
         assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
         first.save(&path, &disabled).unwrap();
+        assert!(!Choices::still_enabled(&path, queued).unwrap());
         assert!(first.save(&path, &Choices::default()).is_err());
         assert_eq!(Choices::read(&path).unwrap(), disabled);
         disabled.save(&path, &Choices::default()).unwrap();
@@ -170,6 +156,13 @@ mod tests {
         symlink(&path, &linked).unwrap();
         assert!(Choices::read(&linked).is_err());
         assert!(Choices::default().save(&linked, &first).is_err());
+        let alias = dir.path().join("alias");
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(Choices::read(&path).is_err());
+        assert!(Choices::default().save(&path, &first).is_err());
+        fs::remove_file(&alias).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(Choices::read(&path).is_err());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
         assert!(Choices::read(&path).is_err());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
