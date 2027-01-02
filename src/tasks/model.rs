@@ -20,8 +20,9 @@ impl From<crate::windows::Task> for Window {
             id: task.id,
             app_id: task.app_id,
             title: task.title,
-            active: task.active && !task.minimized,
-            minimized: task.minimized,
+            active: task.active && !task.minimized && !task.project_hidden,
+            // Only a user minimize should be labeled as such in Overview.
+            minimized: task.minimized && !task.project_hidden,
         }
     }
 }
