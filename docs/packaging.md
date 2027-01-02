@@ -8,7 +8,14 @@
 
 ## Release files
 
-This is a local candidate. For an Aster login, start with the RPM, public key, checksum list and detached signature. **For a first install**, also get `Aster-Desktop-1.0-Beta-1-RC1.zip`. It supplies the verification helper. Include that ZIP for an upgrade if `/usr/libexec/aster-desktop/scripts/update-session` is missing or you cannot verify its origin. Confirm the [primary fingerprint](updates.md#verify-the-beta-1-candidate) independently. For an offline rebuild, use the matching desktop ZIP and all three source supplements, with Fedora build prerequisites installed in advance.
+Open the [Beta 1 RC 1 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-beta.1.rc.1) and expand **Assets**. Keep the original names in a fresh private folder. Use `Aster-Desktop-1.0-Beta-1-RC1.zip` wherever these steps call for the desktop ZIP. GitHub’s automatic **Source code** archives are outside the signed list.
+
+Start with `aster.asc`, `SHA256SUMS` and `SHA256SUMS.asc`. Confirm the [primary fingerprint](updates.md#verify-the-beta-1-candidate) independently. Choose the additional files for your task.
+
+- **Explore without installing.** Get the desktop ZIP for the full gallery. Add either standalone HTML tour or the carousel video if you want to open them separately. Use `preview_only=yes` for the [signed list check](updates.md#verify-the-beta-1-candidate).
+- **Install a new login.** Get the RPM and desktop ZIP. The ZIP includes the verification helper.
+- **Upgrade.** Get the RPM. Include the desktop ZIP if `/usr/libexec/aster-desktop/scripts/update-session` is missing or you cannot verify its origin.
+- **Rebuild offline.** Get the desktop ZIP and all three source supplements. Install the Fedora build prerequisites before going offline.
 
 | File | Contents |
 | --- | --- |
@@ -24,7 +31,7 @@ This is a local candidate. For an Aster login, start with the RPM, public key, c
 | `Aster-preview.html` and `Lumen.html` | Standalone screenshot tours for the desktop and file manager. |
 | `Aster-Live-Carousel.mp4` and `Aster-Live-Carousel.vtt` | Six-second silent window-switching demonstration and timed text descriptions. |
 
-See [signature verification](updates.md#verify-the-beta-1-candidate) before installing or using any build inputs. The earlier [Alpha 5 trial](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) has different files and no package signature.
+**About the desktop ZIP.** It preserves the tested source and documentation from before publication. Some bundled pages still call this a local build or refer to the earlier, unsigned [Alpha 5](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5). For this candidate use the Beta 1 RC 1 filenames above and the [signature checks](updates.md#verify-the-beta-1-candidate) before installing or using build inputs.
 
 ## Build and inspect the package
 
@@ -59,7 +66,7 @@ rpm -qpR "$package"
 rpm -qp --scripts --triggers --filetriggers "$package"
 ```
 
-**An RPM you build yourself starts unsigned.** The digest check detects corruption. It cannot establish the identity of the builder. For a first trial, prefer a package you built yourself from reviewed source. For a signed release from another maintainer, follow [verification, installation and rollback](updates.md) and confirm the signer’s fingerprint separately. Settings rejects unsigned packages.
+**An RPM you build yourself starts unsigned.** The digest check detects corruption. It cannot establish the identity of the builder. Settings rejects unsigned packages. To test your own build, follow the [local signing procedure](updates.md#sign-a-local-build). For the signed prerelease, follow [verification, installation and rollback](updates.md) and confirm the signer’s fingerprint separately.
 
 ### What packaging checks
 
