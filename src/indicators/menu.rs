@@ -559,7 +559,11 @@ impl Popup {
         let head = ui::hbox(4);
         if page.levels.len() > 1 || self.overflow {
             let back = ui::icon_button("go-previous-symbolic", "Back");
-            back.connect_clicked(glib::clone!(@weak self as menu => move |_|menu.back()));
+            back.connect_clicked(glib::clone!(@weak self as menu => move |button| {
+                if button.is_mapped() && button.is_ancestor(&menu.body) {
+                    menu.back();
+                }
+            }));
             head.add(&back);
         }
         head.pack_start(&ui::short(title, "indicator-heading", 23), true, true, 0);
@@ -604,9 +608,14 @@ impl Popup {
         }
         button.add(&line);
         let (id, submenu, label) = (row.id, row.submenu, row.label.clone());
-        button.connect_clicked(
-            glib::clone!(@weak self as menu => move |_|menu.choose(id,submenu,&label)),
-        );
+        // A client can reuse the same numeric ID for a changed action.
+        // A queued click from a row removed during refresh must not send
+        // an Event for the new meaning of that ID.
+        button.connect_clicked(glib::clone!(@weak self as menu => move |button| {
+            if button.is_mapped() && button.is_sensitive() && button.is_ancestor(&menu.body) {
+                menu.choose(id, submenu, &label);
+            }
+        }));
         button.upcast()
     }
 }
