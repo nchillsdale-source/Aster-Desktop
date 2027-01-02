@@ -2,11 +2,97 @@
 
 [Try the preview](../README.md#try-it-on-plasma) · [See the demo](preview.md) · [Reproduce the checks](development.md#verification) · [Report a problem](#report-a-problem)
 
+## Beta 1 RC 1
+
+This is a local Fedora 45 x86-64 candidate. Verify the [signed checksums and RPM](updates.md#verify-the-beta-1-candidate). The shell reports `1.0.0-beta.1.rc.1`, the compositor reports `1.12.0-aster.6` and the lock helper reports `1.8.6 Aster.2`.
+
+### What passed
+
+| Area | Evidence from the candidate |
+| --- | --- |
+| Package and upgrade | Verified the OpenPGP signature with a pinned key. Both Alpha 6 and the candidate accepted an intact RPM, rejected altered bytes and an incorrect fingerprint, then accepted corrected inputs. A disposable Fedora 45 system exercised a fresh install, cancellation, upgrades and rollbacks. The comparison included 3,001 other package identities. |
+| Desktop and Settings | Ran 931 unit and nine integration tests twice, then all 352 graphical cases on 24 fresh Wayland test desktops. Reviewed the English and Spanish interfaces, keyboard navigation, focus, contrast and larger text. Orca sent the tested names and states to a silent speech output. System role names were in English. |
+| [Updates and recovery](updates.md) | Tested the package form at standard size and 125% with High Contrast. A separate stress test enlarged labels and entries to 28 px. An additional compact Spanish test moved keyboard focus to the layout name immediately as the tab opened. Verification keeps its full result in view when it has keyboard focus. Moving to another control while the signature is checked leaves focus there. |
+| [Lumen](lumen.md) | Managed real test downloads in Brave, Brave Origin, Firefox and Chromium using temporary profiles and a local server. Private downloads stayed out of Lumen. Tested registration and removal for Google Chrome. Unplugging either end of a 64 MiB copy preserved the source. The resumed files matched byte for byte. A full destination also preserved the source during a move. |
+| [Window switching](carousel.md) | Verified eight sample windows with changing content, a working foreground panel, Classic fallback and preview controls. Tested ultrawide and 4K layouts. Offscreen OpenGL and OpenGL ES tests used hardware rendering on an NVIDIA RTX 4090. |
+| Login and recovery | Repeated five sign-outs and sign-ins in one boot. Verified startup, native Wayland, opt-in XWayland, first-run setup, one-time Safe Mode and profile recovery in an isolated nested desktop. A separate virtual machine completed three suspend and resume cycles, checking lock state and keyboard input. Another kept the same test profile across an Alpha 6 upgrade, rollback and second upgrade. |
+| Assistant | Tested actual local responses at 8K and 16K context sizes. The smaller context used the compact instructions. The larger one used the full reference. Eight separate launcher checks exercised the local MCP adapter. |
+
+### Performance observations
+
+In a controlled virtual desktop test, opening and closing Settings 128 times left the earlier compositor at about 1,035 MiB of proportional memory. The corrected compositor settled near 236 MiB in the same workload. This measure counts private memory and a share of memory shared between processes. It is specific to a 3440 × 1440 software-rendered test session.
+
+In a separate test on the same virtual display size, we repeatedly disconnected and reconnected the only display. After 24 cycles, the compositor used 593 MiB in revision 3 and 218 MiB in revision 5. Each run continued through 32 unlocked reconnects and 12 behind the lock screen. The amount the system can reclaim depends on the driver and memory allocator.
+
+With eight sample windows in the 3D switcher, main-thread CPU time inside the shortcut handler fell from about 35 ms to 2.6 ms in paired diagnostic builds. This measures work on the calling thread. Time to the next visible frame also depends on the compositor, preview service and graphics hardware.
+
+### What still needs a physical session
+
+These checks used disposable sessions. Before wider use, test a complete sign-in, suspend and wake, external displays, HDR and color accuracy, graphics hotplug, private screen sharing, audio device changes and accessibility hardware on your own setup. Keep another desktop available. A test on one GPU or virtual display cannot establish compatibility with every driver and panel. Google Chrome downloads and audible screen-reader playback still need separate checks. In High Contrast, the hint inside the empty layout name field can look dim. The label remains available to screen readers. Some accessibility events were delayed as the AI guide refreshed, though Orca announced each tested toggle state.
+
+### First desktop session
+
+Use sample files and keep another desktop available for recovery. Save your work before testing sleep or reconnecting a monitor.
+
+- [ ] Confirm the package reports `1.0.0~beta.1~rc.1-5.fc45`. Check your usual resolution, scaling, HDR, color profile and audio devices.
+- [ ] Open Settings with **Ctrl+Alt+S**. Search for **3D Alt-Tab**. Try Classic, then try 3D if available. With two changing windows, confirm the previews update behind the taskbar or Dock. Press **Esc** to cancel. Restore your preferred setting.
+- [ ] Open Canvas with **Super+Shift+Space**. Switch projects and return. Open the Transfer Manager with **Super+Shift+J**. Copy a sample file and, if Brave is connected, pause and resume a test download.
+- [ ] Lock and unlock, then suspend and wake. Confirm the session stays protected and the displays, sound and keyboard return. Use the desktop as usual, including an idle period, and sign out and back in.
+- [ ] If something goes wrong, note the time, what you did and what appeared. Remove personal details before sharing a report. If login fails, choose **Aster (Safe Mode)** or return to your other desktop.
+
+## Alpha 8 development checks
+
+These results cover the local Fedora 45 x86-64 development build. See [Alpha 8 tests](../tests/README.md#alpha-8-workflows) to reproduce the checks. [Alpha 5](#alpha-5) remains the published download.
+
+| Workflow | What was verified |
+| --- | --- |
+| [3D Alt+Tab](carousel.md) | Two windows with identical titles showed different live contents. When one changed color the selected card’s rendered pixels changed in place. Reversing the turn brought the other window forward. Eight real client surfaces, including Lumen, appeared together in a separate test. Checked a resize, minimization, closure, interrupting twelve turns and revoking capture from the Screen Sharing page. |
+| Desktop and controls | Verified a full-screen scene behind the taskbar and Dock, including clicks, ordinary typing, Escape, forward and reverse selection. Tested an ultrawide display at 3440 × 1440 and a 3840 × 2160 display at 200% scale. Checked the Classic fallback on a software-rendered login, searchable preview controls, larger text and Spanish labels. |
+| [Aster Canvas](canvas.md) | Checked zoom, keyboard and drag moves between projects, shared windows, title hiding, reduced motion, stale windows and the Presentation Mode restriction. |
+| [Transfer Manager](transfers.md) | Checked the queue, speed and slot limits, progress, pause and resume, cancellation, conflict review, byte verification, preservation of changed files and interrupted-file recovery. |
+| [Browser downloads](downloads.md) | Local transfers in Brave, Brave Origin, Chromium and Firefox exercised progress, pause, resume, reveal, cancellation and revocation. Verified downloaded bytes. Private activity stayed out of the manager and panel. Testing used disposable profiles, local extensions and an offline server. |
+
+Both normal and single-threaded runs passed 923 unit tests and 8 integration tests. All 349 isolated cases passed, with 12 additional windowed checks and 14 browser extension tests. Compositor checks covered 65 regular cases and four rendering cases. Fedora package checks exercised installation, upgrading and rollback in a temporary guest.
+
+The isolated 3D tests use a test-only renderer setting. A separate physical RTX 4090 offscreen run checked OpenGL and OpenGL ES, including changing textures and cleanup on a 4K surface. The accelerated login, mixed physical monitors, HDR, spoken screen reader output, Google Chrome, managed browser installs, actual removable drives and network shares still need hands-on checks. The optional live-model test was skipped.
+
+## Alpha 7 development checks
+
+These checks cover the local Fedora 45 x86-64 development build. [Alpha 5](#alpha-5) remains the published download. See [Alpha 7 tests](../tests/README.md#alpha-7-workflows) for commands and a manual checklist.
+
+| Workflow | What was verified |
+| --- | --- |
+| [Desktop Time Machine](time-machine.md) | Compared manual and automatic checkpoints, checked a change arriving during deletion and restored selected window positions. A fresh login test applied only text size after the shell restarted, then undid the change on the next restart. Reduce Motion kept its new value throughout. |
+| [Presentation Mode](presentation-mode.md) | Checked covers, window labels, notification handling and pending actions. The mode survived a shell restart in the same login. Turning it on during a display trial restored the previous layout and hid the profile name. |
+| [Audio Profiles](audio-profiles.md) | Used silent playback and virtual outputs to check app matching, mute, volume, reconnects, new streams and a sound service restart. The other player's output and volume stayed unchanged. |
+| [Display Profiles](display-profiles.md) | Compared saved and current setups, tried a change between 100% and 125% scale and checked Escape, automatic rollback and Keep Changes. Tested missing and ambiguous monitor matches with fixtures. |
+
+Both normal and single-threaded runs passed 857 unit tests and 8 integration tests each. Separately, 334 graphical and isolated tests passed. Checks included English and Spanish search, keyboard focus, large text, narrow windows, the taskbar and the Dock. A separate windowed run exercised the new Settings pages. Package tests covered upgrade and rollback. Virtual logins covered locking, screen power changes, recovery and single, extended and mirrored displays.
+
+Physical monitor changes, HDR output, real audio devices, Bluetooth handoffs, hardware sleep and resume, biometric unlock and spoken screen-reader output still need hands-on testing. The optional integration test that calls a live model was skipped. Review [what Presentation Mode leaves visible](presentation-mode.md) before sharing your screen.
+
+## Alpha 6 development checks
+
+These results cover the local Fedora 45 x86-64 development build. [Alpha 5](#alpha-5) remains the published download. See [the Alpha 6 test commands](../tests/README.md#alpha-6-workflows) for the new workflows.
+
+| Workflow | What was verified |
+| --- | --- |
+| [Screenshots and OCR](studio-images.md) | Tests changed the original pixels behind a redaction and compared the resulting PNG and JPEG copies. The hidden changes did not survive export. Offline recognition used English and Spanish test images. Selecting text left the clipboard and middle-click selection unchanged until an explicit copy. |
+| [Recording and replay](studio-recording.md) | Generated test patterns exercised NVIDIA AV1 and H.264 encoding, playback and replay. Virtual PipeWire inputs exercised microphone and desktop mixing, source loss and cancellation. A blocked output folder preserved the replay for a successful retry. |
+| [Trimming](studio-clips.md) | WebM and GIF tests covered a 100 ms clip, widely spaced frames, sound outside the selected interval and cancellation. A fresh 3440 × 1440 login recorded, reopened and trimmed a video. The original stayed byte-identical. |
+| [Reports](bug-report.md) | The shortcut, selected journal entries, display details, editable drafts and image masking used disposable sessions. A test browser received the blank GitHub issue URL. A real lock and unlock in the guest cleared the unsent review. |
+| [Assistant](troubleshooting.md) | A local test service checked the reviewed message, cancellation and late replies. The test exercised the offline state, a workspace change, and an unsent Codex draft. No live provider or GitHub issue was used. |
+| Package and recovery | The unsigned RPM passed payload checks and seven offline transactions covering both Alpha 5 packages, upgrade and downgrade. Sign-out cleared session-specific settings from the guest’s user service manager. |
+
+Formatting and Clippy with warnings denied passed. All 779 Rust unit tests and five offline integration tests passed in both parallel and serial runs. Twenty disposable sessions passed 313 active graphical checks and produced 660 valid PNG captures. Installed-client discovery and the live model test stayed off.
+
+An accessibility client stayed connected through review, dismissal and reopening, tracking the form controls and focus. Repeatedly starting a new accessibility client after closing a window produced ATK warnings in both Alpha 5 and Alpha 6. Physical microphones and speakers, VA-API hardware, screen reader speech and live model responses still need separate checks.
+
 ## Alpha 5
 
-[Download Alpha 5](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) · [Changes and migration](releases.md#coming-from-alpha-4) · [Build from source](packaging.md#build-and-inspect-the-package) · [Hardware test gaps](#what-still-needs-hardware-testing)
+[Download Alpha 5](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) · [Changes and migration](releases.md#coming-from-alpha-4) · [Build from source](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.5/docs/packaging.md#build-and-inspect-the-package) · [Hardware test gaps](#what-still-needs-hardware-testing)
 
-The **Fedora 45 x86-64** release RPM is unsigned. Its filename is `Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm` and its package name is `aster-desktop-1.0.0~alpha.5-1.fc45.x86_64`. Check the [package name, digest and DNF preview](packaging.md#try-the-package-in-a-test-machine) before installing.
+The **Fedora 45 x86-64** release RPM is unsigned. Its filename is `Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm` and its package name is `aster-desktop-1.0.0~alpha.5-1.fc45.x86_64`. Check the [package name, digest and DNF preview](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.5/docs/packaging.md#try-the-package-in-a-test-machine) before installing.
 
 **RPM SHA-256** `385aa7342cb5d531aa203fe4692bfc9b4a96ec01c9a5ec0a59e8a139caa382f3`
 
@@ -18,7 +104,7 @@ The **Fedora 45 x86-64** release RPM is unsigned. Its filename is `Aster-Desktop
 | Desktop | Twenty disposable Fedora guests passed all 292 [Wayland interface checks](../tests/README.md#graphical-checks), including 68 for Lumen. All 623 screenshots passed PNG integrity checks. The test logs contained no GTK warnings. |
 | Sign-in and sign-out | Fresh guest logins with the release files verified the embedded **F1** guide, launcher, shortcut rollback, session ownership, temporary Qt palette and cleanup at sign-out. |
 | Installation | A disposable Fedora guest completed two upgrades from published Alpha 4 and two [rollbacks](updates.md#returning-from-alpha-5-to-alpha-4). A separate upgrade and rollback used a local Alpha 5 build. All 40 installed files matched after each transaction. The guest kept 3,020 installed packages throughout. |
-| Offline builds | All 103 locked crate archives matched their checksums. The [three source supplements](packaging.md#release-files) provided the inputs for independent shell, compositor and lock helper builds. The rebuilt package matched all 40 files and their permissions. |
+| Offline builds | All 103 locked crate archives matched their checksums. The [three source supplements](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.5/docs/packaging.md#release-files) provided the inputs for independent shell, compositor and lock helper builds. The rebuilt package matched all 40 files and their permissions. |
 
 ### Physical display check
 
