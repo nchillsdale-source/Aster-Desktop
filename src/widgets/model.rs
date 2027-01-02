@@ -131,8 +131,20 @@ impl Recipe {
             | (Kind::FileChanges, "File changes")
             | (Kind::Note, "Quick note")
             | (Kind::Custom, "My widget") => crate::locale::tr(self.kind.name()),
-            (_, name) if name == self.kind.name() => crate::locale::tr(self.kind.name()),
+            (_, name) if name == self.kind.name() || name.chars().any(crate::text::invisible) => {
+                crate::locale::tr(self.kind.name())
+            }
             (_, name) => name,
+        }
+    }
+
+    /// GTK strings cannot contain NUL. Display otherwise intact notes
+    /// from hand-edited profiles without modifying their stored contents.
+    pub fn display_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.text.contains('\0') {
+            self.text.replace('\0', "�").into()
+        } else {
+            self.text.as_str().into()
         }
     }
 
@@ -366,6 +378,18 @@ impl Default for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_native_widget_text_has_a_safe_display_without_rewriting_the_note() {
+        let mut recipe = Recipe::new(Kind::Note);
+        recipe.title = "Unsafe\0title".into();
+        recipe.text = "摘要\nمرحبا\t👩\u{200d}💻\0abc".into();
+        let saved = serde_json::to_vec(&recipe).unwrap();
+        assert_eq!(recipe.display_title(), "Quick Note");
+        assert_eq!(recipe.display_text(), "摘要\nمرحبا\t👩\u{200d}💻�abc");
+        assert_eq!(serde_json::to_vec(&recipe).unwrap(), saved);
+    }
+
     #[test]
     fn old_widget_headings_follow_the_preset_without_rewriting_custom_titles() {
         let mut card = Recipe::new(Kind::Note);
