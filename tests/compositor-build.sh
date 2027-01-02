@@ -70,6 +70,21 @@ if [[ ${1:-} == --full ]]; then
     while read -r _ file; do
         cp --reflink=auto -- "$root/$cache/$file" "$cache/$file"
     done < "$manifest"
+    crates=compositor/crates.sha256
+    read -r _ archive < "$crates"
+    deadline=90 refuses "Missing $archive" --offline
+    ln -s "$PWD/$binary" "$cache/$archive"
+    deadline=90 refuses 'Expected a regular file' --offline
+    rm -- "$cache/$archive"
+    while read -r _ file; do
+        cp --reflink=auto -- "$root/$cache/$file" "$cache/$file"
+    done < "$crates"
+    printf 'damaged' > "$cache/$archive"
+    deadline=90 refuses 'FAILED' --offline
+    cp --reflink=auto -- "$root/$cache/$archive" "$cache/$archive"
+    printf 'malformed\n' >> "$crates"
+    deadline=90 refuses 'Invalid compositor crate manifest' --offline
+    cp -- "$root/$crates" "$crates"
     # Real RPMs with incompatible source changes must stop at patching,
     # before invoking the compiler or publishing the release.
     printf '\n--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n-no such line\n+invalid\n' >> compositor/aster-comp.patch
@@ -77,8 +92,8 @@ if [[ ${1:-} == --full ]]; then
     cp "$root/compositor/aster-comp.patch" compositor/
     scripts/build-compositor --offline
     [[ -x $binary && -f $binary && ! -L $binary ]]
-    [[ $("$binary" --version) == 'aster-comp 1.12.0-aster.1 (cosmic-comp '*')' ]]
+    [[ $("$binary" --version) == 'aster-comp 1.12.0-aster.6 (cosmic-comp '*')' ]]
     [[ -z $(find build -maxdepth 1 -name 'aster-build.*' -print -quit) ]]
     sha256sum "$binary"
-    echo 'PASS  frozen build from the signed input cache'
+    echo 'PASS  frozen build from signed RPMs and pinned registry inputs'
 fi
