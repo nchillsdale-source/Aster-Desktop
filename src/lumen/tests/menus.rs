@@ -60,6 +60,14 @@ fn lumen_menu_edges() {
 }
 
 pub(super) fn keypress(window: &gtk::Window, key: gdk::keys::Key) {
+    modified_keypress(window, key, gdk::ModifierType::empty());
+}
+
+pub(super) fn modified_keypress(
+    window: &gtk::Window,
+    key: gdk::keys::Key,
+    modifiers: gdk::ModifierType,
+) {
     use glib::translate::ToGlibPtr;
     let mut event = gdk::Event::new(gdk::EventType::KeyPress)
         .downcast::<gdk::EventKey>()
@@ -70,6 +78,7 @@ pub(super) fn keypress(window: &gtk::Window, key: gdk::keys::Key) {
     let display = gtk::prelude::WidgetExt::display(window);
     event.set_device(display.default_seat().unwrap().keyboard().as_ref());
     event.as_mut().keyval = *key;
+    event.as_mut().state = modifiers.bits();
     event.as_mut().hardware_keycode = gdk::Keymap::for_display(&display)
         .unwrap()
         .entries_for_keyval(*key)[0]
