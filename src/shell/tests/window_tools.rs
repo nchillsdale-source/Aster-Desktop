@@ -35,6 +35,21 @@ fn peer() -> impl FnOnce() -> Vec<Value> {
             if request == "finish" {
                 break;
             }
+            if request == "inventory" || request.get("restore").is_some() {
+                let answer = if request == "inventory" {
+                    json!({"windows":[{"instance":41,"slot":{
+                        "key":{"app":"io.asterdesktop.Lumen","ordinal":0,"output":"DP-1"},
+                        "rect":[0,0,5000,10000]
+                    }}]})
+                } else {
+                    log.push(request);
+                    json!({"moved":1})
+                };
+                socket
+                    .send_to_addr(&serde_json::to_vec(&answer).unwrap(), &addr)
+                    .unwrap();
+                continue;
+            }
             let Some(tool) = request.get("manage") else {
                 continue;
             };
@@ -148,6 +163,132 @@ fn window_action(shell: &Shell, id: &str) {
         focused.is_some_and(|w| w.is_mapped() && w.is_sensitive() && w.is_ancestor(&page)),
         "lost keyboard focus after {id}"
     );
+}
+
+#[test]
+#[ignore = "scripts/test-wayland --nested project_layouts_and_zones"]
+fn project_layouts_and_zones() {
+    let finish = peer();
+    let shell = private_shell("project-layouts-zones");
+    let folder = tempfile::tempdir_in("/case/fixture/home").unwrap();
+    let layouts = || {
+        shell.show_setting("windows");
+        until("floating inventory", || {
+            named(&shell, "window-move").is_some_and(|w| w.is_sensitive())
+        });
+        click(&shell, "Saved Layouts");
+        let scope = field(&shell, "window-workspace")
+            .downcast::<gtk::Label>()
+            .unwrap();
+        assert_eq!(
+            scope.text(),
+            format!("Workspace · {}", shell.project().name)
+        );
+        field(&shell, "window-layout-name")
+            .downcast::<gtk::Entry>()
+            .unwrap()
+    };
+    let save = |name: &str| {
+        let field = layouts();
+        assert!(named(&shell, "window-restore").is_none());
+        field.set_text(name);
+        field.grab_focus();
+        send_key(&shell, key::Return);
+        until("workspace layout", || {
+            named(&shell, "window-restore").is_some()
+        });
+    };
+    save("Reading");
+    let home = config::load::<Value>("window-management")["layouts"].clone();
+    assert_eq!(home[0]["name"], "Reading");
+    shell.window_action("zone-next");
+    assert_eq!(config::load::<Value>("snap-zones")["active"], 1);
+
+    shell.open_project(folder.path(), "Field Notes").unwrap();
+    let id = shell.project().id;
+    let zones = || config::load_for::<Value>(id, "snap-zones");
+    let saved = || config::load_for::<Value>(id, "window-layouts");
+    shell.show_setting("snap-zones");
+    pump(200);
+    let layout = combo(&shell, "zones-layout");
+    assert_eq!(layout.active_text().as_deref(), Some("Three Columns"));
+    let source = field(&shell, "zones-source")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(source.text().contains("Home"));
+    assert!(zones().is_null());
+    shell.window_action("zone-next");
+    assert_eq!(layout.active_text().as_deref(), Some("Two Columns"));
+    assert!(!source.text().contains("Home"));
+    assert_eq!(zones()["active"], 2);
+    assert_eq!(config::load::<Value>("snap-zones")["active"], 1);
+    focus(&shell, "zones-layout");
+    snapshot(&shell, "project-snap-zones");
+    activate(&shell, "zones-enabled");
+    assert_eq!(zones()["enabled"], false);
+
+    // The same layout name is available again. A shared rule changed in a
+    // project must preserve Home's original saved layouts.
+    save("Reading");
+    assert_eq!(saved()[0]["name"], "Reading");
+    assert!(!saved().to_string().contains("instance"));
+    activate(&shell, "window-restore");
+    assert!(field(&shell, "windows-status")
+        .downcast::<gtk::Label>()
+        .unwrap()
+        .text()
+        .ends_with("1 / 1"));
+    snapshot(&shell, "project-window-layouts");
+    click(&shell, "App Rules");
+    field(&shell, "window-rule-app")
+        .downcast::<gtk::Entry>()
+        .unwrap()
+        .set_text("org.example.Editor");
+    activate(&shell, "window-save-rule");
+    let policy = config::load::<Value>("window-management");
+    assert_eq!(policy["options"]["rules"][0]["app"], "org.example.Editor");
+    assert_eq!(policy["layouts"], home);
+    assert!(config::load_for::<Value>(id, "window-management").is_null());
+    let query = shell.settings_search.upgrade().unwrap();
+    query.set_text("project layouts");
+    query.emit_activate();
+    until("project layout search", || {
+        button(&shell, "Saved Layouts").is_focus()
+    });
+    let entry = field(&shell, "window-layout-name")
+        .downcast::<gtk::Entry>()
+        .unwrap();
+    activate(&shell, "window-remove-layout");
+    activate(&shell, "window-confirm-remove");
+    assert!(entry.is_focus());
+    assert_eq!(saved(), json!([]));
+    // Do not pump GTK between the request and switch. The response to
+    // this late inventory must be discarded, including on a quick return.
+    entry.set_text("Discarded");
+    entry.emit_activate();
+    shell.switch_workspace(0).unwrap();
+    shell.switch_workspace(id).unwrap();
+    pump(300);
+    assert_eq!(saved(), json!([]));
+    assert_eq!(config::load::<Value>("window-management")["layouts"], home);
+    shell.show_setting("window-tools");
+    ready(&shell);
+    assert!(combo(&shell, "tool-zone")
+        .active_text()
+        .unwrap()
+        .starts_with("Two Columns"));
+    window_action(&shell, "tool-snap");
+    shell.window.close();
+    let requests = finish();
+    assert!(requests.contains(&json!({"restore":home[0]["slots"]})));
+    assert!(requests.contains(&json!({"snap":[41,[0,0,5000,10000]]})));
+    let updates: Vec<_> = requests.iter().filter_map(|r| r.get("zones")).collect();
+    let three = json!([
+        [0, 0, 3333, 10000],
+        [3333, 0, 3334, 10000],
+        [6667, 0, 3333, 10000]
+    ]);
+    assert!(updates.ends_with(&[&three, &json!([])]), "{updates:?}");
 }
 
 #[test]
@@ -314,6 +455,10 @@ fn window_tools_compact_spanish() {
     pump(150);
     click(&shell, "access-size-125");
     click(&shell, "access-contrast");
+    let folder = tempfile::tempdir_in("/case/fixture/home").unwrap();
+    shell
+        .open_project(folder.path(), "Cuaderno de campo y expediciones")
+        .unwrap();
     let check = |id: &str, expected: &str| {
         let w = focus(&shell, id);
         assert_eq!(
@@ -333,6 +478,11 @@ fn window_tools_compact_spanish() {
     shell.show_setting("snap-zones");
     pump(175);
     check("zones-enabled", "Usar zonas de ajuste personalizadas");
+    assert!(field(&shell, "zones-source")
+        .downcast::<gtk::Label>()
+        .unwrap()
+        .text()
+        .starts_with("Se usan las zonas"));
     check("zones-layout", "Distribución activa");
     snapshot(&shell, "snap-zones-es-compact");
     check("zones-picker", "Zona seleccionada");
@@ -345,6 +495,41 @@ fn window_tools_compact_spanish() {
     snapshot(&shell, "snap-zones-es-fields");
     check("zones-name", "Nombre de la distribución");
     check("zones-save", "Guardar");
+    shell.show_setting("windows");
+    until("inventario", || {
+        named(&shell, "window-move").is_some_and(|w| w.is_sensitive())
+    });
+    let query = shell.settings_search.upgrade().unwrap();
+    query.set_text("distribuciones de proyecto");
+    query.emit_activate();
+    until("búsqueda de distribuciones", || {
+        button(&shell, "Distribuciones").is_focus()
+    });
+    check("window-layout-name", "Nombre de la distribución");
+    assert!(field(&shell, "window-workspace")
+        .downcast::<gtk::Label>()
+        .unwrap()
+        .text()
+        .starts_with("Espacio · Cuaderno"));
+    snapshot(&shell, "project-layouts-es-compact");
+    field(&shell, "window-layout-name")
+        .downcast::<gtk::Entry>()
+        .unwrap()
+        .set_text("Estudio de mapas y fotografías");
+    check("window-save", "Guardar");
+    activate(&shell, "window-save");
+    until("distribución", || {
+        named(&shell, "window-restore").is_some()
+    });
+    check(
+        "window-restore",
+        "Restaurar · Estudio de mapas y fotografías",
+    );
+    check(
+        "window-remove-layout",
+        "Quitar distribución · Estudio de mapas y fotografías",
+    );
+    snapshot(&shell, "project-layouts-es-saved");
     shell.show_setting("window-tools");
     ready(&shell);
     check("tool-first", "Ventana");
