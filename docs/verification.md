@@ -2,11 +2,88 @@
 
 [Try the preview](../README.md#try-it-on-plasma) · [See the demo](preview.md) · [Reproduce the checks](development.md#verification) · [Report a problem](#report-a-problem)
 
+## Alpha 5
+
+[Download Alpha 5](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) · [Changes and migration](releases.md#coming-from-alpha-4) · [Build from source](packaging.md#build-and-inspect-the-package) · [Hardware test gaps](#what-still-needs-hardware-testing)
+
+The **Fedora 45 x86-64** release RPM is unsigned. Its filename is `Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm` and its package name is `aster-desktop-1.0.0~alpha.5-1.fc45.x86_64`. Check the [package name, digest and DNF preview](packaging.md#try-the-package-in-a-test-machine) before installing.
+
+**RPM SHA-256** `385aa7342cb5d531aa203fe4692bfc9b4a96ec01c9a5ec0a59e8a139caa382f3`
+
+### Release package checks
+
+| Area | Result |
+| --- | --- |
+| Shell | Formatting and Clippy with warnings denied passed. All 735 shell tests and five offline integration tests passed in both parallel and serial runs. The optional live model check stayed off. |
+| Desktop | Twenty disposable Fedora guests passed all 292 [Wayland interface checks](../tests/README.md#graphical-checks), including 68 for Lumen. All 623 screenshots passed PNG integrity checks. The test logs contained no GTK warnings. |
+| Sign-in and sign-out | Fresh guest logins with the release files verified the embedded **F1** guide, launcher, shortcut rollback, session ownership, temporary Qt palette and cleanup at sign-out. |
+| Installation | A disposable Fedora guest completed two upgrades from published Alpha 4 and two [rollbacks](updates.md#returning-from-alpha-5-to-alpha-4). A separate upgrade and rollback used a local Alpha 5 build. All 40 installed files matched after each transaction. The guest kept 3,020 installed packages throughout. |
+| Offline builds | All 103 locked crate archives matched their checksums. The [three source supplements](packaging.md#release-files) provided the inputs for independent shell, compositor and lock helper builds. The rebuilt package matched all 40 files and their permissions. |
+
+### Physical display check
+
+A normal Wayland sign-in on a local Alpha 5 build drove one physical display at **3440 × 1440 and 240 Hz** on an NVIDIA GPU. Wayland reported BT.2020 primaries and the ST 2084 PQ transfer function. The Linux display driver reported active HDR metadata and a healthy link. This verifies [HDR10 output](displays.md#calibrate-hdr) on that setup. The check did not measure panel luminance, color accuracy or variable refresh.
+
+### Development checks for Alpha 5
+
+During development, the compositor passed 54 core and configuration tests and four offscreen rendering tests. Eight MCP checks passed. The following scenarios used sample projects, virtual displays and disposable user profiles.
+
+| Area | What was checked |
+| --- | --- |
+| [Project workspaces](workspaces.md#assign-open-windows-in-aster) | Moved windows in Overview with the pointer and keyboard. Switched projects with a shared reference window, returned to the last focused app and kept manually minimized windows minimized. Saved different layouts with the same name and used different Snap Zones in each project. Checked linked dialogs and recovery when the shell disconnects. |
+| [Display removal](../tests/README.md#disconnect-a-display-with-project-windows) | Disconnected a virtual second display with an app on each screen. Tested native Wayland and X11 windows while visible, hidden by a project switch, minimized and fullscreen. Checked keyboard focus, parent dialogs, Overview, taskbar access and a separate case with the remaining screen empty. |
+| [Project Apps](workspaces.md#reopen-apps-at-sign-in) | Reviewed a launch list and signed in again. Lumen opened the approved project folder. An app selected in both Startup Manager and Project Apps started once. Project switching made no new requests. Changing a launcher or replacing the folder at the same path paused reopening. |
+| [Startup Insights](startup.md#startup-insights) | Compared two real sign-ins in a disposable guest using sample apps. Checked direct launch origins, the three timed memory readings, totals, incomplete readings, opt-out and clearing history. Unreadable processes stayed visible in coverage counts and suppressed affected differences. |
+| [Advanced File Search](launcher.md#advanced-file-search) | Combined project, type, date and size filters, saved the criteria and found a newly added file on reopening. Swapped two virtual USB drives using the same mount path. The original saved search stayed unavailable and the replacement required a new selection. Checked conflicting edits and keyboard focus after errors and cancellation. |
+
+Closing the shell during a project switch exposed a crash. A background worker was still drawing a wallpaper while the graphics libraries were shutting down. The shell now waits for active draws and skips queued frames on exit. The Overview client test completed 32 consecutive runs with clean exits after the fix.
+
+In a separate test with a million generated names, an image search restricted to one project read a single index block. It returned the expected image and skipped a similarly named folder, even with the name field empty. This measures index lookup only. Reading a drive, checking file metadata and displaying results take additional time.
+
+The interface checks included searchable Settings, keyboard navigation, compact windows, English, Spanish, enlarged text and High Contrast. An offline package rehearsal completed two upgrades from the preceding local Alpha 4 build and two rollbacks, verifying the 40 packaged files each time. The guest used virtual displays and drives. Physical hot-plug, real removable media, mixed-monitor behavior and third-party app restoration still need [wider testing](#what-still-needs-hardware-testing).
+
+## After Alpha 4
+
+These earlier checks cover features that reached the [Alpha 5 release](#alpha-5). The published Alpha 4 results are [below](#alpha-4).
+
+### File search, startup and desktop layout
+
+On Fedora 45, formatting, Clippy with warnings denied, 711 shell tests and five offline integration tests passed. Fourteen disposable guests ran all 281 graphical checks, including 66 for Lumen. All 577 screenshots passed PNG integrity checks. A separate guest completed two upgrades and two rollbacks and verified all 40 packaged files after each change.
+
+| Area | What was checked |
+| --- | --- |
+| [Startup Manager](startup.md) | Using the same sample profile, the previous package started five unselected launchers. The new package skipped all five, requested the selected app and kept both network and Bluetooth helpers. Shared launchers stayed byte-for-byte identical. With no personal apps, the five helper rows stayed visible. Refresh detected a stopped helper without starting it. |
+| [File search](launcher.md#find-files-and-drives) | No index appeared at sign-in, in Settings or while moving widgets. The first file query found sample files on Home and mounted drives. Swapping two virtual USB disks with the same name replaced the matches. Enter opened the selected document and Shift+Enter selected it in Lumen. After an idle period, the worker released the index files. Both drives unmounted and the next search reused the Home index. Disabling search cleared the cache and preserved the documents. |
+| [Widgets](widgets.md#align-widgets) | Tested all six grid sizes, keyboard movement, dragging, locked positions and separate workspace choices. In the packaged build, a Settings search for **snap to grid** led to the spacing control. Choosing 32 px and dragging the clock placed it on the grid. |
+| [Taskbar and Dock](taskbar.md#dock-magnification) | Tested Wave on both edges, pointer input above the panel, independent hide animations, previews and Reduce Motion. Additional checks covered keyboard controls, English and Spanish, 125% text and High Contrast. |
+
+In a separate test with one million generated names, the index occupied 34,578,110 bytes. A search for a unique word read one of 7,813 blocks. A search for `.pdf`, present in every name, read all of them. This measures index lookups only. Reading a physical drive, checking permissions and drawing results take additional time.
+
+The startup and drive tests used sample launchers and virtual devices. Measuring a real login requires a fresh session with the same user profile and installed applications.
+
+### Power, shortcuts, Lumen and displays
+
+On Fedora 45, 691 shell tests, five offline integration tests and 50 compositor tests passed. Fourteen disposable guests ran all 273 graphical tests, including 66 Lumen cases. All 552 screenshots passed PNG integrity checks. A separate guest completed two upgrades from the preceding local build and two rollbacks, checking all 40 packaged files each time.
+
+| Area | What was checked |
+| --- | --- |
+| [Start → Power](launcher.md#personalize-start) | Tested mouse and keyboard access, workspace visibility, lock and unlock, and sign-out to the guest login screen. Back returned keyboard focus to the menu in all four confirmations. Separate guests reported a restart request, a power-off and a suspend that resumed locked. Unlocking returned to the same session. |
+| [Win+A](launcher.md#command-palette) | With another app focused, Win+A opened the full palette. Escape and a second Win+A returned focus to the app. The optional Quick Launcher choice survived a shell restart. Checked English and Spanish at 125% with High Contrast. |
+| [Lumen glass](appearance.md) | With the same Lumen window open, a Fedora guest applied changes to transparency, blur, reflection and shadow. Captures showed the wallpaper through the file area, Places, Preview and footer. Separate tests covered all five layouts, split panes and solid backgrounds in High Contrast. |
+| [Folder sizes](lumen.md#folder-sizes) | Settings and F10 updated one another. Both panes counted nested and hidden files, hid totals on request and kept individual file sizes visible. |
+| Number controls | At 224 px, the sidebar width field showed one focus outline around the value and both buttons. Checked pointer and keyboard input, Adwaita and Breeze, larger text and High Contrast. |
+| [Color profiles](displays.md#color-and-brightness) | A virtual display kept an ICC calibration, 63% brightness and color accuracy after the source profile was removed. Reverting a later trial restored those values. A disconnected preview owner left the saved configuration intact. |
+| [HDR calibration](displays.md#calibrate-hdr) | In a simulated HDR10 trial, the SDR and PQ white samples matched. The 80% and 90% steps were distinct and the last two matched at the selected peak. The display reported BT.2020 and PQ during the trial and returned to sRGB on timeout. A confirmed 610-nit peak survived a fresh guest login. |
+| [Display recovery](displays.md) | Reproduced a cancelled HDR trial after a single driver notification. With the fix, seven notifications from the same healthy virtual display left the trial open. Keep Changes preserved HDR across a new login. The timeout, a virtual disconnect and loss of the helper each restored the previous settings. Verified SDR brightness separately with the unmodified package. |
+| Compositor | Tested repeated client color queries and X11 scaling at 125%. Rebuilt the compositor offline twice with identical output. |
+
+The rendering tests ran offscreen on an NVIDIA GPU and with software rendering. The simulated display checks establish what Aster renders and reports to apps. They cannot establish the signal received by a physical monitor or its measured light output.
+
 ## Alpha 4
 
-[Download Alpha 4](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4) · [Changes and migration](releases.md#10-alpha-4) · [Build from source](packaging.md#build-and-inspect-the-package) · [Hardware test gaps](#what-still-needs-hardware-testing)
+[Download Alpha 4](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4) · [Changes and migration](releases.md#10-alpha-4) · [Build from source](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.4/docs/packaging.md#build-and-inspect-the-package) · [Hardware test gaps](#what-still-needs-hardware-testing)
 
-**January 1, 2027 · Fedora 45 x86-64.** The [session RPM](packaging.md#release-files) is unsigned. Its SHA-256 digest is `38edd92b9af631bc5dd13e90edb06f6979baea62478b983ce6f59146b2e24c4a`. Check the [package name and hash](packaging.md#try-the-package-in-a-test-machine) before installing.
+**January 1, 2027 · Fedora 45 x86-64.** The [Alpha 4 session RPM](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.4/docs/packaging.md#release-files) is unsigned. Its SHA-256 digest is `38edd92b9af631bc5dd13e90edb06f6979baea62478b983ce6f59146b2e24c4a`. Check the [Alpha 4 package name and hash](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.4/docs/packaging.md#try-the-package-in-a-test-machine) before installing.
 
 ### Release checks
 
@@ -170,7 +247,7 @@ The [desktop tour](preview.md#desktop-walkthrough) includes 17 chapters and 134 
 
 ## Published 1.0 Alpha
 
-This section records Alpha 1 for comparison. See the results for [Alpha 2](#published-10-alpha-2), [Alpha 3](#alpha-3) and [Alpha 4](#alpha-4) above.
+This section records Alpha 1 for comparison. See the results for [Alpha 2](#published-10-alpha-2), [Alpha 3](#alpha-3), [Alpha 4](#alpha-4) and [Alpha 5](#alpha-5) above.
 
 **Tested on December 26, 2026** with `aster-desktop 1.0.0-alpha.1` and `aster-comp 1.12.0-aster.1` on Fedora 45 x86-64. Use a windowed preview first. Keep another working login on a test machine.
 
@@ -191,7 +268,7 @@ The ordinary Cargo run skips cases that require the Wayland harness, installed c
 
 ### Changes from release review
 
-- Restored keyboard input after a launcher closes, including an empty desktop and an already focused full-screen app. Aster refreshes focus after destroying a focused layer. **Ctrl+Space** still requires Aster focus. **Super+A** is the global launcher in the Aster session.
+- Restored keyboard input after a launcher closes, including an empty desktop and an already focused full-screen app. Aster refreshes focus after destroying a focused layer. **Ctrl+Space** still requires Aster focus. **Super+A** opens the Command Palette by default in the Aster session.
 - Fixed size limits for clients that constrain only one axis. Rechecked repainting and the terminal settings popover on private displays.
 - Preserved pending work when only the [Ollama context](usage.md#local-model-context) changes. Real permission changes still clear prepared data. Aster asks Ollama to keep the complete input and stops incomplete proposals before review.
 - Exercised the workspace controls by keyboard in English and Spanish, including high contrast, a compact window and 125% text. Adjusted the context control so its memory guidance stays visible on focus.
@@ -235,7 +312,9 @@ These samples measure the application’s clock and redraws. They cannot establi
 
 ## What still needs hardware testing
 
+- HDR signaling on additional GPUs, monitors and connections, measured luminance, color accuracy with calibration equipment and fullscreen tearing on compatible hardware.
 - Physical display hot-plug, mixed refresh rates, adaptive sync, fractional scaling and multi-GPU systems, especially other drivers and Intel or AMD hardware.
+- Physical removable drives, switching projects across mixed display setups and restoring documents with third-party apps.
 - Suspend, resume, brightness, batteries, external audio, Bluetooth peripherals and Wi-Fi on real devices. Several device tests use simulated services.
 - Screen sharing with individual portal backends, conferencing clients and capture hardware. Try the [portal checks](portals.md) in your actual session.
 - Screen readers, additional input methods, translation coverage and long-running workloads. A single successful local model response cannot guarantee the next answer.
