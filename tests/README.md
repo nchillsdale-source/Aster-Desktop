@@ -10,8 +10,19 @@ Aster Desktop keeps most Rust assertions beside the code they exercise. This dir
 | Graphical tests in a private Wayland window | `scripts/test-wayland` |
 | Graphical tests with the Aster compositor | `scripts/test-wayland --nested` |
 | Settings order, responsive layout and keyboard focus | `scripts/test-wayland central_preferences`, `scripts/test-wayland preferences_keyboard` and `scripts/test-wayland scaled_preferences` |
+| Local and mounted-drive file search | `./dev cargo test --locked --bin aster-desktop file_search::`, `scripts/test-wayland --nested palette_file_search` and `scripts/test-wayland palette_files_scaled` |
+| [Advanced File Search](../docs/launcher.md#advanced-file-search) and [saved searches](../docs/lumen.md#advanced-and-saved-searches) | Run `scripts/test-wayland --nested palette_advanced_search` and `scripts/test-wayland --nested lumen_advanced_search`. Use `scripts/test-wayland palette_advanced_scaled` and `scripts/test-wayland lumen_advanced_scaled` for compact layouts. |
+| [Project windows](../docs/workspaces.md#assign-open-windows-in-aster) and reopening | Use `scripts/test-wayland --nested` with each filter in turn, `project_window_overview`, `project_windows_compact`, `project_app_windows`, `project_window_visibility` and `project_window_families`. |
+| Project layouts, Snap Zones and keyboard controls | `scripts/test-wayland --nested project_layouts_and_zones` and `scripts/test-wayland --nested window_tools_compact_spanish` |
+| [Startup Insights](../docs/startup.md#startup-insights) | `scripts/test-wayland startup_insights`, `scripts/test-wayland --nested startup_insights` and the [sign-in tests](../docs/startup.md#verification) |
+| Independent Aster startup apps and session helpers | `scripts/test-wayland startup_manager`, `tests/distribution.sh` and the [disposable login checks](../docs/startup.md#verification) |
+| Wave magnification and panel transitions | `scripts/test-wayland --nested dock_wave`, `scripts/test-wayland dock_wave_compact`, `scripts/test-wayland --nested panel_hide_animations` and `scripts/test-wayland panel_motion_settings` |
+| Widget grid spacing, dragging and keyboard movement | `scripts/test-wayland widget_grid` covers default text and 125% Spanish with high contrast. |
 | Theme Studio, drafts, compact layouts and file handling | `scripts/test-wayland theme_studio` and `scripts/test-wayland --nested theme_studio` |
 | Native dialog and window opacity, rounded corners and blur bounds | `scripts/test-wayland --nested native_glass_titlebars` |
+| Lumen glass across layouts, live updates and High Contrast | `scripts/test-wayland --nested lumen_glass_effects` |
+| Folder size controls in Settings and the F10 menu | `scripts/test-wayland --nested lumen_folder_size_controls` and `scripts/test-wayland --nested lumen_thumbnail_preferences` |
+| Display layout, picture controls and timed recovery | `scripts/test-wayland --nested display_controls_` and the [display checks](../docs/displays.md#implementation-and-tests) |
 | Wallpaper profiles, per-display SVGs and recovery | `scripts/test-wayland widgets::wallpaper::tests` and `scripts/test-wayland gallery_scenes` |
 | Workspace transitions and Alt+Tab | `scripts/test-wayland --nested workspace_transitions`, `scripts/test-wayland --nested workspace_shortcut_bursts` and `scripts/test-wayland --nested window_overview_motion` |
 | Client focus with automatic Session Handoff | `scripts/test-wayland --nested window_overview_clients` |
@@ -70,6 +81,7 @@ Run the keyboard and sizing cases on an isolated Wayland display with their priv
 - `custom_zones_keyboard`, `window_tools_roster` and `window_tools_compact_spanish` check keyboard edits, profile switching, current window identities, grouping, tabs, pinning, undo, larger text and visible focus.
 - `gaming_controls`, `gaming_fullscreen`, `gaming_spanish` and `gaming_capture_lifecycle` check automatic entry, manual override, exit, independent overlay preference, privacy and compact controls.
 - `app_mixer_live_controls`, `app_mixer_compact_spanish` and `device_controls_app_mixer` use isolated playback fixtures. Include duplicate app names, mixed levels and a program that exits just before a requested change.
+- `lumen_folder_size_controls` checks the F10 checkbox with keyboard focus, live Settings sync, write failure, file sizes and persistence. `lumen_thumbnail_preferences` covers direct search in English and Spanish, larger text and High Contrast.
 - `lumen_folder_sizes` and `lumen_folder_size_pages` check recursive counts, asynchronous updates, numeric sorting and pagination.
 
 - `lumen_folder_size_relaunch` counts folder opens across windows and processes. It checks reuse, forced refresh, interruption during a second scan, enabling totals while open and selective invalidation after a nested edit.
@@ -86,6 +98,16 @@ Use a disposable Aster session to check the compositor and shell together. The s
 2. Open Lumen and Settings together. Apply a glass preset, change the button side, then switch windows. Check shadows, borders and blurred edges at fractional scale. High Contrast should keep the controls readable. A rejected theme file must leave the active design intact.
 3. Assign different scenes to two displays. Switch workspaces during an animation, then unplug and reconnect a display. Check that each display returns to its own scene. Try an invalid replacement for a saved SVG during a reconnect and verify that the previous image returns.
 4. Try Alt+Tab, Alt+Shift+Tab and the workspace shortcuts with each switching style. Check immediate focus, rapid reversals, Reduce Motion and Gaming Mode. A paused effect should resume with the same saved choices. Set Slide to 500 ms, choose different scenes in two workspaces and alternate Ctrl+Alt+Right and Ctrl+Alt+Left rapidly. Look for repeated strips on either display. After an even number of steps, both displays should return to the original artwork. Try Alt+Tab immediately after a switch with automatic Session Handoff enabled and check that the chosen client keeps focus.
+
+### Disconnect a display with project windows
+
+Use two outputs in a disposable Aster login. Keep an app open on each display. An empty destination takes a different compositor path.
+
+1. Keep one window shared on the first display. Assign a window on the second display to a project in Overview. Open a modal dialog in that window.
+2. Switch away from the project. Check that only the shared window remains visible. Disconnect the second display, switch back and press Enter to accept the dialog. The assigned window should remain accessible on the first display, in Overview and on the taskbar.
+3. Reconnect the second display and move the assigned window back. Repeat with the dialog focused when the display disappears. Press Enter to close the dialog. Use the keyboard to open the dialog again and verify that the parent still has focus.
+4. Minimize the assigned window yourself before disconnecting. Switch away and back. It should stay minimized until you activate its task. Repeat in fullscreen, both visible and hidden by a project switch. Check the new screen bounds and exit fullscreen.
+5. Try a native Wayland window and, with Xwayland enabled, an X11 window. Check that the apps keep their process IDs and project assignments. Also try a disconnect with the first screen empty.
 
 ### Glass while dragging
 
