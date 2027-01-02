@@ -91,6 +91,18 @@ fn refuses_stale_files_links_and_oversized_documents() {
     );
     assert!(config::store(root, None, "other").is_err());
     assert_eq!(fs::read_to_string(&target).unwrap(), base.render());
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(config::load(root, &catalog).is_ok());
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o664)).unwrap();
+    assert!(config::load(root, &catalog).is_err());
+    assert!(config::store(root, Some(&base.render()), "other").is_err());
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    let second = path.join("duplicate");
+    fs::hard_link(&target, &second).unwrap();
+    assert!(config::load(root, &catalog).is_err());
+    assert!(config::store(root, Some(&base.render()), "other").is_err());
+    fs::remove_file(second).unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), base.render());
     fs::write(&target, vec![b'x'; 16 * 1024 + 1]).unwrap();
     assert!(config::load(root, &catalog).is_err());
     fs::remove_file(&target).unwrap();
