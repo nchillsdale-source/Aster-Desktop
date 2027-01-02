@@ -160,6 +160,20 @@ pub(crate) fn display_presented(output: &str, clock: Duration) {
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static PROBE: Mutex<Option<Probe>> = Mutex::new(None);
 
+/// The compositor's event loop owns both subscriptions. Stop collecting
+/// before clearing any partially measured intervals. A quick unlock must
+/// never make counts or timings from the lock screen available to either.
+pub(crate) fn revoke_for_lock() {
+    ACTIVE.store(false, Ordering::Release);
+    DISPLAY_ACTIVE.store(false, Ordering::Release);
+    if let Ok(mut probe) = PROBE.lock() {
+        *probe = None;
+    }
+    if let Ok(mut display) = DISPLAY.lock() {
+        *display = None;
+    }
+}
+
 struct Probe {
     id: u64,
     last_read: Instant,
@@ -233,6 +247,29 @@ fn record(stats: &mut FrameStats, draw: Duration, refresh: Duration, adaptive: b
 mod tests {
     use super::*;
 
+    static SHARED_PROBES: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn aster_lock_revokes_both_display_and_diagnostic_samples() {
+        let _guard = SHARED_PROBES.lock().unwrap();
+        let monitor = || Some("DP-7".to_string());
+        let _ = sample_display(monitor());
+        let _ = sample(77, false);
+        display_presented("DP-7", Duration::from_secs(8));
+        presented(Duration::from_millis(12), Duration::from_millis(16), false);
+        revoke_for_lock();
+        display_presented("DP-7", Duration::from_secs(9));
+        presented(Duration::from_millis(15), Duration::from_millis(16), false);
+        assert!(!ACTIVE.load(Ordering::Acquire));
+        assert!(!DISPLAY_ACTIVE.load(Ordering::Acquire));
+        assert!(matches!(sample(77, true), Reply::Unavailable));
+        assert!(matches!(
+            sample_display(monitor()),
+            Reply::DisplayTiming(DisplayTiming { frames: 0, .. })
+        ));
+        let _ = sample_display(None);
+    }
+
     #[test]
     fn display_timing_tracks_one_output_and_gaps_across_samples() {
         let now = Instant::now();
@@ -287,6 +324,7 @@ mod tests {
 
     #[test]
     fn overlay_sampling_is_independent_of_diagnostics() {
+        let _guard = SHARED_PROBES.lock().unwrap();
         let _ = sample_display(Some("DP-1".to_string()));
         display_presented("DP-1", Duration::from_secs(8));
         assert!(matches!(
@@ -408,6 +446,7 @@ mod tests {
 
     #[test]
     fn stopped_or_invalid_probe_does_not_collect() {
+        let _guard = SHARED_PROBES.lock().unwrap();
         let _ = sample(0, false);
         presented(Duration::from_millis(25), Duration::from_millis(16), false);
         assert!(matches!(
