@@ -12,7 +12,9 @@ In six seconds, focus moves through travel photos, a weekend itinerary, a calend
 
 The silent clip uses eight live Wayland windows with sample content in a disposable session. The test renderer steps through each 400 ms turn at 60 samples per second with the switcher held open. This demonstrates the motion and live updates. The clip does not measure performance on a physical GPU. In an installed desktop, 3D needs verified hardware acceleration and live previews require capture permission. You can always choose Classic.
 
-The [offline gallery](../Preview.html#beta1-carousel) has **134 screenshots and eight videos**. Search for **Beta 1** to see the nine latest entries. Alternatively, open the standalone desktop or Lumen tour in the candidate folder. The captures use sample files in disposable Wayland sessions.
+The [gallery in this repository](../Preview.html#beta1-carousel) has **139 screenshots and eight videos**. Open `Preview.html` from a local copy and search for **Beta 1** to see 14 entries. The screenshots use sample data in disposable Wayland sessions.
+
+The [signed release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-beta.1.rc.1) includes standalone Aster and Lumen tours. The [verified desktop ZIP](packaging.md#release-files) preserves the tested snapshot with 134 screenshots and eight videos. The online documentation adds the Northlight desktop, windows in Canvas, display and audio profiles, and Studio redaction.
 
 ### Start a project
 
@@ -20,7 +22,11 @@ Choose your panel in [Quick Setup](settings.md) and open [Canvas](canvas.md) to 
 
 | Quick Setup | Aster Canvas |
 | --- | --- |
-| [![Choose a taskbar or Dock, its position, the clock format and whether to reduce motion. Taskbar is selected.](../docs/media/beta1-setup.png)](../docs/media/beta1-setup.png) | [![Studio is the current desktop on the first of two pages. Press Super+Shift+Space to open Canvas. Use the arrows to choose a desktop and Enter to switch.](../docs/media/beta1-canvas.png)](../docs/media/beta1-canvas.png) |
+| [![Choose a taskbar or Dock, its position, the clock format and whether to reduce motion. Taskbar is selected.](media/beta1-setup.png)](media/beta1-setup.png) | [![Studio is the current desktop on the first of two pages. Press Super+Shift+Space to open Canvas. Use the arrows to choose a desktop and Enter to switch.](media/beta1-canvas.png)](media/beta1-canvas.png) |
+
+| [Northlight desktop](wallpapers.md) | [Shared windows in Canvas](canvas.md) |
+| --- | --- |
+| [![The Northlight wallpaper sits behind the clock, System Monitor and Quick Note. A full-width taskbar runs along the bottom.](media/beta1-desktop.png)](media/beta1-desktop.png) | [![Home is selected. All Workspaces lists Aster User Guide, Aster Settings and Lumen.](media/beta1-canvas-windows.png)](media/beta1-canvas-windows.png) |
 
 ### Copy files and follow browser downloads
 
@@ -28,9 +34,23 @@ The [Files tab](transfers.md) queues local work and lets you adjust the copy spe
 
 | Lumen File Manager | File transfers |
 | --- | --- |
-| [![Lumen lists the Northlight project files. Select Dusk on the lake.png to preview the image in the right pane.](../docs/media/beta1-files.png)](../docs/media/beta1-files.png) | [![Morning film.mov is 19% complete. Two files are queued. Presentation.pdf is next and can be moved down.](../docs/media/beta1-queue.png)](../docs/media/beta1-queue.png) |
+| [![Lumen lists the Northlight project files. Select Dusk on the lake.png to preview the image in the right pane.](media/beta1-files.png)](media/beta1-files.png) | [![Morning film.mov is 19% complete. Two files are queued. Presentation.pdf is next and can be moved down.](media/beta1-queue.png)](media/beta1-queue.png) |
 
-[![Trail markers.csv is downloading at 43%. Slope samples.csv is paused at 53%. Lake readings.csv is ready to show in its folder.](../docs/media/beta1-brave.png)](../docs/media/beta1-brave.png)
+[![Trail markers.csv is downloading at 43%. Slope samples.csv is paused at 53%. Lake readings.csv is ready to show in its folder.](media/beta1-brave.png)](media/beta1-brave.png)
+
+### Restore display and audio settings
+
+The [Gaming display profile](display-profiles.md) previews HDR and a 137.5% scale on the first monitor, plus an ICC profile and a quarter turn on the second. The example uses simulated displays. In [Audio Profiles](audio-profiles.md), Music remembers the headphones and volume to use when they reconnect.
+
+| Display Profiles | Audio Profiles |
+| --- | --- |
+| [![The Gaming profile previews 137.5% scaling and HDR on one screen and a rotated screen with an ICC profile beside it.](media/beta1-display-profiles.png)](media/beta1-display-profiles.png) | [![Music uses Headphones at 38% volume, with automatic profile restoration enabled.](media/beta1-audio-profiles.png)](media/beta1-audio-profiles.png) |
+
+### Redact a screenshot in Aster Studio
+
+In [Aster Studio](studio-images.md#highlight-or-redact-an-area), select a private detail and choose **Apply Redaction**. This replaces those pixels with solid black in the copy. A highlight alone leaves the text readable. Review the saved image before attaching it to a [bug report](bug-report.md).
+
+[![A black box covers a sample access code. The meeting point below is highlighted in green.](media/beta1-studio-redact.png)](media/beta1-studio-redact.png)
 
 ### Check an update and recover a preference
 
@@ -38,7 +58,7 @@ Compare the full fingerprint with your trusted copy before checking a package. A
 
 | Verify a package | Desktop Time Machine |
 | --- | --- |
-| [![Updates & Recovery shows the verified candidate and the full signing key fingerprint. Copy Preview gives you a command to check dependencies.](../docs/media/beta1-verify.png)](../docs/media/beta1-verify.png) | [![The Writing desk checkpoint restored one window. Grid view is selected for the next sign-in, leaving the accent color unchanged.](../docs/media/beta1-restore.png)](../docs/media/beta1-restore.png) |
+| [![Updates & Recovery shows the verified candidate and the full signing key fingerprint. Copy Preview gives you a command to check dependencies.](media/beta1-verify.png)](media/beta1-verify.png) | [![The Writing desk checkpoint restored one window. Grid view is selected for the next sign-in, leaving the accent color unchanged.](media/beta1-restore.png)](media/beta1-restore.png) |
 
 ## Alpha 5
 
