@@ -479,7 +479,7 @@ impl View {
 /// A confirmation expands after the pointer click, so GTK's initial focus
 /// scroll can still use its old 1-pixel allocation. After layout, expose the
 /// entire question and both options even at the smallest Settings size.
-fn reveal(widget: &impl IsA<gtk::Widget>) {
+pub(super) fn reveal(widget: &impl IsA<gtk::Widget>) {
     let target: &gtk::Widget = widget.as_ref();
     let weak = target.downgrade();
     glib::timeout_add_local_once(Duration::from_millis(45), move || {
