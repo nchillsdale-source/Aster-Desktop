@@ -366,6 +366,10 @@ fn integrated_shell() {
     screenshot(&shell, "settings");
     let start_settings = shell.popup.borrow().as_ref().unwrap().surface.clone();
     press(&shell, Mod::SUPER_MASK, key::a);
+    assert_eq!(opened(&shell), Some(Page::Palette));
+    let input = named(&shell, "palette-input").unwrap();
+    assert!(input.is_focus() || input.has_focus());
+    press(&shell, Mod::CONTROL_MASK, key::space);
     assert_eq!(opened(&shell), Some(Page::Quick));
     let entry = shell
         .controls()
