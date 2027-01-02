@@ -86,6 +86,38 @@ struct Map {
 }
 
 impl Map {
+    /// Keyboard alternative to dragging. An arrow moves this display
+    /// outside the corresponding edge of the remaining desktop. Shift
+    /// nudges the free axis and reuses the pointer's edge constraints.
+    fn key_position(&self, key: gdk::keys::Key, nudge: bool) -> Option<(i32, i32)> {
+        use gdk::keys::constants as k;
+        let mut moving = *self.screens.iter().find(|s| s.index == self.selected)?;
+        let others = self.screens.iter().filter(|s| s.index != self.selected);
+        if nudge {
+            match key {
+                k::Left => moving.x -= 8,
+                k::Right => moving.x += 8,
+                k::Up => moving.y -= 8,
+                k::Down => moving.y += 8,
+                _ => return None,
+            }
+            return Some(snap(&self.screens, moving, 0));
+        }
+        let s = match key {
+            k::Left => others.min_by_key(|s| s.x),
+            k::Right => others.max_by_key(|s| s.x + s.w),
+            k::Up => others.min_by_key(|s| s.y),
+            k::Down => others.max_by_key(|s| s.y + s.h),
+            _ => return None,
+        }?;
+        Some(match key {
+            k::Left => (s.x - moving.w, s.y),
+            k::Right => (s.x + s.w, s.y),
+            k::Up => (s.x, s.y - moving.h),
+            _ => (s.x, s.y + s.h),
+        })
+    }
+
     /// Fit every screen at the same ratio. While moving a display retain
     /// the original fit so a change in bounds never shifts the drag origin.
     fn fit(&self, area: &gtk::DrawingArea) -> (f64, f64, f64) {
@@ -201,6 +233,10 @@ impl Map {
             };
             let detail = w >= 86. && h >= 72.;
             if h > 28. {
+                // Both selected and unselected numbers must be readable.
+                if !active {
+                    cr.set_source_rgb(0.88, 0.91, 0.98);
+                }
                 cr.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                 center(
                     &(s.index + 1).to_string(),
@@ -213,6 +249,19 @@ impl Map {
                 cr.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
                 center(&self.labels[s.index], 12., 16.);
             }
+        }
+        if a.has_visible_focus() {
+            rounded(
+                cr,
+                2.,
+                2.,
+                f64::from(width) - 4.,
+                f64::from(height) - 4.,
+                10.,
+            );
+            cr.set_source_rgb(1., 0.91, 0.76);
+            cr.set_line_width(2.);
+            let _ = cr.stroke();
         }
     }
 }
@@ -231,8 +280,22 @@ impl Page {
     pub(super) fn diagram(self: &Rc<Self>, d: &Draft) -> gtk::DrawingArea {
         let widget = gtk::DrawingArea::new();
         widget.set_widget_name("display-diagram");
+        let hint = tr(
+            "Use the arrow keys to move the selected display. Hold Shift to adjust its alignment.",
+        );
+        widget.set_tooltip_text(Some(hint));
         if let Some(a) = widget.accessible() {
-            a.set_name("Display Arrangement");
+            let output = &d.layout.outputs[d.selected];
+            let current = d.choices[d.selected];
+            a.set_name(&format!(
+                "{} · {} · {} {}, {}",
+                tr("Display arrangement"),
+                output.name,
+                tr("Position"),
+                current.x,
+                current.y
+            ));
+            a.set_description(hint);
         }
         let map = Rc::new(Map {
             screens: d
@@ -255,7 +318,7 @@ impl Page {
             selected: d.selected,
             drag: Cell::new(None),
         });
-        widget.set_height_request(if map.screens.len() > 2 { 198 } else { 150 });
+        widget.set_height_request(if map.screens.len() > 2 { 174 } else { 108 });
         widget.connect_draw(clone!(@strong map=>move |a,c|{
             map.draw(a,c);
             glib::Propagation::Stop
@@ -263,6 +326,24 @@ impl Page {
         if d.layout.outputs.len() < 2 {
             return widget;
         }
+        widget.set_can_focus(map.screens.len() > 1 && d.choices[d.selected].on);
+        widget.connect_key_press_event(clone!(@weak self as page, @strong map => @default-return glib::Propagation::Proceed, move |area, event| {
+            let modifiers = event.state();
+            if !area.is_mapped() || !area.is_sensitive() || map.drag.get().is_some()
+                || modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::MOD1_MASK | gdk::ModifierType::SUPER_MASK)
+            {
+                return glib::Propagation::Proceed;
+            }
+            let Some(next) = map.key_position(event.keyval(), modifiers.contains(gdk::ModifierType::SHIFT_MASK)) else {
+                return glib::Propagation::Proceed;
+            };
+            page.change(|d| {
+                let value = &mut d.choices[d.selected];
+                (value.x, value.y) = next;
+                layout::normalize(&mut d.choices);
+            });
+            glib::Propagation::Stop
+        }));
         widget.add_events(
             gdk::EventMask::BUTTON_PRESS_MASK
                 | gdk::EventMask::BUTTON_RELEASE_MASK
