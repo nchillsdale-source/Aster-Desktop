@@ -209,7 +209,7 @@ impl Desk {
         self.notice.take();
         self.reset_probe();
         self.reviewed.take();
-        self.draft.borrow_mut().client = client;
+        self.draft.borrow_mut().select_client(client);
         // Remember a destination only after an explicit choice, never from
         // restoring a job, a model response, an MCP request or a failure.
         if config::save_for(self.id(), "agent-client", &client).is_err() {
