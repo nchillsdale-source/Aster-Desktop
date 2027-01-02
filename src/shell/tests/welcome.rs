@@ -11,6 +11,32 @@ fn active(shell: &Shell, name: &str) -> bool {
         .is_active()
 }
 
+fn check_targets(shell: &Shell) {
+    for id in [
+        "taskbar",
+        "dock",
+        "bottom",
+        "top",
+        "12",
+        "24",
+        "wallpaper",
+        "motion",
+        "guide",
+        "skip",
+        "finish",
+    ] {
+        let control = named(shell, &format!("welcome-{id}")).unwrap();
+        assert!(
+            control.allocated_width() >= 44 && control.allocated_height() >= 44,
+            "{id}"
+        );
+        assert!(
+            !control.accessible().unwrap().name().unwrap().is_empty(),
+            "{id}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "scripts/test-wayland [--nested] welcome_setup"]
 fn welcome_setup() {
@@ -31,6 +57,17 @@ fn welcome_setup() {
     open();
     assert!(!marker.exists());
     let taskbar = button(&shell, "welcome-taskbar");
+    check_targets(&shell);
+    let scroll = taskbar
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap()
+        .downcast::<gtk::ScrolledWindow>()
+        .unwrap();
+    let height = scroll.vadjustment();
+    assert!(
+        height.upper() <= height.page_size() + 1.,
+        "Standard setup needs scrolling"
+    );
     assert!(taskbar.is_focus() && active(&shell, "welcome-taskbar"));
     assert_eq!(
         taskbar.accessible().unwrap().name().as_deref(),
@@ -93,7 +130,12 @@ fn welcome_setup() {
     fs::create_dir_all(&blocked).unwrap();
     click(&shell, "welcome-finish");
     assert_eq!(opened(&shell), Some(Page::Welcome));
-    assert!(named(&shell, "welcome-error").is_some());
+    let error = named(&shell, "welcome-error")
+        .unwrap()
+        .accessible()
+        .unwrap();
+    assert_eq!(error.role(), gtk::atk::Role::Alert);
+    assert!(error.name().unwrap().starts_with("Setup is incomplete."));
     assert!(!marker.exists());
     unchanged();
     fs::remove_dir(blocked).unwrap();
@@ -170,6 +212,7 @@ fn welcome_setup_compact() {
     shell.show(Page::Welcome);
     pump(210);
     let finish = button(&shell, "welcome-finish");
+    check_targets(&shell);
     let setup = shell.popup.borrow().as_ref().unwrap().surface.clone();
     let (x, y) = finish.translate_coordinates(&setup, 0, 0).unwrap();
     assert!(x >= 0 && x + finish.allocated_width() <= setup.allocated_width());
@@ -179,9 +222,58 @@ fn welcome_setup_compact() {
     motion.grab_focus();
     pump(250);
     let scroll = motion.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+    let description = motion.accessible().unwrap().description().unwrap();
+    assert!(description.starts_with("Pausa los fondos animados"));
+    assert!(tree(&motion).iter().any(|child| child
+        .downcast_ref::<gtk::Label>()
+        .is_some_and(|label| label.text() == description)));
     let (_, top) = motion.translate_coordinates(&scroll, 0, 0).unwrap();
     assert!(top >= 0 && top + motion.allocated_height() <= scroll.allocated_height() + 1);
     screenshot(&shell, "welcome-compact-motion");
+    let selected = button(&shell, "welcome-bottom");
+    selected.grab_focus();
+    pump(200);
+    assert!(selected.is_focus() && active(&shell, "welcome-bottom"));
+    ui::capture_widget(&setup, "welcome-compact-segment");
+
+    // Stress the minimum frame beyond the built-in 125% reading preset.
+    // The override is scoped to this guest's Quick Setup content.
+    let doubled = gtk::CssProvider::new();
+    doubled
+        .load_from_data(
+            b".quick-setup label {font-size:28px;}
+        .quick-setup .setup-title {font-size:44px;}
+        .quick-setup .pref-help, .quick-setup .pref-segments label {font-size:26px;}",
+        )
+        .unwrap();
+    let screen = gdk::Screen::default().unwrap();
+    gtk::StyleContext::add_provider_for_screen(
+        &screen,
+        &doubled,
+        gtk::STYLE_PROVIDER_PRIORITY_USER,
+    );
+    pump(190);
+    motion.grab_focus();
+    pump(220);
+    ui::capture_widget(&setup, "welcome-compact-double");
+    let (_, top) = motion.translate_coordinates(&scroll, 0, 0).unwrap();
+    assert!(
+        top >= 0 && top + motion.allocated_height() <= scroll.allocated_height() + 1,
+        "The motion explanation must stay visible at double text size"
+    );
+    let (x, y) = finish.translate_coordinates(&setup, 0, 0).unwrap();
+    assert!(
+        x >= 0 && x + finish.allocated_width() <= 500,
+        "Finish is off-screen at {x}"
+    );
+    assert!(
+        y >= 0 && y + finish.allocated_height() <= 406,
+        "Finish is off-screen at {y}"
+    );
+    assert!(setup.allocated_width() <= 500 && setup.allocated_height() <= 406);
+    check_targets(&shell);
+    gtk::StyleContext::remove_provider_for_screen(&screen, &doubled);
+    pump(150);
     click(&shell, "welcome-finish");
     assert!(opened(&shell).is_none());
     assert!(config::load::<bool>("welcome"));
