@@ -24,8 +24,9 @@ pub(super) enum Glyph {
     Expand,
 }
 
-fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
+fn glyph(mark: Glyph, button: &gtk::Button) -> (gtk::DrawingArea, super::wave::Icon) {
     let image = gtk::DrawingArea::new();
+    let wave = super::wave::Icon::new(&image);
 
     image.set_halign(gtk::Align::Center);
     image.set_valign(gtk::Align::Center);
@@ -67,8 +68,12 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
             Glyph::Status => "aster-notifications",
             _ => "",
         };
+        // Wave captures a high-resolution version once for the entire lift.
+        let scale = area
+            .scale_factor()
+            .max(c.target().device_scale().0.ceil() as i32);
         if let Some(surface) =
-            ui::system_icons::lookup(asset).and_then(|art| art.surface(size, area.scale_factor()))
+            ui::system_icons::lookup(asset).and_then(|art| art.surface(size, scale))
         {
             if c.set_source_surface(&surface, 0., 0.).is_ok() && c.paint().is_ok() {
                 return glib::Propagation::Stop;
@@ -296,13 +301,14 @@ fn glyph(mark: Glyph, button: &gtk::Button) -> gtk::DrawingArea {
         }
         glib::Propagation::Stop
     });
-    image
+    (image, wave)
 }
 
 pub(super) struct Tool {
     pub mark: Glyph,
     pub button: gtk::Button,
     pub image: gtk::DrawingArea,
+    pub wave: super::wave::Icon,
     pub(super) label: gtk::Label,
 }
 
@@ -324,7 +330,7 @@ impl Tool {
         button.set_focus_on_click(false);
         button.set_no_show_all(true);
         let content = ui::hbox(8);
-        let image = glyph(mark, &button);
+        let (image, wave) = glyph(mark, &button);
         let label = ui::label(crate::locale::tr(title), "tool-text");
         let hint = crate::locale::tr(hint);
         label.set_no_show_all(true);
@@ -344,6 +350,7 @@ impl Tool {
             mark,
             button,
             image,
+            wave,
             label,
         }
     }
