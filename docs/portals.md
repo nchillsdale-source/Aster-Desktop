@@ -1,6 +1,6 @@
 # Screenshots, recording and screen sharing
 
-Press **Print Screen** in an Aster login. You can also open **Settings → Connections → Screen Sharing** and choose **Screenshot**, **Record Video** or **Picture-in-Picture**. The Plasma window and nested preview leave capture to your existing desktop.
+Press **Print Screen** in an Aster login to open **Aster Studio**. You can also open **Settings → Connections → Screen Sharing** and choose **Screenshot**, **Record Video** or **Picture-in-Picture**. The Plasma window and nested preview leave capture to your existing desktop.
 
 ## Choose what to capture
 
@@ -13,6 +13,7 @@ Press **Print Screen** in an Aster login. You can also open **Settings → Conne
 
 ## Take a screenshot
 
+Use [Highlight, Redact and Extract Text](studio-images.md) in the review. Apply redactions before copying, saving or reading text. A highlight leaves the words readable. A redaction replaces the covered pixels in the copy.
 [See a screenshot with a white arrow and an orange rectangle](media/screenshot-markup.png)
 
 Aster opens the image for review in memory. **Nothing is saved or copied until you choose an action.** To annotate, choose **Draw** and select **Freehand**, **Arrow** or **Rectangle**. Pick a preset or enter a hex color, set a line width and drag on the image. **Ctrl+Z** undoes the last change. You can also [crop, rotate or flip](lumen.md#edit-an-image) the picture.
@@ -37,9 +38,11 @@ Press **Print Screen → Record Video** to adjust the next clip. Set your usual 
 
 For a full screen, check the output dimensions above **Start Recording**. For an area, drag the rectangle to see the selected size and the scaled size. Changing scale leaves your display resolution alone.
 
-The Taskbar or Dock shows a timer and a stop button while recording. If the panel is hidden, move to its edge or press **Print Screen** again to stop. Wait for the saved message before logging out. Clips are silent **WebM** videos in **Videos → Screencasts**. Aster does not capture microphone or computer audio. Recording uses the VP8 encoder in `/usr/bin/ffmpeg`.
+The Taskbar or Dock shows a timer and a stop button while recording. If the panel is hidden, move to its edge or press **Print Screen** again to stop. Wait for the saved message before logging out. The default is a silent **WebM** in **Videos → Screencasts**. The default encoder uses FFmpeg with VP8. Open [Audio & Replay](studio-recording.md) for the microphone, desktop sound, hardware encoders and instant replay. Desktop audio includes other apps even when you select one window. Hardware H.264 recordings use **MKV**. A replay stays in memory until you choose **Save Replay** or **Discard**.
 
-A recording follows the selected source. If a window closes or the captured dimensions change, recording ends and Aster tries to save the footage already captured.
+To cut a recording down to one action, open [Trim or Export GIF](studio-clips.md), set the start and end, then export a copy to **Videos → Clips**.
+
+A recording follows the selected source. If a window closes or the captured dimensions change, Aster tries to finish an ordinary recording and discards a replay.
 
 Locking Aster ends live capture sessions, including existing window, screen and cursor streams. Unlock the desktop and explicitly start a new share or view to use it again.
 
@@ -56,7 +59,9 @@ Drag the view to move it. When focused, use the arrow keys to move it, **Ctrl+ar
 
 Under **Screen Sharing**, set **Capture Delay** to none, 3, 5 or 10 seconds. Pointer defaults are separate for screenshots (off) and video (on). Your saved [recording settings](#record-a-video) apply when you next open Screen Capture. Changes in the chooser apply to that capture only. Choose a frame rate limit of 15, 24, 30 or 60 fps.
 
-**Allow Aster capture tools this session** starts enabled at login. Turn it off to cancel a pending capture, close the screenshot review, stop a recording, close Picture-in-Picture, clear [live taskbar previews](taskbar.md) or end a sharing test. Live previews require separate opt-in under **Taskbar & Dock → Behavior**. The switch affects Aster only. Your browser and meeting apps manage their own permissions. Aster's capture controls never send images, filenames or sharing data to an AI model or MCP.
+**Allow Aster capture tools this session** starts enabled at login. Turn it off to cancel a pending capture, close the screenshot review, stop a recording, close Picture-in-Picture, clear live window previews or end a sharing test. You can still [trim a saved clip or export a GIF](studio-clips.md) with capture off. The switch affects Aster only. Your browser and meeting apps manage their own permissions. Aster's capture controls never send images, filenames or sharing data to an AI model or MCP.
+
+When capture is allowed, [3D Carousel](carousel.md#choose-what-the-carousel-shows) shows live windows by default. Turn off **Desktop → Effects → Alt+Tab switcher → Live window previews** to use app icons. [Taskbar previews](taskbar.md) start off and have a separate switch under **Taskbar & Dock → Behavior**.
 
 **System Screenshot Picker → Open Picker** uses the interactive [Screenshot portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html), version 2 or later. This separate option skips the Aster editor. The [COSMIC picker](https://github.com/pop-os/xdg-desktop-portal-cosmic/blob/master/src/screenshot.rs) can save a file and copy to the clipboard immediately. Aster leaves the returned URI unopened.
 
@@ -68,7 +73,7 @@ Under **Screen Sharing**, set **Capture Delay** to none, 3, 5 or 10 seconds. Poi
 
 For a real call or presentation, use **Share** in the receiving app and check the source in its picker. **End sharing in that app**. Aster cannot enumerate or revoke another client’s sessions. Remove any remembered permission in the app that owns it. The test never requests keyboard or pointer control.
 
-After the compositor confirms a screen lock, Aster’s lock service asks the shell to close its chooser and unsaved review, stop recording and end the sharing test. This is a best-effort message on the user bus. The lock remains effective even if the message fails. Shell shutdown also closes Aster’s own requests. Neither action deletes a saved screenshot or video, clears the clipboard, changes the session switch or stops other apps’ streams.
+After the compositor confirms a screen lock, Aster’s lock service asks the shell to close its chooser and unsaved review, stop recording, discard replay, close the clip editor and end the sharing test. The shell also watches for a lock notification from the system login manager for this session. Both notifications are best effort. The lock remains effective if a message fails. Discard a sensitive replay before locking to make sure it is gone. Shell shutdown also closes Aster’s own requests. Neither action deletes a saved screenshot or video, clears the clipboard, changes the session switch or stops other apps’ streams.
 
 ## Troubleshooting and verification
 
