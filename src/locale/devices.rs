@@ -153,7 +153,7 @@ pub(super) fn tr(text: &str) -> &str {
         "panel backlight" => "retroiluminación del panel",
         "Brightness changes need an active local logind session." => "Para cambiar el brillo se necesita una sesión local activa de logind.",
         "Use Set to apply a level from 5% to 100% to the built-in display." => "Pulsa Aplicar para ajustar el brillo de la pantalla integrada entre el 5% y el 100%.",
-        "No built-in backlight reported. Use your external monitor’s controls." => "No se detectó retroiluminación integrada. Usa los controles del monitor externo.",
+        "No built-in backlight detected. Use Displays to dim the picture in Aster, or adjust the monitor’s own brightness." => "No se detectó retroiluminación integrada. Usa Pantallas para atenuar la imagen en Aster o ajusta el brillo del monitor.",
         "No supported power profiles reported. This needs power-profiles-daemon or a compatible service." => "No se encontraron perfiles de energía compatibles. Se necesita power-profiles-daemon o un servicio equivalente.",
         "No system battery or UPS reported." => "No se detectó batería ni sistema de alimentación ininterrumpida.",
         "Switch this computer’s power profile? This can override temporary requests from other apps." => "¿Cambiar el perfil de energía del equipo? Se podrían anular solicitudes temporales de otras apps.",
