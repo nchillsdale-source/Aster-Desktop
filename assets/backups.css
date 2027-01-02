@@ -16,3 +16,6 @@
     background: #ffb38b;
     border-color: #ffb38b;
 }
+
+/* The checkpoint field is visible against the card even before focus. */
+#timeline-name:not(:focus) { border-color: #8898b1; }
