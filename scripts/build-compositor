@@ -112,9 +112,18 @@ tar --no-same-owner -C "$src" -xzf "$stage/source/vendor-1.12.0.tar.gz"
 install -Dm644 "$stage/source/vendor-config-1.12.0.toml" "$src/.cargo/config.toml"
 patch --directory="$src" --batch --forward --fuzz=0 -p1 < compositor/aster-comp.patch
 install -Dm644 compositor/src/aster.rs "$src/src/shell/aster.rs"
-install -Dm644 -t "$src/src/shell/aster" compositor/src/{frame_reads,geometry,motion,mouse,performance,placement,pointer,protocol,recall,reopen,smoothing,tools}.rs
+install -Dm644 -t "$src/src/shell/aster" compositor/src/{frame_reads,geometry,motion,mouse,performance,placement,pointer,project_windows,protocol,recall,reopen,smoothing,tools}.rs
 install -Dm644 compositor/src/transition.rs "$src/src/shell/layout/transition.rs"
 install -Dm644 -t "$src/src/shell/element" compositor/src/{wobble,glass_test}.rs
+
+install -Dm644 -t "$src/cosmic-comp-config/src/output" compositor/src/{picture,icc}.rs
+install -Dm644 -t "$src/resources/protocols" compositor/src/{aster-output-management,aster-project-windows}-v1.xml
+install -Dm644 compositor/src/output_protocol.rs "$src/src/wayland/protocols/output_configuration/picture.rs"
+install -Dm644 compositor/src/atomic_picture.rs "$src/vendor/smithay/src/backend/drm/surface/atomic/aster.rs"
+install -Dm644 -t "$src/src/backend/render" compositor/src/{output_transform.rs,picture.frag,input_color.rs,input_color.frag,picture_test.rs}
+install -Dm644 compositor/src/kms_picture.rs "$src/src/backend/kms/picture.rs"
+install -Dm644 compositor/src/connector_change.rs "$src/src/backend/kms/connector_change.rs"
+install -Dm644 -t "$src/src/wayland/protocols" compositor/src/{tearing,color_management,color_params}.rs
 
 # Development RPMs carry linker names, e.g. libgbm.so -> libgbm.so.1.
 # Resolve the versioned library from the read-only Fedora runtime mount.
