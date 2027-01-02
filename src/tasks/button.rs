@@ -35,7 +35,7 @@ impl Tasks {
 
     fn activate_window(&self, id: u32) {
         // Ignore an expired menu without dismissing an unrelated tool.
-        if self.live.borrow().iter().any(|w| w.id == id) {
+        if self.live.borrow().iter().any(|w| w.id == id) && self.reveal_window(id) {
             self.yield_to_application();
             self.windows.activate(id);
         }
@@ -57,6 +57,7 @@ struct Target {
 pub(super) struct Tile {
     pub cell: gtk::Overlay,
     pub(super) button: gtk::Button,
+    pub(super) wave: crate::panel::wave::Icon,
     label: Option<gtk::Label>,
     indicator: Option<gtk::Box>,
     target: Rc<Target>,
@@ -134,6 +135,7 @@ impl Tile {
         };
         icon.set_pixel_size(style.icon_size);
         icon.set_size_request(style.slot(), style.slot());
+        let wave = crate::panel::wave::Icon::new(&icon);
         content.add(&icon);
         if style.zoom {
             button.connect_enter_notify_event(
@@ -222,6 +224,7 @@ impl Tile {
         let tile = Self {
             cell,
             button,
+            wave,
             label,
             indicator,
             target,
@@ -313,7 +316,9 @@ impl Target {
         };
         match self.windows.as_slice() {
             [] if self.installed || self.is_lumen() => self.launch(button),
-            [id] if strip.application_obscured() => strip.activate_window(*id),
+            [id] if strip.application_obscured() || strip.other_project(*id).is_some() => {
+                strip.activate_window(*id)
+            }
             [id] => strip.windows.toggle(*id),
             _ => self.context(button),
         }
@@ -504,7 +509,9 @@ impl Target {
             );
             close.style_context().add_class("task-close");
             close.connect_clicked(clone!(@weak strip, @weak menu => move |button| {
-                if actions::dismiss(&menu, button) { strip.windows.close(id); }
+                if actions::dismiss(&menu, button) && strip.reveal_window(id) {
+                    strip.windows.close(id);
+                }
             }));
             row.add(&close);
             list.add(&row);
