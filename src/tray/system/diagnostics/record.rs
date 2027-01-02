@@ -36,7 +36,7 @@ pub(super) enum State {
 
 #[derive(Default)]
 pub(super) struct Recorder {
-    state: RefCell<State>,
+    pub(super) state: RefCell<State>,
     views: RefCell<Vec<Weak<Page>>>,
 }
 
