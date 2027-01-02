@@ -5,6 +5,7 @@
 //! KIO performs restores. Lumen and the tray both display the home bin.
 //! Previewing a directory never requires walking its deleted contents.
 
+use super::empty::{trusted, Storage};
 use std::{
     cmp::Reverse,
     collections::BinaryHeap,
@@ -70,23 +71,22 @@ pub(super) fn info_name(id: &OsStr) -> OsString {
     name
 }
 
-fn info_path(root: &Path, id: &OsStr) -> PathBuf {
-    root.join("info").join(info_name(id))
-}
-
 /// Query just one directory entry for the always-visible icon.
 pub fn has_items(root: &Path) -> bool {
-    fs::read_dir(root.join("files"))
+    let Ok(Some(storage)) = Storage::for_preview(root) else {
+        return false;
+    };
+    fs::read_dir(storage.files_path())
         .ok()
         .and_then(|mut it| it.next())
         .is_some()
 }
 
 pub fn snapshot(root: &Path) -> io::Result<Snapshot> {
-    let files = match fs::read_dir(root.join("files")) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Snapshot::default()),
-        result => result?,
+    let Some(storage) = Storage::for_preview(root)? else {
+        return Ok(Snapshot::default());
     };
+    let files = fs::read_dir(storage.files_path())?;
     let mut result = Snapshot::default();
     // Keep only the newest metadata records. File modification times would
     // describe the last edit, not the move to Trash. Never recurse into a
@@ -96,8 +96,10 @@ pub fn snapshot(root: &Path) -> io::Result<Snapshot> {
         let file = entry?;
         result.total += 1;
         let id = file.file_name();
-        let created = fs::symlink_metadata(info_path(root, &id))
-            .and_then(|m| m.modified())
+        let created = storage
+            .info_path(&id)
+            .and_then(|p| fs::symlink_metadata(p).ok())
+            .and_then(|m| m.modified().ok())
             .unwrap_or(SystemTime::UNIX_EPOCH);
         latest.push(Reverse((created, id)));
         if latest.len() > PREVIEW_ITEMS {
@@ -107,7 +109,7 @@ pub fn snapshot(root: &Path) -> io::Result<Snapshot> {
     for Reverse((_, id)) in latest.into_sorted_vec() {
         // Non-UTF-8 names still contribute to the count. Defer them to the
         // file manager instead of constructing a lossy restore identifier.
-        if let Some(item) = id.to_str().and_then(|id| Entry::read(root, id)) {
+        if let Some(item) = id.to_str().and_then(|id| Entry::pinned(&storage, id)) {
             result.items.push(item);
         }
     }
@@ -119,24 +121,46 @@ pub fn snapshot(root: &Path) -> io::Result<Snapshot> {
 fn original_path(path: &Path) -> Option<PathBuf> {
     let file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)
         .ok()?;
-    if !file.metadata().ok()?.is_file() {
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || !trusted(&meta) || meta.nlink() != 1 || meta.len() > INFO_LIMIT {
         return None;
     }
     let mut info = String::new();
     file.take(INFO_LIMIT + 1).read_to_string(&mut info).ok()?;
-    if info.len() as u64 > INFO_LIMIT || info.contains('\0') {
+    if info.len() as u64 != meta.len() || info.contains('\0') {
         return None;
     }
     let mut lines = info.lines();
     if lines.next()? != "[Trash Info]" {
         return None;
     }
-    let mut paths = lines.filter_map(|line| line.strip_prefix("Path="));
-    let encoded = paths.next()?;
-    if paths.next().is_some() || !encoded.starts_with('/') || encoded.starts_with("//") {
+    // KDE reads a configuration key in the Trash Info group. Avoid
+    // presenting a different destination from a localized, escaped or
+    // whitespace-adjusted variant of the same key.
+    let mut destination = None;
+    for line in lines {
+        if let Some(value) = line.strip_prefix("Path=") {
+            if destination.replace(value).is_some() {
+                return None;
+            }
+        } else {
+            let key = line.split('=').next()?.trim();
+            if key.starts_with('[') || key.contains('\\') || key.split('[').next()?.trim() == "Path"
+            {
+                return None;
+            }
+        }
+    }
+    let encoded = destination?;
+    if !encoded.starts_with('/')
+        || encoded.starts_with("//")
+        || !encoded.is_ascii()
+        || encoded.contains('\\')
+        || encoded.trim_end() != encoded
+    {
         return None;
     }
     let (path, host) = glib::filename_from_uri(&format!("file://{encoded}")).ok()?;
@@ -153,12 +177,19 @@ fn original_path(path: &Path) -> Option<PathBuf> {
 
 impl Entry {
     pub(crate) fn read(root: &Path, id: &str) -> Option<Self> {
+        let storage = Storage::for_preview(root).ok()??;
+        Self::pinned(&storage, id)
+    }
+
+    fn pinned(storage: &Storage, id: &str) -> Option<Self> {
         // Never accept a path here. It must be one exact filename from files/.
         if Path::new(id).file_name()? != id {
             return None;
         }
-        let metadata = fs::symlink_metadata(root.join("files").join(id)).ok()?;
-        let original = original_path(&info_path(root, id.as_ref()));
+        let metadata = fs::symlink_metadata(storage.files_path().join(id)).ok()?;
+        let original = storage
+            .info_path(id.as_ref())
+            .and_then(|p| original_path(&p));
         let name = original
             .as_ref()
             .and_then(|path| path.file_name()?.to_str())
@@ -204,7 +235,7 @@ mod tests {
         fs::create_dir_all(root.join("files")).unwrap();
         fs::create_dir_all(root.join("info")).unwrap();
         fs::write(root.join("files").join(id), "fixture").unwrap();
-        let path = info_path(root, id.as_ref());
+        let path = root.join("info").join(info_name(id.as_ref()));
         let info = format!(
             "[Trash Info]\nPath={}/my%20note.md\nDeletionDate=2026-12-25T12:34:56\n",
             root.display()
@@ -254,6 +285,12 @@ mod tests {
             "Path=relative",
             "Path=/a/../b",
             "Path=/abc\nPath=/def",
+            "Path=/abc\nPath =/def",
+            "Path=/abc\nPath[en]=/def",
+            "Path=/abc\nPath[$e]=/def",
+            "[Other]\nPath=/abc",
+            "Path=/a\\sb",
+            "Path=/abc ",
             "Path=//host/path",
             "Path=/x%00y",
         ] {
@@ -264,6 +301,30 @@ mod tests {
         symlink(root.join("files/demo"), &info).unwrap();
         assert!(original_path(&info).is_none());
         assert!(Entry::read(root, "../demo").is_none());
+    }
+
+    #[test]
+    fn percent_encoded_text_works_but_shared_restore_metadata_does_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let info = make_entry(root, "test");
+        fs::write(
+            &info,
+            "[Trash Info]\nPath=/tmp/caf%C3%A9%20notes\nX-Tag=example\n",
+        )
+        .unwrap();
+        assert_eq!(
+            original_path(&info).as_deref(),
+            Some(Path::new("/tmp/café notes"))
+        );
+        let alias = root.join("alias");
+        fs::hard_link(&info, &alias).unwrap();
+        assert!(original_path(&info).is_none());
+        fs::remove_file(alias).unwrap();
+        fs::set_permissions(&info, fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(original_path(&info).is_none());
+        assert!(Entry::read(root, "test").unwrap().original.is_none());
     }
 
     #[test]
