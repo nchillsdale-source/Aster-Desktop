@@ -79,9 +79,9 @@ fn answer(text: &str) -> Result<String, String> {
         || response["is_error"] != false
         || (!response["num_turns"].is_null() && response["num_turns"] != 1)
         || (!response["stop_reason"].is_null() && response["stop_reason"] != "end_turn")
-        || response["permission_denials"]
-            .as_array()
-            .is_some_and(|a| !a.is_empty())
+        || response
+            .get("permission_denials")
+            .is_some_and(|d| d.as_array().is_none_or(|a| !a.is_empty()))
     {
         return Err("Claude Code did not complete a single text-only turn.".into());
     }
@@ -103,6 +103,7 @@ fn only_a_successful_single_turn_can_be_displayed() {
         ("stop_reason", json!("max_tokens")),
         ("num_turns", json!(2)),
         ("permission_denials", json!([{}])),
+        ("permission_denials", json!({"tool":"unexpected"})),
         ("result", json!({"text":"uncertain"})),
     ] {
         let mut bad = ok.clone();
