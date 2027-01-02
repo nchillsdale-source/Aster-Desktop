@@ -4,14 +4,17 @@ mod files;
 mod picker;
 mod recovery;
 mod schema;
+mod selection;
 #[cfg(test)]
 mod tests;
+pub(crate) mod timeline;
 
 use crate::{config, locale::tr, ui};
 use glib::clone;
 use gtk::prelude::*;
 use recovery::Plan;
 use schema::{Group, Snapshot, GROUPS};
+use selection::Selection;
 use std::{cell::Cell, rc::Rc};
 
 type Result<T> = std::result::Result<T, String>;
@@ -169,9 +172,10 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
     }
     if let Ok(plan) = &plan {
         if let Some(previous) = plan.undo.clone().filter(|_| plan.pending.is_none()) {
+            let only = plan.undo_fields.clone();
             let undo = action("Review Undo", "undo", false);
             undo.connect_clicked(
-                clone!(@weak root=>move |b|if b.is_mapped(){review(&root,previous.clone(),true)}),
+                clone!(@weak root=>move |b|if b.is_mapped(){review(&root,previous.clone(),true,only.clone())}),
             );
             nav.pack_end(&undo, false, false, 0);
         }
@@ -193,6 +197,15 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
         }
         Ok(plan) if plan.pending.is_some() => {
             let pending = plan.pending.unwrap();
+            let explanation = if plan.pending_fields.is_empty() {
+                tr("Reopen this profile to apply these groups.").to_owned()
+            } else {
+                format!(
+                    "{} · {}",
+                    timeline::count(plan.pending_fields.0.len()),
+                    tr("Reopen this profile to apply only the selected settings.")
+                )
+            };
             let note = ui::hbox(10);
             note.style_context().add_class("pref-group");
             let groups = pending
@@ -206,7 +219,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
                     "{} · {}\n{groups}\n{}",
                     tr("Restore scheduled"),
                     stamp(&pending),
-                    tr("Reopen this profile to apply these groups.")
+                    explanation
                 ),
                 "pref-value",
             );
@@ -286,7 +299,7 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
                     status.style_context().add_class("accent");
                     status.set_text(&format!("{} · {}", tr("Backup saved"), stamp(&snapshot)));
                 }
-                Ok(snapshot)=>review(&root,snapshot,false),
+                Ok(snapshot)=>review(&root,snapshot,false, Selection::default()),
                 Err(e)=>error(&status,&e),
             }
         }));
@@ -297,15 +310,22 @@ fn home(root: &gtk::Box, exporting: bool, message: &str) {
 /// Compare only the same allowlisted, typed values that can be restored.
 /// Unchecked groups still appear in the inspector for review. A launcher's
 /// private pins or a project's paths can never enter this comparison.
-fn compare(root: &std::path::Path, next: &Snapshot, group: Group) -> Result<Vec<String>> {
+fn compare(current: &Snapshot, next: &Snapshot, group: Group) -> Vec<String> {
+    if matches!(group, Group::Canvas | Group::Transfers | Group::Switching) {
+        // The current projection has exactly this group's documents. Use
+        // the same names, switcher choices and units as Desktop Time Machine.
+        return timeline::compare(current, next)
+            .into_iter()
+            .map(|change| format!("{}    {}", change.label(), change.values()))
+            .collect();
+    }
     let describe = |value: &serde_json::Value| match value {
-        serde_json::Value::Null => "Default".into(),
-        serde_json::Value::Bool(true) => "On".into(),
-        serde_json::Value::Bool(false) => "Off".into(),
+        serde_json::Value::Null => tr("Default").into(),
+        serde_json::Value::Bool(true) => tr("On").into(),
+        serde_json::Value::Bool(false) => tr("Off").into(),
         serde_json::Value::String(s) => s.replace('_', " "),
         _ => value.to_string(),
     };
-    let current = recovery::collect(root, &[group])?;
     let mut differences = Vec::new();
     for &file in group.files() {
         for (name, value) in &next.settings[file] {
@@ -372,10 +392,10 @@ fn compare(root: &std::path::Path, next: &Snapshot, group: Group) -> Result<Vec<
             }
         }
     }
-    Ok(differences)
+    differences
 }
 
-fn review(root: &gtk::Box, snapshot: Snapshot, undo: bool) {
+fn review(root: &gtk::Box, snapshot: Snapshot, undo: bool, only: Selection) {
     let content = form(root);
     let loading = ui::label(tr("Comparing saved preferences…"), "pref-help");
     content.add(&loading);
@@ -383,19 +403,34 @@ fn review(root: &gtk::Box, snapshot: Snapshot, undo: bool) {
     let profile = config::directory();
     // A tool-window backup spans several preference files. Read them off
     // the GTK thread. The real transaction preflights again under the lock.
-    glib::MainContext::default().spawn_local(clone!(@weak root, @weak content, @weak loading => async move {
-        let result = gio::spawn_blocking(move || {
-            let rows = snapshot.groups().into_iter().map(|group| compare(&profile, &snapshot, group)).collect::<Vec<_>>();
-            (snapshot, rows)
-        }).await;
-        if content.parent().is_none(){ return; }
-        let Ok((snapshot, comparisons)) = result else {
-            home(&root, false, "Could not compare the saved preferences.");
-            return;
-        };
-        content.remove(&loading);
-        review_ready(&root, &content, snapshot, comparisons, undo);
-    }));
+    glib::MainContext::default().spawn_local(
+        clone!(@weak root, @weak content, @weak loading => async move {
+            let result = gio::spawn_blocking(move || {
+                // A selective undo compares only the fields originally restored,
+                // even if other settings in that group have since changed.
+                let snapshot = if only.is_empty() { snapshot } else {
+                    let current = recovery::collect(&profile, &snapshot.groups()).ok()?;
+                    only.apply(&snapshot, &current).ok()?
+                };
+                let rows = snapshot.groups().into_iter().map(|group| {
+                    (group, recovery::collect(&profile, &[group]))
+                }).collect::<Vec<_>>();
+                Some((snapshot, rows, only))
+            }).await;
+            if content.parent().is_none(){ return; }
+            let Ok(Some((snapshot, rows, only))) = result else {
+                home(&root, false, "Could not compare the saved preferences.");
+                return;
+            };
+            // Locale preferences are thread-local. Format only the resulting
+            // typed, approved values here after the worker has finished all IO.
+            let comparisons = rows.into_iter().map(|(group, current)| {
+                current.map(|values| compare(&values, &snapshot, group))
+            }).collect();
+            content.remove(&loading);
+            review_ready(&root, &content, snapshot, comparisons, undo, only);
+        }),
+    );
 }
 
 fn inspect(content: &gtk::Box, title: &str, hint: &str, raw: &str) {
@@ -421,6 +456,7 @@ fn review_ready(
     snapshot: Snapshot,
     comparisons: Vec<Result<Vec<String>>>,
     undo: bool,
+    only: Selection,
 ) {
     let heading = ui::hbox(9);
     heading.add(&ui::icon("aster-restore", 19));
@@ -440,7 +476,11 @@ fn review_ready(
     heading.add(&ui::short(&stamp(&snapshot), "pref-value", 32));
     content.add(&heading);
     content.add(&ui::paragraph(
-        tr("Selected groups replace their saved settings on the next start. Unset options return to defaults. Aster keeps one undo point."),
+        tr(if only.is_empty() {
+            "Selected groups replace their saved settings on the next start. Unset options return to defaults. Aster keeps one undo point."
+        } else {
+            "Undo changes only the settings restored by Desktop Time Machine in the selected groups."
+        }),
         "pref-help",
     ));
     let confirm = action(
@@ -487,7 +527,14 @@ fn review_ready(
     content.add(&row);
     confirm.connect_clicked(clone!(@weak root,@weak status=>move |b|{
         if !b.is_mapped()||!b.is_sensitive(){return}
-        match snapshot.selected(&selected()).and_then(|next|Plan::queue(&config::directory(),next)){
+        match snapshot.selected(&selected()).and_then(|next| {
+            if only.is_empty() { Plan::queue(&config::directory(), next) }
+            else {
+                let limited = only.for_snapshot(&next);
+                if limited.is_empty() { return Err(tr("Select a setting to restore.").into()); }
+                Plan::queue_selection(&config::directory(), next, limited)
+            }
+        }){
             Ok(())=>home(&root,false,""),
             Err(e)=>error(&status,&e),
         }
