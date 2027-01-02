@@ -72,7 +72,7 @@ pub(super) enum Change {
 type Reply<T> = Result<T, &'static str>;
 
 fn load(path: &Path) -> Reply<Vec<Saved>> {
-    let entries: Vec<Saved> = match config::read_limited(path, MAX_BYTES) {
+    let entries: Vec<Saved> = match config::read_private_limited(path, MAX_BYTES) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
         Err(_) => return Err(INVALID),
@@ -329,7 +329,7 @@ mod tests {
             br#"[{"name":"Missing data"}]"#,
             br#"[{"name":"Unknown","conditions":[],"newer":true}]"#,
         ] {
-            fs::write(&path, bytes).unwrap();
+            config::write_bytes(&path, bytes).unwrap();
             assert_eq!(add(), Err(INVALID));
             assert_eq!(fs::read(&path).unwrap(), bytes);
         }
@@ -345,9 +345,17 @@ mod tests {
         assert_eq!(add(), Err(INVALID));
         fs::remove_file(&path).unwrap();
         let other = root.join("untouched");
-        fs::write(&other, b"[]").unwrap();
+        config::write_bytes(&other, b"[]").unwrap();
         symlink(&other, &path).unwrap();
         assert_eq!(add(), Err(INVALID));
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&other, &path).unwrap();
+        assert_eq!(add(), Err(INVALID));
+        fs::remove_file(&path).unwrap();
+        config::write_bytes(&path, b"[]").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(add(), Err(INVALID));
+        assert_eq!(fs::read(&path).unwrap(), b"[]");
         assert_eq!(fs::read(&other).unwrap(), b"[]");
     }
 }
