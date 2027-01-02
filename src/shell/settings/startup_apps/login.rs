@@ -112,7 +112,8 @@ impl Shell {
             Ok(true) => {}
         }
         insights::after_login();
-        let Ok(choices) = Choices::read(&config::directory().join(model::FILE)) else {
+        let path = config::directory().join(model::FILE);
+        let Ok(choices) = Choices::read(&path) else {
             self.message(tr(
                 "Could not read startup apps. Check Startup Manager in Settings.",
             ));
@@ -140,9 +141,13 @@ impl Shell {
         glib::idle_add_local(
             glib::clone!(@weak self as shell => @default-return glib::ControlFlow::Break, move || {
                 let Some(choice) = enabled.next() else { return glib::ControlFlow::Break };
+                let Ok(allowed) = Choices::still_enabled(&path, &choice.desktop_id) else {
+                    shell.message(tr("Could not read startup apps. Check Startup Manager in Settings."));
+                    return glib::ControlFlow::Break;
+                };
                 let start = Instant::now();
-                let app = App::installed(&choice.desktop_id);
-                if !super::helpers::managed(&choice.desktop_id, app.as_ref()) {
+                let app = allowed.then(|| App::installed(&choice.desktop_id)).flatten();
+                if allowed && !super::helpers::managed(&choice.desktop_id, app.as_ref()) {
                     let kind = match app {
                         None => ResultKind::Unavailable,
                         Some(app) => match shell.launcher.launch_observed(&app, &shell.window.display(), &[], |pid, _, name| insights::launched(pid, name, false)) {
