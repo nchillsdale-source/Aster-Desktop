@@ -142,6 +142,27 @@ pub(crate) fn wrapped_scroll(view: &gtk::TextView) -> gtk::ScrolledWindow {
     scroll
 }
 
+/// Selecting text for removal in a private review must not expose it
+/// through middle-click paste. Attach once, before realizing the view.
+/// Explicit Copy and Cut still use the regular clipboard.
+pub(crate) fn private_selection(view: &gtk::TextView) {
+    view.connect_realize(|view| {
+        if let Some(buffer) = view.buffer() {
+            buffer.remove_selection_clipboard(&view.clipboard(&gdk::SELECTION_PRIMARY));
+        }
+    });
+    // Balance GTK's registration before the default unrealize handler,
+    // clearing any selection first so reattaching cannot publish it.
+    view.connect_unrealize(|view| {
+        if let Some(buffer) = view.buffer() {
+            if buffer.has_selection() {
+                buffer.place_cursor(&buffer.iter_at_offset(buffer.cursor_position()));
+            }
+            buffer.add_selection_clipboard(&view.clipboard(&gdk::SELECTION_PRIMARY));
+        }
+    });
+}
+
 /// Capture only the requested widget on the disposable Wayland seat.
 #[cfg(test)]
 pub(crate) fn capture_widget(widget: &impl IsA<gtk::Widget>, name: &str) {
@@ -151,9 +172,34 @@ pub(crate) fn capture_widget(widget: &impl IsA<gtk::Widget>, name: &str) {
     );
     let mode = std::env::var("ASTER_TEST_COMPOSITOR").unwrap();
     let path = format!("/case/results/{mode}-{name}.png");
+    // Popovers may use a paused frame clock when Wayland has already
+    // drawn their last frame. Their tests wait for the menu to open and
+    // check its allocation before capture. A new tick isn't guaranteed.
+    if widget.is::<gtk::Popover>() {
+        assert!(widget.is_mapped(), "unmapped popover {name}");
+    } else {
+        // A mapped dialog can still have a queued allocation. Wait for
+        // GTK to lay it out and paint it before drawing the surface.
+        let clock = widget.frame_clock().expect("a realized test widget");
+        let painted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let done = painted.clone();
+        let signal = clock.connect_after_paint(move |_| done.set(true));
+        widget.queue_draw();
+        let timeout = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !painted.get() && std::time::Instant::now() < timeout {
+            gtk::main_iteration_do(false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        clock.disconnect(signal);
+        assert!(painted.get(), "{name} did not reach the paint phase");
+    }
+
     let (w, h) = (widget.allocated_width(), widget.allocated_height());
     let image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
     widget.draw(&cairo::Context::new(&image).unwrap());
+    image
+        .with_data(|data| assert!(data.iter().any(|b| *b != 0), "empty capture of {name}"))
+        .unwrap();
     image
         .write_to_png(&mut std::fs::File::create(&path).unwrap())
         .unwrap();
