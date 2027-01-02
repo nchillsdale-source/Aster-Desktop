@@ -2,7 +2,7 @@
 //! names and scaling. Built-ins are immutable. Only a named copy is saved.
 mod editor;
 
-use super::{protocol::*, service::Endpoint, tr};
+use super::{protocol::*, service::Endpoint, tr, Scope, Shell};
 use crate::config;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -72,23 +72,38 @@ thread_local! {
 }
 
 impl Profiles {
-    pub(super) fn load() -> Self {
-        let data: Self = config::load(FILE);
-        if data.active >= data.count()
-            || data.custom.len() > CUSTOM_LIMIT
-            || data.custom.iter().enumerate().any(|(i, c)| {
+    /// Keep existing profiles useful across the upgrade. A project follows
+    /// Home until an explicit edit or cycle saves a private copy. Merely
+    /// opening Settings or switching projects never creates a copy.
+    pub(super) fn load_for(project: u64) -> Self {
+        Self::read(project).0
+    }
+
+    fn read(project: u64) -> (Self, bool) {
+        if project != 0 {
+            if let Some(own) = config::load_for::<Option<Self>>(project, FILE) {
+                return (own.validated(), false);
+            }
+        }
+        (config::load::<Self>(FILE).validated(), project != 0)
+    }
+
+    fn validated(self) -> Self {
+        if self.active >= self.count()
+            || self.custom.len() > CUSTOM_LIMIT
+            || self.custom.iter().enumerate().any(|(i, c)| {
                 !valid_id(&c.name)
                     || c.name.chars().count() > 40
                     || c.regions.is_empty()
                     || !valid_zones(&c.regions)
-                    || data.custom[..i]
+                    || self.custom[..i]
                         .iter()
                         .any(|p| p.name.eq_ignore_ascii_case(&c.name))
             })
         {
             return Self::default();
         }
-        data
+        self
     }
 
     fn count(&self) -> usize {
@@ -141,8 +156,11 @@ impl Profiles {
         Ok(())
     }
 
-    fn persist(&self) -> Result<(), &'static str> {
-        config::save(FILE, self)
+    fn persist(&self, scope: &Scope) -> Result<(), &'static str> {
+        if !scope.current() {
+            return Err("The workspace changed. Open Snap Zones again.");
+        }
+        config::save_for(scope.project, FILE, self)
             .map_err(|_| "Could not save this choice. Check that your profile is writable.")?;
         CHANGES.with(|listeners| listeners.notify());
         if let Some(endpoint) = Endpoint::current() {
@@ -163,7 +181,7 @@ impl Profiles {
         });
         endpoint.request(Request::Manage(Tool::Zones(zones)), move |reply| {
             if !matches!(reply, Reply::Configured) && REVISION.with(|n| n.get()) == revision {
-                if let Some(editor) = EDITOR.with_borrow(|e| e.upgrade()) {
+                if let Some(editor) = active_editor() {
                     editor.message("Layout saved. Aster could not apply it to this session.");
                 }
             }
@@ -171,20 +189,25 @@ impl Profiles {
     }
 }
 
-pub(super) fn cycle() -> Result<String, &'static str> {
-    let mut prefs = Profiles::load();
+fn active_editor() -> Option<std::rc::Rc<editor::Editor>> {
+    EDITOR.with_borrow(|e| e.upgrade().filter(|editor| editor.scope.current()))
+}
+
+pub(super) fn cycle(shell: &std::rc::Rc<Shell>) -> Result<String, &'static str> {
+    let scope = Scope::new(shell);
+    let mut prefs = Profiles::load_for(scope.project);
     if !prefs.enabled {
         return Err("Enable Custom Snap Zones in Settings first.");
     }
-    let editor = EDITOR.with_borrow(|e| e.upgrade());
+    let editor = active_editor();
     if editor.as_ref().is_some_and(|e| e.editing()) {
         return Err("Save or reset the current zones first.");
     }
     prefs.active = (prefs.active + 1) % prefs.count();
-    prefs.persist()?;
+    prefs.persist(&scope)?;
     let name = prefs.name(prefs.active).to_owned();
     if let Some(editor) = editor {
-        editor.open(prefs);
+        editor.open(prefs, false);
     }
     Ok(name)
 }
@@ -192,6 +215,25 @@ pub(super) fn cycle() -> Result<String, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupt_project_selection_or_custom_zones_use_safe_defaults() {
+        let invalid = Profiles {
+            active: usize::MAX,
+            ..Profiles::default()
+        };
+        assert_eq!(invalid.validated(), Profiles::default());
+        let malformed = Profiles {
+            active: PRESETS.len(),
+            custom: vec![Custom {
+                name: "Bad".into(),
+                regions: vec![[0, 0, 0, UNIT]],
+            }],
+            ..Profiles::default()
+        };
+        assert_eq!(malformed.validated(), Profiles::default());
+    }
+
     #[test]
     fn zones_reject_unsafe_bounds_duplicates_and_ambiguous_names() {
         for (_, regions) in PRESETS {
