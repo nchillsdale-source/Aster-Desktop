@@ -18,11 +18,11 @@ pub(super) fn excerpt(text: &str) -> String {
     if start > 0 {
         output.push_str("…\n");
     }
-    output.extend(text[start..].chars().filter(|c| {
-        matches!(c, '\n' | '\t')
-            || (!c.is_control()
-                && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-    }));
+    output.extend(
+        text[start..]
+            .chars()
+            .filter(|&c| crate::support::visible(c)),
+    );
     output
 }
 
@@ -99,5 +99,9 @@ mod tests {
         assert!(result.starts_with("…\n"));
         assert!(result.ends_with(": failed\n\tfile.rs:23"));
         assert_eq!(excerpt("  test\u{0}\t1\n"), "  test\t1");
+        assert_eq!(
+            excerpt("α\u{200b}\u{00ad}β 👩\u{200d}💻"),
+            "αβ 👩\u{200d}💻"
+        );
     }
 }
