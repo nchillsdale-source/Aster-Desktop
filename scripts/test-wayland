@@ -2,6 +2,7 @@
 # Compile on the host. Run only the test executable and a test-only keyboard
 # fixture on a private Wayland display, with a fresh home, D-Bus and network.
 set -euo pipefail
+unset CDPATH CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
 cd -- "$(dirname -- "$0")/.."
 usage='Usage: scripts/test-wayland [--gpu [--gles] | --probe-gl] [--nested] [release | startup | lumen-release | performance | performance-motion | repaint | repaint-motion | windows | notifications | tour | project-tour | test-filter]'
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
@@ -135,6 +136,11 @@ if [[ ${1:-} == notifications ]]; then
         exit 1
     }
     mounts+=(--ro-bind "$PWD/tests/wayland/notifications.py" /case/bin/notifications.py)
+fi
+if [[ ${1:-} == release ]]; then
+    for tool in awk getconf pgrep; do
+        command -v "$tool" >/dev/null || { echo "Missing release test dependency: $tool" >&2; exit 1; }
+    done
 fi
 if [[ ${1:-} == lumen-release ]]; then
     for tool in python3 wl-paste gdbus gio; do
