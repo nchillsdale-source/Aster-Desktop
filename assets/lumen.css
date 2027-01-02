@@ -1,7 +1,16 @@
 /* Loaded only in Lumen. File and place icons come from the embedded SVG
  * collection. GTK still supplies theme-aware controls for the toolbar. */
+/* Theme Studio can change these surfaces without overriding the native
+ * hover, selection, keyboard focus or drag styles below. */
+@define-color lumen_canvas #161922;
+@define-color lumen_gutter #191d26;
+@define-color lumen_grip #737d92;
+@define-color lumen_header #1a1e27;
+@define-color lumen_tile #202530;
+@define-color lumen_gallery #10141d;
+.lumen-file-view { color: #b7bfce; }
 .lumen treeview.view, .lumen iconview.view {
-    background-color: #161922;
+    background-color: @lumen_canvas;
     color: #e8eaf1;
 }
 /* Inset the whole strip vertically. The two buttons can still fill the
@@ -52,7 +61,7 @@
     min-width: 11px;
     padding: 0;
     border: none;
-    background: linear-gradient(to right, #191d26 5px, #737d92 5px, #737d92 6px, #191d26 6px);
+    background: linear-gradient(to right, @lumen_gutter 5px, @lumen_grip 5px, @lumen_grip 6px, @lumen_gutter 6px);
 }
 #lumen-divider > separator:hover, #lumen-divider > separator:active,
 #lumen-divider:focus > separator, #lumen-divider > separator:focus,
@@ -62,7 +71,7 @@
 }
 .lumen treeview.view { -GtkTreeView-horizontal-separator: 5; -GtkTreeView-vertical-separator: 2; font-size: 13px; }
 .lumen treeview.view header button {
-    background: #1a1e27;
+    background: @lumen_header;
     color: #aeb7c9;
     border-radius: 0;
     font-size: 12px;
@@ -135,15 +144,15 @@ popover.lumen-popover { background-color: #1d222e; border-color: #454e60; }
 .lumen-menu button.app-action:focus { outline: 2px solid #ffbf9e; outline-offset: -2px; }
 .lumen-menu button.lumen-destructive .app-action-label { color: #ffb5af; }
 .lumen-menu button.lumen-destructive:hover { background-color: #4d303a; }
-.lumen-menu #lumen-show-thumbnails {
-    min-height: 33px;
+.lumen-menu checkbutton {
+    min-height: 44px;
     padding: 0 12px;
     font-size: 13px;
     border-radius: 7px;
 }
-.lumen-menu #lumen-show-thumbnails:hover { background-color: rgba(255,255,255,.09); }
-.lumen-menu #lumen-show-thumbnails:focus { outline: 2px solid #ffbf9e; outline-offset: -2px; }
-.lumen-menu #lumen-show-thumbnails check {
+.lumen-menu checkbutton:hover { background-color: rgba(255,255,255,.09); }
+.lumen-menu checkbutton:focus { outline: 2px solid #ffbf9e; outline-offset: -2px; }
+.lumen-menu checkbutton check {
     min-width: 15px;
     min-height: 15px;
     margin-right: 7px;
@@ -152,7 +161,7 @@ popover.lumen-popover { background-color: #1d222e; border-color: #454e60; }
     background: #161c28;
     box-shadow: none;
 }
-.lumen-menu #lumen-show-thumbnails check:checked {
+.lumen-menu checkbutton check:checked {
     border-color: #ffb38b;
     background: #ffb38b;
     color: #281b17;
@@ -163,9 +172,9 @@ popover.lumen-popover { background-color: #1d222e; border-color: #454e60; }
 
 /* Cards stay quieter than selected items and keep the native cell's full
  * hit area. Compact mode and the original grid retain their plain ground. */
-.lumen iconview.tiles.cell:not(:selected):not(:hover) { background-color: #202530; }
+.lumen iconview.tiles.cell:not(:selected):not(:hover) { background-color: @lumen_tile; }
 .lumen iconview.gallery.cell:not(:selected):not(:hover) {
-    background-color: #10141d;
+    background-color: @lumen_gallery;
     box-shadow: inset 0 0 0 1px #303745;
 }
 .lumen iconview.gallery.cell { border-radius: 6px; }
