@@ -24,6 +24,7 @@ To resume a project, open [Session Handoff](workspaces.md#session-handoff) in th
 
 ## Troubleshoot an error
 
+For a private explanation of system readings or selected logs, try [Troubleshoot with Assistant](troubleshooting.md). For a reproducible issue, press **Ctrl+Alt+B** to [prepare a report](bug-report.md). **Draft for Codex** puts the reviewed text alone in a new Debugger draft, up to 8 KiB. It requires External AI and does not overwrite a task or attach the screenshot. Review the client, permissions and exact request before sending.
 You can bring an error from a browser, an editor, a system dialog or any other app that lets you copy text. Enable **Local AI** in this workspace and finish or clear any existing task draft first. No file permission is needed.
 
 1. Copy the error. In an Aster login or nested desktop, press **Ctrl+Alt+J** while working in an app inside that desktop. From an app outside Aster, focus the Aster preview first or run `./run --troubleshoot` from the source directory for the regular preview.
@@ -94,7 +95,7 @@ Turning off either option clears its existing data. Clearing history leaves undo
 
 ## Privacy and history
 
-An Ollama task sends the reviewed copy and [built-in guide](aster-guide.md) with desktop mode, workspace type and permission flags to `127.0.0.1:11434`. Press **F1 → AI Instructions** to inspect the local instructions and [available buttons](usage.md#suggested-desktop-buttons). Aster adds no other task, chat, terminal buffer or handoff note. **Any error text in the prompt goes with the task.** Check the service’s routing and logging before sharing private code.
+An Ollama task sends the reviewed copy and the [quick reference](assistant-reference.md) at 8K or [full guide](aster-guide.md) at other sizes, with desktop mode, workspace type and permission flags to `127.0.0.1:11434`. Press **F1 → AI Instructions** to inspect the local instructions and [available buttons](usage.md#suggested-desktop-buttons). Aster adds no other task, chat, terminal buffer or handoff note. **Any error text in the prompt goes with the task.** Check the service’s routing and logging before sharing private code.
 
 Click **Session Only** or **History saved locally** for [history settings](workspaces.md#access-and-history). Saved prompts include troubleshooting text. Raw attachments stay out of history, but replies can quote them. **Remove This Result** deletes one task record. Proposal tasks, action drafts, check output and undo data stay out of saved AI history. Applied edits remain in your project.
 
