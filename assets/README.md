@@ -68,7 +68,8 @@ scripts/test-wayland icon_
 | Theme Studio sample, swatches and controls | [Theme Studio](theme-studio.css) · [generated styles](../src/appearance/style.rs) |
 | Settings, hardware, displays and keyboard layouts | [settings](settings.css) · [devices](devices.css) · [displays](displays.css) · [layouts](layouts.css) |
 | Tasks, monitor history and gaming | [tasks and processes](task-manager.css) · [graphs](history.css) · [gaming](gaming.css) |
-| Screen Capture | [recording and screenshot controls](capture.css) |
+| Aster Studio | [recording and screenshot controls](capture.css) · [clip editor and export](clip-editor.css) |
+| Bug reports and local troubleshooting | [evidence review, privacy controls and focus](support.css) |
 | System monitor, screen sharing and backups | [system](system.css) · [portals](portals.css) · [backups](backups.css) |
 
 ## Compositor and login defaults
