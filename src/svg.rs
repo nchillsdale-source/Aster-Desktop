@@ -16,13 +16,20 @@ mod raster;
 mod scene;
 mod validate;
 
+pub(crate) use gpu::carousel as carousel_gpu;
 pub use gpu::probe_graphics;
 pub(crate) use gpu::software as software_renderer;
 pub use player::{canvas_size, forced_cairo, GraphicsStatus, Motion, Player};
 pub(crate) use raster::icon;
 use scene::{Scene, MAX_BYTES};
 use serde::{Deserialize, Serialize};
-use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, path::PathBuf, sync::Arc};
+use std::{
+    fs::{File, OpenOptions},
+    io::Read,
+    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 pub const AURORA: &str = include_str!("../assets/wallpapers/aurora.svg");
 pub const EMBERFALL: &str = include_str!("../assets/wallpapers/emberfall.svg");
@@ -108,6 +115,25 @@ enum Pixels {
     Layers(layers::Batch),
 }
 
+const REGULAR: &str = "Choose a regular SVG file of 2 MiB or less";
+
+fn open_import(path: &Path) -> Result<File, String> {
+    // A user-selected link may lead to a normal file on another drive.
+    // Inspect its target without opening a device, terminal or pipe, then
+    // read the same object even if the original path changes.
+    let failure = |e| format!("Cannot open this SVG. {e}");
+    let pinned = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(path)
+        .map_err(failure)?;
+    let meta = pinned.metadata().map_err(failure)?;
+    if !meta.is_file() || !(1..=MAX_BYTES as u64).contains(&meta.len()) {
+        return Err(REGULAR.into());
+    }
+    File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd())).map_err(failure)
+}
+
 pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepared, String> {
     let jobs = crate::landscape::workers::current();
     gio::spawn_blocking(move || {
@@ -116,7 +142,7 @@ pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepare
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES as u64)
             {
-                return Err("Choose a regular SVG file of 2 MiB or less".into());
+                return Err(REGULAR.into());
             }
             let mut text = String::new();
             file.take(MAX_BYTES as u64 + 1)
@@ -126,16 +152,7 @@ pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepare
         };
         let (scene, original) = match input {
             Input::Bundled(xml) => (Scene::load(xml)?, None),
-            Input::File(path) => {
-                // Check the opened handle to avoid racing a filename change, and
-                // don't block the worker opening a pipe named like a wallpaper.
-                let file = OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NONBLOCK)
-                    .open(path)
-                    .map_err(|e| format!("Cannot open this SVG. {e}"))?;
-                from_file(file)?
-            }
+            Input::File(path) => from_file(open_import(&path)?)?,
             // Reopen only the private copy, inside its numeric project profile.
             Input::Saved(id, connector) => {
                 let file = crate::config::open_wallpaper(id, connector.as_deref())
@@ -169,4 +186,31 @@ pub async fn prepare(input: Input, size: (i32, i32), fit: Fit) -> Result<Prepare
     })
     .await
     .map_err(|_| "The SVG renderer stopped unexpectedly")?
+}
+
+#[test]
+fn svg_import_pins_regular_targets_and_rejects_special_files() {
+    use std::{
+        fs,
+        os::unix::{fs::symlink, net::UnixListener},
+    };
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("art.svg");
+    let alias = root.path().join("link.svg");
+    let socket = root.path().join("not-an-image.svg");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    assert_eq!(open_import(&socket).unwrap_err(), REGULAR);
+    assert_eq!(open_import(root.path()).unwrap_err(), REGULAR);
+    fs::write(&path, b"<svg/>").unwrap();
+    symlink(&path, &alias).unwrap();
+    let mut original = open_import(&alias).unwrap();
+    fs::rename(&path, root.path().join("saved.svg")).unwrap();
+    File::create(&path)
+        .unwrap()
+        .set_len(MAX_BYTES as u64 + 1)
+        .unwrap();
+    assert_eq!(open_import(&alias).unwrap_err(), REGULAR);
+    let mut text = String::new();
+    original.read_to_string(&mut text).unwrap();
+    assert_eq!(text, "<svg/>");
 }
