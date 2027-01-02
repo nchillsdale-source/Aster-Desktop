@@ -447,6 +447,7 @@ fn portal_controls() {
     allow.set_active(false);
     until("disable closes transport", || bus.disconnected());
     assert!(!button(&shell, "portal-shot").is_sensitive());
+    assert!(button(&shell, "studio-trim").is_sensitive());
     assert!(bus.session.print(|_| panic!("disabled")).is_err());
     allow.set_active(true);
     click(&shell, "portal-cast");
