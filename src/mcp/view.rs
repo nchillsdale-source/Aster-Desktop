@@ -167,17 +167,6 @@ pub(super) struct View {
     policy: RefCell<Weak<Policy>>,
 }
 
-/// Wayland keeps iconified toplevels mapped. A covered preview tool also
-/// shares its GtkWindow with the active editor. Check both kinds of focus
-/// before suppressing a reminder or moving keyboard focus.
-fn foreground(shell: &Shell, widget: &impl IsA<gtk::Widget>) -> bool {
-    shell.in_front(widget)
-        && widget
-            .toplevel()
-            .and_then(|top| top.downcast::<gtk::Window>().ok())
-            .is_some_and(|host| host.is_active())
-}
-
 impl Bridge {
     pub fn panel(self: &Rc<Self>) -> gtk::Widget {
         self.view_for(false)
@@ -219,7 +208,7 @@ impl Bridge {
         self.views.iter().any(|slot| {
             slot.root
                 .upgrade()
-                .is_some_and(|root| foreground(shell, &root))
+                .is_some_and(|root| shell.sensitive_action(&root))
         })
     }
 
@@ -332,7 +321,7 @@ impl Bridge {
                 a.set_description(tr("Allow only the action shown above."));
             }
             approve.connect_clicked(glib::clone!(@weak self as bridge, @weak shell => move |b| {
-                if shell.in_front(b) { bridge.resolve(token, true); }
+                if shell.sensitive_action(b) && !shell.presenting() { bridge.resolve(token, true); }
             }));
             // The old Disconnect position must never become Approve when
             // a new request arrives under the user's pointer.
@@ -343,7 +332,7 @@ impl Bridge {
             glib::idle_add_local_once(glib::clone!(@weak deny, @weak shell => move || {
                 // A different tool may have opened since this request
                 // arrived. Never redirect its keystrokes to this form.
-                if foreground(&shell, &deny) { deny.grab_focus(); }
+                if shell.sensitive_action(&deny) { deny.grab_focus(); }
             }));
             return;
         }
@@ -555,13 +544,19 @@ impl Policy {
                 if page.syncing.get() || !b.is_mapped() {return;}
                 // Reject late signals after disconnect, even from a control
                 // that was sensitive when GTK started animating its slider.
-                if !b.is_sensitive() || bridge.waiting()
-                    || !bridge.shell.upgrade().is_some_and(|shell| shell.in_front(b)) {
+                let value=b.is_active();
+                if bridge.waiting()
+                    || !bridge.shell.upgrade().is_some_and(|shell| {
+                        if value {
+                            shell.sensitive_action(b) && !shell.presenting()
+                        } else {
+                            b.is_sensitive() && shell.in_front(b)
+                        }
+                    }) {
                     page.sync(&bridge);
                     return;
                 }
                 bridge.notice.take();
-                let value=b.is_active();
                 if b==&page.enable {
                     if value {
                         if let Err(error)=bridge.enable() {
@@ -571,8 +566,8 @@ impl Policy {
                         bridge.disable();
                     }
                 } else if bridge.enabled() {
-                    if b==&page.names {bridge.share_names.set(value);}
-                    if b==&page.requests {bridge.controls.set(value);}
+                    if b==&page.names {bridge.set_grants(value,bridge.controls.get());}
+                    if b==&page.requests {bridge.set_grants(bridge.share_names.get(),value);}
                 }
                 bridge.sync_policies();
             }));
