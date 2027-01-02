@@ -244,6 +244,7 @@ impl Shell {
     /// Workspace changes and sign-out are the exceptions: private windows
     /// from the old project must never remain behind the new desktop.
     pub(super) fn dismiss_all_tools(&self) {
+        self.revoke_support();
         self.dismiss_background();
         self.close();
         self.clear_minimized();
