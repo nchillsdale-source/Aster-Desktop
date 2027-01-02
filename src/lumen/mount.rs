@@ -9,6 +9,19 @@ use std::{
     path::Path,
 };
 
+// A path on the machine can still name a network share, GVfs bridge or
+// automounter. Never probe one just because it has a local-looking address.
+pub(crate) fn local(kind: &str, source: &Path, root: &Path) -> bool {
+    match kind {
+        "overlay" => root == Path::new("/"),
+        "fuseblk" => source.starts_with("/dev"),
+        "ext2" | "ext3" | "ext4" | "xfs" | "btrfs" | "bcachefs" | "zfs" | "f2fs" | "vfat"
+        | "msdos" | "exfat" | "ntfs" | "ntfs3" | "hfs" | "hfsplus" | "udf" | "iso9660"
+        | "squashfs" | "erofs" | "jfs" | "reiserfs" => true,
+        _ => false,
+    }
+}
+
 pub(super) struct Boundary {
     device: u64,
     mount: Option<u64>,
@@ -31,6 +44,20 @@ impl Boundary {
 }
 
 pub(super) fn mount_id(path: &Path, flags: i32) -> io::Result<Option<u64>> {
+    read_id(path, flags, libc::STATX_MNT_ID)
+}
+
+/// A device name and a mount point can both be reused for a different
+/// removable disk. Prefer the ID that is unique for the duration of a boot.
+pub(crate) fn instance(path: &Path) -> Option<u64> {
+    let flags = libc::AT_SYMLINK_NOFOLLOW;
+    read_id(path, flags, libc::STATX_MNT_ID_UNIQUE)
+        .ok()
+        .flatten()
+        .or_else(|| mount_id(path, flags).ok().flatten())
+}
+
+fn read_id(path: &Path, flags: i32, mask: u32) -> io::Result<Option<u64>> {
     let name = CString::new(path.as_os_str().as_bytes())?;
     let mut stat = std::mem::MaybeUninit::<libc::statx>::zeroed();
     // SAFETY: statx receives one live NUL-terminated path and writable
@@ -40,7 +67,7 @@ pub(super) fn mount_id(path: &Path, flags: i32) -> io::Result<Option<u64>> {
             libc::AT_FDCWD,
             name.as_ptr(),
             flags | libc::AT_NO_AUTOMOUNT | libc::AT_STATX_DONT_SYNC,
-            libc::STATX_MNT_ID,
+            mask,
             stat.as_mut_ptr(),
         )
     };
@@ -55,7 +82,7 @@ pub(super) fn mount_id(path: &Path, flags: i32) -> io::Result<Option<u64>> {
     }
     // SAFETY: statx succeeded and the buffer started initialized to zeros.
     let stat = unsafe { stat.assume_init() };
-    Ok((stat.stx_mask & libc::STATX_MNT_ID != 0).then_some(stat.stx_mnt_id))
+    Ok((stat.stx_mask & mask != 0).then_some(stat.stx_mnt_id))
 }
 
 #[cfg(test)]
