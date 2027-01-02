@@ -2,6 +2,7 @@
 //! mapping of live window IDs belongs to the task strip and is never saved.
 //! A saved entry is an installed desktop ID plus an explicit folder option,
 //! never a command, an argument string or a snapshot of running programs.
+mod reopen;
 
 use super::Shell;
 use crate::{config, launcher::App, locale::tr, ui, workspaces::Project};
@@ -21,6 +22,9 @@ const FILE: &str = "project-apps";
 #[serde(default)]
 struct LaunchSet {
     apps: Vec<Shortcut>,
+    // Bound to the exact app, folder and desktop-entry details reviewed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -109,6 +113,10 @@ impl Shell {
         let saved = ui::vbox(5);
         list.add(&saved);
         page.add(&list);
+        let reopen = ui::preferences::group(tr("Reopen at Sign-In"));
+        let review = ui::vbox(7);
+        reopen.add(&review);
+        page.add(&reopen);
         let live = ui::preferences::group(tr("Open Windows"));
         let windows = ui::vbox(7);
         live.add(&windows);
@@ -126,10 +134,12 @@ impl Shell {
             matches,
             status,
             folder_notice,
+            review,
             windows,
             window_rows: RefCell::default(),
             launch,
         });
+        view.window_options(&live, &page);
         view.launch
             .connect_clicked(clone!(@weak view => move |button| {
                 if button.is_mapped() { view.launch(None); }
@@ -164,6 +174,7 @@ struct Apps {
     matches: gtk::Box,
     status: gtk::Label,
     folder_notice: gtk::Label,
+    review: gtk::Box,
     windows: gtk::Box,
     window_rows: RefCell<Vec<WindowRow>>,
     launch: gtk::Button,
@@ -244,6 +255,9 @@ impl Apps {
         let mut next = self.set.borrow().clone();
         update(&mut next);
         next.clean(self.project.root.is_some());
+        if self.set.borrow().apps != next.apps {
+            next.reopen = None;
+        }
         if config::save_for(self.project.id, FILE, &next).is_ok() {
             self.set.replace(next);
             self.notice("");
@@ -344,10 +358,7 @@ impl Apps {
             self.saved.add(&row);
         }
         let note = match sharing {
-            0 => {
-                tr("Send folder passes the project folder to an app only when you launch it here.")
-                    .to_owned()
-            }
+            0 => tr("Send Folder also applies when you approve reopening at sign-in.").to_owned(),
             1 => tr("1 app will receive this folder when launched here.").to_owned(),
             _ => format!(
                 "{sharing} {}",
@@ -368,6 +379,7 @@ impl Apps {
         self.shown.replace(available);
         self.saved.show_all();
         drop(set);
+        self.reopen_status();
         self.find();
     }
 
@@ -466,11 +478,12 @@ impl Apps {
                 continue;
             };
             if launch(
-                &shell.launcher,
+                &shell,
                 &app,
                 &shortcut,
                 &self.project,
                 &self.launch.display(),
+                false,
             )
             .is_ok()
             {
@@ -494,10 +507,83 @@ impl Apps {
         }
     }
 
+    fn window_options(self: &Rc<Self>, group: &gtk::Box, page: &gtk::Box) {
+        let Some(shell) = self.current() else { return };
+        let (hide, focus) = shell.taskbar().tasks().project_options();
+        let check = |key: &str, caption: &str, enabled: bool| {
+            let control = gtk::CheckButton::new();
+            control.set_widget_name(key);
+            control.set_height_request(32);
+            control.add(&ui::paragraph(caption, "pref-help"));
+            ui::accessible_name(&control, caption);
+            control.set_active(enabled);
+            control
+        };
+        let options = ui::vbox(4);
+        let hint = if shell.taskbar().windows().manages_projects() {
+            tr("These settings apply to all projects. Shared windows stay visible. Manually minimized windows stay minimized.")
+        } else {
+            tr("These settings take effect in a normal Aster session with project window support.")
+        };
+        options.add(&ui::paragraph(hint, "pref-help"));
+        let hiding = check(
+            "project-hide-others",
+            tr("Hide windows from other projects"),
+            hide,
+        );
+        let focusing = check(
+            "project-restore-focus",
+            tr("Return to the last focused window"),
+            focus,
+        );
+        for (control, first) in [(&hiding, true), (&focusing, false)] {
+            if let Some(a) = control.accessible() {
+                a.set_description(hint);
+            }
+            control.connect_toggled(clone!(@weak self as view => move |button| {
+                if !button.is_mapped() { return; }
+                let Some(shell) = view.current() else { return };
+                let tasks = shell.taskbar().tasks();
+                let (hide, focus) = tasks.project_options();
+                let desired = button.is_active();
+                if (if first { hide } else { focus }) == desired { return; }
+                if !tasks.set_project_options(if first { desired } else { hide }, if first { focus } else { desired }) {
+                    button.set_active(!desired);
+                    shell.message(tr("Could not save the project window settings."));
+                }
+            }));
+            options.add(control);
+        }
+        group.add(&options);
+        group.reorder_child(&options, 1);
+        ui::preferences::on_search(
+            page,
+            clone!(@weak self as view, @weak hiding, @weak focusing => move |query| {
+                let query = crate::launcher::fold(query);
+                if ["focus", "foco", "enfoque", "ventana activa"].iter().any(|word| query.contains(word)) {
+                    focusing.grab_focus();
+                } else if ["hide", "window", "assign", "shared", "ocultar", "ventana", "asignar", "compartir"]
+                    .iter().any(|word| query.contains(word))
+                {
+                    hiding.grab_focus();
+                } else if ["reopen", "sign", "startup", "reabrir", "iniciar"].iter().any(|word| query.contains(word)) {
+                    if !view.set.borrow().apps.is_empty() {
+                        view.focus_review();
+                    } else {
+                        view.query.grab_focus();
+                    }
+                }
+            }),
+        );
+    }
+
     fn live(self: &Rc<Self>) {
         let Some(shell) = self.current() else { return };
         let tasks = shell.taskbar().tasks();
-        let windows = tasks.project_windows();
+        let mut windows = tasks.project_windows();
+        if let Some(list) = &mut windows {
+            list.retain(|w| w.app_id != crate::SHELL_ID);
+        }
         let mut rows = self.window_rows.borrow_mut();
         if let Some(live) = windows.as_ref().filter(|live| {
             !live.is_empty()
@@ -525,7 +611,28 @@ impl Apps {
         clear(&self.windows);
         if let Some(windows) = windows {
             self.windows.add(&ui::paragraph(
-                tr("Assignments filter taskbar buttons for this session. Windows stay open and in place. Right-click a task to choose any workspace."), "pref-help"));
+                tr("Choose a workspace in Overview or by right-clicking a task. Dialogs, tabs and linked windows move together for this session."), "pref-help"));
+            if windows.iter().any(|window| window.project.is_some()) {
+                let release = ui::button(tr("Share All Windows"), "secondary");
+                release.set_widget_name("project-share-all");
+                release.set_halign(gtk::Align::Start);
+                let hint = tr(
+                    "Clear all window assignments until you assign windows again. Apps stay open.",
+                );
+                release.set_tooltip_text(Some(hint));
+                if let Some(a) = release.accessible() {
+                    a.set_description(hint);
+                }
+                release.connect_clicked(clone!(@weak self as view => move |button| {
+                    if !button.is_mapped() { return; }
+                    let Some(shell) = view.current() else { return };
+                    shell.taskbar().tasks().release_projects();
+                    if let Some(row) = view.window_rows.borrow().first() {
+                        row.assign.grab_focus();
+                    };
+                }));
+                self.windows.add(&release);
+            }
             if windows.is_empty() {
                 self.windows
                     .add(&ui::label(tr("No app windows on this desktop."), "muted"));
@@ -571,9 +678,7 @@ impl Apps {
                 );
                 assign.set_widget_name(&format!("project-window-assign-{id}"));
                 if let Some(a) = assign.accessible() {
-                    a.set_description(tr(
-                        "Only its taskbar assignment changes. The window stays open.",
-                    ));
+                    a.set_description(tr("Change this window’s workspace. The app stays open."));
                 }
                 assign.connect_clicked(clone!(@weak self as view => move |button| {
                     let Some(shell) = view.current() else { return };
@@ -608,22 +713,33 @@ impl Apps {
 /// Only a checked folder option can pass a path. GIO handles desktop file
 /// argument expansion and desktop activation, without invoking a shell.
 fn launch(
-    launcher: &crate::launcher::Launcher,
+    shell: &Rc<Shell>,
     app: &App,
     shortcut: &Shortcut,
     project: &Project,
     display: &gdk::Display,
+    automatic: bool,
 ) -> Result<(), ()> {
-    if !shortcut.folder {
-        return launcher.launch(app, display, &[]).map_err(|_| ());
-    }
-    if !supports_folder(app) {
-        return Err(());
-    }
-    let root = project.root.as_ref().ok_or(())?;
-    project.check_folder().map_err(|_| ())?;
-    launcher
-        .launch(app, display, &[gio::File::for_path(root)])
+    let folder = if shortcut.folder {
+        if !supports_folder(app) {
+            return Err(());
+        }
+        let root = project.root.as_ref().ok_or(())?;
+        project.check_folder().map_err(|_| ())?;
+        Some(gio::File::for_path(root))
+    } else {
+        None
+    };
+    let project_id = project.id;
+    shell.launcher
+        .launch_observed(app, display, folder.as_slice(), clone!(@weak shell => move |pid, _, name| {
+            if automatic {
+                crate::shell::settings::startup_apps::project_started(pid, name);
+            }
+            if pid > 1 && shell.workspaces.borrow().find(project_id).is_some_and(|p| !p.archived) {
+                shell.taskbar().windows().project_launched(pid, project_id);
+            }
+        }))
         .map_err(|_| ())
 }
 
