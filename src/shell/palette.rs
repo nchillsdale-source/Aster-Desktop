@@ -1,7 +1,6 @@
-//! The palette consumes local snapshots. Searching is a pure filter over
-//! cached application names, registered actions, settings, projects and live
-//! window titles. No shell command, file path expansion or model invocation
-//! is inferred from a search. Only the explicitly selected target can run.
+//! Commands and apps filter immediately. File names arrive separately from a
+//! cancellable local index. Typing never launches a command or a model.
+mod files;
 use super::*;
 use crate::launcher::{self, Apps};
 use crate::locale::tr;
@@ -13,16 +12,18 @@ enum Scope {
     All,
     Actions,
     Apps,
+    Files,
     Settings,
     Projects,
     Windows,
 }
 
 impl Scope {
-    const ALL: [(Self, &'static str); 6] = [
+    const ALL: [(Self, &'static str); 7] = [
         (Self::All, "All"),
         (Self::Actions, "Actions"),
         (Self::Apps, "Apps"),
+        (Self::Files, "Files"),
         (Self::Settings, "Settings"),
         (Self::Projects, "Projects"),
         (Self::Windows, "Windows"),
@@ -34,6 +35,7 @@ enum Target {
     Page(Page),
     Setting(&'static str),
     App(usize),
+    File(usize),
     Project(u64),
     Window(u32, Option<u64>),
     Files,
@@ -172,7 +174,7 @@ fn catalog(shell: &Shell) -> Vec<Item> {
         ),
         (
             "Quick Launcher",
-            "Super+A",
+            "Ctrl+Space",
             "find applications launch",
             "edit-find-symbolic",
             Target::Page(Page::Quick),
@@ -323,6 +325,7 @@ struct Palette {
     apps: Rc<Apps>,
     items: Vec<Item>,
     results: RefCell<Vec<Target>>,
+    files: files::Results,
     scope: Cell<Scope>,
     cursor: Cell<usize>,
     tabs: Vec<(Scope, gtk::Button)>,
@@ -344,7 +347,7 @@ impl Shell {
         self.palette_search.set(Some(&input));
         input.set_widget_name("palette-input");
         input.style_context().add_class("aster-search");
-        input.set_placeholder_text(Some(tr("Find a command, app, setting, project or window")));
+        input.set_placeholder_text(Some(tr("Find commands, apps, files, settings and more")));
         if let Some(a) = input.accessible() {
             a.set_name(tr("Command Palette"));
         }
@@ -355,7 +358,6 @@ impl Shell {
         close.connect_clicked(glib::clone!(@weak self as shell => move |_|shell.close()));
         header.add(&close);
         root.add(&header);
-        let filters = ui::hbox(4);
         let mut tabs = Vec::new();
         for (kind, name) in Scope::ALL {
             if kind == Scope::Windows && !self.nested {
@@ -363,14 +365,34 @@ impl Shell {
             }
             let button = ui::button(tr(name), "palette-filter");
             button.set_widget_name(&format!("palette-{}", name.to_lowercase()));
-            filters.add(&button);
+            if kind == Scope::Files {
+                button.set_tooltip_text(Some(tr("Search Files · Ctrl+F")));
+            }
             tabs.push((kind, button));
         }
-        root.add(&filters);
+        // Let long translations and larger text wrap at whole buttons.
+        let wrap = gtk::FlowBox::new();
+        wrap.set_selection_mode(gtk::SelectionMode::None);
+        wrap.set_min_children_per_line(3);
+        wrap.set_max_children_per_line(Scope::ALL.len() as u32);
+        wrap.set_column_spacing(4);
+        wrap.set_row_spacing(4);
+        wrap.set_halign(gtk::Align::Fill);
+        for (_, button) in &tabs {
+            wrap.add(button);
+            if let Some(child) = button.parent() {
+                child.set_can_focus(false);
+            }
+        }
+        root.add(&wrap);
         let rows = ui::vbox(3);
         rows.set_widget_name("palette-results");
         let results = ui::scroll(&rows);
         root.pack_start(&results, true, true, 0);
+        let pages = gtk::Stack::new();
+        pages.set_homogeneous(false);
+        pages.add_named(&root, "search");
+        let files = files::Results::new(&root, &pages);
         root.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let foot = ui::hbox(7);
         let count = ui::short("", "caption", 30);
@@ -394,6 +416,7 @@ impl Shell {
             apps: self.launcher.apps(),
             scope: Cell::new(Scope::All),
             results: RefCell::default(),
+            files,
             cursor: Cell::new(0),
             tabs,
             rows,
@@ -408,12 +431,13 @@ impl Shell {
         // The entry owns this single visit. Discard typed words, app snapshot
         // and private window titles as soon as the user dismisses the palette.
         input.connect_changed(move |_| palette.filter());
-        root.upcast()
+        pages.upcast()
     }
 }
 
 impl Palette {
     fn bind(self: &Rc<Self>, input: &gtk::Entry) {
+        self.bind_files(input);
         // Keyboard focus stays in the entry. GTK consequently cannot
         // auto-scroll the highlighted button after a resize or page jump.
         self.rows
@@ -434,6 +458,10 @@ impl Palette {
             let ctrl=mods == Mod::CONTROL_MASK;
             match event.keyval() {
                 key::Return | key::KP_Enter if ctrl => menu.draft(),
+                key::Return | key::KP_Enter if mods==Mod::SHIFT_MASK => menu.reveal_file(),
+                key::f if ctrl => menu.select_files(),
+                key::g if ctrl => menu.edit_filters(),
+                key::F5 if mods.is_empty() && matches!(menu.scope.get(),Scope::All|Scope::Files) => menu.refresh_files(),
                 key::Up if mods.is_empty() => menu.shift(-1),
                 key::Down if mods.is_empty() => menu.shift(1),
                 key::Page_Up if mods.is_empty() => menu.shift(-(PAGE as isize)),
@@ -492,7 +520,7 @@ impl Palette {
                     && text.split_whitespace().any(|word| {
                         !item.name.contains(word)
                             && !item.terms[item.summary_start..].contains(word)
-                            && !settings::keyword(&item.terms[..item.summary_start], word)
+                            && !settings::keyword(&item.terms[..item.summary_start], word, &text)
                     })
                 {
                     continue;
@@ -524,6 +552,7 @@ impl Palette {
         self.results
             .replace(buckets.into_iter().flatten().collect());
         self.cursor.set(0);
+        self.search_files(&text);
         self.render();
     }
 
@@ -579,6 +608,7 @@ impl Palette {
                 tr("↑ ↓  Move    Enter  Open")
             )
         });
+        self.file_selection();
         // The buttons keep their own accessible names for Tab navigation.
         // Arrow navigation needs the same context on the focused entry.
         if let Some(a) = self.entry.upgrade().and_then(|entry| entry.accessible()) {
@@ -611,7 +641,9 @@ impl Palette {
         self.next.set_sensitive(start + PAGE < count);
         if count == 0 {
             let hint = ui::paragraph(
-                if self.scope.get() == Scope::Windows {
+                if self.scope.get() == Scope::Files {
+                    self.files.empty_hint()
+                } else if self.scope.get() == Scope::Windows {
                     tr("No matching windows in the nested session.")
                 } else {
                     tr("No matches. Try another word or select All.")
@@ -622,7 +654,11 @@ impl Palette {
             self.rows.add(&hint);
         }
         for (offset, &target) in results.iter().skip(start).take(PAGE).enumerate() {
-            let (title, detail, icon) = if let Target::App(index) = target {
+            let file;
+            let (title, detail, icon) = if let Target::File(index) = target {
+                file = self.files.row(index);
+                (file.0.as_str(), file.1.as_str(), file.2)
+            } else if let Target::App(index) = target {
                 let app = &self.apps[index];
                 let image = app
                     .info
@@ -645,19 +681,42 @@ impl Palette {
             row.add(&icon);
             let name = ui::short(title, "palette-title", 36);
             name.set_single_line_mode(true);
-            row.pack_start(&name, true, true, 0);
+
             let info = ui::short(detail, "palette-detail", 25);
             info.set_single_line_mode(true);
-            row.add(&info);
+            if matches!(target, Target::File(_)) {
+                let labels = ui::vbox(1);
+                name.set_ellipsize(pango::EllipsizeMode::Middle);
+                info.set_ellipsize(pango::EllipsizeMode::Middle);
+                info.set_max_width_chars(68);
+                labels.add(&name);
+                labels.add(&info);
+                row.pack_start(&labels, true, true, 0);
+            } else {
+                row.pack_start(&name, true, true, 0);
+                row.add(&info);
+            }
             let button = gtk::Button::new();
             button.style_context().add_class("palette-row");
             button.set_widget_name(&format!("palette-result-{offset}"));
             class(&button, "selected", self.cursor.get() == start + offset);
             button.add(&row);
             if let Some(accessible) = button.accessible() {
-                accessible.set_name(title);
+                if matches!(target, Target::File(_)) {
+                    accessible.set_name(&format!("{title} · {detail}"));
+                } else {
+                    accessible.set_name(title);
+                }
             }
-            button.set_tooltip_text(Some(&format!("{title} · {detail}")));
+            if matches!(target, Target::File(_)) {
+                button.style_context().add_class("palette-file");
+                button.set_tooltip_text(Some(&format!(
+                    "{title} · {detail}\n{}",
+                    tr("Show in Folder · Shift+Enter")
+                )));
+            } else {
+                button.set_tooltip_text(Some(&format!("{title} · {detail}")));
+            }
             button.connect_clicked(
                 glib::clone!(@weak self as menu => move |b|if b.is_mapped(){menu.open(target);}),
             );
@@ -667,7 +726,7 @@ impl Palette {
         self.update_count(count);
     }
 
-    fn open_current(&self) {
+    fn open_current(self: &Rc<Self>) {
         let target = self.results.borrow().get(self.cursor.get()).copied();
         if let Some(target) = target {
             self.open(target);
@@ -689,7 +748,7 @@ impl Palette {
         }
     }
 
-    fn open(&self, target: Target) {
+    fn open(self: &Rc<Self>, target: Target) {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
@@ -728,6 +787,7 @@ impl Palette {
             }
             Target::Troubleshoot => shell.troubleshoot(""),
             Target::Files => shell.files(),
+            Target::File(index) => self.open_file(index, false),
             Target::Terminal => shell.terminal(),
             Target::AgentActivity => shell.show_agent_activity(),
             Target::ProjectActions => {
