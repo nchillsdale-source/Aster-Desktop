@@ -50,9 +50,49 @@ pub(super) fn observe(
     Some(monitor)
 }
 
+// A folder's icon size is a separate setting on this same page.
+fn folder_size_query(query: &str) -> bool {
+    let text = query.to_lowercase();
+    let mut folder = false;
+    let mut size = false;
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        match word {
+            "icon" | "icons" | "icono" | "iconos" | "ícono" | "íconos" => return false,
+            "folder" | "folders" | "directory" | "directories" | "carpeta" | "carpetas" => {
+                folder = true
+            }
+            "size" | "sizes" | "tamaño" | "tamaños" | "tamano" | "tamanos" | "total" | "totals"
+            | "totales" => size = true,
+            _ => {}
+        }
+    }
+    folder && size
+}
+
+#[test]
+fn direct_folder_size_search_does_not_steal_icon_size_focus() {
+    for query in [
+        "Show Folder Sizes",
+        "disable folder size",
+        "directory totals",
+        "tamaño de la carpeta",
+        "Tamanos de carpetas",
+    ] {
+        assert!(folder_size_query(query), "{query}");
+    }
+    for query in [
+        "folder icon size",
+        "tamaño de iconos de carpeta",
+        "folder views",
+        "size",
+    ] {
+        assert!(!folder_size_query(query), "{query}");
+    }
+}
+
 pub(crate) fn panel() -> gtk::Widget {
     let page = ui::vbox(12);
-    let icons = ui::preferences::group(tr("File Icons"));
+    let display = ui::preferences::group(tr("File Display"));
     let title = tr("Show File Thumbnails");
     let help = tr("Lumen previews visible local images, videos, album covers and PDFs in grid and list views. If a preview is unavailable, the file keeps its usual icon.");
     let toggle = gtk::CheckButton::with_label(title);
@@ -63,18 +103,31 @@ pub(crate) fn panel() -> gtk::Widget {
         info.set_name(title);
         info.set_description(help);
     }
-    icons.add(&toggle);
+    display.add(&toggle);
     let hint = ui::paragraph(help, "pref-help");
     hint.set_margin_start(24);
-    icons.add(&hint);
+    display.add(&hint);
     let error = ui::paragraph(tr("Could not save thumbnail settings."), "warning");
     error.set_widget_name("settings-lumen-error");
     error.set_no_show_all(true);
     if let Some(info) = error.accessible() {
         info.set_role(gtk::atk::Role::Alert);
     }
-    icons.add(&error);
-    page.add(&icons);
+    display.add(&error);
+    let sizes = super::settings::folder_sizes(&display);
+    ui::preferences::on_search(
+        &page,
+        glib::clone!(@weak sizes => move |query: &str| {
+            if folder_size_query(query) {
+                sizes.grab_focus();
+                if let Some(view) = sizes.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() {
+                    let scroll = view.vadjustment();
+                    scroll.set_value(scroll.lower());
+                }
+            }
+        }),
+    );
+    page.add(&display);
     page.add(&super::views::panel());
     page.add(&super::dividers::panel());
     page.add(&super::settings::panel());
