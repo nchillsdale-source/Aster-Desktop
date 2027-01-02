@@ -1,6 +1,6 @@
 # Theme Studio
 
-Press **Ctrl+Alt+S → Desktop → Theme Studio**. You can also search Settings for **glass**, **accent** or **window decorations**. The sample shows your draft as you edit. **Apply** updates Aster and open Lumen windows across your profile. **Revert** returns the editor to the applied design. To return to the original appearance, select **Aster** and choose **Apply**.
+Press **Ctrl+Alt+S → Desktop → Theme Studio**. You can also search Settings for **Lumen glass**, **accent** or **window decorations**. The sample shows your draft as you edit. **Apply** updates Aster and open Lumen windows across your profile. **Revert** returns the editor to the applied design. To return to the original appearance, select **Aster** and choose **Apply**.
 
 [![Theme Studio with a live preview above the base color, accent and saved design controls](media/theme-studio.png)](media/theme-studio.png)
 
@@ -26,10 +26,13 @@ The [backup tool](backups.md) can transfer the applied design and the [switching
 
 - Aster and Lumen draw their own headers. Browser and game windows can use their own controls. Aster leaves the host desktop's theme unchanged.
 - With glass enabled, native Aster title bars and dialogs use the same transparency as their contents. A drag temporarily changes the opacity of the whole window.
+- **Apply** updates all five [Lumen](lumen.md) layouts, including both sides of Split View, Places and Preview. File names, icons, selected items and document previews stay sharp. Set **Transparency** to zero for a solid background.
 - During a normal Aster login, Qt apps such as Dolphin can use the installed KDE theme plugin. Aster respects saved palettes and explicit Qt theme choices. With no saved colors or custom configuration search path, it supplies Breeze Dark when available. This temporary default disappears at sign-out. Apps with their own appearance controls can still choose a different theme.
 - Background blur needs compositor support. The standalone window preview shows tint, reflections and shadows. In an Aster session, the compositor blurs the requested area behind translucent surfaces. Text and icons stay sharp. **Gaming Mode** suspends the blur.
 - **High Contrast** overrides theme colors and glass while preserving your choices. **Reduce Motion** pauses the animations under **Desktop Effects → Switching**. **Off** for Alt+Tab keeps a static indicator. Focus changes immediately with every style.
 - [Wallpapers](wallpapers.md) belong to each project workspace. Set **Wallpaper for** to a specific display to give it its own scene. **Use default** returns that display to the workspace choice.
+
+[![Theme Studio and Lumen’s Gallery view side by side, with a translucent background behind the files](media/lumen-glass.png)](media/lumen-glass.png)
 
 ## If a window looks different
 
