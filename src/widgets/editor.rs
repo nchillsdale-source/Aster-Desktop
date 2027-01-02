@@ -4,9 +4,10 @@
 use super::{
     data,
     model::{Kind, Recipe, Size, Tint},
+    templates::{self, Edit},
     Workspace,
 };
-use crate::{config, locale::tr, ui};
+use crate::{locale::tr, ui};
 use gtk::prelude::*;
 use std::{cell::Cell, rc::Rc};
 
@@ -347,7 +348,13 @@ impl Workspace {
         }
         // A template is simply a portable copy of the recipe without position.
         // It never changes when a particular installed copy is edited.
-        let templates: Vec<Recipe> = config::load("templates");
+        let templates = templates::load().unwrap_or_else(|_| {
+            list.add(&ui::paragraph(
+                tr("Could not read saved templates. Check templates.json before saving another template."),
+                "muted",
+            ));
+            Vec::new()
+        });
         // A hand-edited template file cannot bypass the native project
         // control above or add a second copy of a single-project card.
         if templates.iter().any(|recipe| !recipe.kind.unique()) {
@@ -361,8 +368,13 @@ impl Workspace {
             let add = row(&recipe, "Add");
             let recipe = Rc::new(recipe);
             add.connect_clicked(
-                glib::clone!(@weak self as board,@strong origin, @strong recipe => move |button| {
+                glib::clone!(@weak self as board, @weak page, @strong origin, @strong recipe => move |button| {
                     if !button.is_mapped() { return; }
+                    if !templates::load().is_ok_and(|current| current.get(index) == Some(&*recipe)) {
+                        (board.report)(tr("The template library changed. Select a template again."));
+                        board.library(&page,origin.clone());
+                        return;
+                    }
                     board.apply(None,(*recipe).clone());
                     origin.done();
                 }),
@@ -373,14 +385,10 @@ impl Workspace {
                 if !button.is_mapped() { return; }
                 confirm(&page,&origin,"Remove this saved template?", "Existing widgets on the desktop will stay in place.",
                   glib::clone!(@weak board, @weak page, @strong origin, @strong recipe => move || {
-                    let mut saved:Vec<Recipe>=config::load("templates");
-                    if saved.get(index) == Some(&*recipe) {
-                        saved.remove(index);
-                        if let Err(err)=config::save("templates",&saved) {
-                            (board.report)(&format!("{} {err}",tr("Could not remove template.")));
-                        } else {
-                            board.library_changed();
-                        }
+                    if Edit::Remove(index, &recipe).save().is_err() {
+                        (board.report)(tr("Could not remove template."));
+                    } else {
+                        board.library_changed();
                     }
                     board.library(&page,origin.clone());
                   }), glib::clone!(@weak board, @weak page, @strong origin => move || board.library(&page,origin.clone())));
@@ -429,7 +437,7 @@ impl Workspace {
         title.style_context().add_class("aster-search");
         title.set_placeholder_text(Some(tr("Widget name")));
         ui::accessible_name(&title, tr("Widget name"));
-        title.set_max_length(52);
+        title.set_max_length(templates::TITLE_CHARS);
         title.set_text(recipe.display_title());
         if !clock {
             fields.add(&title);
@@ -440,7 +448,7 @@ impl Workspace {
             let editor = gtk::TextView::with_buffer(&body);
             ui::accessible_name(&editor, tr("Widget text"));
             editor.set_wrap_mode(gtk::WrapMode::WordChar);
-            body.set_text(&recipe.text);
+            body.set_text(&recipe.display_text());
             let scroller = crate::ui::scroller();
             scroller.set_min_content_height(65);
             scroller.style_context().add_class("field");
@@ -586,15 +594,9 @@ impl Workspace {
             draft.twenty_four_hour=format.get();
             if custom {
                 draft.text=contents(&body);
-                if reusable.is_active() {
-                    let mut saved:Vec<Recipe>=config::load("templates");
-                    if !saved.contains(&draft) {
-                        saved.push(draft.clone());
-                        if let Err(err)=config::save("templates",&saved) {
-                            (board.report)(&format!("{} {err}",tr("Could not save template.")));
-                            return;
-                        }
-                    }
+                if reusable.is_active() && Edit::Remember(&draft).save().is_err() {
+                    (board.report)(tr("Could not save template. Check templates.json or clear Save a Reusable Template to keep this widget only."));
+                    return;
                 }
             }
             board.apply(index,draft);
