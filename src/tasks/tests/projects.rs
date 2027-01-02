@@ -219,6 +219,15 @@ fn project_app_windows() {
     // current page is visible. Neither click may launch a partial batch.
     let editor = apps.join("fixture-studio.desktop");
     let desktop = fs::read_to_string(&editor).unwrap();
+    // Changing the working directory leaves the command and caption
+    // identical. Both manual launches need a fresh review of the row.
+    fs::write(&editor, format!("{desktop}Path=/case/fixture/home\n")).unwrap();
+    click("project-app-launch-all");
+    assert!(control("project-apps-status").is_some());
+    fs::write(&editor, &desktop).unwrap();
+    click("project-app-launch-fixture-studio.desktop");
+    pump(110);
+    assert!(!received.exists() && !touched.exists());
     shell.test_project_login(&Default::default());
     pump(80);
     assert!(!received.exists() && !touched.exists(), "off by default");
@@ -248,6 +257,19 @@ fn project_app_windows() {
     capture("-review");
     click("project-reopen-enable");
     assert!(!received.exists() && !touched.exists());
+    // A list that becomes shared after review cannot authorize either
+    // the idle launcher or a previously visible Send Folder action.
+    let grant = crate::config::directory_for(arbor).join("project-apps.json");
+    let reviewed = fs::read(&grant).unwrap();
+    fs::set_permissions(&grant, fs::Permissions::from_mode(0o640)).unwrap();
+    shell.test_project_login(&Default::default());
+    click("project-app-launch-all");
+    pump(100);
+    assert!(!received.exists() && !touched.exists());
+    assert!(!control("project-app-launch-all").unwrap().is_sensitive());
+    assert!(control("project-apps-status").is_some());
+    assert_eq!(fs::read(&grant).unwrap(), reviewed);
+    fs::set_permissions(&grant, fs::Permissions::from_mode(0o600)).unwrap();
     shell.test_project_login(&Default::default());
     shell.switch_workspace(chart).unwrap();
     pump(100);
