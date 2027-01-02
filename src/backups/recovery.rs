@@ -4,6 +4,7 @@
 use super::{
     files,
     schema::{self, Group, Snapshot},
+    selection::Selection,
     Result,
 };
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,10 @@ pub(super) struct Plan {
     pub pending: Option<Snapshot>,
     pub undo: Option<Snapshot>,
     pub recovery: Option<Snapshot>,
+    #[serde(skip_serializing_if = "Selection::is_empty")]
+    pub pending_fields: Selection,
+    #[serde(skip_serializing_if = "Selection::is_empty")]
+    pub undo_fields: Selection,
 }
 
 impl Plan {
@@ -28,6 +33,8 @@ impl Plan {
         {
             snapshot.validate()?;
         }
+        value.pending_fields.validate(value.pending.as_ref())?;
+        value.undo_fields.validate(value.undo.as_ref())?;
         if let Some(original) = &value.recovery {
             if value
                 .pending
@@ -45,13 +52,19 @@ impl Plan {
     }
 
     pub fn queue(root: &Path, next: Snapshot) -> Result<()> {
+        Self::queue_selection(root, next, Selection::default())
+    }
+
+    pub fn queue_selection(root: &Path, next: Snapshot, selected: Selection) -> Result<()> {
         next.validate()?;
+        selected.validate(Some(&next))?;
         let mut plan = Self::load(root)?;
         if plan.pending.is_some() {
             return Err("A restore is already scheduled.".into());
         }
         // Save the validated snapshot now. Startup never reopens a path
         // from a removable drive or trusts a file replaced after review.
+        plan.pending_fields = selected;
         plan.pending = Some(next);
         plan.save(root)
     }
@@ -62,6 +75,7 @@ impl Plan {
             return Err("A restore needs recovery on the next start.".into());
         }
         plan.pending = None;
+        plan.pending_fields = Selection::default();
         plan.save(root)
     }
 
@@ -75,6 +89,7 @@ impl Plan {
         replace_groups(root, pending, old, true)?;
         Self {
             undo: self.undo.clone(),
+            undo_fields: self.undo_fields.clone(),
             ..Self::default()
         }
         .save(root)
@@ -115,20 +130,13 @@ fn replace_groups(
                     // outside this transaction. Do not overwrite its work.
                     return Err(format!("The {file} settings changed during restore."));
                 }
-                let mut values = after.settings[file].clone();
-                if recovering {
-                    // A failed recovery is non-fatal. A user may have
-                    // changed an option before the next restart. Undo
-                    // only fields still carrying the interrupted values
-                    // so a newer edit cannot be lost or block recovery.
-                    for (key, value) in &mut values {
-                        if current[key] != before.settings[file][key] {
-                            *value = current[key].clone();
-                        }
-                    }
-                    if values == current {
-                        return Ok(());
-                    }
+                let values = if recovering {
+                    super::selection::rollback(file, before, after, &current)?
+                } else {
+                    after.settings[file].clone()
+                };
+                if values == current {
+                    return Ok(());
                 }
                 schema::merge(file, &mut document, &values);
                 files::replace(root, &format!("{file}.json"), &document)
@@ -166,6 +174,9 @@ pub(super) fn start(root: &Path) -> Result<Option<String>> {
     // Preflight every selected file before the first write. Capture the
     // values on disk at restart, including edits made after scheduling.
     let before = collect(root, &pending.groups())?;
+    let rebased = plan.pending_fields.apply(pending, &before)?;
+    plan.pending = Some(rebased);
+    let pending = plan.pending.as_ref().unwrap();
     if before.settings == pending.settings {
         Plan::cancel(root)?;
         return Ok(Some(
@@ -179,6 +190,7 @@ pub(super) fn start(root: &Path) -> Result<Option<String>> {
         // marker in one rename is the commit point of the transaction.
         Plan {
             undo: Some(before),
+            undo_fields: plan.pending_fields.clone(),
             ..Plan::default()
         }
         .save(root)
