@@ -19,6 +19,7 @@ use std::{
 
 pub(super) const LIMIT: usize = 8;
 const FILE: &str = "window-management";
+const PROJECT_LAYOUTS: &str = "window-layouts";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,19 +37,48 @@ pub(super) struct Preferences {
 
 impl Preferences {
     pub(super) fn load() -> Self {
-        let mut prefs: Self = config::load(FILE);
-        if !prefs.options.valid() {
-            prefs.options = Options::default();
-        }
-        prefs.layouts.retain(|s| {
-            valid_id(&s.name) && s.name.chars().count() <= 40 && valid_layout(&s.slots)
-        });
-        prefs.layouts.truncate(LIMIT);
-        prefs
+        Self::load_for(0)
     }
 
-    pub(super) fn save(&self) -> io::Result<()> {
-        config::save(FILE, self)
+    pub(super) fn load_for(project: u64) -> Self {
+        let mut prefs: Self = config::load(FILE);
+        if project != 0 {
+            prefs.layouts = config::load_for(project, PROJECT_LAYOUTS);
+        }
+        prefs.validated()
+    }
+
+    fn validated(mut self) -> Self {
+        if !self.options.valid() {
+            self.options = Options::default();
+        }
+        self.layouts.retain(|s| {
+            valid_id(&s.name) && s.name.chars().count() <= 40 && valid_layout(&s.slots)
+        });
+        self.layouts.truncate(LIMIT);
+        self
+    }
+
+    /// Home keeps the pre-project file. An edit changes either the shared
+    /// window policy or the current project's slots, never both files.
+    pub(super) fn save_changes(&self, project: u64, previous: &Self) -> io::Result<()> {
+        if project == 0 {
+            return config::save(FILE, self);
+        }
+        if self.layouts != previous.layouts {
+            if self.options != previous.options {
+                return Err(io::Error::other(
+                    "Cannot mix shared and project window edits",
+                ));
+            }
+            return config::save_for(project, PROJECT_LAYOUTS, &self.layouts);
+        }
+        if self.options != previous.options {
+            let mut home = Self::load();
+            home.options.clone_from(&self.options);
+            return config::save(FILE, &home);
+        }
+        Ok(())
     }
 
     pub(super) fn set_rule(&mut self, app: &str, zone: Zone) -> Result<(), &'static str> {
@@ -222,6 +252,24 @@ mod tests {
             },
             rect: [0, 0, 5000, 10000],
         }
+    }
+
+    #[test]
+    fn loading_project_layouts_filters_invalid_slots_and_limits_saved_entries() {
+        let mut prefs = Preferences::default();
+        prefs.options.snap = false;
+        prefs.layouts.push(Layout {
+            name: "Invalid".into(),
+            slots: vec![slot(), slot()],
+        });
+        prefs.layouts.extend((0..=LIMIT).map(|i| Layout {
+            name: format!("Layout {i}"),
+            slots: vec![slot()],
+        }));
+        let prefs = prefs.validated();
+        assert!(!prefs.options.snap);
+        assert_eq!(prefs.layouts.len(), LIMIT);
+        assert_eq!(prefs.layouts[0].name, "Layout 0");
     }
 
     #[test]
