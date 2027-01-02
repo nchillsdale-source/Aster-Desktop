@@ -295,11 +295,12 @@ impl Editor {
             ],
         );
         dialog.set_widget_name("lumen-image-crop-bounds");
+        dialog.content_area().set_spacing(8);
         let field = |id: &str, title: &str, min: i32, max: i32, value: i32| {
             let row = ui::hbox(10);
             let input = gtk::SpinButton::with_range(min as f64, max as f64, 1.);
-            input.style_context().add_class("field");
             input.set_numeric(true);
+            input.set_alignment(0.5);
             input.set_value(value as f64);
             input.set_widget_name(&format!("lumen-image-{id}"));
             input.set_height_request(40);
