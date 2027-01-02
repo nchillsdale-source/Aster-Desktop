@@ -19,6 +19,7 @@ pub(super) struct Preferences {
     // Keep the existing top-level fps key when loading older profiles.
     #[serde(flatten)]
     pub video: Options,
+    pub studio: recording::Studio,
     pub snapshot_cursor: bool,
     pub video_cursor: bool,
 }
@@ -28,6 +29,7 @@ impl Default for Preferences {
         Self {
             delay: 0,
             video: Options::default(),
+            studio: recording::Studio::default(),
             snapshot_cursor: false,
             video_cursor: true,
         }
@@ -40,6 +42,7 @@ impl Preferences {
             self.delay = 0;
         }
         self.video = self.video.normalized();
+        self.studio = self.studio.normalized();
         self
     }
 
@@ -52,6 +55,7 @@ pub(super) fn delay_combo(current: u32) -> gtk::ComboBoxText {
     let combo = gtk::ComboBoxText::new();
     combo.set_widget_name("capture-delay");
     ui::accessible_name(&combo, tr("Capture Delay"));
+    ui::preferences::scroll_page_first(&combo);
     for n in DELAYS {
         if n == 0 {
             combo.append_text(tr("None"));
@@ -77,6 +81,7 @@ impl VideoControls {
             let combo = gtk::ComboBoxText::new();
             combo.set_widget_name(id);
             ui::accessible_name(&combo, tr(name));
+            ui::preferences::scroll_page_first(&combo);
             combo.set_tooltip_text(Some(tr(help)));
             combo
         };
@@ -148,6 +153,7 @@ struct Form {
     sync: Cell<bool>,
     delay: gtk::ComboBoxText,
     recording: VideoControls,
+    studio: studio::Controls,
     mouse: gtk::CheckButton,
     video: gtk::CheckButton,
     error: gtk::Label,
@@ -164,7 +170,11 @@ impl Form {
         let Some(video) = self.recording.selected() else {
             return;
         };
+        let Some(studio) = self.studio.selected() else {
+            return;
+        };
         let next = Preferences {
+            studio,
             delay: DELAYS[delay as usize],
             video,
             snapshot_cursor: self.mouse.is_active(),
@@ -186,6 +196,7 @@ impl Form {
                     .map(|i| i as u32),
             );
             self.recording.set(old.video);
+            self.studio.set(old.studio);
             self.mouse.set_active(old.snapshot_cursor);
             self.video.set_active(old.video_cursor);
             self.sync.set(false);
@@ -194,10 +205,16 @@ impl Form {
     }
 }
 
-pub(in crate::portals) fn settings(launch: Option<Box<dyn Fn(Mode)>>) -> gtk::Box {
-    let card = group(tr("Screen Capture"));
+/// Return the live capture actions separately. A user who disables capture
+/// can still edit a saved recording or change the defaults for next time.
+pub(in crate::portals) fn settings(
+    launch: Option<Box<dyn Fn(Mode)>>,
+) -> (gtk::Box, Vec<gtk::Button>) {
+    let body = ui::vbox(14);
+    let mut live = Vec::new();
+    let card = group(tr("Aster Studio"));
     card.set_widget_name("capture-preferences");
-    card.add(&ui::paragraph(tr("Press Print to take a screenshot, record a video or float a live view. You can mark up screenshots before saving."),"pref-help"));
+    card.add(&ui::paragraph(tr("Press Print to take a screenshot, record video or float a live view. Highlight, redact or extract text in screenshot review."),"pref-help"));
     if let Some(launch) = launch {
         let launch = Rc::new(launch);
         let controls = ui::hbox(6);
@@ -217,10 +234,12 @@ pub(in crate::portals) fn settings(launch: Option<Box<dyn Fn(Mode)>>) -> gtk::Bo
             } else {
                 controls.add(&action);
             }
+            live.push(action);
         }
     }
     card.add(&ui::paragraph(tr("Picture-in-Picture keeps a window or area in view without saving it. Move it by dragging or with the arrow keys. Press Print again to close it."),"pref-help"));
 
+    card.add(&studio::editor());
     let prefs = Preferences::load();
     let recording = VideoControls::new(prefs.video);
     let delay = delay_combo(prefs.delay);
@@ -259,18 +278,24 @@ pub(in crate::portals) fn settings(launch: Option<Box<dyn Fn(Mode)>>) -> gtk::Bo
         "Include pointer in recordings",
         prefs.video_cursor,
     );
-    card.add(&ui::paragraph(tr("Recordings are silent WebM files in Videos → Screencasts. Press Print again or use Stop in the panel to save the video."),"pref-help"));
+    card.add(&ui::paragraph(tr("Audio and replay are off by default. Press Print or use the panel to stop. Recordings go to Videos → Screencasts."),"pref-help"));
+    body.add(&card);
+    let studio = studio::Controls::new(prefs.studio);
+    studio.body.add(&ui::paragraph(tr("These options apply the next time you open Studio. Review audio and replay before starting."),"pref-help"));
+    body.add(&studio.body);
     let error = ui::paragraph(
         tr("Could not save capture settings. Previous values restored."),
         "pref-help",
     );
     error.set_no_show_all(true);
-    card.add(&error);
+    body.add(&error);
+    body.add(&crate::lumen::screenshot_preferences());
     let form = Rc::new(Form {
         saved: Cell::new(prefs),
         sync: Cell::default(),
         delay,
         recording,
+        studio,
         mouse,
         video,
         error,
@@ -280,16 +305,23 @@ pub(in crate::portals) fn settings(launch: Option<Box<dyn Fn(Mode)>>) -> gtk::Bo
         &form.recording.quality,
         &form.recording.scale,
         &form.recording.rate,
+        &form.studio.replay,
     ] {
         combo.connect_changed(glib::clone!(@weak form => move |_|form.save()));
     }
-    for toggle in [&form.mouse, &form.video] {
+    for toggle in [
+        &form.mouse,
+        &form.video,
+        &form.studio.mic,
+        &form.studio.desktop,
+        &form.studio.hardware,
+    ] {
         toggle.connect_toggled(glib::clone!(@weak form => move |_|form.save()));
     }
-    card.connect_destroy(move |_| {
+    body.connect_destroy(move |_| {
         let _ = &form;
     });
-    card
+    (body, live)
 }
 
 #[test]
@@ -324,6 +356,7 @@ fn capture_profiles_keep_legacy_rate_and_pointer_defaults() {
         }
     );
     assert_eq!(legacy.delay, 3);
+    assert_eq!(legacy.studio, recording::Studio::default());
     assert!(legacy.snapshot_cursor && !legacy.video_cursor);
     for (quality, _) in QUALITIES {
         let video = Options {
@@ -342,4 +375,26 @@ fn capture_profiles_keep_legacy_rate_and_pointer_defaults() {
             prefs
         );
     }
+}
+
+#[test]
+fn studio_defaults_are_silent_and_replay_is_bounded() {
+    let mut prefs = Preferences::default();
+    assert!(!prefs.studio.audio() && !prefs.studio.hardware && !prefs.studio.replay());
+    for duration in recording::Studio::LENGTHS {
+        prefs.studio = recording::Studio {
+            microphone: true,
+            desktop_audio: true,
+            hardware: true,
+            replay_seconds: duration,
+        };
+        let json = serde_json::to_value(prefs).unwrap();
+        assert_eq!(json["studio"]["replay_seconds"], duration);
+        let stored: Preferences = serde_json::from_value(json).unwrap();
+        assert_eq!(stored.normalized(), prefs);
+    }
+    let invalid: Preferences =
+        serde_json::from_str(r#"{"studio":{"replay_seconds":1000}}"#).unwrap();
+    assert_eq!(invalid.normalized().studio, recording::Studio::default());
+    assert!(serde_json::from_str::<Preferences>(r#"{"studio":{"microphone":"true"}}"#).is_err());
 }
