@@ -68,12 +68,13 @@ use self::{
 use crate::{
     effects,
     locale::tr,
+    shell::Shell,
     ui::{self, preferences as pref},
 };
 use gtk::prelude::*;
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 thread_local! {
@@ -110,11 +111,50 @@ pub(in crate::shell) fn configure() {
     REMEMBER.set(prefs.options.remember);
     if let Some(endpoint) = Endpoint::current() {
         endpoint.configure(&prefs.options);
-        zones::Profiles::load().publish(&endpoint);
         if crate::session::standalone() {
             endpoint.configure_mouse(super::mouse::load());
         }
     }
+}
+
+/// Called on initial mount and only after a workspace switch commits.
+/// Replace the compositor's zones even when the incoming layout is off.
+pub(in crate::shell) fn mount_project(id: u64) {
+    if let Some(endpoint) = Endpoint::current() {
+        zones::Profiles::load_for(id).publish(&endpoint);
+    }
+}
+
+/// GTK can keep an old page alive while the shell switches away and back.
+/// Never apply its editor state or an in-flight inventory to a later visit.
+struct Scope {
+    project: u64,
+    session: u64,
+    shell: Weak<Shell>,
+}
+
+impl Scope {
+    fn new(shell: &Rc<Shell>) -> Self {
+        Self {
+            project: shell.workspaces.borrow().active().id,
+            session: shell.workspace_session.get(),
+            shell: Rc::downgrade(shell),
+        }
+    }
+
+    fn current(&self) -> bool {
+        self.shell.upgrade().is_some_and(|s| {
+            s.workspace_session.get() == self.session
+                && s.workspaces.borrow().active().id == self.project
+        })
+    }
+}
+
+fn workspace_label(shell: &Shell) -> gtk::Label {
+    let name = crate::windows::caption(&shell.workspaces.borrow().active().name);
+    let label = ui::short(&format!("{} · {name}", tr("Workspace")), "pref-title", 44);
+    label.set_widget_name("window-workspace");
+    label
 }
 
 /// The compositor checks the backend again. A nested preview has no
@@ -216,6 +256,7 @@ fn renderer_name(reply: Reply) -> String {
 }
 
 struct Controls {
+    scope: Scope,
     endpoint: Option<Endpoint>,
     prefs: RefCell<Preferences>,
     // A short-lived inventory. Never written unless Save is requested.
@@ -254,11 +295,13 @@ fn entry(title: &str, name: &str, length: i32) -> gtk::Entry {
     input
 }
 
-pub(super) fn panel() -> gtk::Widget {
+pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     let page = ui::vbox(12);
+    let scope = Scope::new(shell);
     let controls = Rc::new(Controls {
         endpoint: Endpoint::current(),
-        prefs: RefCell::new(Preferences::load()),
+        prefs: RefCell::new(Preferences::load_for(scope.project)),
+        scope,
         windows: RefCell::default(),
         pick: gtk::ComboBoxText::new(),
         apply: action("Move Window", "window-move", "primary"),
@@ -312,13 +355,28 @@ pub(super) fn panel() -> gtk::Widget {
     let views = gtk::Stack::new();
     views.set_homogeneous(false);
     let pages = ["arrange", "layouts", "rules"];
-    let switch = pref::choices(
+    let (switch, tabs) = pref::choice_buttons(
         "",
         &[tr("Arrange"), tr("Saved Layouts"), tr("App Rules")],
         0,
         glib::clone!(@weak views => move |index| views.set_visible_child_name(pages[index])),
     );
     switch.set_widget_name("window-tabs");
+    // A Settings search for project layouts should land on the workspace
+    // editor, even when the user already has another window tab open.
+    let saved = &tabs[1];
+    pref::on_search(
+        &page,
+        glib::clone!(@weak saved => move |query| {
+            let query = crate::launcher::fold(query);
+            if ["layout", "distribuci", "diseño", "posiciones actuales"]
+                .iter().any(|term| query.contains(term))
+            {
+                saved.set_active(true);
+                saved.grab_focus();
+            }
+        }),
+    );
     page.add(&switch);
     controls.status.set_widget_name("windows-status");
     if let Some(a) = controls.status.accessible() {
@@ -326,7 +384,7 @@ pub(super) fn panel() -> gtk::Widget {
     }
     page.add(&controls.status);
     views.add_named(&controls.arrange(), pages[0]);
-    views.add_named(&controls.saved(), pages[1]);
+    views.add_named(&controls.saved(shell), pages[1]);
     views.add_named(&controls.app_rules(), pages[2]);
     page.add(&views);
     // Everything else closing over the view is weak. Navigating away
@@ -341,12 +399,18 @@ impl Controls {
         edit: impl FnOnce(&mut Preferences) -> Result<(), &'static str>,
         message: &str,
     ) -> bool {
+        if !self.scope.current() {
+            return false;
+        }
         let mut prefs = self.prefs.borrow().clone();
         if let Err(error) = edit(&mut prefs) {
             self.status.set_text(tr(error));
             return false;
         }
-        if prefs.save().is_err() {
+        if prefs
+            .save_changes(self.scope.project, &self.prefs.borrow())
+            .is_err()
+        {
             self.status.set_text(tr(
                 "Could not save this choice. Check that your profile is writable.",
             ));
@@ -391,6 +455,9 @@ impl Controls {
     }
 
     fn send(self: &Rc<Self>, request: Request, done: impl FnOnce(&Rc<Self>, Reply) + 'static) {
+        if !self.scope.current() {
+            return;
+        }
         let Some(endpoint) = &self.endpoint else {
             return;
         };
@@ -401,7 +468,9 @@ impl Controls {
         self.sensitive();
         let weak = Rc::downgrade(self);
         endpoint.request(request, move |reply| {
-            let Some(this) = weak.upgrade() else { return };
+            let Some(this) = weak.upgrade().filter(|c| c.scope.current()) else {
+                return;
+            };
             this.busy.set(false);
             this.sensitive();
             if matches!(reply, Reply::Unavailable) {
@@ -518,10 +587,11 @@ impl Controls {
         body
     }
 
-    fn saved(self: &Rc<Self>) -> gtk::Box {
+    fn saved(self: &Rc<Self>, shell: &Shell) -> gtk::Box {
         let page = ui::vbox(12);
         let form = pref::group(tr("Save Current Positions"));
-        form.add(&ui::paragraph(tr("Save up to 32 floating windows. Restore moves matching open apps on the same display. It never launches apps."), "pref-help"));
+        form.add(&workspace_label(shell));
+        form.add(&ui::paragraph(tr("Save up to 32 floating windows for this workspace. Restore moves matching open apps on the same display. It never launches apps."), "pref-help"));
         let row = ui::hbox(9);
         let name = self.layout_name.clone();
         let save = action("Save Layout", "window-save", "primary");
@@ -557,7 +627,7 @@ impl Controls {
     fn app_rules(self: &Rc<Self>) -> gtk::Box {
         let page = ui::vbox(12);
         let form = pref::group(tr("Position New Windows"));
-        form.add(&ui::paragraph(tr("Match the exact application ID, or choose an open window under Arrange. Dialogs and full-screen apps keep their own position."), "pref-help"));
+        form.add(&ui::paragraph(tr("Rules apply in every workspace. Enter the exact application ID or choose a window under Arrange. Dialogs and full-screen apps keep their own position."), "pref-help"));
         let app = self.rule_app.clone();
         app.set_placeholder_text(Some("io.asterdesktop.Lumen"));
         app.set_tooltip_text(Some(tr("Application ID")));
