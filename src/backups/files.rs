@@ -19,6 +19,12 @@ const PORTABLE: u64 = 64 * 1024;
 const MAX_PROFILE: u64 = 2 * 1024 * 1024;
 const BAD: &str = "Choose a valid JSON document with unique field names.";
 
+// Match the limits used by the feature's private profile loader. Apply
+// them to the merged result too, including any preserved local fields.
+fn private_limit(key: &str) -> Option<u64> {
+    matches!(key, "alt-tab" | "canvas" | "lumen-transfers").then_some(4096)
+}
+
 /// serde_json::Value normally keeps the last duplicate. On import that
 /// could hide an option from a human reader. On the profile side it could
 /// silently erase a field when merging a perfectly unrelated preference.
@@ -77,10 +83,10 @@ impl<'de> Deserialize<'de> for Unique {
     }
 }
 
-fn load(path: &Path, limit: u64) -> Result<Option<Value>> {
+pub(super) fn load(path: &Path, limit: u64) -> Result<Option<Value>> {
     let file = match OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
         .open(path)
     {
         Ok(file) => file,
@@ -116,13 +122,36 @@ fn load(path: &Path, limit: u64) -> Result<Option<Value>> {
 }
 
 pub(super) fn preferences(root: &Path, key: &str) -> Result<Value> {
-    load(&root.join(format!("{key}.json")), MAX_PROFILE)
-        .map(|value| value.unwrap_or_else(|| Value::Object(Map::new())))
-        .map_err(|_| format!("Check {key}.json in this profile. It could not be read safely."))
+    // Local preferences must meet the same ownership and write-access
+    // checks as a running shell, including during automatic checkpoints.
+    // An explicitly selected portable import has a separate reader.
+    let path = root.join(format!("{key}.json"));
+    // These settings use the stricter private loader at runtime. A restore
+    // must not make rejected preview, title or retention choices active
+    // by rewriting a shared, linked or oversized profile as a private file.
+    let input = match private_limit(key) {
+        Some(limit) => crate::config::read_private_limited::<Unique>(&path, limit),
+        None => crate::config::read_limited::<Unique>(&path, MAX_PROFILE),
+    };
+    match input {
+        Ok(Unique(value)) => Ok(value),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Value::Object(Map::new())),
+        Err(_) => Err(format!(
+            "Check {key}.json in this profile. It could not be read safely."
+        )),
+    }
+}
+
+pub(super) fn private(path: &Path, limit: u64) -> Result<Option<Value>> {
+    match crate::config::read_private_limited::<Unique>(path, limit) {
+        Ok(Unique(doc)) => Ok(Some(doc)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("Check the contents and permissions of the private Aster file.".into()),
+    }
 }
 
 pub(super) fn journal<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
-    match load(path, PORTABLE * 3 + 1024)? {
+    match private(path, PORTABLE * 3 + 1024)? {
         None => Ok(T::default()),
         Some(v) => {
             serde_json::from_value(v).map_err(|_| "The saved restore plan is invalid.".into())
@@ -185,7 +214,11 @@ pub(super) fn replace(root: &Path, name: &str, v: &impl serde::Serialize) -> Res
     let mut bytes =
         serde_json::to_vec_pretty(v).map_err(|_| "Could not encode the new settings.")?;
     bytes.push(b'\n');
-    if bytes.len() as u64 > MAX_PROFILE {
+    let limit = name
+        .strip_suffix(".json")
+        .and_then(private_limit)
+        .unwrap_or(MAX_PROFILE);
+    if bytes.len() as u64 > limit {
         return Err("The updated preference file would be too large.".into());
     }
     crate::config::write_bytes(&root.join(name), &bytes)
