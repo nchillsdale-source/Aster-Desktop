@@ -13,6 +13,8 @@ use std::{
     rc::Rc,
 };
 
+type LaunchObserver = Box<dyn Fn(i32, Option<&str>, &str)>;
+
 pub(super) struct Catalog {
     // Keep the monitor alive alongside the cache. Opening the desktop alone
     // never enumerates apps or asks the icon theme to load hundreds of icons.
@@ -198,6 +200,30 @@ impl super::Launcher {
         display: &gdk::Display,
         files: &[gio::File],
     ) -> Result<(), glib::Error> {
+        self.dispatch(app, display, files, None)
+    }
+
+    /// Observe one specific request without replacing the preview task
+    /// strip's listener. An existing D-Bus owner may receive it without
+    /// starting a process. Both the PID and startup token are optional.
+    /// The label comes from the same AppInfo as the launch request.
+    pub(crate) fn launch_observed(
+        &self,
+        app: &App,
+        display: &gdk::Display,
+        files: &[gio::File],
+        observer: impl Fn(i32, Option<&str>, &str) + 'static,
+    ) -> Result<(), glib::Error> {
+        self.dispatch(app, display, files, Some(Box::new(observer)))
+    }
+
+    fn dispatch(
+        &self,
+        app: &App,
+        display: &gdk::Display,
+        files: &[gio::File],
+        observer: Option<LaunchObserver>,
+    ) -> Result<(), glib::Error> {
         // The integrated shell walkthrough must never start user programs.
         // Independent launch tests use an isolated app database instead.
         if std::env::var_os("ASTER_TEST_MODE").is_some() {
@@ -207,6 +233,19 @@ impl super::Launcher {
         if let Some(ctx) = &context {
             ctx.set_timestamp(gtk::current_event_time());
             ctx.set_icon(app.info.icon().as_ref());
+            if let Some(observe) = observer {
+                ctx.connect_launched(move |_, info, data| {
+                    let token = glib::VariantDict::new(Some(data))
+                        .lookup::<String>("startup-notification-id")
+                        .ok()
+                        .flatten();
+                    observe(
+                        super::launch_pid(data),
+                        token.as_deref(),
+                        &info.display_name(),
+                    );
+                });
+            }
             if let Some(listener) = self.launched.borrow().as_ref() {
                 // GIO emits this once per successful launch, possibly after
                 // returning for D-Bus activation. A weak reference prevents
