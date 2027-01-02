@@ -187,10 +187,20 @@ impl Shell {
         let Some(popup) = self.popup.take() else {
             return;
         };
+        // Toggling a launcher off or pressing Escape must release its layer
+        // to the app underneath. Keep the drawer and empty desktop usable.
+        let return_to_app = self.nested
+            && matches!(popup.page, Page::Palette | Page::Quick)
+            && !self.terminal.widget().get_visible()
+            && self.taskbar().windows().has_focus_target();
         let previous = popup.previous.upgrade();
         popup.retire(self);
         self.update_overlays();
         self.taskbar().refresh();
+        if return_to_app {
+            self.release_for_tool();
+            return;
+        }
         // With native windows, Wayland will notify us which window actually
         // received focus (it could belong to another application).
         if self.uncover_preview() {
