@@ -4,6 +4,8 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 pub(super) const KEY: &str = "lumen-tools";
+const FOLDER_SIZES: &str = "Show Folder Sizes";
+const SIZE_HELP: &str = "Show totals for local folders in Details and Tiles, including hidden files and subfolders. Turn this off to stop counting and clear cached totals.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -17,6 +19,7 @@ pub(super) struct Options {
     pub archives: bool,
     pub appimages: bool,
     pub tags: bool,
+    pub saved_searches: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -30,6 +33,7 @@ impl Default for Options {
             archives: false,
             appimages: true,
             tags: true,
+            saved_searches: true,
         }
     }
 }
@@ -49,6 +53,7 @@ enum Setting {
     Archives,
     AppImages,
     Tags,
+    SavedSearches,
 }
 impl Setting {
     fn value(self, options: &mut Options) -> &mut bool {
@@ -62,8 +67,38 @@ impl Setting {
             Self::Archives => &mut options.archives,
             Self::AppImages => &mut options.appimages,
             Self::Tags => &mut options.tags,
+            Self::SavedSearches => &mut options.saved_searches,
         }
     }
+}
+
+// The F10 menu and Settings share one write path. A file monitor may
+// update either check while it is open, including during a failed save.
+fn bind(
+    toggle: &gtk::CheckButton,
+    setting: Setting,
+    saved: impl Fn(std::io::Result<bool>) + 'static,
+) -> impl Fn(Options) + Clone + 'static {
+    let syncing = Rc::new(Cell::new(false));
+    let reflect = glib::clone!(@weak toggle, @strong syncing => move |mut prefs: Options| {
+        syncing.set(true);
+        toggle.set_active(*setting.value(&mut prefs));
+        syncing.set(false);
+    });
+    toggle.connect_toggled(glib::clone!(@strong reflect => move |button| {
+        if syncing.get() || !button.is_mapped() || !button.is_sensitive() {
+            return;
+        }
+        let mut prefs = options();
+        let active = button.is_active();
+        *setting.value(&mut prefs) = active;
+        let result = config::save(KEY, &prefs);
+        if result.is_err() {
+            reflect(options());
+        }
+        saved(result.map(|()| active));
+    }));
+    reflect
 }
 
 fn check(
@@ -73,11 +108,11 @@ fn check(
     id: &str,
     title: &'static str,
     help: &'static str,
-) -> impl Fn(Options) + Clone + 'static {
+) -> (gtk::CheckButton, impl Fn(Options) + Clone + 'static) {
     let toggle = gtk::CheckButton::with_label(tr(title));
     toggle.set_widget_name(&format!("settings-lumen-{id}"));
     toggle.style_context().add_class("pref-check");
-    toggle.set_height_request(42);
+    toggle.set_height_request(44);
     if let Some(child) = toggle.child().and_downcast::<gtk::Label>() {
         child.set_line_wrap(true);
         child.set_xalign(0.);
@@ -91,28 +126,24 @@ fn check(
     hint.set_margin_start(24);
     group.add(&toggle);
     group.add(&hint);
-    let syncing = Rc::new(Cell::new(false));
-    let reflect = glib::clone!(@weak toggle,@strong syncing=>move |mut prefs: Options|{
-        syncing.set(true);
-        toggle.set_active(*setting.value(&mut prefs));
-        syncing.set(false);
-    });
-    toggle.connect_toggled(glib::clone!(@strong reflect,@weak error=>move|button|{
-        if syncing.get() || !button.is_mapped() || !button.is_sensitive(){return;}
-        let mut settings=options();
-        *setting.value(&mut settings)=button.is_active();
-        if config::save(KEY,&settings).is_err(){
-            reflect(options());
-            error.set_text(tr("Could not save Lumen settings."));
-            error.show();
-        } else {error.hide();}
-    }));
-    reflect
+    let reflect = bind(
+        &toggle,
+        setting,
+        glib::clone!(@weak error => move |result| {
+            if result.is_ok() {
+                error.hide();
+            } else {
+                error.set_text(tr("Could not save Lumen settings."));
+                error.show();
+            }
+        }),
+    );
+    (toggle, reflect)
 }
 
 // All controls in a group read the same document. Keep one monitor while
 // the group is mapped and apply a single snapshot to every toggle.
-fn watch(group: &gtk::Box, checks: Vec<impl Fn(Options) + Clone + 'static>) {
+fn watch(group: &impl IsA<gtk::Widget>, checks: Vec<impl Fn(Options) + Clone + 'static>) {
     let reflect = move || {
         let prefs = options();
         for check in &checks {
@@ -133,11 +164,12 @@ fn watch(group: &gtk::Box, checks: Vec<impl Fn(Options) + Clone + 'static>) {
 
 // Only fixed navigation requests can cross the application boundary. No
 // filename, server address or write operation is accepted through this path.
-const SHORTCUTS: [(&str, &str); 4] = [
+const SHORTCUTS: [(&str, &str); 5] = [
     ("tools", "Open File Tools"),
     ("shelf", "File Shelf…"),
     ("tags", "Tagged Items…"),
     ("server", "Connect to Server…"),
+    ("searches", "Saved Searches"),
 ];
 
 pub(super) fn shortcut(name: &str) -> Option<String> {
@@ -166,6 +198,29 @@ pub(super) fn launch(application: &gtk::Application, uri: &str) {
 }
 
 impl Browser {
+    pub(super) fn folder_size_menu(self: &Rc<Self>, menu: &gtk::Popover) -> gtk::CheckButton {
+        let toggle = gtk::CheckButton::with_label(tr(FOLDER_SIZES));
+        toggle.set_widget_name("lumen-show-folder-sizes");
+        if let Some(info) = toggle.accessible() {
+            info.set_name(tr(FOLDER_SIZES));
+            info.set_description(tr(SIZE_HELP));
+        }
+        let reflect = bind(
+            &toggle,
+            Setting::FolderSizes,
+            glib::clone!(@weak self as browser, @weak menu => move |result| {
+                menu.popdown();
+                if let Ok(active) = result {
+                    browser.show_folder_sizes(active);
+                } else {
+                    browser.notice(tr("Could not save Lumen settings."));
+                }
+            }),
+        );
+        watch(&toggle, vec![reflect]);
+        toggle
+    }
+
     pub(super) fn connect_tool_settings(self: &Rc<Self>) {
         let apply = glib::clone!(@weak self as browser => move || {
             let prefs = options();
@@ -173,6 +228,9 @@ impl Browser {
             browser.show_drive_space(prefs.drive_space);
             browser.show_folder_sizes(prefs.folder_sizes);
             browser.show_tags(prefs.tags);
+            if browser.show_searches.replace(prefs.saved_searches)!=prefs.saved_searches {
+                browser.places();
+            }
             if browser.remember_views.replace(prefs.remember_views) != prefs.remember_views {
                 browser.restore_view();
             }
@@ -197,24 +255,71 @@ impl Browser {
             "tags" => self.run_tool(tools::Tool::Tagged),
             "server" => self.run_tool(tools::Tool::Server),
             "tools" => self.file_tools(),
+            "searches" => self.saved_searches(),
             _ => {}
         }
     }
 }
 
-pub(super) fn view_memory(group: &gtk::Box) {
+fn single_check(
+    group: &gtk::Box,
+    setting: Setting,
+    id: &str,
+    title: &'static str,
+    help: &'static str,
+) -> gtk::CheckButton {
     let error = ui::paragraph("", "warning");
     error.set_no_show_all(true);
     if let Some(info) = error.accessible() {
         info.set_role(gtk::atk::Role::Alert);
     }
-    let reflect = check(
-        group, &error, Setting::RememberViews, "remember-views",
+    let (toggle, reflect) = check(group, &error, setting, id, title, help);
+    watch(group, vec![reflect]);
+    group.add(&error);
+    toggle
+}
+
+pub(super) fn folder_sizes(group: &gtk::Box) -> gtk::CheckButton {
+    single_check(
+        group,
+        Setting::FolderSizes,
+        "folder-sizes",
+        FOLDER_SIZES,
+        SIZE_HELP,
+    )
+}
+
+pub(super) fn view_memory(group: &gtk::Box) {
+    single_check(
+        group, Setting::RememberViews, "remember-views",
         "Remember Each Folder’s View",
         "Save layout, icon size and spacing for each folder. Turn this off to use one view everywhere without losing saved choices.",
     );
+}
+
+pub(crate) fn search_controls(group: &gtk::Box) -> gtk::Button {
+    let warning = ui::paragraph("", "warning");
+    warning.set_no_show_all(true);
+    if let Some(a) = warning.accessible() {
+        a.set_role(gtk::atk::Role::Alert);
+    }
+    let (_,reflect)=check(group,&warning,Setting::SavedSearches,"saved-searches",
+        "Show Saved Searches in Lumen’s Places",
+        "Hide the shortcut without removing any saved searches. You can still open them from Filters.");
     watch(group, vec![reflect]);
-    group.add(&error);
+    let button = ui::button(tr("Manage Saved Searches"), "secondary");
+    button.set_widget_name("file-search-saved");
+    button.set_height_request(42);
+    button.connect_clicked(glib::clone!(@weak warning=>move |b|{
+        if !b.is_mapped() || !b.is_sensitive(){return;}
+        if crate::launch_view("--lumen-tool",Path::new("searches")).is_err() {
+            warning.set_text(tr("Could not open Lumen."));
+            warning.show();
+        }else{warning.hide();}
+    }));
+    group.add(&button);
+    group.add(&warning);
+    button
 }
 
 pub(super) fn panel() -> gtk::Box {
@@ -226,7 +331,7 @@ pub(super) fn panel() -> gtk::Box {
     }
     let mut checks = Vec::new();
     let mut add = |setting, id, title, help| {
-        checks.push(check(&group, &error, setting, id, title, help));
+        checks.push(check(&group, &error, setting, id, title, help).1);
     };
     add(
         Setting::Split,
@@ -239,12 +344,6 @@ pub(super) fn panel() -> gtk::Box {
         "drive-space",
         "Show Drive Space",
         "Show available and total space for mounted local drives under Devices.",
-    );
-    add(
-        Setting::FolderSizes,
-        "folder-sizes",
-        "Show Folder Sizes",
-        "Show totals in Details and Tiles, including hidden files and subfolders on local drives. Reuse totals until contents change.",
     );
     add(
         Setting::DragSelect,
@@ -292,7 +391,13 @@ pub(super) fn panel() -> gtk::Box {
                 error.show();
             }else{error.hide();}
         }));
-        actions.attach(&button, (i % 2) as i32, (i / 2) as i32, 1, 1);
+        actions.attach(
+            &button,
+            (i % 2) as i32,
+            (i / 2) as i32,
+            if id == "searches" { 2 } else { 1 },
+            1,
+        );
     }
     group.add(&actions);
     group.add(&error);
