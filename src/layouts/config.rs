@@ -235,7 +235,7 @@ fn fd_path(dir: &File) -> PathBuf {
 fn current(dir: &File) -> Result<Option<String>> {
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(fd_path(dir).join("xkb_config"));
     let file = match file {
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
@@ -243,6 +243,12 @@ fn current(dir: &File) -> Result<Option<String>> {
         _ => return Err(LOCAL),
     };
     let meta = file.metadata().map_err(|_| LOCAL)?;
+    // Accept existing readable compositor defaults. Only the login user
+    // may change the input map and it must have a single local name.
+    // SAFETY: geteuid has no arguments or preconditions.
+    if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o022 != 0 || meta.nlink() != 1 {
+        return Err(LOCAL);
+    }
     if !meta.is_file() || meta.len() > LIMIT as u64 {
         return Err(BAD);
     }
@@ -250,7 +256,7 @@ fn current(dir: &File) -> Result<Option<String>> {
     file.take((LIMIT + 1) as u64)
         .read_to_string(&mut text)
         .map_err(|_| BAD)?;
-    if text.len() > LIMIT {
+    if text.len() as u64 != meta.len() {
         return Err(BAD);
     }
     Ok(Some(text))
