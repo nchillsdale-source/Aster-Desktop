@@ -79,6 +79,7 @@ impl Shell {
         }
         let project = self.project();
         self.taskbar().dismiss_tasks();
+        settings::windows::mount_project(project.id);
         self.terminal
             .switch_workspace(project.id, project.root.as_deref());
         self.board.switch_workspace(project.id);
@@ -154,7 +155,11 @@ impl Shell {
                     shell.show_handoff_if_enabled();
                 }
             });
-            self.message(&format!("Workspace · {}", self.project().name));
+            self.message(&format!(
+                "{} · {}",
+                crate::locale::tr("Workspace"),
+                self.project().name
+            ));
         } else {
             self.taskbar()
                 .tasks()
