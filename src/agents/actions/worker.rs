@@ -47,7 +47,7 @@ impl Desk {
         }
         {
             let mut draft = self.draft.borrow_mut();
-            if !draft.prompt.is_empty() || !draft.context.is_empty() {
+            if draft.occupied() {
                 drop(draft);
                 self.warn("Finish or clear your existing task before starting a proposal.".into());
                 return;
