@@ -4,7 +4,7 @@ Aster Desktop has a separate Wayland compositor, `aster-comp`. The shell and com
 
 Aster builds on [System76's cosmic-comp](https://github.com/pop-os/cosmic-comp) and Smithay. This tree tracks [upstream revision 0681eaf](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/winit.rs) using the [Fedora 45 cosmic-comp package](https://packages.fedoraproject.org/pkgs/cosmic-comp/cosmic-comp/fedora-45-updates.html) as its source. The downstream version **1.12.0-aster.6** identifies the compositor separately from the desktop.
 
-[Aster 1.0 Alpha 5](verification.md#alpha-5) adds [per-display color and HDR10 output](#display-output-and-recovery) and [project window assignments](#window-placement-and-recovery). Use the shell and compositor from the same RPM or checkout. The first five alphas share the upstream revision and compositor version string. Each carries a different Aster patch. Check the release checksum before comparing builds.
+[Aster 1.0 Alpha 5](verification.md#alpha-5) added [per-display color and HDR10 output](#display-output-and-recovery) and [project window assignments](#window-placement-and-recovery). Use the shell and compositor from the same RPM or checkout. The first five alphas share the upstream revision and compositor version string. Each carries a different Aster patch. Check the release checksum before comparing builds.
 
 Beta 1 RC 1 releases a closed window and its last frame even when a desktop service keeps the old window handle. A request that arrives after a window closes has no effect. Both explicit removal and cleanup during a desktop refresh use the same rule. Closing an overlay also clears its pending request for focus. When a graphics device disappears, Aster retires its renderer and clears cached images before the graphics context goes away. When unplugging the last display retires the last renderer, the compositor asks [glibc to release unused heap pages](https://man7.org/linux/man-pages/man3/malloc_trim.3.html). This leaves the allocator settings for normal rendering and other applications unchanged.
 
@@ -94,10 +94,10 @@ The outer window is called **Aster Desktop**. Closing it ends the nested session
 
 ## Offline and repeat builds
 
-The cache is a flat directory named `build/compositor-inputs/`. The Alpha 8 source build uses 11 signed Fedora packages from [inputs.sha256](../compositor/inputs.sha256) and 17 Rust archives from [crates.sha256](../compositor/crates.sha256). A fresh cache takes about 93 MiB. The builder ignores other files.
+The cache is a flat directory named `build/compositor-inputs/`. The Beta 1 RC 1 source build uses 11 signed Fedora packages from [inputs.sha256](../compositor/inputs.sha256) and 17 Rust archives from [crates.sha256](../compositor/crates.sha256). A fresh cache takes about 93 MiB. The builder ignores other files.
 
-1. On a connected Fedora 45 system, run `scripts/build-compositor --fetch-only` in the source tree.
-2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The [Alpha 5 supplement](packaging.md#release-files) `Aster-Compositor-Source-1.0-Alpha-5.zip` includes the Fedora packages. For the Alpha 8 source, run the fetch step once to add the Rust archives and verify both lists before moving the cache offline. A normal checkout and GitHub's generated repository archives omit the cache.
+1. For Beta 1 RC 1, [verify](updates.md#verify-the-beta-1-candidate) and extract [`Aster-Compositor-Source-1.0-Beta-1-RC1.zip`](packaging.md#release-files). It includes all 28 inputs. To prepare your own cache from a checkout, run `scripts/build-compositor --fetch-only` on a connected Fedora 45 system.
+2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script’s executable bit. A normal checkout and GitHub’s generated repository archives omit the cache.
 3. Run `scripts/build-compositor --offline` on a compatible machine with the build prerequisites installed. This rebuilds only the compositor. The Aster shell has its own Cargo dependencies.
 4. Check `dist/aster-comp --version` and record `sha256sum dist/aster-comp` with the toolchain versions when comparing releases.
 
