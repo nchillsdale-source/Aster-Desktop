@@ -1,6 +1,6 @@
 //! Work with the compositor's current identities, not the saved layouts'
 //! ordinal slots. The same app can have several independent windows.
-use super::{action, pref, protocol::*, service::Endpoint, tr, ui, zones};
+use super::{action, pref, protocol::*, service::Endpoint, tr, ui, zones, Scope};
 use crate::shell::Shell;
 use gtk::prelude::*;
 use std::{
@@ -77,6 +77,7 @@ fn caption(list: &[WindowInfo], item: &WindowInfo) -> String {
 }
 
 struct Controls {
+    scope: Scope,
     windows: RefCell<Vec<WindowInfo>>,
     syncing: Cell<bool>,
     pending: Cell<bool>,
@@ -165,7 +166,10 @@ impl Controls {
     }
 
     fn update_zones(&self) {
-        let profiles = zones::Profiles::load();
+        if !self.scope.current() {
+            return;
+        }
+        let profiles = zones::Profiles::load_for(self.scope.project);
         let active = self.zone.active().unwrap_or_default() as usize;
         let count = profiles.current().len();
         let name = crate::windows::caption(profiles.active_name());
@@ -279,6 +283,9 @@ impl Controls {
     }
 
     fn reload(self: &Rc<Self>, message: &'static str) {
+        if !self.scope.current() {
+            return;
+        }
         self.update_zones();
         let Some(endpoint) = Endpoint::current() else {
             self.status
@@ -302,7 +309,7 @@ impl Controls {
     }
 
     fn apply(self: &Rc<Self>, action: Tool, success: &'static str) {
-        if self.pending.get() {
+        if !self.scope.current() || self.pending.get() {
             return;
         }
         let Some(endpoint) = Endpoint::current() else {
@@ -347,7 +354,7 @@ impl Controls {
         self.snap
             .connect_clicked(glib::clone!(@weak self as c => move |_| {
                 if let (Some(w),Some(i))=(c.chosen(&c.first),c.zone.active()) {
-                    if let Some(region)=zones::Profiles::load().current().get(i as usize) {
+                    if let Some(region)=zones::Profiles::load_for(c.scope.project).current().get(i as usize) {
                         c.apply(Tool::Snap(w.instance,*region),"Window moved.");
                     } else {
                         c.update_zones();
@@ -404,6 +411,7 @@ pub(in crate::shell::settings) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
         "Super+Ctrl+T toggles the pin on the focused window.",
     );
     let c = Rc::new(Controls {
+        scope: Scope::new(shell),
         windows: RefCell::default(),
         syncing: Cell::new(false),
         pending: Cell::new(false),
@@ -473,8 +481,6 @@ pub(in crate::shell::settings) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     card.add(&c.pin);
     let row = ui::hbox(6);
     c.opacity.set_widget_name("tool-opacity");
-    c.opacity.style_context().add_class("window-number");
-    c.opacity.style_context().add_class("field");
     c.opacity.set_numeric(true);
     c.opacity.set_width_chars(4);
     let label = ui::label(tr("Opacity (%)"), "pref-caption");
@@ -508,7 +514,7 @@ impl Shell {
             "tab-previous" => (Tool::PreviousTab, ""),
             "desktop-undo" => (Tool::Undo, "Window arrangement restored."),
             "zone-next" => {
-                match zones::cycle() {
+                match zones::cycle(self) {
                     Ok(name) => self.shortcut_message(&format!(
                         "{}  ·  {}",
                         tr("Snap Zones"),
