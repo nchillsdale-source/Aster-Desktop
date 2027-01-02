@@ -187,7 +187,6 @@ impl Editor {
         editor.controls.add_named(&row, "pan");
         let row = ui::hbox(6);
         editor.width.set_widget_name("lumen-image-width");
-        editor.width.style_context().add_class("field");
         editor.width.set_value(
             (editor.source.width.max(editor.source.height) as f64 / 200.)
                 .clamp(2., 48.)
@@ -195,6 +194,7 @@ impl Editor {
         );
         editor.width.set_width_chars(3);
         editor.width.set_numeric(true);
+        editor.width.set_alignment(0.5);
         editor
             .width
             .set_tooltip_text(Some(tr("Brush Width in Pixels")));
