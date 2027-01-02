@@ -404,6 +404,44 @@ fn stacked_reviews(s: &Rc<Shell>, client: &mut Client) {
     approvals[0].clicked();
     assert!(s.bridge.waiting() && !s.do_not_disturb());
     decide(s, client, 61, false, false);
+
+    // Retire approvals when the seat locks or their contents are covered.
+    // An already queued click must not apply or revive the old request.
+    for (id, presenting) in [(62, false), (63, true)] {
+        proposal(
+            s,
+            client,
+            id,
+            "aster_prepare_task",
+            json!({"role":"Reviewer", "prompt":"Private review text"}),
+        );
+        let stale = button(s, "mcp-allow-once");
+        assert_eq!(text_content(s, "mcp-draft"), "Private review text");
+        if presenting {
+            s.toggle_presentation_mode();
+        } else {
+            s.lock_private_tools();
+        }
+        assert!(client.result(id, false).contains("no longer active"));
+        assert!(!stale.is_mapped() && !s.bridge.waiting() && s.bridge.enabled());
+        assert!(named(s, "mcp-draft").is_none());
+        stale.clicked();
+        assert_eq!(opened(s), Some(Page::LocalMcp));
+        if presenting {
+            client.call(64, "aster_set_do_not_disturb", json!({"enabled":true}));
+            assert!(client.result(64, false).contains("unavailable"));
+            assert!(!s.bridge.waiting() && !s.do_not_disturb());
+            s.lock_private_tools();
+            s.toggle_presentation_mode();
+            until("restored MCP controls", || named(s, "mcp-access").is_some());
+            assert!(named(s, "mcp-draft").is_none());
+        }
+    }
+    client.call(65, "aster_status", json!({}));
+    let state: Value = serde_json::from_str(&client.result(65, true)).unwrap();
+    assert_eq!(state["request_controls"], true);
+    assert_eq!(state["workspace_names"], true);
+    assert_eq!(state["approval_pending"], false);
 }
 
 #[test]
