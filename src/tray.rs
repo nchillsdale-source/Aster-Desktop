@@ -9,6 +9,7 @@ mod integration;
 pub(crate) mod notifications;
 pub(crate) use notifications::private_address;
 pub(crate) mod system;
+pub(crate) use system::{hardware_readings, performance_report};
 pub(crate) mod trash;
 
 use crate::ui::icon;
