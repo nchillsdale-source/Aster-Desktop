@@ -193,7 +193,10 @@ fn probe_at(client: Client, path: &Path, cancel: &Cancellation) -> Result<Instal
     let path = path
         .canonicalize()
         .map_err(|_| "Cannot resolve this client’s executable.")?;
-    if path.to_str().is_none_or(|s| s.contains(char::is_control)) {
+    if path
+        .to_str()
+        .is_none_or(|s| s.contains(char::is_control) || !s.chars().all(crate::support::visible))
+    {
         return Err("This client’s path cannot be displayed safely.".into());
     }
     let runner = Runner::open(client, &path, None, cancel)?;
