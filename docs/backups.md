@@ -2,6 +2,8 @@
 
 Press **Ctrl+Alt+S**, open **System → Backup & Restore**. Use a portable JSON file to move preferences between Aster profiles or return to a known layout. A backup covers the current profile's saved settings. The Plasma window and dedicated Aster login use the main profile. Nested Aster uses its own [profile](workspaces.md#profiles).
 
+For a local history, open [Desktop Time Machine](time-machine.md) with **Super+Shift+T**. It uses the same preference groups and supports restoring individual settings. Both pages share one schedule and one undo point. After a selective restore, **Review Undo** reverses only the previously restored settings within the groups you check. Checkpoints, saved window positions, audio profiles and display profiles stay on this computer.
+
 ## Export a backup
 
 1. Select **Export** and tick the groups you want to keep. The count shows how many groups will be included. Select at least one.
@@ -17,18 +19,24 @@ Press **Ctrl+Alt+S**, open **System → Backup & Restore**. Use a portable JSON 
 | Tool windows | Size, position, snapping and maximized state of Aster tools |
 | Mouse | Pointer speed, acceleration, smoothing, primary button, wheel direction and scroll speed |
 | Desktop Effects | Wobble, strength, damping, drag opacity, window animation styles and duration |
-| Switching | Workspace and Alt+Tab animation choices and their shared duration |
+| Switching | Workspace and Alt+Tab animations, their shared duration and the preferred [Alt+Tab switcher](carousel.md) |
 | Theme Studio | The applied colors, glass and window decorations. Saved names and personal theme collections stay local. |
 | Accessibility | Interface text size, high contrast and reduced motion |
 | Language and dates | English or Spanish, date order and the first day of the week |
 | Lumen File Views | Default layout and the icon size and spacing for each of the five views |
+| [Aster Canvas](canvas.md) | Starting zoom, whether to show window titles and minimized windows, and the zoom animation |
+| [Transfer Manager](transfers.md) | Simultaneous file transfers, shared speed limit and verification of new copies |
 | Lock Screen Keyboard | Whether to show the keyboard layout while unlocking |
+
+**Canvas** saves only display choices. Window titles, app icons and project maps stay out of the file. **Switching** excludes [Live window previews](carousel.md#choose-what-the-carousel-shows) and window contents. Restore and undo keep the current profile's preview choice. Aster checks the current desktop's graphics support before using **3D Carousel**. If it cannot confirm hardware acceleration, Alt+Tab uses **Classic**.
+
+**Transfer Manager** saves a speed limit of zero as **Unlimited speed**. Transfer notifications, history and recovery preferences, filenames, queued jobs and interrupted copies stay local. Browser connections and the permission to share downloads also stay on the original computer. Restoring or undoing a backup leaves those choices alone.
 
 Lumen’s per-folder choices, size cache, color tags, File Tools preferences and temporary file shelf entries are excluded. The shelf clears when the last Lumen window closes. Lock screen pictures, widget contents and calculator history stay local.
 
 The backup also excludes [saved searches](lumen.md#advanced-and-saved-searches), [Startup Insights](startup.md#startup-insights) preferences and history, launch lists, reopening approvals, project window assignments, saved layouts and Snap Zones. Restoring a settings backup cannot enroll a sign-in app or enable memory sampling.
 
-All groups are independent. An older backup leaves any settings groups it does not contain alone, including Mouse. When transferring preferences to an older Aster version, omit groups that version does not recognize.
+Only selected groups change. Backups from before Alpha 8 leave Canvas and Transfer Manager alone. If you restore **Switching** from an older backup, the switcher returns to its automatic default. When exporting for Alpha 7, uncheck **Switching**, **Aster Canvas** and **Transfer Manager** so that the older version can read the file.
 
 Automatic window history, app placement rules, automatic lock, network profiles, account-wide application defaults, Quick Setup status and thumbnail permissions stay on the original machine. [Display configuration](displays.md#recovery-and-limits) also stays local, including scale, monitor calibration and HDR settings. Keep the original ICC or ICM files if you plan to import them again. Project search access, terminal text sharing, session handoffs and model refresh choices also stay local.
 
