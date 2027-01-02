@@ -24,6 +24,12 @@ pub(super) struct List {
 }
 
 impl List {
+    // Keep excess hand-edited items on disk. Only create the supported
+    // number of GTK rows, revealing the next item after a deletion.
+    fn visible(&self) -> &[Task] {
+        &self.items[..self.items.len().min(MAX_ITEMS)]
+    }
+
     fn can_add(&self) -> bool {
         self.items.len() < MAX_ITEMS && !self.draft.trim().is_empty()
     }
@@ -90,7 +96,7 @@ impl Checklist {
     }
 
     fn add(self: &Rc<Self>) {
-        if !self.binding.current() || !self.list.borrow_mut().add() {
+        if !self.entry.is_mapped() || !self.binding.current() || !self.list.borrow_mut().add() {
             return;
         }
         // Adding inserts a new first item. Restore a previously removed
@@ -112,7 +118,10 @@ impl Checklist {
     }
 
     fn restore(self: &Rc<Self>) {
-        if !self.binding.current() || self.list.borrow().items.len() >= MAX_ITEMS {
+        if !self.undo.is_mapped()
+            || !self.binding.current()
+            || self.list.borrow().items.len() >= MAX_ITEMS
+        {
             return;
         }
         let Some((index, item)) = self.removed.take() else {
@@ -128,16 +137,17 @@ impl Checklist {
             self.rows.remove(&row);
         }
         let list = self.list.borrow();
-        let focus = focus.map(|i| i.min(list.items.len().saturating_sub(1)));
-        for (i, task) in list.items.iter().enumerate() {
+        let focus = focus.map(|i| i.min(list.visible().len().saturating_sub(1)));
+        for (i, task) in list.visible().iter().enumerate() {
             let row = ui::hbox(4);
             let check = gtk::CheckButton::new();
             check.set_widget_name("widget-task");
             check.set_height_request(44);
             check.set_active(task.done);
-            ui::accessible_name(&check, &task.text);
-            check.set_tooltip_text(Some(&task.text));
-            let text = ui::short(&task.text, "checklist-text", 1);
+            let name = crate::text::preview(&task.text, MAX_LENGTH as usize);
+            ui::accessible_name(&check, &name);
+            check.set_tooltip_text(Some(&name));
+            let text = ui::short(&name, "checklist-text", 1);
             text.set_hexpand(true);
             text.set_line_wrap(true);
             text.set_line_wrap_mode(pango::WrapMode::WordChar);
@@ -158,7 +168,7 @@ impl Checklist {
             row.pack_start(&check, true, true, 0);
             let remove = ui::icon_button(
                 "window-close-symbolic",
-                &tr("Remove task “{task}”").replace("{task}", &task.text),
+                &tr("Remove task “{task}”").replace("{task}", &name),
             );
             remove.set_widget_name("widget-remove-task");
             remove.set_size_request(44, 44);
@@ -190,7 +200,10 @@ pub(super) fn build(outer: &gtk::Box, card: &Card, binding: Binding) {
     entry.set_max_length(MAX_LENGTH);
     entry.set_placeholder_text(Some(tr("New Task")));
     ui::accessible_name(&entry, tr("New Task"));
-    entry.set_text(&card.checklist.draft);
+    entry.set_text(&crate::text::preview(
+        &card.checklist.draft,
+        MAX_LENGTH as usize,
+    ));
     let add = ui::icon_button("list-add-symbolic", tr("Add Task"));
     add.set_widget_name("widget-add-task");
     add.set_size_request(44, 44);
@@ -302,5 +315,13 @@ mod tests {
         list.items.resize(MAX_ITEMS, list.items[0].clone());
         assert!(!list.add());
         assert_eq!(list.draft, "Sent to João");
+        list.items.push(Task {
+            text: "Extra task".into(),
+            done: false,
+        });
+        assert_eq!(list.visible().len(), MAX_ITEMS);
+        assert_eq!(list.items.len(), MAX_ITEMS + 1);
+        list.items.remove(0);
+        assert_eq!(list.visible().last().unwrap().text, "Extra task");
     }
 }
