@@ -5,6 +5,7 @@
 //! Store free positions as fractions of the distance the card can travel
 //! after subtracting its size. Convert to pixels only for the current layout.
 
+use super::grid::Grid;
 use crate::landscape::Wallpaper;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
@@ -213,7 +214,15 @@ pub(super) enum Spot {
     Clock,
     Monitor,
     Note,
-    Free { x: f64, y: f64 },
+    Free {
+        x: f64,
+        y: f64,
+        // Keep the spacing used to place this card. GTK can measure an
+        // added card taller than its preset once the font is available.
+        // Later changes to the workspace grid must never move this card.
+        #[serde(default, skip_serializing_if = "is_default")]
+        grid: Grid,
+    },
 }
 
 impl Spot {
@@ -224,21 +233,30 @@ impl Spot {
             Self::Clock => (gap + 8, gap + 3),
             Self::Monitor => (travel.0 - gap, gap),
             Self::Note => (travel.0 - gap, gap + 181),
-            Self::Free { x, y } => (
-                (x * travel.0 as f64).round() as i32,
-                (y * travel.1 as f64).round() as i32,
-            ),
+            Self::Free { x, y, grid } => {
+                let point = (
+                    (x * travel.0 as f64).round() as i32,
+                    (y * travel.1 as f64).round() as i32,
+                );
+                return grid.target(point, size, space);
+            }
         };
         (x.clamp(0, travel.0), y.clamp(0, travel.1))
     }
 
-    pub fn at(pixels: (i32, i32), space: (i32, i32), size: (i32, i32)) -> Self {
+    pub fn at(pixels: (i32, i32), space: (i32, i32), size: (i32, i32), grid: Grid) -> Self {
         let fraction = |pixel: i32, entire: i32, item: i32| {
             (pixel as f64 / (entire - item).max(1) as f64).clamp(0., 1.)
         };
         Self::Free {
             x: fraction(pixels.0, space.0, size.0),
             y: fraction(pixels.1, space.1, size.1),
+            // An exact off-grid fit must stay there after a reload.
+            grid: if grid.enabled && grid.target(pixels, size, space) == pixels {
+                grid
+            } else {
+                Grid::default()
+            },
         }
     }
 }
@@ -314,6 +332,8 @@ pub(super) struct Desktop {
     pub wallpaper: Wallpaper,
     pub widgets: Vec<Card>,
     pub locked: bool,
+    #[serde(skip_serializing_if = "is_default")]
+    pub grid: Grid,
 }
 
 impl Desktop {
@@ -338,6 +358,7 @@ impl Default for Desktop {
             wallpaper: Wallpaper::Dusk,
             widgets,
             locked: false,
+            grid: Default::default(),
         }
     }
 }
@@ -462,10 +483,10 @@ mod tests {
 
     #[test]
     fn dragging_and_resizing_are_bounded() {
-        let spot = Spot::at((2050, -50), (1200, 650), (288, 165));
+        let spot = Spot::at((2050, -50), (1200, 650), (288, 165), Grid::default());
         assert_eq!(spot.pixels((800, 550), (288, 165)), (512, 0));
         assert_eq!(spot.pixels((50, 50), (288, 165)), (0, 0));
-        let free = Spot::at((393, 228), (1200, 650), (288, 165));
+        let free = Spot::at((393, 228), (1200, 650), (288, 165), Grid::default());
         assert_eq!(free.pixels((1200, 650), (288, 165)), (393, 228));
     }
     #[test]
