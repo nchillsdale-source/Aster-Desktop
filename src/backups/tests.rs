@@ -1,5 +1,7 @@
 //! Every test operates on a temporary profile. A "private" field below is a
 //! sentinel for data that must never appear in portable files or journals.
+mod desktop;
+
 use super::*;
 use serde_json::{json, Value};
 use std::{
@@ -17,6 +19,34 @@ fn write(root: &Path, name: &str, value: Value) {
 }
 fn read(root: &Path, name: &str) -> Value {
     files::preferences(root, name).unwrap()
+}
+
+fn compare(root: &Path, next: &Snapshot, group: Group) -> Result<Vec<String>> {
+    let current = recovery::collect(root, &[group])?;
+    Ok(super::compare(&current, next, group))
+}
+
+#[test]
+fn local_snapshots_follow_the_running_profiles_write_access_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("taskbar.json");
+    assert_eq!(read(root, "taskbar"), json!({}));
+    write(root, "taskbar", json!({"dock":true}));
+    for mode in [0o620, 0o602] {
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        assert!(files::preferences(root, "taskbar").is_err());
+        assert!(recovery::collect(root, &GROUPS).is_err());
+    }
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(read(root, "taskbar"), json!({"dock":true}));
+    let snapshot = recovery::collect(root, &GROUPS).unwrap();
+    let exported = dir.path().join("portable.json");
+    fs::write(&exported, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    fs::set_permissions(&exported, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(files::import(&exported).unwrap(), snapshot);
+    fs::write(file, br#"{"dock":true,"dock":false}"#).unwrap();
+    assert!(files::preferences(root, "taskbar").is_err());
 }
 
 #[test]
@@ -473,6 +503,7 @@ fn interrupted_partial_transaction_recovers_before_next_ui_load() {
         pending: Some(pending),
         recovery: Some(recovery),
         undo: None,
+        ..Plan::default()
     };
     files::replace(root, "restore-plan.json", &plan).unwrap();
     // Simulate a crash after the first document reached disk.
@@ -506,6 +537,7 @@ fn interrupted_restore_preserves_a_later_change_in_the_same_document() {
             pending: Some(pending),
             recovery: Some(recovery),
             undo: None,
+            ..Plan::default()
         },
     )
     .unwrap();
