@@ -235,6 +235,13 @@ pub(super) fn open(id: &str, cursor: bool, cancel: &AtomicBool) -> Result<Stream
 /// A group can preview three windows at once. Allow up to a 4K window
 /// with decorations on each, falling back to an icon for larger sources.
 pub(super) fn thumbnail(id: &str, cancel: &AtomicBool) -> Result<Stream> {
+    // A thumbnail request is never allowed to fall through to a display.
+    if !id
+        .strip_prefix("window:")
+        .is_some_and(|name| !name.is_empty())
+    {
+        return Err(UNAVAILABLE);
+    }
     open_limited(id, false, cancel, 10 * 1024 * 1024)
 }
 
