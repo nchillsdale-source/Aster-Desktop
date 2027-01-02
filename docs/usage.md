@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md) · [Build from source](development.md#run-and-rebuild) · [Screenshot gallery](preview.md)
 
-Start with **Aster Desktop 1.0 Beta 1 RC 1** or jump to [keyboard shortcuts](#shortcuts). If you already use Aster, read the [upgrade notes](releases.md#beta-1-rc-1).
+Start with the [Beta 1 RC 1 release files](packaging.md#release-files) and [signature checks](updates.md#verify-the-beta-1-candidate), or jump to [keyboard shortcuts](#shortcuts). If you already use Aster, read the [upgrade notes](releases.md#beta-1-rc-1).
 
 ## Choose a session
 
