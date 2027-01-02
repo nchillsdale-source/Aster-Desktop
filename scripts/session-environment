@@ -26,6 +26,30 @@ aster_read_displays() {
     return 1
 }
 
+# An already reaped child's PID might be reused. Only signal a direct
+# child that still belongs to this supervisor, including on escalation.
+aster_own_child() {
+    [[ $1 =~ ^[1-9][0-9]*$ && $1 != 1 ]] &&
+        /usr/bin/grep -Eq "^PPid:[[:space:]]+$$\$" "/proc/$1/status" 2>/dev/null
+}
+
+aster_stop_child() {
+    local child=$1
+    [[ $child =~ ^[1-9][0-9]*$ && $child != 1 ]] || return 0
+    if aster_own_child "$child" && kill -TERM "$child" 2>/dev/null; then
+        for _ in {1..30}; do
+            kill -0 "$child" 2>/dev/null || break
+            sleep .1
+        done
+        if aster_own_child "$child"; then
+            # A stalled compositor must not hang shutdown indefinitely.
+            kill -KILL "$child" 2>/dev/null || :
+            return 0
+        fi
+    fi
+    if ! kill -0 "$child" 2>/dev/null; then wait "$child" 2>/dev/null || :; fi
+}
+
 # Force X11 off unless enabled explicitly for this profile. The compositor
 # chooses a free display. A missing optional package should never block login.
 aster_compositor_options() {
@@ -127,6 +151,8 @@ aster_only_graphical_login() {
         [[ $list != *$'\n'* ]] || return 1
         read -r -a ids <<< "$list"
         (( ${#ids[@]} )) || return 1
+        # Only retire an optional service if this login is still registered.
+        [[ ${1:-} != registered || " ${ids[*]} " == *" $XDG_SESSION_ID "* ]] || return 1
         for session in "${ids[@]}"; do
             [[ $session != "$XDG_SESSION_ID" ]] || continue
             [[ $session =~ ^[a-zA-Z0-9_]+$ ]] || return 1
@@ -139,4 +165,83 @@ aster_only_graphical_login() {
         done
         return 0
     done
+}
+
+# The manager and activation bus are shared across seats. A second login
+# can start while targets stop, or while we wait for the bus to reply.
+aster_owns_activation() {
+    local marker
+    marker=$(timeout --kill-after=1s 1s systemctl --user show-environment |
+        sed -n '/^ASTER_LOCK_DIR=/p') || return 1
+    [[ -n ${ASTER_SESSION_DIR:-} && $marker == "ASTER_LOCK_DIR=$ASTER_SESSION_DIR" ]]
+}
+
+aster_clear_activation() {
+    local -a shared=()
+    if [[ $1 == shared ]] && aster_only_graphical_login; then
+        aster_owns_activation || return 0
+        # D-Bus can only replace variables. Clear stale display addresses
+        # there first, then remove them entirely from the user manager.
+        timeout 3s dbus-update-activation-environment WAYLAND_DISPLAY= DISPLAY= XAUTHORITY= \
+            XDG_SESSION_DESKTOP= XDG_SESSION_TYPE= XDG_CURRENT_DESKTOP= "${qt_clear[@]}" || :
+        if aster_only_graphical_login; then
+            shared=(WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY XAUTHORITY XDG_SESSION_DESKTOP \
+                XDG_SESSION_TYPE XDG_CURRENT_DESKTOP "${qt_import[@]}" "${qt_clear[@]}")
+        fi
+    fi
+    aster_owns_activation || return 0
+    timeout --kill-after=1s 3s systemctl --user unset-environment \
+        ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR "${shared[@]}" || :
+}
+
+# The optional COSMIC portal has no graphical session lifetime on some
+# systems and can crash if its display disappears first. Recheck ownership
+# after stopping the targets. A unit name or PID could now refer to a new
+# login, so use only a pidfd tied to this exact service and private marker.
+aster_retire_portal() {
+    local state
+    [[ -x /usr/bin/python3 && -n ${XDG_RUNTIME_DIR:-} && -O $XDG_RUNTIME_DIR &&
+       ${ASTER_SESSION_DIR:-} == "$XDG_RUNTIME_DIR"/aster.session.???????? &&
+       -d $ASTER_SESSION_DIR && -O $ASTER_SESSION_DIR && ! -L $ASTER_SESSION_DIR &&
+       ${WAYLAND_DISPLAY:-} =~ ^wayland-[0-9]+$ && -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY &&
+       -O $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]] || return 0
+    state=$(timeout --kill-after=1s 1s systemctl --user show \
+        org.freedesktop.impl.portal.desktop.cosmic.service \
+        -p MainPID -p InvocationID -p Type -p Restart -p ActiveState 2>/dev/null) || return 0
+    aster_only_graphical_login registered || return 0
+    timeout --kill-after=1s 1s /usr/bin/python3 -IS - "$state" 2>/dev/null <<'PY' || :
+import os, re, select, signal, sys
+
+lines = sys.argv[1].splitlines()
+props = dict(line.split("=", 1) for line in lines)
+pid, token = props.pop("MainPID"), props.pop("InvocationID")
+if len(lines) != 5 or props != dict(ActiveState="active", Type="dbus", Restart="no"):
+    sys.exit()
+if not re.fullmatch("[1-9][0-9]*", pid) or pid == "1":
+    sys.exit()
+if not re.fullmatch("[0-9a-f]{32}", token) or token == "0" * 32:
+    sys.exit()
+fd = os.pidfd_open(int(pid))
+root = f"/proc/{pid}"
+if os.stat(root).st_uid != os.getuid():
+    sys.exit()
+if os.readlink(root + "/exe") != "/usr/libexec/xdg-desktop-portal-cosmic":
+    sys.exit()
+with open(root + "/environ", "rb") as proc:
+    raw = proc.read(65537)
+if len(raw) > 65536 or not raw.endswith(b"\0"):
+    sys.exit()
+env = raw.split(b"\0")
+expected = dict(INVOCATION_ID=token, ASTER_LOCK_DIR=os.environ["ASTER_SESSION_DIR"],
+                XDG_RUNTIME_DIR=os.environ["XDG_RUNTIME_DIR"], WAYLAND_DISPLAY=os.environ["WAYLAND_DISPLAY"],
+                XDG_CURRENT_DESKTOP="Aster", XDG_SESSION_DESKTOP="Aster", XDG_SESSION_TYPE="wayland")
+for key, value in expected.items():
+    prefix = key.encode() + b"="
+    if [v for v in env if v.startswith(prefix)] != [prefix + os.fsencode(value)]:
+        sys.exit()
+signal.pidfd_send_signal(fd, signal.SIGTERM)
+wait = select.poll()
+wait.register(fd, select.POLLIN)
+wait.poll(350)
+PY
 }
