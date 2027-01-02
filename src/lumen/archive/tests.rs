@@ -252,6 +252,30 @@ fn never_replace_a_destination_or_publish_changed_or_cancelled_data() {
 }
 
 #[test]
+fn extraction_cancels_when_the_private_stage_becomes_shared() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let output = tmp.path().join("output");
+    let cancel = preview::Cancel::default();
+    let archive = decode(tmp.path(), b"[\"one\",false,1]\nend\n").unwrap();
+    let mut stage = extract::Stage::new(&output).unwrap();
+    let folder = tmp
+        .path()
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o750)).unwrap();
+    let mut frame = &b"[\"one\",false,1]\nxend\n"[..];
+    assert!(stage.receive(&archive, "1", &mut frame, &cancel).is_err());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    assert!(stage.publish(&cancel).is_err());
+    assert!(!output.exists());
+}
+
+#[test]
 fn replaced_subfolder_and_moved_parent_cannot_redirect_extraction() {
     let tmp = tempfile::tempdir().unwrap();
     let parent = tmp.path().join("parent");
