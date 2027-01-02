@@ -14,18 +14,12 @@ fn preference(
     hint: &'static str,
     card: &gtk::Box,
 ) -> gtk::CheckButton {
-    let toggle = gtk::CheckButton::with_label(tr(title));
-    toggle.set_widget_name(&format!("settings-{name}"));
-    toggle.style_context().add_class("pref-check");
+    let (toggle, _) =
+        ui::preferences::form::explained_check(&format!("settings-{name}"), title, hint);
     let active = config::load::<bool>(name);
     toggle.set_active(active);
     toggle.set_sensitive(!session::safe_mode());
-    if let Some(a) = toggle.accessible() {
-        a.set_name(tr(title));
-        a.set_description(tr(hint));
-    }
-    let status = ui::paragraph("", "pref-help");
-    status.set_no_show_all(true);
+    let status = ui::preferences::form::status(&format!("settings-{name}-status"));
     toggle.connect_toggled(glib::clone!(@weak status => move |button| {
         if !button.is_mapped() || !button.is_sensitive() { return; }
         let chosen = button.is_active();
@@ -41,7 +35,6 @@ fn preference(
         status.show();
     }));
     card.add(&toggle);
-    card.add(&ui::paragraph(tr(hint), "pref-help"));
     card.add(&status);
     toggle
 }
@@ -134,14 +127,25 @@ pub(super) fn updates() -> gtk::Widget {
         concat!("Aster Desktop  ·  ", env!("CARGO_PKG_VERSION")),
         "Updates are manual. You decide when to verify or install a local package.",
     );
+    // Keep the version, local files and Verify action together on short
+    // displays. A Safe Mode search still lands directly on its control.
+    page.add(&super::verify::panel());
     let recovery = group(tr("Safe Startup"));
     if session::safe_mode() {
         recovery.add(&ui::paragraph(tr("Safe mode is active. Close this session to return to your regular profile. Changes to this temporary profile will be discarded."), "pref-help"));
     } else {
-        preference("safe-start", "Use Safe Mode Once", "Start with a temporary profile, a still wallpaper and XWayland off. Your normal settings return the following session.", &recovery);
+        let once = preference("safe-start", "Use Safe Mode Once", "Start with a temporary profile, a still wallpaper and XWayland off. Your normal settings return the following session.", &recovery);
+        ui::preferences::on_search(
+            &page,
+            glib::clone!(@weak once => move |query| {
+                let query = query.to_lowercase();
+                if ["safe", "seguro", "arranque"].iter().any(|word| query.contains(word)) {
+                    once.grab_focus();
+                }
+            }),
+        );
         recovery.add(&ui::paragraph(tr("If Aster won’t open, choose Aster (Safe Mode) at login or run ./run --safe from the source folder."), "pref-help"));
     }
     page.add(&recovery);
-    page.add(&super::verify::panel());
     page.upcast()
 }
