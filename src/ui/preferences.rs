@@ -1,6 +1,7 @@
 //! Aster's small form controls keep the same spacing, focus order and
 //! accessibility in the Settings page and in standalone tool windows.
 mod font;
+pub(crate) mod form;
 pub(crate) use font::FontPicker;
 
 use super::*;
@@ -57,7 +58,10 @@ pub(crate) fn group(title: &str) -> gtk::Box {
     let body = vbox(8);
     body.style_context().add_class("pref-group");
     if !title.is_empty() {
-        body.add(&label(title, "pref-title"));
+        // A translated heading must be able to wrap before the form is
+        // measured. Otherwise even a vertically scrolling card can widen
+        // the whole Settings window at high text scales.
+        body.add(&paragraph(title, "pref-title"));
     }
     body
 }
