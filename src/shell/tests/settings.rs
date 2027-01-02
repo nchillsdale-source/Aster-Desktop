@@ -565,6 +565,29 @@ fn preferences_keyboard() {
     let field = search(&shell);
     field.set_text("power");
     pump(95);
+    let counter = named(&shell, "settings-result-count").unwrap();
+    let status = counter.accessible().unwrap();
+    assert_eq!(status.role(), gtk::atk::Role::Statusbar);
+    assert!(status.name().unwrap().ends_with("matching settings"));
+    let reset = button(&shell, "settings-clear");
+    assert!(reset.allocated_height() >= 44);
+    assert!(field
+        .accessible()
+        .unwrap()
+        .description()
+        .unwrap()
+        .contains("Esc"));
+    field.set_text("unrecognized-term");
+    pump(100);
+    assert_eq!(named(&shell, "settings-result-count").unwrap(), counter);
+    assert_eq!(status.name().as_deref(), Some("No matching settings"));
+    assert!(named(&shell, "settings-empty").is_some());
+    assert!(named(&shell, "settings-result-keys").is_none());
+    field.set_text("power");
+    pump(95);
+    assert_eq!(button(&shell, "settings-clear"), reset);
+    assert!(field.is_focus());
+    assert!(named(&shell, "settings-result-keys").is_some());
     send_key(&shell, key::Down);
     assert!(button(&shell, "settings-nav-power").is_focus());
     send_key(&shell, key::Up);
@@ -634,6 +657,7 @@ fn preferences_keyboard() {
         "startup-insights",
         "startup-apps",
         "terminal",
+        "transfers",
         "bluetooth",
     ] {
         assert!(shell
@@ -788,19 +812,22 @@ pub(super) fn check_index_order(shell: &Shell, spanish: bool) {
     };
     let expected = if spanish {
         ["apps connections devices input desktop projects system",
-         "panel effects theme-studio wallpaper windows window-tools start lock-screen widgets snap-zones",
-         "startup-insights startup-apps default-apps file-search compatibility clipboard lumen terminal",
-         "updates help session backups gaming system"]
+         "canvas panel effects theme-studio wallpaper windows window-tools start lock-screen widgets snap-zones",
+         "startup-insights startup-apps default-apps file-search compatibility clipboard transfers lumen terminal",
+         "updates help session backups support gaming time-machine presentation system",
+         "power graphics displays audio-profiles display-profiles audio"]
     } else {
         ["apps connections desktop devices input projects system",
-         "effects lock-screen snap-zones start panel theme-studio wallpaper widgets windows window-tools",
-         "compatibility clipboard default-apps file-search lumen startup-insights startup-apps terminal",
-         "backups gaming help session system updates"]
+         "canvas effects lock-screen snap-zones start panel theme-studio wallpaper widgets windows window-tools",
+         "compatibility clipboard default-apps file-search lumen startup-insights startup-apps terminal transfers",
+         "backups time-machine gaming help session presentation support system updates",
+         "audio-profiles display-profiles displays graphics power audio"]
     };
     assert_eq!(order("settings-page-home", "settings-card-"), expected[0]);
     assert_eq!(order("settings-card-desktop", "settings-nav-"), expected[1]);
     assert_eq!(order("settings-card-apps", "settings-nav-"), expected[2]);
     assert_eq!(order("settings-card-system", "settings-nav-"), expected[3]);
+    assert_eq!(order("settings-card-devices", "settings-nav-"), expected[4]);
     let window_page = button(shell, "settings-nav-windows");
     assert_eq!(
         window_page.accessible().unwrap().name().as_deref(),
@@ -840,6 +867,7 @@ fn check_sidebar_order(shell: &Shell) {
             "settings-group-apps",
             "settings-group-connections",
             "settings-group-desktop",
+            "settings-nav-canvas",
             "settings-nav-effects",
             "settings-nav-lock-screen",
             "settings-nav-snap-zones",
