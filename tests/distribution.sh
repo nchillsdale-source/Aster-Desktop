@@ -129,6 +129,15 @@ cmp "$tree/locker/swaylock-1.8.6/LICENSE" "login tree/usr/share/licenses/aster-d
 cmp "$tree/locker/LICENSE.wayland" "login tree/usr/share/licenses/aster-desktop/aster-swaylock/LICENSE.wayland"
 cmp "$tree/packaging/session/50-aster-xwayland.conf" \
     "login tree/usr/lib/systemd/user/app-org.kde.xwaylandvideobridge@autostart.service.d/50-aster-xwayland.conf"
+# A shared XDG startup group would also request desktop entries saved by
+# other desktops, even with an empty Aster list. Only the three dedicated
+# helper services may come from the user's XDG generator.
+session='login tree/usr/lib/systemd/user/aster-session.target'
+cmp "$tree/packaging/session/aster-session.target" "$session"
+if grep -Fq xdg-desktop-autostart.target "$session" "$app/scripts/start-aster"; then exit 1; fi
+helpers=$(sed -n 's/^Wants=//p' "$session" | tr ' ' '\n' | grep -F '@autostart.service' | LC_ALL=C sort)
+[[ $helpers == "$(printf '%s\n' 'app-blueman@autostart.service' 'app-nm\x2dapplet@autostart.service' \
+    'app-org.kde.xwaylandvideobridge@autostart.service')" ]]
 [[ -x $app/aster-mcp && -x $app/scripts/doctor && -x $app/scripts/update-session ]]
 [[ -r $app/scripts/session-environment && -r "login tree/usr/share/wayland-sessions/aster-safe.desktop" ]]
 cmp "$tree/compositor/licenses/LICENSE" "login tree/usr/share/licenses/aster-desktop/aster-comp/LICENSE"
