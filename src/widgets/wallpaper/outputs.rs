@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(super) fn valid(port: &str) -> bool {
-    !port.is_empty() && port.len() <= 128 && !port.chars().any(char::is_control)
+    !port.is_empty() && port.len() <= 128 && crate::text::external_label(port, 128) == port
 }
 
 pub(super) struct Screen {
