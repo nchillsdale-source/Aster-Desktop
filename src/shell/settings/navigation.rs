@@ -55,6 +55,7 @@ pub(super) struct SavedInput {
 pub(super) struct Index {
     body: gtk::Box,
     cards: Vec<Card>,
+    compact: std::cell::Cell<bool>,
 }
 
 struct Card {
@@ -65,6 +66,7 @@ struct Card {
 
 impl Index {
     fn compact(&self, compact: bool) {
+        self.compact.set(compact);
         self.body.set_spacing(if compact { 5 } else { 9 });
         for card in &self.cards {
             card.grid.set_row_spacing(if compact { 0 } else { 1 });
@@ -73,12 +75,27 @@ impl Index {
 
     fn arrange(&self, columns: i32) {
         let columns = columns.clamp(1, 3);
+        // Once groups stack vertically the index always scrolls. Restore
+        // full-height controls instead of compressing the rows further.
+        if columns < 3 {
+            self.body.style_context().add_class("stacked-index");
+        } else {
+            self.body.style_context().remove_class("stacked-index");
+        }
         for card in &self.cards {
             card.root.set_orientation(if columns == 3 {
                 gtk::Orientation::Horizontal
             } else {
                 gtk::Orientation::Vertical
             });
+            // In the three-column laptop layout a fourth compact device
+            // link fits next to its peers. This avoids a single orphan row
+            // while preserving the full target size on the Settings index.
+            let columns = if columns == 3 && card.links.len() == 4 && self.compact.get() {
+                4
+            } else {
+                columns
+            };
             for (i, link) in card.links.iter().enumerate() {
                 let i = i as i32;
                 card.grid
@@ -170,6 +187,7 @@ impl Browser {
                 glib::clone!(@weak self as browser => move |_| browser.step(forward)),
             );
         }
+        self.bind_results();
         search.connect_activate(glib::clone!(@weak self as browser => move |entry| {
             if let Some(item) = catalog::results(&entry.text()).first() {
                 browser.go(Some(item));
@@ -296,6 +314,9 @@ impl Browser {
                 format!("{}  ·  {}", tr(page.scope), tr(page.effect))
             };
             self.scope.set_text(&description);
+            if let Some(info) = self.title.accessible() {
+                info.set_description(&description);
+            }
             self.header.children().iter().for_each(|child| child.show());
         }
     }
@@ -313,8 +334,13 @@ impl Browser {
         // line spacing. Keep the extra space between separate hit targets.
         let text = ui::vbox(if matches!(mode, Link::Index) { 0 } else { 3 });
         let visible = mode.caption(item);
-        let caption = ui::label(visible, "settings-caption");
-        caption.set_ellipsize(pango::EllipsizeMode::End);
+        let caption = if matches!(mode, Link::Result) {
+            ui::paragraph(visible, "settings-caption")
+        } else {
+            let label = ui::label(visible, "settings-caption");
+            label.set_ellipsize(pango::EllipsizeMode::End);
+            label
+        };
         text.add(&caption);
         let selected = self.selected.get().is_some_and(|p| p.id == item.id);
         if let Some(info) = row.accessible() {
@@ -349,13 +375,14 @@ impl Browser {
                 } else {
                     item.summary
                 };
-                let summary = ui::label(tr(description), "pref-help");
-                summary.set_ellipsize(pango::EllipsizeMode::End);
+                let summary = ui::paragraph(tr(description), "pref-help");
                 // Keep both lines and the 33 px compact target. Noto Sans
                 // includes generous leading above and below each single-line
                 // label. Trim only that leading, preserving the user's font
                 // size and allowing all links to grow at larger text sizes.
                 if matches!(mode, Link::Index) {
+                    summary.set_line_wrap(false);
+                    summary.set_ellipsize(pango::EllipsizeMode::End);
                     let metrics = pango::AttrList::new();
                     metrics.insert(pango::AttrFloat::new_line_height(0.88));
                     caption.set_attributes(Some(&metrics));
@@ -438,7 +465,11 @@ impl Browser {
             cards.push(Card { root, grid, links });
         }
         let view = ui::scroll(&body);
-        let index = Index { body, cards };
+        let index = Index {
+            body,
+            cards,
+            compact: std::cell::Cell::new(false),
+        };
         index.arrange(self.columns.get() as i32);
         self.home.replace(Some(index));
         view.set_widget_name("settings-index");
@@ -457,6 +488,7 @@ impl Browser {
                 if class == "compact-index" {
                     if let Some(index) = browser.home.borrow().as_ref() {
                         index.compact(needed);
+                        index.arrange(browser.columns.get() as i32);
                     }
                 }
                 if needed {
@@ -533,9 +565,33 @@ impl Browser {
         row
     }
 
+    /// Keep the status object and Clear button stable while typing. Only
+    /// matching links are replaced, without moving focus out of search.
+    fn bind_results(self: &Rc<Self>) {
+        let head = ui::hbox(8);
+        let labels = ui::vbox(2);
+        self.result_count.set_widget_name("settings-result-count");
+        if let Some(info) = self.result_count.accessible() {
+            info.set_role(gtk::atk::Role::Statusbar);
+        }
+        labels.add(&self.result_count);
+        labels.add(&self.result_hint);
+        head.pack_start(&labels, true, true, 0);
+        let reset = ui::preferences::form::action("settings-clear", "Clear Search", false);
+        reset.set_valign(gtk::Align::Center);
+        reset.connect_clicked(glib::clone!(@weak self as browser => move |_| {
+            browser.clear_query();
+            if let Some(search) = browser.search.upgrade() {search.grab_focus();}
+        }));
+        head.add(&reset);
+        head.set_margin_end(10);
+        self.results.add(&head);
+        self.results.pack_start(&self.result_list, true, true, 0);
+    }
+
     pub(super) fn filter(self: &Rc<Self>, text: &str) {
         self.first_result.set(None);
-        clear(&self.results);
+        clear(&self.result_list);
         if text.trim().is_empty() {
             self.stack.set_visible_child_name("page");
             return;
@@ -550,25 +606,16 @@ impl Browser {
             1 => tr("1 matching setting").to_string(),
             n => format!("{n} {}", tr("matching settings")),
         };
-        let head = ui::hbox(8);
-        head.pack_start(&ui::label(&count, "settings-title"), true, true, 0);
-        let reset = ui::button(tr("Clear Search"), "secondary");
-        reset.set_widget_name("settings-clear");
-        reset.connect_clicked(glib::clone!(@weak self as browser => move |_| {
-            browser.clear_query();
-            if let Some(search) = browser.search.upgrade() {search.grab_focus();}
-        }));
-        head.add(&reset);
-        head.set_margin_end(10);
-        self.results.add(&head);
+        self.result_count.set_text(&count);
+        ui::accessible_name(&self.result_count, &count);
         if entries.is_empty() {
-            let empty = ui::paragraph(
-                tr("Try a shorter phrase, such as “volume”, “font” or “Wi-Fi”."),
-                "pref-help",
-            );
-            empty.set_widget_name("settings-empty");
-            self.results.add(&empty);
+            self.result_hint.set_widget_name("settings-empty");
+            self.result_hint.set_text(tr(
+                "Try a shorter phrase, such as “volume”, “font” or “Wi-Fi”.",
+            ));
         } else {
+            self.result_hint.set_widget_name("settings-result-keys");
+            self.result_hint.set_text(tr(SEARCH_KEYS));
             let list = ui::vbox(2);
             list.set_margin_end(10);
             list.style_context().add_class("settings-results");
@@ -588,7 +635,8 @@ impl Browser {
                 }
                 list.add(&link);
             }
-            self.results.pack_start(&ui::scroll(&list), true, true, 0);
+            self.result_list
+                .pack_start(&ui::scroll(&list), true, true, 0);
         }
         self.results.show_all();
         self.stack.set_visible_child_name("results");
