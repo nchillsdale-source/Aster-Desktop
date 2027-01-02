@@ -4,7 +4,7 @@ Aster Desktop 1.0 Beta 1 RC 1 bundles the shell, Lumen, `aster-comp` and the [lo
 
 ## Verify the Beta 1 candidate
 
-This is a local test candidate. Obtain the [matching files](packaging.md#release-files) together. The package is `Aster-Desktop-1.0-Beta-1-RC1.fc45.x86_64.rpm`. Its RPM version is `1.0.0~beta.1~rc.1-5.fc45`. The earlier [Alpha 5 download](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) is unsigned.
+Download the [matching files](packaging.md#release-files) from **Assets** on the [Beta 1 RC 1 release page](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-beta.1.rc.1). Use the named desktop ZIP for verification. GitHub’s automatic **Source code** archives have different checksums. The package is `Aster-Desktop-1.0-Beta-1-RC1.fc45.x86_64.rpm`. Its RPM version is `1.0.0~beta.1~rc.1-5.fc45`. The earlier [Alpha 5 download](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) is unsigned.
 
 **Aster Desktop Prerelease Signing** uses the primary fingerprint `BE68 205C 2C3D 8CCC DD91 F3C7 FFDA 4609 9652 0F13`. Confirm all ten groups separately with the maintainer before trusting the first beta. A fingerprint copied from the same unverified download cannot establish its origin. A signing subkey signs both the RPM and `SHA256SUMS`.
 
