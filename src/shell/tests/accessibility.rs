@@ -203,6 +203,43 @@ fn check_scaled_preferences(spanish: bool) {
         if !shell.nested || matches!(entry.id, "accessibility" | "panel" | "network" | "effects") {
             screenshot(&shell, &format!("{prefix}-{}", entry.id));
         }
+        if entry.id == "keyboard" {
+            let choice = named(&shell, "shortcut-super-a")
+                .unwrap()
+                .downcast::<gtk::ComboBoxText>()
+                .unwrap();
+            let (name, title) = if spanish {
+                ("Super+A abre", "Paleta de comandos")
+            } else {
+                ("Super+A opens", "Command Palette")
+            };
+            assert_eq!(choice.accessible().unwrap().name().as_deref(), Some(name));
+            assert_eq!(choice.active_text().as_deref(), Some(title));
+            let query = named(&shell, "shortcut-search")
+                .unwrap()
+                .downcast::<gtk::SearchEntry>()
+                .unwrap();
+            for term in [title, "Win+A"] {
+                query.set_text(term);
+                pump(65);
+                assert!(tree(&page).into_iter().any(|row| {
+                    row.is_mapped()
+                        && row.style_context().has_class("shortcut-label")
+                        && row
+                            .downcast::<gtk::Label>()
+                            .is_ok_and(|label| label.text() == title)
+                }));
+            }
+            choice.grab_focus();
+            assert!(
+                choice.is_focus()
+                    || shell
+                        .focus_host()
+                        .focused_widget()
+                        .is_some_and(|w| w.is_ancestor(&choice))
+            );
+            screenshot(&shell, &format!("{prefix}-super-a"));
+        }
         if entry.id == "effects" {
             let scroll = tree(&page)
                 .into_iter()
