@@ -1,6 +1,14 @@
 use super::*;
 
 impl Desk {
+    fn retire_empty_report(&self) -> bool {
+        let empty = {
+            let draft = self.draft.borrow();
+            draft.prompt.is_empty() && draft.context.is_empty()
+        };
+        empty && self.retire_report()
+    }
+
     pub(super) fn compose(self: &Rc<Self>, body: &gtk::Box) {
         let access = self.project.borrow().access;
         if !access.local_ai && !access.external_ai {
@@ -25,7 +33,7 @@ impl Desk {
             let selected = self.draft.borrow().role;
             for role in Role::ALL {
                 let button = self.action(role.name(), "agent-role", move |d| {
-                    d.draft.borrow_mut().role = role;
+                    d.draft.borrow_mut().select_role(role);
                     d.render();
                 });
                 if selected == role {
@@ -42,6 +50,7 @@ impl Desk {
 
         let title = ui::hbox(8);
         let draft = self.draft.borrow();
+        let report = draft.report_pending();
         let diagnostic = draft.prompt.starts_with(DIAGNOSTIC_TEMPLATE);
         let caption = if diagnostic {
             tr("Paste or Edit the Error")
@@ -51,12 +60,10 @@ impl Desk {
         let label = ui::label(caption, "workspace-title");
         title.pack_start(&label, true, true, 0);
         let reset = self.action("Clear", "agent-small", |d| {
-            let mut draft = d.draft.borrow_mut();
-            draft.prompt.clear();
-            draft.context.clear();
-            drop(draft);
+            d.clear_draft();
             d.go(Screen::New);
         });
+        reset.set_widget_name("agent-clear-draft");
         let prompt = gtk::TextView::new();
         prompt.set_widget_name("agent-prompt");
         label.set_mnemonic_widget(Some(&prompt));
@@ -70,13 +77,14 @@ impl Desk {
         if diagnostic {
             buffer.place_cursor(&buffer.end_iter());
         }
-        reset.set_sensitive(!draft.context.is_empty() || !draft.prompt.is_empty());
+        reset.set_sensitive(draft.occupied());
         title.add(&reset);
         body.add(&title);
         let field = ui::wrapped_scroll(&prompt);
         field.set_min_content_height(50);
         field.style_context().add_class("field");
         body.pack_start(&field, true, true, 0);
+        self.protect_report(&prompt, body);
 
         if !draft.context.is_empty() {
             let files = ui::hbox(4);
@@ -91,6 +99,7 @@ impl Desk {
                 chip.add(&line);
                 self.bind(&chip, move |d| {
                     d.draft.borrow_mut().context.remove(index);
+                    d.retire_empty_report();
                     d.render();
                 });
                 files.add(&chip);
@@ -127,13 +136,23 @@ impl Desk {
             glib::clone!(@weak self as desk,@weak review,@weak reset,@weak prompt => move |buf|{
                 // GTK clipboard delivery can finish after Clear or after
                 // switching workspaces. Never resurrect a retired editor.
-                if !prompt.is_mapped() { return; }
+                if !prompt.is_mapped() || report != desk.draft.borrow().report_pending() { return; }
                 let value=buf.text(&buf.start_iter(),&buf.end_iter(),true).unwrap_or_default();
                 let mut draft=desk.draft.borrow_mut();
                 draft.prompt=value.into();
                 review.set_sensitive(available && draft.has_task());
                 copy.set_sensitive(can_copy && draft.has_task());
-                reset.set_sensitive(!draft.context.is_empty()||!draft.prompt.is_empty());
+                reset.set_sensitive(draft.occupied());
+                if report && draft.prompt.is_empty() && draft.context.is_empty() {
+                    // Replacing a selection first deletes the old text. Wait
+                    // until the insertion has completed before interpreting
+                    // an empty editor as a new task.
+                    glib::idle_add_local_once(glib::clone!(@weak desk => move || {
+                        if desk.retire_empty_report() && desk.screen.get() == Screen::New {
+                            desk.go(Screen::New);
+                        }
+                    }));
+                }
             }),
         );
         glib::idle_add_local_once(glib::clone!(@weak prompt=>move||if prompt.is_mapped(){
@@ -185,7 +204,7 @@ impl Desk {
                 format!("Send to {}", app.client.label())
             }
         };
-        body.pack_start(&plain(&review.text, "agent-request"), true, true, 0);
+        self.draft_preview(body, &review.text, "agent-request");
         let foot = ui::hbox(7);
         let edit = self.action("Edit Task", "secondary", |d| d.go(Screen::New));
         // Leave Edit at the old Review position. A double-click must never
