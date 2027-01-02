@@ -108,6 +108,10 @@ pub(crate) fn chrome(contrast: bool) -> String {
     let muted = Rgb([165, 172, 185]).readable_on(wall).hex();
     let caption = Rgb([185, 194, 213]).readable_on(wall).hex();
     let colored = d.accent.readable().readable_on(wall).hex();
+    // Keep the usual 13% accent and 8.5% hover tint at half opacity.
+    // The base in each mix keeps drive captions readable over white.
+    let selected = d.tone.base().mix(d.accent.readable(), 26).rgb();
+    let hovered = d.tone.base().mix(Rgb([255; 3]), 17).rgb();
     let overlay = format!("linear-gradient(147deg, rgba(255,255,255,{:.3}), rgba({accent},{:.3}) 24%, rgba(255,255,255,0) 58%)",shine*0.10,shine*0.055);
     let edge = format!("inset 0 1px rgba(255,255,255,{shine:.3})");
     let drop = format!("0 10px 28px rgba(1,3,11,{shadow:.3})");
@@ -130,8 +134,7 @@ pub(crate) fn chrome(contrast: bool) -> String {
         .surface .pref-help, .surface .settings-scope,
         .aster-glass .lumen-place-heading, .aster-glass .lumen-drive-space,
         .aster-glass .lumen-sidebar .icon-button {{ color: {caption}; }}
-        .surface .accent, .aster-glass .window-brand, .aster-glass .lumen-place.selected,
-        .aster-glass .lumen-bar button.current {{ color: {colored}; }}
+        .surface .accent, .aster-glass .window-brand {{ color: {colored}; }}
         .surface .pref-group .pref-help {{ color: #b9c2d5; }}
         .aster-native-tool .surface.aster-window {{ box-shadow: {edge}; }}
         window.aster-native-tool decoration, window.aster-glass decoration {{
@@ -144,8 +147,48 @@ pub(crate) fn chrome(contrast: bool) -> String {
             background-image: {overlay};
             box-shadow: {edge};
         }}
-        .aster-glass .lumen-sidebar, .aster-glass .lumen-bar {{
-            background-color: rgba({base},0.48);
+        /* The Lumen window already paints the glass and reflection once.
+           Let that layer show through the file views and use a light tint
+           to distinguish the side panes and controls. */
+        @define-color lumen_canvas transparent;
+        @define-color lumen_gutter rgba({base},0.20);
+        @define-color lumen_grip alpha({caption},0.75);
+        @define-color lumen_header rgba({base},0.35);
+        @define-color lumen_tile rgba({base},0.30);
+        @define-color lumen_gallery rgba(0,0,0,0.22);
+        .aster-glass .lumen-sidebar, .aster-glass .lumen-bar,
+        .aster-glass .lumen-preview, .aster-glass .lumen-search,
+        .aster-glass .lumen-footer {{
+            background-color: rgba({base},0.20);
+        }}
+        .aster-glass .lumen-file-view, .aster-glass.lumen treeview.view header button,
+        .aster-glass .lumen-tab:not(.selected):not(.pointed),
+        .aster-glass .lumen-place:not(.selected),
+        .aster-glass .lumen-preview-idle, .aster-glass .lumen-preview-key {{
+            color: {caption};
+        }}
+        .aster-glass .lumen-place:not(.selected):hover {{
+            background-color: rgba({hovered},0.50);
+        }}
+        .aster-glass .lumen-place.selected, .aster-glass .lumen-bar button.current,
+        .aster-glass #lumen-empty-bin:not(:disabled) {{
+            color: {colored};
+            background-color: rgba({selected},0.50);
+        }}
+        .aster-glass #lumen-empty-bin:hover:not(:disabled) {{
+            background-color: rgba({selected},0.80);
+        }}
+        .aster-glass .lumen-place:focus, .aster-glass .lumen-bar button:focus {{
+            box-shadow: inset 0 0 0 1px {colored};
+        }}
+        .aster-glass.lumen iconview.tiles.cell:not(:selected):not(:hover) {{
+            box-shadow: inset 0 0 0 1px rgba(255,255,255,0.10);
+        }}
+        .aster-glass.lumen scrollbar:not(.dragging) slider:not(:active):not(:disabled) {{
+            background-color: @lumen_grip;
+        }}
+        .aster-glass.lumen scrollbar:hover:not(.dragging) slider:not(:active):not(:disabled) {{
+            background-color: {caption};
         }}
         .desktop-panel, .desktop-panel.dock {{
             background-image: {overlay};
