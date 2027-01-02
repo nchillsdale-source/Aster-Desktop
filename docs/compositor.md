@@ -4,7 +4,7 @@ Aster Desktop has a separate Wayland compositor, `aster-comp`. The shell and com
 
 Aster builds on [System76's cosmic-comp](https://github.com/pop-os/cosmic-comp) and Smithay. This tree tracks [upstream revision 0681eaf](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/winit.rs) using the [Fedora 45 cosmic-comp package](https://packages.fedoraproject.org/pkgs/cosmic-comp/cosmic-comp/fedora-45-updates.html) as its source. The downstream version **1.12.0-aster.1** identifies the compositor separately from the desktop.
 
-[Aster 1.0 Alpha 4](verification.md#alpha-4) pairs per-surface [glass and decorations](appearance.md) with [window animations](windows.md#desktop-effects) and [region capture](portals.md). Use the shell and compositor from the same RPM or checkout. The first four alphas share the upstream revision and compositor version string. Each carries a different Aster patch. Check the release checksum before comparing builds.
+[Aster 1.0 Alpha 5](verification.md#alpha-5) adds [per-display color and HDR10 output](#display-output-and-recovery) and [project window assignments](#window-placement-and-recovery). Use the shell and compositor from the same RPM or checkout. The first five alphas share the upstream revision and compositor version string. Each carries a different Aster patch. Check the release checksum before comparing builds.
 
 ## How window effects are rendered
 
@@ -83,7 +83,7 @@ The outer window is called **Aster Desktop**. Closing it ends the nested session
 The cache is a flat directory named `build/compositor-inputs/`. It contains exactly the inputs listed in [inputs.sha256](../compositor/inputs.sha256) for a fresh download. Extra files are ignored. The cache totals about 89 MiB.
 
 1. On a connected Fedora 45 system, run `scripts/build-compositor --fetch-only` in the source tree.
-2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The [Alpha 4 supplement](packaging.md#release-files) `Aster-Compositor-Source-1.0-Alpha-4.zip` includes this cache. Reuse cached inputs only when they match the current manifest. A normal checkout and GitHub's generated repository archives omit the cache.
+2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The [Alpha 5 supplement](packaging.md#release-files) `Aster-Compositor-Source-1.0-Alpha-5.zip` includes this cache. Reuse cached inputs only when they match the current manifest. A normal checkout and GitHub's generated repository archives omit the cache.
 3. Run `scripts/build-compositor --offline` on a compatible machine with the build prerequisites installed. This rebuilds only the compositor. The Aster shell has its own Cargo dependencies.
 4. Check `dist/aster-comp --version` and record `sha256sum dist/aster-comp` with the toolchain versions when comparing releases.
 
@@ -122,7 +122,21 @@ For older X11 apps, install Fedora's optional [xorg-x11-server-Xwayland](https:/
 
 KDE's [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) provides a capture source for X11 screen sharing. In an Aster login the [autostart condition](../packaging/session/50-aster-xwayland.conf) checks the local display published by the supervisor, including socket ownership and a bounded connection check. It uses `xdpyinfo` when installed and otherwise checks the local listener with Aster’s nonblocking helper. A missing display skips this optional service. Other desktops keep their existing startup behavior. The bridge's transparent, noninteractive capture window remains mapped in X11 so recording clients can read it. Aster excludes that window from the workspace to prevent a black tile or a recursive mirror.
 
+## Display output and recovery
+
+[Displays](displays.md) applies a monitor's mode and picture together. The [capability probe](../compositor/src/kms_picture.rs) checks the current connector and renderer. HDR10 depends on PQ and type 1 metadata in the display information, BT.2020 RGB, atomic connector properties, a 10-bit output format and a renderable floating-point scene. Where the connector reports a bit-depth limit, the active limit must allow at least 10 bits per channel. The compositor tests the requested metadata before staging the [connector signal](../compositor/src/atomic_picture.rs) with the converted frame. Safe mode and nested sessions omit these picture controls.
+
+The [Wayland color manager](../compositor/src/color_management.rs) accepts supported parametric image descriptions. Tagged HDR content uses an extended intermediate on HDR outputs and a highlight roll-off on SDR outputs. Aster applies the monitor profile, software dimming and optional dithering when rendering the final frame. Imported RGB monitor profiles use a matrix and sampled tone curves. The file stays in the Settings process. This path does not implement arbitrary ICC lookup tables or accept ICC files from Wayland surfaces.
+
+[Fullscreen tearing](../compositor/src/tearing.rs) requires a committed asynchronous hint, an eligible fullscreen surface and explicit permission for that display. Forced Adaptive Sync takes priority. A driver that rejects the asynchronous flip can fall back to a synchronized flip. The X11 scaling choice is common to all displays because they share one Xwayland server.
+
+The [preview helper](../src/displays/guard.rs) owns the 15-second decision and handles cancellation, parent disconnect and hotplug. With the matching [Aster output extension](../compositor/src/output_protocol.rs), the compositor defers saving the trial. Only the owner can keep it against the current display serial. If the helper disappears, the compositor reloads the previous settings. A display change during a preview also invalidates the trial. A protocol test alone never publishes or saves a layout.
+
+Some drivers report a change when HDR switches on or off. During a preview, Aster [checks the connected displays](../compositor/src/connector_change.rs) before reloading the saved layout. A repeated notification for the same healthy displays leaves the confirmation timer running. A different monitor, changed modes or routing, a bad link or an unreadable connector still triggers the usual recovery path.
+
 ## Window placement and recovery
+
+The [project window protocol](../compositor/src/aster-project-windows-v1.xml) lets Aster’s shell assign an open window to a workspace or share it across projects. [Assignments](../compositor/src/project_windows.rs) live for the session. Dialogs follow their parent, and linked or tabbed windows move together. The compositor tracks which windows it hid so that switching projects or restarting the shell leaves manually minimized windows alone. Disconnecting an output moves its windows to an available screen and preserves assignments.
 
 [Window management](windows.md) sends small, bounded requests over a private Unix datagram socket. The compositor checks the sending user and running desktop executable. A one-time window selection includes a surface number so closing one instance cannot move another. Saved layouts use portable app and output identifiers instead. This interface has no arbitrary command or network endpoint.
 
