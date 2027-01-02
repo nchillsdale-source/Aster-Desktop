@@ -330,9 +330,23 @@ fn partial_groups_and_stored_filters_preserve_unicode_and_query_semantics() {
 }
 
 #[test]
+fn cache_lock_ends_with_the_writer_even_when_a_descriptor_is_duplicated() {
+    let fixture = Fixture::new();
+    let first = Cache::open(&fixture.cache).unwrap();
+    let duplicate = first.lock.try_clone().unwrap();
+    assert!(Cache::open(&fixture.cache).is_err());
+    drop(first);
+    let next = Cache::open(&fixture.cache).unwrap();
+    drop(duplicate);
+    assert!(Cache::open(&fixture.cache).is_err());
+    drop(next);
+    assert!(Cache::open(&fixture.cache).is_ok());
+}
+
+#[test]
 fn private_cache_recovers_from_truncation_and_never_follows_cache_links() {
     let f = Fixture::new();
-    let cache = Cache::open(&f.cache).unwrap();
+    let mut cache = Cache::open(&f.cache).unwrap();
     assert!(Cache::open(&f.cache).is_err());
     let mut writer = Writer::new(cache.stage().unwrap(), now());
     writer
@@ -341,6 +355,10 @@ fn private_cache_recovers_from_truncation_and_never_follows_cache_links() {
     writer.finish(42).unwrap();
     cache.commit(42).unwrap();
     assert_eq!(fs::metadata(cache.name(42)).unwrap().mode() & 0o777, 0o600);
+    let alias = f.home.join("linked-index");
+    fs::hard_link(cache.name(42), &alias).unwrap();
+    assert!(cache.read(42).is_err());
+    fs::remove_file(alias).unwrap();
     assert!(cache.read(42).is_ok());
     let file = File::options().write(true).open(cache.name(42)).unwrap();
     file.write_all_at(&u64::MAX.to_le_bytes(), 32).unwrap();
@@ -357,6 +375,26 @@ fn private_cache_recovers_from_truncation_and_never_follows_cache_links() {
     let link = f.home.join("cache");
     symlink(&f.cache, &link).unwrap();
     assert!(Cache::open(&link).is_err());
+}
+
+#[test]
+fn cache_publish_and_cleanup_apply_only_to_the_generation_we_opened() {
+    let fixture = Fixture::new();
+    let mut cache = Cache::open(&fixture.cache).unwrap();
+    let temp = fixture.cache.join("building");
+    let alias = fixture.home.join("alias");
+    let completed = cache.name(11);
+    let writer = cache.stage().unwrap();
+    fs::hard_link(&temp, &alias).unwrap();
+    assert!(cache.commit(11).is_err());
+    fs::remove_file(&alias).unwrap();
+    fs::rename(&temp, &alias).unwrap();
+    fs::write(&temp, b"unrelated").unwrap();
+    assert!(cache.commit(11).is_err());
+    assert!(!completed.exists());
+    drop(writer);
+    drop(cache);
+    assert_eq!(fs::read(&temp).unwrap(), b"unrelated");
 }
 
 #[test]
