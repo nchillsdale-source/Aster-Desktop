@@ -23,10 +23,12 @@ pub(super) enum Group {
     Accessibility,
     Language,
     Lumen,
+    Canvas,
+    Transfers,
     LockScreen,
 }
 
-pub(super) const GROUPS: [Group; 13] = [
+pub(super) const GROUPS: [Group; 15] = [
     Group::Taskbar,
     Group::Menu,
     Group::Terminal,
@@ -39,6 +41,8 @@ pub(super) const GROUPS: [Group; 13] = [
     Group::Accessibility,
     Group::Language,
     Group::Lumen,
+    Group::Canvas,
+    Group::Transfers,
     Group::LockScreen,
 ];
 
@@ -70,7 +74,7 @@ impl Group {
                 "Mouse",
                 "Speed, acceleration, smoothing, buttons and scrolling",
             ),
-            Self::Switching => ("Switching", "Workspace and Alt+Tab animations"),
+            Self::Switching => ("Switching", "Workspace animations and the Alt+Tab switcher"),
             Self::Appearance => (
                 "Theme Studio",
                 "Current colors, glass and window decorations",
@@ -84,6 +88,11 @@ impl Group {
                 "Show the keyboard layout while unlocking",
             ),
             Self::Lumen => ("Lumen File Views", "Layout, icon sizes and spacing"),
+            Self::Canvas => ("Aster Canvas", "Zoom, window labels and motion"),
+            Self::Transfers => (
+                "Transfer Manager",
+                "Queue, bandwidth and verification preferences",
+            ),
             Self::Windows => (
                 "Tool Windows",
                 "Size, position, snapping and maximized state",
@@ -102,10 +111,12 @@ impl Group {
             Self::Accessibility => &["accessibility"],
             Self::Language => &["language"],
             Self::Effects => &["desktop-effects"],
-            Self::Switching => &["switching-effects"],
+            Self::Switching => &["switching-effects", "alt-tab"],
             Self::Appearance => &["appearance"],
             Self::Mouse => &["mouse"],
             Self::Lumen => &["lumen-views"],
+            Self::Canvas => &["canvas"],
+            Self::Transfers => &["lumen-transfers"],
             Self::LockScreen => &["lock-screen"],
             Self::Windows => &[
                 "agents-window",
@@ -314,9 +325,26 @@ fn rules(file: &str) -> impl Iterator<Item = &'static (&'static str, Kind)> {
             ("alt_tab", Word(&["off", "fade", "slide", "zoom"])),
             ("duration_ms", Range(80, 500)),
         ],
+        // Live window contents are a local privacy preference. Export
+        // only the style and preserve any local opt-out on restore.
+        "alt-tab" => &[("carousel", Switch)],
         "appearance" => &[("current", CurrentDesign)],
         "mouse" => MOUSE,
         "lumen-views" => LUMEN,
+        // History, recovery, notifications and browser grants belong to
+        // this machine. Merging only these three fields preserves local
+        // decisions, even on a full restore, automatic rollback or undo.
+        "lumen-transfers" => &[
+            ("concurrency", Range(1, 4)),
+            ("limit_mib", Range(0, 10240)),
+            ("verify", Switch),
+        ],
+        "canvas" => &[
+            ("zoom", Range(60, 160)),
+            ("titles", Switch),
+            ("minimized", Switch),
+            ("motion", Switch),
+        ],
         // A lock picture is private and device authentication is never portable.
         "lock-screen" => &[("show_layout", Switch)],
         "language" => LANGUAGE,
@@ -341,6 +369,20 @@ fn read_settings<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<BTreeMap<String, Fields>, D::Error> {
     let mut settings = BTreeMap::<String, Fields>::deserialize(input)?;
+    // Before Alpha 8 the complete Switching group had just one document.
+    // A migrated snapshot requests the installation default. Do not repair
+    // a truncated newer preference or accept an incomplete old document.
+    if !settings.contains_key("canvas")
+        && !settings.contains_key("lumen-transfers")
+        && settings.get("switching-effects").is_some_and(|fields| {
+            fields.len() == rules("switching-effects").count()
+                && rules("switching-effects").all(|(key, _)| fields.contains_key(*key))
+        })
+    {
+        settings
+            .entry("alt-tab".to_owned())
+            .or_insert_with(|| Fields::from([("carousel".to_owned(), Value::Null)]));
+    }
     for (file, original, previous, added) in [
         ("taskbar", BAR, &[][..], BAR_APPEARANCE),
         ("taskbar", BAR, BAR_APPEARANCE, BAR_EFFECTS),
@@ -370,6 +412,19 @@ pub(super) fn project(file: &str, doc: &Value) -> Result<Fields> {
     let invalid =
         || format!("Check the saved {file} preferences. They contain an invalid setting.");
     let root = doc.as_object().ok_or_else(invalid)?;
+    // A malformed local policy puts its feature into a privacy fallback.
+    // Refuse an unrelated restore instead of repairing or replacing it.
+    let local: &[&str] = match file {
+        "alt-tab" => &["live_previews"],
+        "lumen-transfers" => &["history", "notify", "recovery"],
+        _ => &[],
+    };
+    if local
+        .iter()
+        .any(|key| root.get(*key).is_some_and(|v| !v.is_boolean()))
+    {
+        return Err(invalid());
+    }
     let mut fields = Fields::new();
     for &(key, ref rule) in rules(file) {
         let value = if let Some((section, name)) = key.split_once('.') {
@@ -501,4 +556,82 @@ impl Snapshot {
         }
         Ok(())
     }
+}
+
+#[test]
+fn switching_upgrades_only_complete_legacy_snapshots() {
+    let mut old = Snapshot::empty();
+    let legacy = serde_json::to_value(crate::effects::Switching::default()).unwrap();
+    old.settings.insert(
+        "switching-effects".into(),
+        project("switching-effects", &legacy).unwrap(),
+    );
+    let read = |snapshot: &Snapshot| {
+        serde_json::from_value::<Snapshot>(serde_json::to_value(snapshot).unwrap()).unwrap()
+    };
+    let mut current = read(&old);
+    current.validate().unwrap();
+    assert_eq!(current.settings["alt-tab"]["carousel"], Value::Null);
+    current.settings.get_mut("alt-tab").unwrap().clear();
+    assert!(read(&current).validate().is_err());
+    for value in [
+        Value::Bool(true),
+        Value::Bool(false),
+        Value::String("force".into()),
+    ] {
+        current
+            .settings
+            .get_mut("alt-tab")
+            .unwrap()
+            .insert("carousel".into(), value.clone());
+        assert_eq!(read(&current).validate().is_ok(), value.is_boolean());
+    }
+    old.settings
+        .get_mut("switching-effects")
+        .unwrap()
+        .remove("workspace");
+    assert!(read(&old).validate().is_err());
+}
+
+#[test]
+fn carousel_backup_and_undo_restore_only_the_preference() {
+    use super::{
+        files,
+        recovery::{self, Plan},
+    };
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let save = |root: &std::path::Path, key: &str, value: &str| {
+        crate::config::write(
+            &root.join(format!("{key}.json")),
+            &serde_json::from_str::<Value>(value).unwrap(),
+        )
+        .unwrap()
+    };
+    save(
+        source.path(),
+        "alt-tab",
+        r#"{"carousel":false,"live_previews":true,"private":"ignored"}"#,
+    );
+    save(source.path(), "switching-effects", r#"{"alt_tab":"slide"}"#);
+    save(
+        target.path(),
+        "alt-tab",
+        r#"{"carousel":true,"live_previews":false}"#,
+    );
+    let backup = recovery::collect(source.path(), &[Group::Switching]).unwrap();
+    assert!(!serde_json::to_string(&backup).unwrap().contains("private"));
+    assert!(!backup.settings["alt-tab"].contains_key("live_previews"));
+    Plan::queue(target.path(), backup).unwrap();
+    recovery::start(target.path()).unwrap();
+    let read = |name| files::preferences(target.path(), name).unwrap();
+    assert_eq!(read("alt-tab")["carousel"], false);
+    assert_eq!(read("alt-tab")["live_previews"], false);
+    assert_eq!(read("switching-effects")["alt_tab"], "slide");
+    let undo = Plan::load(target.path()).unwrap().undo.unwrap();
+    Plan::queue(target.path(), undo).unwrap();
+    recovery::start(target.path()).unwrap();
+    assert_eq!(read("alt-tab")["carousel"], true);
+    assert_eq!(read("alt-tab")["live_previews"], false);
+    assert!(read("switching-effects").get("alt_tab").is_none());
 }
