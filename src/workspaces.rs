@@ -1,6 +1,6 @@
-//! A project is an Aster profile linked to a folder, not a Wayland virtual
-//! desktop. Apps keep their real compositor lifetime. Only Aster-owned views,
-//! settings and terminals follow the selected profile.
+//! A project is an Aster profile linked to a folder. Selecting it switches
+//! shell views, settings and terminals, and restores its assigned windows in
+//! place. Assignments and focus history live only on the session connection.
 mod history;
 mod picker;
 
