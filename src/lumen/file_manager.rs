@@ -107,20 +107,9 @@ fn register(bus: &gio::DBusConnection) -> Result<Registration, glib::Error> {
 // Pass a bounded request to this exact executable and let GApplication
 // forward it to an existing Lumen instance when there is one.
 fn dispatch(call: gio::DBusMethodInvocation, method: &str, uris: Vec<String>, startup: String) {
-    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::STDIN_PIPE);
-    if !startup.is_empty() && startup.len() <= 1024 && !startup.contains(char::is_control) {
-        launcher.setenv("DESKTOP_STARTUP_ID", startup, true);
-    }
-    let Ok(child) = launcher.spawn(&["/proc/self/exe".as_ref(), "--lumen-request".as_ref()]) else {
-        call.return_dbus_error("org.freedesktop.DBus.Error.Failed", "Could not start Lumen");
-        return;
-    };
-    let stream = child.stdin_pipe().unwrap();
-    let data = serde_json::to_vec(&(method, uris)).unwrap();
+    let method = method.to_owned();
     glib::spawn_future_local(async move {
-        let written = stream.write_all_future(data, glib::Priority::DEFAULT).await;
-        let closed = stream.close_future(glib::Priority::DEFAULT).await;
-        if matches!(written, Ok((_, _, None))) && closed.is_ok() {
+        if send(&method, uris, startup).await {
             call.return_value(Some(&().to_variant()));
         } else {
             call.return_dbus_error(
@@ -129,6 +118,31 @@ fn dispatch(call: gio::DBusMethodInvocation, method: &str, uris: Vec<String>, st
             );
         }
     });
+}
+
+pub(crate) async fn show_path(path: &Path, open_folder: bool) -> bool {
+    let method = if open_folder {
+        "ShowFolders"
+    } else {
+        "ShowItems"
+    };
+    let uri = gio::File::for_path(path).uri().to_string();
+    send(method, vec![uri], String::new()).await
+}
+
+async fn send(method: &str, uris: Vec<String>, startup: String) -> bool {
+    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::STDIN_PIPE);
+    if !startup.is_empty() && startup.len() <= 1024 && !startup.contains(char::is_control) {
+        launcher.setenv("DESKTOP_STARTUP_ID", startup, true);
+    }
+    let Ok(child) = launcher.spawn(&["/proc/self/exe".as_ref(), "--lumen-request".as_ref()]) else {
+        return false;
+    };
+    let stream = child.stdin_pipe().unwrap();
+    let data = serde_json::to_vec(&(method, uris)).unwrap();
+    let written = stream.write_all_future(data, glib::Priority::DEFAULT).await;
+    let closed = stream.close_future(glib::Priority::DEFAULT).await;
+    matches!(written, Ok((_, _, None))) && closed.is_ok()
 }
 
 pub(super) fn read_request() -> Option<Vec<String>> {
