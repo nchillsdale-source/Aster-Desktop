@@ -89,7 +89,7 @@ Press **F8** or click **File Tools** in the title bar. Available actions depend 
 
 Click the two panes in the title bar or press **F3** for **Split View**. You can also right-click a folder and choose **Open in Other Pane**. Drag the middle divider to resize the panes. Click in a pane or press **F6** to switch. The tab strip follows the active pane. Press **F3** again to keep that pane visible and close the other.
 
-Open the destination in one pane, then select items in the other. Choose **F8 → Copy to Other Pane** or **Move to Other Pane…**. Review the paths before confirming a move. Both panes share one file operation at a time.
+Open the destination in one pane, then select items in the other. Choose **F8 → Copy to Other Pane** or **Move to Other Pane…**. Review the paths before confirming a move. Both panes share the [Transfer Manager](transfers.md) with other Lumen windows.
 
 ### Collect files on the shelf
 
@@ -204,7 +204,7 @@ Lumen checks your [app preferences](default-apps.md#missing-apps-or-changes) bef
 
 Under **Places → Devices**, click an available volume to mount and open it. Use the adjacent **Device Actions** button to see which actions the system allows. **Unmount** releases one filesystem. **Eject** can affect a whole drive, so unmount other partitions first. Wait for completion before unplugging. If the device is busy, finish transfers, close open files and try again. Lumen never forces removal.
 
-Device discovery and authorization depend on the installed GIO volume backend. If a device disappears, Lumen cancels affected file operations and redirects tabs on that volume to Home when available. Finished copies remain in place. Bookmarks survive reconnection.
+Device discovery and authorization depend on the installed GIO volume backend. If a device disappears, Lumen stops affected file operations and redirects tabs on that volume to Home when available. Finished copies remain in place. Reconnect the original drives and [review interrupted copies](transfers.md#review-interrupted-copies) in Transfer Manager. Bookmarks survive reconnection.
 
 When you open a folder through a symbolic link, Lumen keeps the address in your bookmarks and remembers the folder’s actual location for transfers. Copying a link itself still copies the link. If a device disconnects, Lumen drops its own pending Copy or Cut selection if it includes items on that device. Other clipboard contents stay in place.
 
@@ -269,9 +269,13 @@ Editing supports 8-bit still images in PNG and JPEG files up to 64 MiB, 24 milli
 
 ## Copy, move and recover files
 
+Open [**Transfer Manager**](transfers.md) with **Ctrl+J** or **F8 → Transfer Manager**. The **Files** page shows jobs from all panes and windows. Pause, resume, reorder or cancel individual jobs. Two transfers can run at once by default. Set the number of simultaneous jobs, speed limit, verification, recovery, notifications and history in **Aster Settings → Apps & Tools → Transfer Manager**.
+
+The **Browser** page can manage [downloads from connected browsers](downloads.md), including Firefox, Brave, Brave Origin, Google Chrome and Chromium. Sharing requires your consent and the browser extension.
+
 1. Select items, then **Copy** or **Cut**. Open the destination and press **Ctrl+V** to paste in the current folder. To target a folder without opening it, right-click it and choose **Paste into Folder**.
 2. Drops from other apps can copy files. For a move, use Cut and Paste. Review the paths for a cut from another app or a move dragged between Lumen views. A changed Lumen cut item must be selected again.
-3. If a name is taken, **Keep Both** adds a number, **Skip** leaves that item alone and **Cancel** stops the batch. You can apply a choice to remaining conflicts. Each window runs one batch at a time. Cancelling leaves completed items in place. Check **Details** for individual problems.
+3. If a name is taken, **Keep Both** adds a number, **Skip** leaves that item alone and **Cancel** stops the batch. You can repeat Keep Both or Skip for remaining conflicts. You can also choose a new name or compare regular files. **Replace and Keep Previous** requires separate confirmation and saves the previous file under the displayed backup name. Cancelling leaves completed items in place. Check **Details** for individual problems.
 
 If a selected item or its destination changes while you work, Lumen may stop the operation. Press **F5**, check the names and select the items again. This check covers Rename, Trash, creating files and folders, Paste destinations and drags between loaded Lumen views. Other apps provide file paths, so Lumen cannot check what their original selection looked like.
 
@@ -301,6 +305,7 @@ For testing, use the [private Wayland harness](../tests/README.md#graphical-chec
 | Next or previous tab | **Ctrl+Tab** or **Ctrl+Shift+Tab** |
 | Close the active tab, then its pane or window if no tabs remain | **Ctrl+W** |
 | File Tools | **F8** |
+| Transfer Manager | **Ctrl+J** in Lumen or **Super+Shift+J** in Aster |
 | Split View or Close Other Pane, Switch Pane | **F3**, **F6** |
 | Add to Shelf, File Shelf | **Ctrl+Shift+A**, **Ctrl+Shift+S** |
 | Color Tag | **Ctrl+Shift+T** |
