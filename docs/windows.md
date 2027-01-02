@@ -21,10 +21,12 @@ Minimizing **Agent Center** keeps the draft but clears a pending [Project Action
 
 In an Aster login or a nested session, press **Super+Z** to open **Settings → Desktop → Snap Zones**. The default **Wide Center** layout is meant for an ultrawide monitor. At 3440 × 1440 and 100% scale, the side windows each get 860 pixels and the center gets 1720, before app size limits or space reserved at a side. Aster fits the zones to the usable area of each screen.
 
+The editor shows the workspace name. Projects use Home’s settings until you first choose a layout, switch layouts by shortcut, save an edit or change **Use Custom Snap Zones**. Aster then keeps a separate copy for that project. Switching projects applies its active zones to drag previews, numbered shortcuts and Window Tools. Turning zones off in one project leaves the others alone.
+
 1. Select **Wide Center**, **Three Columns**, **Two Columns** or **Four Corners**. **Super+Alt+Z** cycles through these and your saved layouts.
 2. Hold **Shift** as you drag a window. Release the pointer when the preview covers the intended zone. With the keyboard, focus a window and press **Super+Alt+1** through **9** for a numbered zone. Ordinary edge and corner snapping has its own switch in **Window Management**.
 3. To make a layout, drag a zone to move it, drag its lower-right handle to resize, or Shift-drag inside the editor to draw another. Alternatively choose **Add Zone** and edit **Left**, **Top**, **Width** and **Height** as percentages. Select a zone by number when zones overlap. The later zone wins where they overlap.
-4. Enter a name and choose **Save Layout**. The four built-ins remain available. Save up to eight custom layouts per profile, each with up to nine distinct zones. Each zone must cover at least 5% of each axis. Use **Reset Edits** to return to the saved version.
+4. Enter a name and choose **Save Layout**. The four built-ins remain available. Save up to eight custom layouts per workspace, each with up to nine distinct zones. Each zone must cover at least 5% of each axis. Use **Reset Edits** to return to the saved version.
 
 Turning off **Use Custom Snap Zones** disables Shift-drag and the numbered shortcuts. You can still use **Window Tools → Move Window** to apply a zone once.
 
@@ -119,13 +121,13 @@ In the single-window preview, drag a tool to the top to maximize or to a side to
 
 Select an app and a position under **Arrange**, then choose **Save App Rule**. Aster applies that position to new ordinary windows with the same application ID. To enter the exact ID yourself, choose **App Rules**. For example, use `io.asterdesktop.Lumen`. Saving the same ID updates the existing rule. The trash button removes one rule. Each profile holds up to 24 rules.
 
-Rules match the app ID, so multiple windows of the same app can initially overlap. Native Aster tools share `io.asterdesktop.Shell`. A rule for this ID can affect both Settings and Assistant. Use a saved layout to separate windows of the same app.
+Rules apply across workspaces and match the app ID, so multiple windows of the same app can initially overlap. Native Aster tools share `io.asterdesktop.Shell`. A rule for this ID can affect both Settings and Assistant. Use a saved layout to separate windows of the same app.
 
 ## Save and restore a layout
 
-Choose **Saved Layouts**. Enter a short, unique name such as **Code review** and choose **Save Layout**. To use it again, open the matching apps and select **Restore**. The result reports how many windows moved. Remove a layout to free a slot, then confirm the removal.
+Choose **Saved Layouts** and check the workspace name. Home retains your earlier layouts. Each project has its own list, so you can use the same names in different projects. Enter a short, unique name such as **Code review** and choose **Save Layout**. To use it again, open the matching apps and select **Restore**. The result reports how many windows moved. Remove a layout to free a slot, then confirm the removal.
 
-- A profile holds eight layouts of up to 32 floating windows each. Minimized, full-screen, maximized, stacked and dialog windows are skipped. Only windows on currently visible desktops participate.
+- Each workspace holds eight layouts of up to 32 floating windows each. Minimized, full-screen, maximized, stacked and dialog windows are skipped. Only windows on currently visible desktops participate. This can include shared windows. Hidden windows from other projects keep their positions.
 - Aster remembers the app ID, output connector, window number in opening order and fractions of the usable display. It leaves out window titles, document contents and paths. App size limits and the current panel may change the final dimensions.
 - Restoration never launches apps. Reconnect the same display and open multiple windows of an app in the same order for predictable results. **Move Window** also checks the selected live window’s identity. If it has closed, refresh the list.
 
