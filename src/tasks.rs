@@ -62,6 +62,7 @@ pub struct Tasks {
     next: gtk::Button,
     max_width: Cell<i32>,
     style: Cell<Style>,
+    presenting: Cell<bool>,
     menu: glib::WeakRef<gtk::Popover>,
     menu_changed: RefCell<Option<Box<dyn Fn()>>>,
 }
@@ -140,6 +141,7 @@ impl Tasks {
                 group: true,
                 zoom: false,
             }),
+            presenting: Cell::default(),
             menu: glib::WeakRef::new(),
             menu_changed: RefCell::new(None),
         });
@@ -380,6 +382,15 @@ impl Tasks {
         }
     }
 
+    pub(crate) fn set_presenting(&self, enabled: bool) {
+        if self.presenting.replace(enabled) != enabled {
+            if let Some(menu) = self.menu.upgrade() {
+                menu.hide();
+            }
+            self.render();
+        }
+    }
+
     fn render(&self) {
         // The popover belongs to the surviving strip, but its actions
         // refer to these exact buttons and window IDs. Retire it before
@@ -399,17 +410,29 @@ impl Tasks {
         }
         tiles.clear();
         let live = self.live.borrow();
-        let pins = self.launcher.pins();
-        let preview = self.preview.borrow().clone().filter(|p| !p.is_empty());
+        let private = self.presenting.get();
+        let pins = if private {
+            Vec::new()
+        } else {
+            self.launcher.pins()
+        };
+        let preview = self
+            .preview
+            .borrow()
+            .clone()
+            .filter(|p| !private && !p.is_empty());
         if !pins.is_empty() || !live.is_empty() || preview.is_some() {
             // Keep GIO discovery lazy on a fresh, empty desktop.
             let apps = self.launcher.apps();
             // Filter before grouping so a pin never activates an unrelated
             // window of the same app from a different Aster project.
             let visible = self.visible_windows(&live);
-            let mut items = model::arrange(pins, visible, self.style.get().group, |app_id| {
-                apps.for_window(app_id).map(|app| app.id.clone())
-            });
+            let mut items = model::arrange(
+                pins,
+                visible,
+                self.style.get().group && !private,
+                |app_id| apps.for_window(app_id).map(|app| app.id.clone()),
+            );
             if let Some(preview) = preview {
                 preview.append(&mut items);
             }
@@ -420,7 +443,9 @@ impl Tasks {
                 tiles.push(tile);
             }
         }
-        self.other_windows(&live);
+        if !private {
+            self.other_windows(&live);
+        }
         // Refreshing a pin or opening an unrelated app rebuilds these
         // buttons. Keep a keyboard user on the same shortcut or window,
         // never on a different app that happened to take the old slot.
