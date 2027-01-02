@@ -121,6 +121,21 @@ fn display_controls_layout() {
     }
     confirmed(&shell, "100%");
     assert_eq!(crate::displays::connector(0).as_deref(), Some("WINIT-0"));
+    // Query output color descriptions from an independent client. The final
+    // info.done event destroys a resource, so it must follow initialization
+    // of the new object. A second client also checks that the server survived.
+    if Path::new("/usr/bin/wayland-info").is_file() {
+        for _ in 0..2 {
+            let query = std::process::Command::new("/usr/bin/wayland-info")
+                .output()
+                .unwrap();
+            assert!(
+                query.status.success(),
+                "Output query failed: {}",
+                String::from_utf8_lossy(&query.stderr)
+            );
+        }
+    }
     assert!(named(&shell, "display-resolution").is_none());
     assert!(named(&shell, "display-enabled").is_none());
     let dialog = preview_scale(&shell, "125%");
@@ -149,6 +164,18 @@ fn display_controls_layout() {
     action(&dialog, "display-revert").clicked();
     confirmed(&shell, "100%");
     assert!(!dialog.is_mapped());
+    let precise = named(&shell, "display-scale-value")
+        .unwrap()
+        .downcast::<gtk::SpinButton>()
+        .unwrap();
+    precise.set_value(127.5);
+    click(&shell, "display-apply");
+    until("fractional scale preview", || prompt(&shell).is_some());
+    action(&prompt(&shell).unwrap(), "display-keep").clicked();
+    confirmed(&shell, "127.5%");
+    let dialog = preview_scale(&shell, "100%");
+    action(&dialog, "display-keep").clicked();
+    confirmed(&shell, "100%");
     let dialog = preview_scale(&shell, "125%");
     // Some physical drivers send another display event during a successful
     // modeset. A new serial alone must not dismiss the original Keep prompt.
@@ -427,6 +454,25 @@ fn display_controls_keyboard() {
     assert!(button(&shell, "display-apply").is_sensitive());
     click(&shell, "display-reset");
     confirmed(&shell, "100%");
+    if !cosmic {
+        let diagram = named(&shell, "display-diagram").unwrap();
+        diagram.grab_focus();
+        pump(100);
+        event(b'+');
+        until("moved selected display with Right", || !diagram.is_mapped());
+        let shifted = named(&shell, "display-diagram").unwrap();
+        assert!(shifted.has_focus());
+        assert!(shifted
+            .accessible()
+            .unwrap()
+            .name()
+            .unwrap()
+            .contains("1920, 0"));
+        assert!(button(&shell, "display-apply").is_sensitive());
+        event(b'-');
+        until("restored display order with Left", || !shifted.is_mapped());
+        assert!(!button(&shell, "display-apply").is_sensitive());
+    }
     if cosmic {
         let dialog = preview_scale(&shell, "125%");
         event(b'e');
