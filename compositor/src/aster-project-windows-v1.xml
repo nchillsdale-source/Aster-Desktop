@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="aster_project_windows_v1">
+  <interface name="aster_project_manager_v1" version="1">
+    <description summary="Aster shell's session-local project window assignments">
+      Only the supervised shell's task connection may manage assignments.
+      Project IDs are opaque decimal strings. An empty string means shared.
+      Dialogs, tabs and linked frames follow one another. The manager never
+      closes a window or restores an ordinary user-minimized window. Its
+      destruction releases all assignments and restores its hidden windows.
+    </description>
+    <request name="watch">
+      <arg name="window" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+      <arg name="cookie" type="uint" summary="unique ID for the lifetime of this handle"/>
+    </request>
+    <request name="assign">
+      <arg name="window" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+      <arg name="project" type="string"/>
+    </request>
+    <request name="select">
+      <arg name="project" type="string"/>
+      <arg name="hide_others" type="uint"/>
+      <arg name="focus" type="uint" summary="previously focused cookie or zero"/>
+    </request>
+    <request name="release">
+      <arg name="project" type="string" summary="archived project or empty to release all"/>
+    </request>
+    <request name="launched">
+      <description summary="associate only a new window owned by the launched process">
+        The compositor consumes a short-lived, single-use match against the
+        native client's credentials. Missing or ambiguous evidence is ignored.
+      </description>
+      <arg name="pid" type="int"/>
+      <arg name="project" type="string"/>
+    </request>
+    <request name="destroy" type="destructor"/>
+    <event name="available">
+      <arg name="trusted" type="uint"/>
+    </event>
+    <event name="changed">
+      <arg name="cookie" type="uint"/>
+      <arg name="project" type="string"/>
+      <arg name="hidden" type="uint" summary="hidden by the project manager"/>
+    </event>
+  </interface>
+</protocol>
