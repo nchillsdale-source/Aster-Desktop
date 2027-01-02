@@ -151,6 +151,8 @@ To import a library, close the widget picker. If `templates.json` is absent, cop
 
 ### Template format
 
+The library can hold up to 256 templates in a file of at most 2 MiB. Each template can contain up to 64 KiB of UTF-8 text, including line breaks and tabs. Avoid hidden formatting and control characters. The editor leaves an unreadable or oversized library intact. You can still save a widget on the desktop by clearing **Save a Reusable Template**. These limits apply to the library only. Existing notes on your desktop keep their contents.
+
 | Key | Supported values |
 | --- | --- |
 | `kind` | `custom`, `note`, `clock`, `monitor`, `checklist`, `focus_timer`, `calculator` or `converter` |
