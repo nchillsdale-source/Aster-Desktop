@@ -225,6 +225,16 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
         ("open" | "show", "default apps" | "default applications") => "default-apps",
         (
             "open" | "show",
+            "file search settings" | "advanced file search settings" | "saved searches settings",
+        ) => "file-search",
+        ("open" | "show", "startup manager" | "startup apps" | "startup app settings") => {
+            "startup-apps"
+        }
+        ("open" | "show", "startup insights" | "sign-in memory" | "startup memory") => {
+            "startup-insights"
+        }
+        (
+            "open" | "show",
             "gaming settings" | "gaming mode settings" | "performance overlay settings",
         ) => "gaming",
         ("open" | "show", "lumen settings" | "file thumbnail settings" | "thumbnail settings") => {
@@ -245,7 +255,9 @@ fn fixed(verb: &str, object: &str) -> Option<Intent> {
             "open" | "show",
             "window tools" | "window groups" | "window tabs" | "always on top" | "desktop undo",
         ) => "window-tools",
-        ("open" | "show", "project apps" | "project applications") => "project-apps",
+        ("open" | "show", "project apps" | "project applications" | "project window settings") => {
+            "project-apps"
+        }
         (
             "open" | "show",
             "workspace & ai" | "workspace settings" | "workspace permissions" | "ai permissions",
@@ -480,6 +492,11 @@ mod tests {
             ("Open XWayland settings", "compatibility"),
             ("Open XWayland Video Bridge settings", "compatibility"),
             ("Open custom snap zones", "snap-zones"),
+            ("Open project window settings", "project-apps"),
+            ("Show startup apps", "startup-apps"),
+            ("Open Startup Insights", "startup-insights"),
+            ("Show sign-in memory", "startup-insights"),
+            ("Show advanced file search settings", "file-search"),
             ("Show window tools", "window-tools"),
             ("Open Gaming settings", "gaming"),
             ("Show performance overlay settings", "gaming"),
