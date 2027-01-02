@@ -245,6 +245,7 @@ pub(super) fn style(button: &gtk::Button, action: Action) {
         Extra(Tool::Split) => "F3",
         Extra(Tool::Switch) => "F6",
         Extra(Tool::Server) => "Ctrl+K",
+        Extra(Tool::Transfers) => "Ctrl+J",
         Extra(Tool::Add) => "Ctrl+Shift+A",
         Extra(Tool::Tags) => "Ctrl+Shift+T",
         Extra(Tool::Shelf) => "Ctrl+Shift+S",
