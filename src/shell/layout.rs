@@ -186,7 +186,7 @@ impl Shell {
                 }
             } else if matches!(popup.page, Page::Desktop(..))
                 || popup.page.frame().is_some()
-                || matches!(popup.page, Page::Palette | Page::Overview)
+                || matches!(popup.page, Page::Palette | Page::Overview | Page::Canvas)
             {
                 // This runs from GTK's size-allocate signal. Invalidating the
                 // same layout unconditionally would schedule a new frame
