@@ -1,6 +1,6 @@
 # Aster compositor sources
 
-This directory contains Aster’s changes to the Fedora build of System76’s cosmic-comp. The [build helper](../scripts/build-compositor) verifies the packages in [inputs.sha256](inputs.sha256), applies [aster-comp.patch](aster-comp.patch) and copies the modules below into a temporary upstream tree. Make changes here so they survive a clean build.
+This directory contains Aster’s changes to the Fedora build of System76’s cosmic-comp. The [build helper](../scripts/build-compositor) verifies the signed packages in [inputs.sha256](inputs.sha256) and registry archives in [crates.sha256](crates.sha256), applies [aster-comp.patch](aster-comp.patch) and [dependencies.patch](dependencies.patch), and copies the modules below into a temporary upstream tree. Make changes here so they survive a clean build.
 
 | Aster source | Destination under upstream `src/shell/` | Purpose |
 | --- | --- | --- |
@@ -27,6 +27,7 @@ The shell, its preview helper and the compositor share [picture.rs](src/picture.
 | [output_protocol.rs](src/output_protocol.rs) | `src/wayland/protocols/output_configuration/picture.rs` | Publish capabilities and tie trials to a trusted shell connection and a WLR configuration. |
 | [kms_picture.rs](src/kms_picture.rs) | `src/backend/kms/picture.rs` | Check the connector, EDID, link and renderer, then prepare HDR10 metadata. |
 | [connector_change.rs](src/connector_change.rs) | `src/backend/kms/connector_change.rs` | Check whether a driver notification during a preview represents a change to the connected displays. |
+| [mirroring.rs](src/mirroring.rs) | `src/config/mirroring.rs` | Match each mirror to an enabled source before changing workspaces. Recover a surviving display after its source is unplugged. |
 | [atomic_picture.rs](src/atomic_picture.rs) | `vendor/smithay/src/backend/drm/surface/atomic/aster.rs` | Test connector properties, pair them with the converted frame and request eligible asynchronous flips. |
 | [color_management.rs](src/color_management.rs), [color_params.rs](src/color_params.rs) and [tearing.rs](src/tearing.rs) | `src/wayland/protocols/` | Track client image descriptions, output changes and committed presentation hints. |
 | [input_color.rs](src/input_color.rs) and [input_color.frag](src/input_color.frag) | `src/backend/render/` | Convert each tagged surface for the output drawing it. |
@@ -36,6 +37,8 @@ The shell, its preview helper and the compositor share [picture.rs](src/picture.
 The patch routes Smithay to the copy in the same verified Fedora source archive. This lets the build extend the atomic DRM surface without fetching a different dependency. The default picture leaves direct scanout available. See [Display output and recovery](../docs/compositor.md#display-output-and-recovery) for the capability checks and rollback contract.
 
 On a live mode change or rollback, KMS sends the new refresh rate and the connector's reported minimum to the render thread. When a fullscreen app controls the refresh rate, the compositor delays cursor-only updates only within the reported range. If the driver refuses an Automatic enable, that output waits for fullscreen to end or a new configuration before trying again. Explicit requests and fixed-rate restores remain available.
+
+When a Wayland surface is destroyed, the compositor removes its pending activation. This also covers a layer such as Canvas, which never maps as a regular window. On KMS teardown the renderer releases cached imports before losing its EGL context. Device enumeration also runs when the last display adapter disappears so that an adapter returning with the same device number gets a fresh renderer.
 
 The patch also handles pointer visibility in [Screen Capture](../docs/portals.md). On KMS outputs with a software cursor already mixed into the primary plane, a pointer-free capture needs a separate render of the scene. Keep the rendering buffers until the GPU signals completion. For fullscreen windows, use the same centered geometry as the workspace and include the pointer only when the target has pointer focus.
 
