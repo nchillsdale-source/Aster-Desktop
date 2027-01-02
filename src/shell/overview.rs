@@ -3,6 +3,7 @@
 //! icons and project labels are needed only while the user is choosing.
 //! Never capture a surface, inspect a client process or persist focus history.
 
+mod projects;
 mod transitions;
 use super::*;
 use crate::{launcher::fold, locale::tr, windows::caption};
@@ -260,6 +261,8 @@ struct Card {
     workspace: String,
     active: bool,
     minimized: bool,
+    hidden: bool,
+    assignable: bool,
     icon: Option<gio::Icon>,
     fallback: &'static str,
     terms: String,
@@ -325,6 +328,8 @@ fn cards(shell: &Shell) -> Vec<Card> {
                 workspace,
                 active: window.active,
                 minimized: window.minimized,
+                hidden: window.hidden,
+                assignable: window.app_id != crate::SHELL_ID,
                 icon: app
                     .and_then(|app| app.info.icon())
                     .or_else(|| crate::ui::system_icons::application_icon(&window.app_id)),
@@ -353,6 +358,8 @@ fn cards(shell: &Shell) -> Vec<Card> {
             application: "Aster Desktop".into(),
             active: false,
             minimized,
+            hidden: false,
+            assignable: false,
             terms: fold(&format!(
                 "{} {} Aster Desktop {workspace} {state} {}",
                 frame.title,
@@ -382,6 +389,7 @@ struct Grid {
     shape: Cell<(usize, usize)>,
     tiles: RefCell<Vec<gtk::Box>>,
     pending: Cell<bool>,
+    moves: OnceCell<projects::Moves>,
 }
 
 impl Grid {
@@ -411,7 +419,11 @@ impl Grid {
 
         let footer = ui::hbox(8);
         let help = ui::short(
-            tr("Arrow keys to select    ·    Enter to open    ·    Esc to return"),
+            if shell.taskbar().windows().supported() {
+                tr("Drag a window to a workspace    ·    Ctrl+M to move    ·    Enter to open")
+            } else {
+                tr("Arrow keys to select    ·    Enter to open    ·    Esc to return")
+            },
             "caption",
             58,
         );
@@ -437,7 +449,9 @@ impl Grid {
             shape: Cell::new((3, 3)),
             tiles: RefCell::default(),
             pending: Cell::new(false),
+            moves: OnceCell::new(),
         });
+        panel.add_move_bar(&root, shell);
         shell.overview.panel.replace(Rc::downgrade(&panel));
         entry.connect_changed(glib::clone!(@strong panel => move |_|panel.filter(None)));
         entry.connect_activate(
@@ -469,17 +483,29 @@ impl Grid {
         if self.pending.replace(true) {
             return;
         }
-        glib::idle_add_local_once(glib::clone!(@weak self as panel =>move||{
-            panel.pending.set(false);
-            let Some(shell) = panel.shell.upgrade() else { return };
-            if !panel.content.is_mapped() {return;}
-            let items = cards(&shell);
-            if items != *panel.items.borrow() {
-                let target = panel.selection();
-                panel.items.replace(items);
-                panel.filter(target);
-            }
-        }));
+        glib::idle_add_local_once(glib::clone!(@weak self as panel => move || panel.refresh()));
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        // Rebuilding the grid unmaps the drag source. Coalesce live changes
+        // until button-up, including a closed window or a cancelled drop.
+        if self.dragging() {
+            glib::timeout_add_local_once(
+                std::time::Duration::from_millis(120),
+                glib::clone!(@weak self as panel => move || panel.refresh()),
+            );
+            return;
+        }
+        self.pending.set(false);
+        let Some(shell) = self.shell.upgrade().filter(|_| self.content.is_mapped()) else {
+            return;
+        };
+        let items = cards(&shell);
+        if items != *self.items.borrow() {
+            let target = self.selection();
+            self.items.replace(items);
+            self.filter(target);
+        }
     }
 
     fn selection(&self) -> Option<Target> {
@@ -502,7 +528,8 @@ impl Grid {
         let cursor = selected.map_or(0, |target| {
             results
                 .iter()
-                .position(|&row| items[row].target == target)
+                .position(|&row| items[row].target == target ||
+                    matches!((items[row].target, target), (Target::Window(a,_), Target::Window(b,_)) if a == b))
                 .unwrap_or_else(|| self.cursor.get().min(results.len().saturating_sub(1)))
         });
         self.cursor.set(cursor);
@@ -516,6 +543,14 @@ impl Grid {
     }
 
     fn key(self: &Rc<Self>, event: &gdk::EventKey, empty: bool) -> bool {
+        if event.keyval() == key::m
+            && event.state().contains(Mod::CONTROL_MASK)
+            && !event
+                .state()
+                .intersects(Mod::MOD1_MASK | Mod::MOD4_MASK | Mod::SHIFT_MASK)
+        {
+            return self.focus_moves();
+        }
         if event
             .state()
             .intersects(Mod::CONTROL_MASK | Mod::MOD1_MASK | Mod::MOD4_MASK | Mod::SHIFT_MASK)
@@ -574,6 +609,7 @@ impl Grid {
     // Moving around the grid leaves the keyboard in the search field.
     // Expose the selected window there, including after an app closes.
     fn describe_selection(&self) {
+        self.describe_moves();
         let Some(a) = self.entry.upgrade().and_then(|entry| entry.accessible()) else {
             return;
         };
@@ -596,6 +632,7 @@ impl Grid {
     }
 
     fn render(self: &Rc<Self>) {
+        self.invalidate_drag();
         self.tiles.borrow_mut().clear();
         for child in self.content.children() {
             self.content.remove(&child);
@@ -710,13 +747,20 @@ impl Grid {
             a.set_name(&description);
         }
         let target = item.target;
+        if item.assignable {
+            self.enable_drag(&open, item, index);
+        }
         open.connect_clicked(glib::clone!(@weak self as panel => move |button| {
-            if button.is_mapped() { panel.act(target, Action::Open); }
+            if button.is_mapped() && !panel.dragging() { panel.act(target, Action::Open); }
         }));
         tile.add(&open);
         let footer = ui::hbox(3);
         footer.style_context().add_class("overview-commands");
-        footer.pack_start(&ui::short(&item.workspace, "caption", 23), true, true, 0);
+        if item.assignable {
+            footer.pack_start(&self.move_button(item, index), true, true, 0);
+        } else {
+            footer.pack_start(&ui::short(&item.workspace, "caption", 23), true, true, 0);
+        }
         if matches!(target, Target::Window(..)) {
             for (action, icon, name) in [
                 (Action::Minimize, "window-minimize-symbolic", "Minimize"),
@@ -728,7 +772,9 @@ impl Grid {
                     accessible.set_name(&hint);
                 }
                 button.set_widget_name(&format!("overview-{}-{index}", name.to_lowercase()));
-                button.set_sensitive(!matches!(action, Action::Minimize) || !item.minimized);
+                button.set_sensitive(
+                    !matches!(action, Action::Minimize) || !(item.minimized || item.hidden),
+                );
                 button.connect_clicked(glib::clone!(@weak self as panel => move |button| {
                     if button.is_mapped() { panel.act(target, action); }
                 }));
@@ -769,6 +815,16 @@ impl Grid {
                 // A closed window, archived project or stale search result
                 // must never dispatch to the new occupant of the same slot.
                 if bar.tasks().matches_window(id, project) {
+                    // A hidden client's close request can produce a modal
+                    // save prompt. Make its workspace reachable first.
+                    if !matches!(action, Action::Minimize) {
+                        if let Some(project) = project.filter(|p| *p != shell.project().id) {
+                            if let Err(error) = shell.switch_workspace(project) {
+                                shell.message(&error);
+                                return;
+                            }
+                        }
+                    }
                     match action {
                         Action::Minimize => windows.minimize(id),
                         Action::Close => {
@@ -777,12 +833,6 @@ impl Grid {
                             windows.close(id);
                         }
                         Action::Open => {
-                            if let Some(project) = project.filter(|p| *p != shell.project().id) {
-                                if let Err(error) = shell.switch_workspace(project) {
-                                    shell.message(&error);
-                                    return;
-                                }
-                            }
                             shell.yield_to_application();
                             windows.activate(id);
                         }
