@@ -1,0 +1,27 @@
+/* Keep keyboard focus distinct from the two selection marks. */
+#aster-clip-editor { background: #171a23; color: #f0f2f8; }
+#aster-clip-editor .clip-title { font-weight: 700; font-size: 1.08em; }
+#aster-clip-editor .clip-caption { color: #c1c9da; }
+#aster-clip-editor .clip-time { font-family: monospace; color: #ffc5a7; }
+#aster-clip-editor .clip-notice { color: #e0e6f4; }
+#aster-clip-editor .clip-error { color: #ffb9b4; }
+#aster-clip-editor spinbutton,
+#aster-clip-editor combobox button { background: #242a39; border: 1px solid #6d7994; color: #f8f9ff; }
+#aster-clip-editor spinbutton entry { min-height: 30px; color: #f8f9ff; }
+#clip-position { min-width: 56px; }
+#clip-position trough { background: #5e6982; min-height: 5px; }
+#clip-position highlight { background: #ffbf91; }
+#clip-position indicator { color: #ffb28a; min-height: 6px; }
+#clip-position slider { background: #ffd2b8; min-height: 15px; min-width: 15px; }
+#aster-clip-editor button:focus,
+#aster-clip-editor spinbutton:focus,
+#aster-clip-editor checkbutton:focus,
+#clip-position:focus { box-shadow: inset 0 0 0 2px #ffbf91; }
+#aster-clip-editor button.primary:focus { box-shadow: inset 0 0 0 2px #322119; }
+#aster-clip-editor spinbutton button {
+  min-width: 22px;
+  min-height: 28px;
+  padding: 2px 3px;
+}
+#aster-clip-editor spinbutton entry { padding: 3px 6px; }
+#clip-reset { min-width: 26px; min-height: 26px; }
