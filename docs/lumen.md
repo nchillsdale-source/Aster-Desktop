@@ -32,7 +32,28 @@ Pass one folder or omit it for Home. Relative paths start in the caller’s curr
 
 Lumen displays 400 entries per page. **Ctrl+A selects only the current page.** Listings stop at 50,000 results. Recursive searches visit up to 100,000 entries, skip linked directories and avoid crossing mount boundaries. Use **F5** to refresh after changes deep in a search tree. The Recycle Bin supports top-level searches only.
 
+### Advanced and saved searches
+
+Press **Ctrl+G**, or press **Ctrl+F** and choose **Filters**. Combine a name with any of the [file type, modified date and size filters](launcher.md#advanced-file-search). You can also leave the name empty. For example, choose **PDF** and **Last 7 days**, then choose **Search** to see recent PDFs.
+
+**Search in** starts at the current folder. You can also choose Home, a mounted local drive or a project. Selecting a new location enables **Include subfolders on this drive**. Turn it off for just the top level. Lumen reads the chosen folder directly and follows its own Hidden Files setting, independently of the palette index. Press **Esc** in the search row to clear the search. Each pane and tab has its own filters. **Back** returns to the previous location.
+
+- To keep a search, choose **Save Search…** in Filters, give it a unique name and choose **Save**. Lumen runs it and remembers its original folder, search words, filters and subfolder choice.
+- Choose **Places → Saved Searches**, or **Ctrl+G → Saved Searches**. Select a name to run it again against the current files. **Last 7 days** moves with today, while custom dates stay fixed.
+- Use the pencil to rename a saved search. Choose **Remove** and confirm to forget one. The files stay in place.
+- In **Aster Settings → Apps & Tools → File Search**, choose **Manage Saved Searches** or hide the Places shortcut. The saved searches remain available from Filters even when the shortcut is hidden.
+
+Saved searches require an accessible local folder. If a folder moves, a drive disconnects, a different drive takes its place or a selected project is archived, Lumen reports the unavailable location. Reconnect the original volume at its original path or make a new search. A removable device without a filesystem UUID can only be recognized during the same mount. Opening a saved search never mounts a drive or changes workspace permissions.
+
+Lumen keeps up to 64 named searches in the private profile file `lumen-searches.json`. It stores search criteria and location identifiers only when you save. The result list is rebuilt each time. Clearing the palette index leaves named searches intact.
+
+[![Advanced File Search in Lumen with filters for documents in Field Notes](media/lumen-advanced-search.png)](media/lumen-advanced-search.png)
+
+In this example, choosing **Harbor documents** in [Saved Searches](media/lumen-saved-search.png) finds [five documents](media/lumen-search-results.png) modified today in Field Notes and its subfolders. The results include a newly added file called `Harbor update.txt`.
+
 ### Folder sizes
+
+Use [**F10 → Show Folder Sizes**](media/lumen-folder-sizes.png) in Lumen or [Aster Settings → Apps & Tools → Lumen → File Display](settings.md#set-lumen-defaults). Search Settings for **folder size** to go straight to the checkbox. It starts on. Turning it off stops background counts, clears cached totals and leaves individual file sizes visible. The choice applies to all panes and windows in this profile.
 
 **Details** shows each folder’s total in the **Size** column. **Tiles** shows it below the name. Lumen counts visible folders in the background. Sorting by **Size** also counts folders on other pages and then orders the folders by their totals. Files remain grouped below them.
 
@@ -42,7 +63,7 @@ Lumen reuses complete local totals across folders, tabs and windows. In an Aster
 
 The cache stays in memory and holds up to 2,048 totals. A sign-out clears it. Standalone Lumen clears it on exit. Large folders that exceed the change-monitoring budget may need a fresh count. Lumen discards cached totals if it loses track of changes.
 
-**Unknown** means Lumen couldn’t verify the full size, for example on a network share, across a mount or inside a protected directory. **Limit** means the automatic count reached its time, depth or entry limit. Press **F5** to force a recount for the current listing if a change went undetected, such as an edit through a new hard link outside a watched folder. Turn off **Show Folder Sizes** in [Settings → Apps & Tools → Lumen](settings.md#set-lumen-defaults) to stop automatic counts and clear the cache.
+**Unknown** means Lumen couldn’t verify the full size, for example on a network share, across a mount or inside a protected directory. **Limit** means the automatic count reached its time, depth or entry limit. Press **F5** to force a recount for the current listing if a change went undetected, such as an edit through a new hard link outside a watched folder.
 
 ### Select multiple files
 
@@ -142,7 +163,7 @@ Lumen first chooses a file-type icon from the name and metadata. Its 159 bundled
 
 **Thumbnails are on by default in every layout.** When scrolling settles, Lumen reads eligible local files in the visible rows and replaces their icons with small previews. Pictures keep their proportions. The row height and preview divider stay in place.
 
-To switch back to file-type icons, clear **F10 → Show File Thumbnails** in Lumen or open **Aster Settings → Apps & Tools → Lumen → Show File Thumbnails**. Both controls share one setting across the current profile. Switching it off cancels thumbnail work and clears the in-memory cache. You can still select a file and press **F4** for the [preview pane](#set-the-preview-width).
+To switch back to file-type icons, clear **F10 → Show File Thumbnails** in Lumen or open **Aster Settings → Apps & Tools → Lumen → File Display → Show File Thumbnails**. Both controls share one setting across the current profile. Switching it off cancels thumbnail work and clears the in-memory cache. You can still select a file and press **F4** for the [preview pane](#set-the-preview-width).
 
 | Local file | What the icon shows | Maximum file size |
 | --- | --- | --- |
@@ -287,11 +308,13 @@ For testing, use the [private Wayland harness](../tests/README.md#graphical-chec
 | Back or Forward | **Alt+Left** or **Alt+Right**, mouse buttons 8 or 9 |
 | Parent Folder or Home | **Alt+Up** or **Backspace**, **Alt+Home** for Home |
 | Enter location or search by name | **Ctrl+L** or **Ctrl+F** |
+| Open file filters and saved searches | **Ctrl+G** |
 | Add or Remove Bookmark, Show Hidden Files | **Ctrl+D**, **Ctrl+H** |
 | Details, Icons, Compact, Tiles or Gallery | **Ctrl+1** through **Ctrl+5** |
 | Change layout, icon size or spacing | **F10 → View Options…** |
 | Enlarge, shrink or reset icon size | **Ctrl++**, **Ctrl+−**, **Ctrl+0** |
 | Toggle file thumbnails | **F10 → Show File Thumbnails** |
+| Toggle folder totals | **F10 → Show Folder Sizes** |
 | Previous or next page | **Ctrl+Page Up** or **Ctrl+Page Down** |
 | Preview or Places | **F4** or **F9** |
 | Undo in the [image editor](#edit-an-image) | **Ctrl+Z** |
