@@ -13,6 +13,7 @@ use super::{
     scene::Scene,
     Pixels, Playback, Prepared,
 };
+use crate::landscape::workers;
 use gtk::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -543,7 +544,12 @@ impl Player {
         let owner = Rc::downgrade(self);
         self.busy.set(true);
         glib::MainContext::default().spawn_local(async move {
-            let ready = gio::spawn_blocking(move || Batch::build(&scene.source, size, fit)).await;
+            let jobs = workers::current();
+            let ready = gio::spawn_blocking(move || {
+                let _drawing = jobs.begin()?;
+                Batch::build(&scene.source, size, fit)
+            })
+            .await;
             let Some(player) = owner.upgrade() else {
                 return;
             };
@@ -651,9 +657,13 @@ impl Player {
         let owner = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let start = Instant::now();
-            let result = gio::spawn_blocking(move || scene.render(time, size, fit))
-                .await
-                .unwrap_or_else(|_| Err("The SVG renderer stopped unexpectedly".into()));
+            let jobs = workers::current();
+            let result = gio::spawn_blocking(move || {
+                let _drawing = jobs.begin().ok_or("The desktop is shutting down")?;
+                scene.render(time, size, fit)
+            })
+            .await
+            .unwrap_or_else(|_| Err("The SVG renderer stopped unexpectedly".into()));
             let Some(player) = owner.upgrade() else {
                 return;
             };
