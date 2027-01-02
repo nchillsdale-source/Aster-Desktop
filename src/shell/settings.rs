@@ -51,6 +51,7 @@ pub(super) struct Browser {
     sidebar: gtk::ScrolledWindow,
     navigation: gtk::Box,
     detail: gtk::Box,
+    content: glib::WeakRef<gtk::Widget>,
     header: gtk::Box,
     title: gtk::Label,
     scope: gtk::Label,
@@ -164,6 +165,7 @@ impl Shell {
             saved_input: RefCell::default(),
             home: RefCell::default(),
             detail,
+            content: glib::WeakRef::new(),
             header,
             title: heading,
             scope,
@@ -217,6 +219,7 @@ impl Browser {
             shell.taskbar().flush();
         }
         self.home.take();
+        self.content.set(None);
         clear(&self.detail);
         clear(&self.navigation);
         self.sidebar
@@ -248,6 +251,8 @@ impl Browser {
             Language => crate::locale::panel(),
             DefaultApps => crate::default_apps::panel(),
             StartupApps => startup_apps::page(&shell),
+            StartupInsights => startup_apps::insights::page(&shell),
+            FileSearch => shell.file_search.panel(),
             Lumen => crate::lumen::thumbnail_settings::panel(),
             Terminal => shell.terminal.preferences().upcast(),
             Mouse => mouse::panel(),
@@ -272,8 +277,8 @@ impl Browser {
                 .get_or_init(|| shell.workspace_preferences())
                 .clone(),
             Mcp => shell.bridge.preferences(),
-            Windows => windows::panel(),
-            SnapZones => windows::zones::panel(),
+            Windows => windows::panel(&shell),
+            SnapZones => windows::zones::panel(&shell),
             WindowTools => windows::organize::panel(&shell),
             Effects => effects::panel(&shell),
             Compatibility => startup::compatibility(shell.nested),
@@ -282,11 +287,19 @@ impl Browser {
             AiTools => tools::ai(&shell),
             Help => tools::help(&shell),
         };
+        self.content.set(Some(&content));
         // These pages already scroll their dynamic bodies and keep their
         // action rows fixed. The others must also fit a 760 × 560 desktop.
         if matches!(
             item.section,
-            Workspace | Mcp | Keyboard | Displays | System | StartupApps | ThemeStudio
+            Workspace
+                | Mcp
+                | Keyboard
+                | Displays
+                | System
+                | StartupApps
+                | StartupInsights
+                | ThemeStudio
         ) {
             self.detail.pack_start(&content, true, true, 0);
         } else {
