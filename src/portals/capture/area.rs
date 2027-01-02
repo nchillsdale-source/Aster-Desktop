@@ -174,6 +174,7 @@ pub(super) fn choose(
     frame: frames::Frame,
     mode: Mode,
     video: recording::Options,
+    studio: recording::Studio,
     reply: impl FnOnce(Frozen, Option<Bounds>) + 'static,
 ) -> Result<gtk::Window, &'static str> {
     let (width, height) = (frame.width, frame.height);
@@ -243,7 +244,7 @@ pub(super) fn choose(
     let back = ui::button(tr("Back"), "secondary");
     let accept = ui::button(
         tr(match mode {
-            Mode::Video => "Start Recording",
+            Mode::Video => studio::action(studio),
             Mode::Photo => "Review",
             Mode::Picture => "Float Area",
         }),
