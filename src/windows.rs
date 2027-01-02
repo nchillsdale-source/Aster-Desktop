@@ -58,6 +58,14 @@ pub struct Task {
 }
 
 impl Task {
+    /// Canvas uses the connector belonging to this exact logical rectangle.
+    /// A spanning window has a different origin on each display.
+    pub(crate) fn canvas_placement(&self) -> Option<(Option<&str>, Rect)> {
+        self.outputs
+            .iter()
+            .find_map(|output| Some((output.connector.as_deref(), output.rect?)))
+    }
+
     /// A missing connector means the one-window backend. For a named
     /// display, never substitute a rectangle from a different output.
     fn covers(&self, connector: Option<&str>, test: &impl Fn(&Task, Option<Rect>) -> bool) -> bool {
@@ -137,6 +145,7 @@ type Listener = Rc<dyn Fn(Change)>;
 pub struct Windows {
     client: RefCell<Option<Client>>,
     callbacks: RefCell<Rc<Vec<Listener>>>,
+    dismiss_switcher: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl Windows {
@@ -203,6 +212,19 @@ impl Windows {
             if let Some(projects) = &client.model.projects {
                 projects.launched(pid, project.to_string());
             }
+            true
+        });
+    }
+
+    // The fullscreen carousel has no keyboard focus. Receive a one-shot
+    // dismissal from the compositor without observing client key events.
+    pub(crate) fn connect_switcher_dismissed(&self, callback: impl Fn() + 'static) {
+        self.dismiss_switcher.replace(Some(Rc::new(callback)));
+    }
+
+    pub(crate) fn switcher_visible(&self, visible: bool) {
+        self.update(|client| {
+            client.model.switcher_visible(visible);
             true
         });
     }
@@ -330,6 +352,30 @@ impl Windows {
         })
     }
 
+    /// Visible switcher cards need just an application identity. Avoid
+    /// copying private titles or full task lists on each shortcut repeat.
+    pub(crate) fn switcher_app(&self, id: u32) -> Option<String> {
+        let client = self.client.borrow();
+        let task = client.as_ref()?.tasks.iter().find(|w| w.id == id)?;
+        Some(task.app_id.clone())
+    }
+
+    /// Only output-local placement for the window that held focus at the
+    /// start of the burst. No secondary window titles leave this model.
+    pub(crate) fn switcher_outputs(&self, id: u32) -> Vec<(Rc<str>, Option<Rect>)> {
+        let client = self.client.borrow();
+        let Some(task) = client
+            .as_ref()
+            .and_then(|c| c.tasks.iter().find(|w| w.id == id))
+        else {
+            return Vec::new();
+        };
+        task.outputs
+            .iter()
+            .filter_map(|p| Some((p.connector.clone()?, p.rect)))
+            .collect()
+    }
+
     /// Direct actions for overview controls. Repeated shortcut responses
     /// can arrive before a previous activation has been acknowledged, so
     /// the operation must never toggle based on an old focus snapshot.
@@ -386,12 +432,20 @@ impl Windows {
         } else {
             client.refresh()
         };
-        if change == Change::Unchanged {
-            return;
-        }
+        let dismiss = slot
+            .as_mut()
+            .is_none_or(|client| std::mem::take(&mut client.model.dismiss_switcher));
         // Listeners are allowed to read the snapshot or issue a request.
         drop(slot);
-        self.notify(change);
+        if dismiss {
+            let callback = self.dismiss_switcher.borrow().clone();
+            if let Some(callback) = callback {
+                callback();
+            }
+        }
+        if change != Change::Unchanged {
+            self.notify(change);
+        }
     }
 
     fn notify(&self, change: Change) {
