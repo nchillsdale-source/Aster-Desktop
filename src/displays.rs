@@ -1,10 +1,16 @@
 //! The Displays page exists only while visible. A regular Plasma window
 //! never opens the configuration protocol, even on a supporting compositor.
 mod adaptive_sync;
+mod calibration;
+mod color;
 mod confirm;
 mod diagram;
+mod form;
 mod guard;
 mod layout;
+mod modes;
+#[path = "../compositor/src/picture.rs"]
+mod picture;
 mod protocols;
 mod resume;
 pub(crate) use resume::watch_resume;
@@ -15,11 +21,16 @@ pub(crate) use tests::{announce_virtual_layout, sample_panel};
 mod wire;
 
 use crate::{locale::tr, ui};
+use form::{Destination, Review, Section};
 use glib::clone;
 use gtk::prelude::*;
 use guard::{Client, Request, Update};
 use layout::{Choice, Layout, Mode, Scope};
-use std::{cell::RefCell, rc::Rc};
+use picture::Icc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 pub(crate) fn preview_worker() -> glib::ExitCode {
     guard::worker()
@@ -54,9 +65,41 @@ struct Draft {
     layout: Layout,
     choices: Vec<Choice>,
     selected: usize,
+    // Keep a loaded SDR calibration selectable while comparing profiles
+    // and restore that selection if HDR is turned off again in this draft.
+    profiles: Vec<(u32, Option<Icc>)>,
+    // A provisional HDR peak and SDR white are editable only in HDR.
+    // Toggling back to SDR leaves no hidden calibration change to Apply.
+    calibrations: Vec<Option<(u32, u32)>>,
 }
 
 impl Draft {
+    fn new(layout: Layout, selected: usize) -> Self {
+        let choices = layout.choices();
+        let profiles = choices
+            .iter()
+            .map(|v| v.picture.map(|p| (p.profile, p.icc)).unwrap_or_default())
+            .collect();
+        Self {
+            layout,
+            calibrations: vec![None; choices.len()],
+            choices,
+            selected,
+            profiles,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.choices = self.layout.choices();
+        self.calibrations.fill(None);
+        for (profile, value) in self.profiles.iter_mut().zip(&self.choices) {
+            *profile = value
+                .picture
+                .map(|p| (p.profile, p.icc))
+                .unwrap_or_default();
+        }
+    }
+
     /// A user can edit one monitor, then inspect another before Apply.
     /// Show an affected active monitor in the compact confirmation.
     fn confirmation_head(&self) -> Option<u64> {
@@ -102,6 +145,9 @@ impl Draft {
                         after.label()
                     ));
                 }
+                if let Some((old, next)) = old.picture.zip(next.picture) {
+                    color::describe_changes(&mut edits, old, next);
+                }
                 if !old.on || old.scale != next.scale {
                     let new_scale = f64::from(next.scale) / 10.;
                     if old.on {
@@ -121,7 +167,23 @@ impl Draft {
                     edits.push(format!("{} {}, {}", tr("Position"), next.x, next.y));
                 }
             }
-            lines.push(format!("{}   ·   {}", o.name, edits.join("   ·   ")));
+            if !edits.is_empty() {
+                lines.push(format!("{}   ·   {}", o.name, edits.join("   ·   ")));
+            }
+        }
+        if let Some((before, after)) = self.layout.x11_policy().zip(
+            self.choices
+                .first()
+                .and_then(|v| v.picture)
+                .map(|p| p.x11_system),
+        ) {
+            if before != after {
+                lines.push(format!(
+                    "{}   ·   {}",
+                    tr("X11 scaling"),
+                    color::x11_label(after)
+                ));
+            }
         }
         lines
     }
@@ -133,6 +195,9 @@ fn rotation(value: u32) -> &'static str {
 
 struct Page {
     root: glib::WeakRef<gtk::Box>,
+    stack: glib::WeakRef<gtk::Stack>,
+    destination: Cell<Option<Destination>>,
+    review: RefCell<Option<Review>>,
     footer: glib::WeakRef<gtk::Box>,
     scope: Option<Scope>,
     nested: bool,
@@ -148,6 +213,8 @@ struct Page {
 /// A weak reference also drops a selection if the page was replaced by a
 /// newer compositor snapshot in the meantime.
 fn on_selection(combo: &gtk::ComboBoxText, run: impl Fn(&gtk::ComboBoxText) + 'static) {
+    ui::preferences::scroll_page_first(combo);
+    combo.set_height_request(44);
     let run = Rc::new(run);
     combo.connect_changed(move |c| {
         let run = run.clone();
@@ -164,19 +231,27 @@ fn on_selection(combo: &gtk::ComboBoxText, run: impl Fn(&gtk::ComboBoxText) + 's
 /// several change descriptions and a rotation can narrow the viewport.
 /// Neither should move the commit controls below the visible area.
 fn view(nested: bool, scope: Option<Scope>) -> (gtk::Box, Rc<Page>) {
-    let frame = ui::vbox(10);
-    frame.style_context().add_class("display-panel");
+    let frame = ui::vbox(0);
+    let stack = gtk::Stack::new();
+    stack.set_homogeneous(false);
+    frame.pack_start(&stack, true, true, 0);
+    let form = ui::vbox(10);
+    form.style_context().add_class("display-panel");
+    stack.add_named(&form, "form");
     let root = ui::vbox(12);
     root.set_margin_end(10);
     let scroll = ui::scroll(&root);
     scroll.set_widget_name("display-content");
     scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-    frame.pack_start(&scroll, true, true, 0);
+    form.pack_start(&scroll, true, true, 0);
     let footer = ui::vbox(0);
     footer.set_no_show_all(true);
-    frame.add(&footer);
+    form.add(&footer);
     let page = Rc::new(Page {
         root: root.downgrade(),
+        stack: stack.downgrade(),
+        destination: Cell::default(),
+        review: RefCell::default(),
         footer: footer.downgrade(),
         scope,
         nested,
@@ -185,6 +260,25 @@ fn view(nested: bool, scope: Option<Scope>) -> (gtk::Box, Rc<Page>) {
         draft: RefCell::default(),
         monitors: RefCell::default(),
     });
+    // Settings search can arrive before the page is mapped, or before
+    // the first atomic compositor snapshot. Reveal after allocation.
+    ui::preferences::on_search(
+        &frame,
+        clone!(@weak page => move |query| {
+            page.destination.set(Destination::search(query));
+            if let Some(root) = page.root.upgrade() {
+                root.queue_resize();
+            }
+        }),
+    );
+    root.connect_size_allocate(clone!(@weak page => move |body, _| {
+        if page.destination.get().is_some() && (page.review.borrow().is_some()
+            || body.children().iter().any(|w| w.widget_name() == "display-readonly")) {
+            if let Some(section) = page.destination.take() {
+                glib::idle_add_local_once(clone!(@weak page => move || page.jump(section)));
+            }
+        }
+    }));
     (frame, page)
 }
 
@@ -201,6 +295,8 @@ impl Page {
     fn disconnect(&self) {
         self.dismiss_prompt();
         self.pending(false);
+        self.review.take();
+        self.close_picker();
         self.client.take();
         self.draft.take();
         if let Some((screen, id)) = self.monitors.take() {
@@ -219,7 +315,7 @@ impl Page {
             })) {
                 self.client.replace(Some(client));
                 if let Some(root) = self.header(false) {
-                    root.add(&ui::label("Reading displays…", "muted"));
+                    root.add(&ui::label(tr("Reading displays…"), "muted"));
                     root.show_all();
                 }
                 return;
@@ -241,6 +337,8 @@ impl Page {
     fn header(self: &Rc<Self>, refresh: bool) -> Option<gtk::Box> {
         let root = self.root.upgrade()?;
         let footer = self.footer.upgrade()?;
+        self.review.take();
+        self.close_picker();
         footer.hide();
         for child in footer.children() {
             footer.remove(&child);
@@ -249,27 +347,35 @@ impl Page {
             root.remove(&child);
         }
         let header = ui::hbox(10);
-        header.add(&ui::icon("aster-displays", 19));
-        let tag = if self.client.borrow().is_none() && self.draft.borrow().is_none() {
-            "Read Only"
-        } else if self.scope == Some(Scope::Virtual) {
-            "Nested Aster"
-        } else {
-            "Aster Login"
-        };
-        header.pack_start(&ui::label(tr(tag), "pref-title"), true, true, 0);
-        if refresh {
-            if let Some(d) = self.draft.borrow().as_ref() {
-                let changed = !d.layout.matches(&d.choices);
-                let text = if changed {
-                    "Unsaved Changes"
-                } else {
-                    "Current Layout"
-                };
-                let state = ui::label(tr(text), if changed { "pref-value" } else { "pref-help" });
-                state.set_widget_name("display-state");
-                header.add(&state);
+        let login = self.scope == Some(Scope::Login);
+        let draft = self.draft.borrow();
+        if let Some(d) = draft
+            .as_ref()
+            .filter(|d| login && d.layout.editable(Scope::Login).is_ok())
+        {
+            let output = &d.layout.outputs[d.selected];
+            header.add(&ui::icon("aster-displays", 25));
+            let title = if output.model.trim().is_empty() || output.model == output.name {
+                output.name.clone()
+            } else {
+                format!("{}  ·  {}", output.name, output.model)
+            };
+            header.pack_start(&ui::short(&title, "pref-title", 35), true, true, 0);
+            if d.choices[d.selected].on {
+                header.add(&Section::Color.shortcut(self));
+                header.add(&Section::Motion.shortcut(self));
             }
+            header.add(&Section::Desktop.shortcut(self));
+        } else {
+            header.add(&ui::icon("aster-displays", 19));
+            let tag = if self.client.borrow().is_none() && draft.is_none() {
+                "Read Only"
+            } else if self.scope == Some(Scope::Virtual) {
+                "Nested Aster"
+            } else {
+                "Aster Login"
+            };
+            header.pack_start(&ui::label(tr(tag), "pref-title"), true, true, 0);
         }
         if refresh {
             let button = ui::button(tr("Refresh"), "secondary");
@@ -305,6 +411,7 @@ impl Page {
         );
         sync_info.set_widget_name("display-adaptive-sync-info");
         root.add(&sync_info);
+        root.add(&color::login_hint());
         let display = root.display();
         for i in 0..display.n_monitors() {
             let Some(m) = display.monitor(i) else {
@@ -422,13 +529,9 @@ impl Page {
             .position(|o| Some(o.id) == selected)
             .or_else(|| choices.iter().position(|v| v.on))
             .unwrap_or(0);
-        self.draft.replace(Some(Draft {
-            layout,
-            choices,
-            selected,
-        }));
+        let previous = self.draft.replace(Some(Draft::new(layout, selected)));
         if let Some(deadline) = update.confirm_by_us {
-            self.confirm(deadline)
+            self.confirm(deadline, previous.as_ref().map(|d| &d.layout))
         } else {
             self.draw(&update.message)
         }
@@ -462,19 +565,16 @@ impl Page {
     /// immediate and never changes hardware or Xwayland's primary output.
     /// Offer only active connectors. Keep an unplugged preference visible
     /// until the user explicitly chooses a replacement or Automatic.
-    fn desktop_picker(self: &Rc<Self>, layout: &Layout, dirty: bool) -> gtk::Box {
+    fn desktop_picker(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        layout: &Layout,
+    ) -> (gtk::ComboBoxText, gtk::Label) {
         let row = ui::hbox(12);
-        row.style_context().add_class("pref-group");
         let labels = ui::vbox(3);
-        labels.add(&ui::label(tr("Primary Desktop"), "pref-title"));
-        labels.add(&ui::paragraph(
-            tr(if dirty {
-                "Apply or reset your layout first."
-            } else {
-                "Move the Aster desktop and panel immediately."
-            }),
-            "pref-help",
-        ));
+        labels.add(&ui::paragraph(tr("Primary Desktop"), "pref-title"));
+        let help = ui::paragraph("", "pref-help");
+        labels.add(&help);
         row.pack_start(&labels, true, true, 0);
         let combo = gtk::ComboBoxText::new();
         combo.set_widget_name("display-primary");
@@ -493,11 +593,14 @@ impl Page {
         if !combo.set_active_id(Some(&current)) {
             combo.append(
                 Some(&current),
-                &format!("{} · Offline", current.chars().take(22).collect::<String>()),
+                &format!(
+                    "{} · {}",
+                    current.chars().take(22).collect::<String>(),
+                    tr("Offline")
+                ),
             );
             combo.set_active_id(Some(&current));
         }
-        combo.set_sensitive(!dirty);
         combo.set_valign(gtk::Align::Center);
         on_selection(
             &combo,
@@ -511,7 +614,8 @@ impl Page {
             }),
         );
         row.add(&combo);
-        row
+        body.add(&row);
+        (combo, help)
     }
 
     fn picker(
@@ -523,8 +627,10 @@ impl Page {
         change: impl Fn(&mut Draft, usize) + 'static,
     ) -> gtk::Box {
         let field = ui::vbox(5);
-        field.add(&ui::label(tr(label), "pref-title"));
+        let caption = ui::paragraph(tr(label), "pref-title");
+        field.add(&caption);
         let combo = gtk::ComboBoxText::new();
+        caption.set_mnemonic_widget(Some(&combo));
         combo.set_widget_name(name);
         if let Some(a) = combo.accessible() {
             a.set_name(tr(label));
@@ -556,6 +662,12 @@ impl Page {
 
     fn draw(self: &Rc<Self>, message: &str) {
         let restore = self.focused_field();
+        let previous_scroll = self
+            .root
+            .upgrade()
+            .and_then(|root| root.ancestor(gtk::ScrolledWindow::static_type()))
+            .and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok())
+            .map(|scroll| (scroll.vadjustment(), scroll.vadjustment().value()));
         let (Some(scope), Some(root)) = (self.scope, self.header(true)) else {
             return;
         };
@@ -571,7 +683,7 @@ impl Page {
                         if o.current.on {
                             o.current.mode.resolution()
                         } else {
-                            "Disabled".into()
+                            tr("Disabled").into()
                         }
                     ),
                     "pref-help",
@@ -581,33 +693,39 @@ impl Page {
             root.show_all();
             return;
         }
-        if !message.is_empty() {
-            let notice = ui::paragraph(tr(message), "accent");
-            notice.set_widget_name("display-status");
-            root.add(&notice);
-        }
         let current = d.choices[d.selected];
         let o = &d.layout.outputs[d.selected];
         let multiple = d.layout.outputs.len() > 1;
-        root.add(&self.diagram(d));
         if multiple {
-            let tools = ui::hbox(10);
-            tools.pack_start(
-                &ui::paragraph(tr("Drag screens to join their edges."), "pref-help"),
-                true,
-                true,
-                0,
-            );
+            let layout = ui::hbox(12);
+            let diagram = ui::vbox(0);
+            diagram.set_widget_name("display-map");
+            diagram.add(&self.diagram(d));
+            layout.pack_start(&diagram, true, true, 0);
+            let tools = ui::vbox(8);
+            tools.set_valign(gtk::Align::Center);
             for (name, vertical) in [("Row", false), ("Column", true)] {
                 let align = ui::button(tr(name), "secondary");
+                align.set_sensitive(d.choices.iter().filter(|c| c.on).count() > 1);
+                align.set_widget_name(if vertical {
+                    "display-column"
+                } else {
+                    "display-row"
+                });
                 align.connect_clicked(clone!(@weak self as page=>move |b|{
                     if b.is_mapped(){page.change(|d|Layout::arrange(&mut d.choices,vertical));}
                 }));
                 tools.add(&align);
             }
-            root.add(&tools);
+            layout.add(&tools);
+            root.add(&layout);
+            root.add(&ui::paragraph(
+                tr("Drag screens, or focus the diagram and use the arrow keys."),
+                "pref-help",
+            ));
         }
         let card = ui::preferences::group("");
+        card.set_widget_name("display-modes");
         card.set_spacing(12);
         let line = ui::hbox(12);
         if multiple {
@@ -637,130 +755,29 @@ impl Page {
                     && (!current.on || d.choices.iter().filter(|v| v.on).count() > 1),
             );
             enable.connect_toggled(clone!(@weak self as page=>move |b|{
-                if b.is_mapped(){page.change(|d|{
+                if b.is_mapped() && b.is_sensitive(){page.change(|d|{
                     d.layout.toggle(&mut d.choices,d.selected,b.is_active());
+                    if !b.is_active() {
+                        d.profiles[d.selected] = d.choices[d.selected].picture.map(|p| (p.profile, p.icc)).unwrap_or_default();
+                        d.calibrations[d.selected] = None;
+                    }
                 });}
             }));
             line.add(&enable);
-        } else {
+            card.add(&line);
+        } else if scope == Scope::Virtual {
             line.add(&ui::icon("aster-displays", 18));
-            let title = if scope == Scope::Virtual {
-                tr("Virtual Display")
-            } else if o.model.is_empty() {
-                &o.name
-            } else {
-                &o.model
-            };
-            line.pack_start(&ui::short(title, "pref-title", 30), true, true, 0);
+            line.pack_start(
+                &ui::label(tr("Virtual Display"), "pref-title"),
+                true,
+                true,
+                0,
+            );
             line.add(&ui::short(&o.name, "pref-help", 18));
+            card.add(&line);
         }
-        card.add(&line);
         if current.on {
-            if scope == Scope::Login {
-                let mut resolutions = o.modes.clone();
-                resolutions.dedup_by_key(|m| (m.w, m.h));
-                let rates = o
-                    .modes
-                    .iter()
-                    .copied()
-                    .filter(|m| (m.w, m.h) == (current.mode.w, current.mode.h))
-                    .collect::<Vec<_>>();
-                let a = resolutions
-                    .iter()
-                    .position(|m| (m.w, m.h) == (current.mode.w, current.mode.h))
-                    .unwrap_or(0);
-                let b = rates.iter().position(|m| *m == current.mode).unwrap_or(0);
-                let row = ui::hbox(12);
-                let preferred = o.preferred;
-                let labels = resolutions
-                    .iter()
-                    .map(|m| m.resolution())
-                    .collect::<Vec<_>>();
-                let resolution = self.picker(
-                    "display-resolution",
-                    "Resolution",
-                    &labels,
-                    a,
-                    move |d, i| {
-                        let r = resolutions[i];
-                        let value = &mut d.choices[d.selected];
-                        let same = Mode {
-                            mhz: value.mode.mhz,
-                            ..r
-                        };
-                        value.mode = if d.layout.outputs[d.selected].modes.contains(&same) {
-                            same
-                        } else {
-                            preferred.filter(|m| (m.w, m.h) == (r.w, r.h)).unwrap_or(r)
-                        };
-                    },
-                );
-                let rate = self.picker(
-                    "display-refresh-rate",
-                    "Refresh Rate",
-                    &rates.iter().map(|m| m.rate()).collect::<Vec<_>>(),
-                    b,
-                    move |d, i| d.choices[d.selected].mode = rates[i],
-                );
-                row.pack_start(&resolution, true, true, 0);
-                row.pack_start(&rate, true, true, 0);
-                card.add(&row);
-            } else {
-                card.add(&ui::paragraph(
-                    &format!(
-                        "{}   ·   {} {}",
-                        current.mode.resolution(),
-                        current.mode.rate(),
-                        tr("virtual refresh. Resize the outer window to change resolution.")
-                    ),
-                    "pref-help",
-                ));
-            }
-            let mut scales = vec![
-                1000, 1100, 1200, 1250, 1333, 1400, 1500, 1600, 1750, 2000, 2250, 2500, 2750, 3000,
-                3500, 4000,
-            ];
-            scales.extend([current.scale, o.current.scale]);
-            scales.sort_unstable();
-            scales.dedup();
-            let at = scales.iter().position(|s| *s == current.scale).unwrap();
-            let labels = scales
-                .iter()
-                .map(|n| format!("{}%", f64::from(*n) / 10.))
-                .collect::<Vec<_>>();
-            let scale = self.picker("display-scale", "Scale", &labels, at, move |d, i| {
-                d.choices[d.selected].scale = scales[i]
-            });
-            let row = ui::hbox(14);
-            row.pack_start(&scale, true, true, 0);
-            if scope == Scope::Login {
-                let names = (0..4).map(|i| rotation(i).to_owned()).collect::<Vec<_>>();
-                let rotate = self.picker(
-                    "display-rotation",
-                    "Rotation",
-                    &names,
-                    (current.transform % 4) as usize,
-                    |d, i| {
-                        let value = &mut d.choices[d.selected];
-                        value.transform = (value.transform & 4) | (i as u32);
-                    },
-                );
-                row.pack_start(&rotate, true, true, 0);
-            }
-            let (w, h) = current.logical();
-            let dimensions = ui::vbox(3);
-            dimensions.set_valign(gtk::Align::End);
-            dimensions.add(&ui::paragraph(
-                &format!("{w} × {h} {}", tr("logical pixels")),
-                "pref-title",
-            ));
-            dimensions.add(&ui::label(
-                &format!("{}   {}, {}", tr("Position"), current.x, current.y),
-                "pref-help",
-            ));
-            row.pack_start(&dimensions, true, true, 0);
-            card.add(&row);
-            card.add(&self.sync_row(o, current));
+            self.modes(&card, scope, o, current);
         } else {
             card.add(&ui::label(
                 tr("Enable this display to choose a mode."),
@@ -769,77 +786,46 @@ impl Page {
         }
         root.add(&card);
 
-        let result = d.layout.validate(scope, &d.choices);
-        let changes = d.changes();
-        let changed = !changes.is_empty();
-        if changed {
-            let summary = ui::paragraph(&changes.join("\n"), "pref-value");
-            summary.set_widget_name("display-changes");
-            root.add(&summary);
+        if current.on && scope == Scope::Login {
+            root.add(&self.color(d));
+            root.add(&self.motion(o, current));
         }
-        let buttons = ui::hbox(8);
-        let hint = result.err().unwrap_or(if scope == Scope::Virtual {
-            "Only this window scales. Confirm within 15 seconds to keep it."
-        } else {
-            "Changes revert after 15 seconds unless confirmed."
-        });
-        buttons.pack_start(
-            &ui::paragraph(
-                tr(hint),
-                if result.is_ok() {
-                    "pref-help"
-                } else {
-                    "warning"
-                },
-            ),
-            true,
-            true,
-            0,
-        );
-        let reset = ui::button(tr("Reset"), "secondary");
-        reset.set_widget_name("display-reset");
-        reset.set_sensitive(changed);
-        reset.connect_clicked(clone!(@weak self as page=>move |b|if b.is_mapped(){page.change(|d|d.choices=d.layout.choices());}));
-        buttons.add(&reset);
-        let apply = ui::button(tr("Apply"), "primary");
-        apply.set_widget_name("display-apply");
-        apply.set_sensitive(changed && result.is_ok());
-        apply.connect_clicked(clone!(@weak self as page=>move |b|{
-            if !b.is_mapped()||!b.is_sensitive(){return}
-            let data=page.draft.borrow();
-            if let Some(d)=data.as_ref(){
-                let request=Request::Preview(d.layout.serial,d.choices.clone());
-                drop(data);
-                page.request(request);
-            }
-        }));
-        buttons.add(&apply);
-        if let Some(footer) = self.footer.upgrade() {
-            footer.add(&buttons);
-            buttons.show_all();
-            footer.show();
-        }
-        if scope == Scope::Login {
-            root.add(&self.desktop_picker(&d.layout, changed));
-        }
+        self.actions(scope, &root, d, message);
         root.show_all();
         if let Some(name) = restore {
-            restore_field(&root.upcast(), &name);
+            if let Some(field) = find_field(root.upcast_ref(), &name) {
+                field.grab_focus();
+                if let Some((adjustment, value)) = previous_scroll {
+                    // GTK may reset a newly reconstructed form to the top
+                    // before it allocates the focused child. Apply the
+                    // saved scroll once, after the new child is measured.
+                    let pending = Cell::new(true);
+                    field.connect_size_allocate(clone!(@weak root => move |field, _| {
+                        if pending.replace(false) {
+                            glib::idle_add_local_once(clone!(@weak field, @weak root, @weak adjustment => move || {
+                                if field.is_mapped() {
+                                    adjustment.set_value(value);
+                                    if let Some((_, y)) = field.translate_coordinates(&root, 0, 0) {
+                                        adjustment.clamp_page(f64::from(y - 4), f64::from(y + field.allocated_height() + 4));
+                                    }
+                                }
+                            }));
+                        }
+                    }));
+                }
+            }
         }
     }
 }
 
-fn restore_field(widget: &gtk::Widget, name: &str) -> bool {
+fn find_field(widget: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
     if widget.widget_name().as_str() == name && widget.is_mapped() && widget.is_sensitive() {
-        widget.grab_focus();
-        return true;
+        return Some(widget.clone());
     }
-    widget
-        .downcast_ref::<gtk::Container>()
-        .is_some_and(|parent| {
-            parent
-                .children()
-                .iter()
-                .any(|child| restore_field(child, name))
-        })
+    widget.downcast_ref::<gtk::Container>().and_then(|parent| {
+        parent
+            .children()
+            .iter()
+            .find_map(|child| find_field(child, name))
+    })
 }
