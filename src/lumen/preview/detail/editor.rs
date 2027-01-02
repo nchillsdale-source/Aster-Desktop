@@ -2,22 +2,34 @@
 //! Both use the same tools and keep the file untouched until confirmation.
 use super::{
     file,
-    plan::{Image, Plan, Point, Rect, Stroke, Tool, FAILED},
+    plan::{Image, Mark, Plan, Point, Rect, Stroke, Tool, FAILED},
     *,
 };
 use crate::lumen::{operations::Stamp, settings};
 mod color;
 mod export;
+mod selection;
 mod toolbar;
 use gtk::ResponseType as Response;
 use std::path::PathBuf;
 use toolbar::action;
+
+const SELECT_KEYS: &str = "Arrows move. Shift resizes. Ctrl+A selects all. Enter confirms.";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Pan,
     Draw,
     Crop,
+    Highlight,
+    Redact,
+    Text,
+}
+
+impl Mode {
+    fn selecting(self) -> bool {
+        !matches!(self, Self::Pan | Self::Draw)
+    }
 }
 
 /// Only an ordinary file carries a replacement stamp. A still extracted
@@ -25,6 +37,7 @@ enum Mode {
 pub(super) enum Origin {
     File(Option<Stamp>),
     Capture(Rc<Cell<Option<PathBuf>>>),
+    Attachment(Rc<Cell<Option<Pixbuf>>>),
 }
 
 pub(super) struct Editor {
@@ -38,7 +51,11 @@ pub(super) struct Editor {
     tool: Cell<Tool>,
     pointer: Cell<Option<Point>>,
     pending: RefCell<Option<Stroke>>,
-    crop: Cell<Option<Rect>>,
+    selection: Cell<Option<Rect>>,
+    highlight: Cell<studio::Highlight>,
+    language: Cell<studio::Language>,
+    return_to: glib::WeakRef<gtk::Button>,
+    hint: gtk::Label,
     controls: gtk::Stack,
     resolution: gtk::Label,
     color: Cell<color::Rgb>,
@@ -133,20 +150,27 @@ fn alert(window: &gtk::Window, error: &str) {
 
 impl Editor {
     pub(super) fn install(self: Rc<Self>, window: &gtk::Window, tools: &gtk::Box, body: &gtk::Box) {
-        tools.add(&self.copy);
+        if !self.attachment() {
+            tools.add(&self.copy);
+            self.copy.show();
+        }
         if !self.still_copy() {
             tools.add(&self.save);
             self.save.show();
         }
         if self.capture() {
             screenshot::arrange(window, body, tools, &self.controls, &self.resolution);
+            body.add(&self.hint);
+            body.reorder_child(&self.hint, 1);
         } else {
             body.add(&self.controls);
             body.reorder_child(&self.controls, 1);
         }
-        self.copy.show();
         self.controls.show_all();
         self.canvas.editor.replace(Rc::downgrade(&self));
+        self.canvas
+            .area
+            .connect_has_focus_notify(|area| area.queue_draw());
         self.update(true);
         self.controls.child_focus(gtk::DirectionType::TabForward);
         if !self.capture() {
@@ -158,9 +182,9 @@ impl Editor {
     fn update(&self, fit: bool) {
         let plan = self.plan.borrow();
         let region = plan.region;
-        let crop = self.mode.get() == Mode::Crop;
+        let selecting = self.mode.get().selecting();
         let (w, h) = self
-            .crop
+            .selection
             .get()
             .map(|r| (r.width, r.height))
             .unwrap_or((region.width, region.height));
@@ -170,11 +194,28 @@ impl Editor {
             size.push_str(" · ");
             size.push_str(tr("Still photo"));
         }
+        if plan.redacted() {
+            size.push_str(" · ");
+            size.push_str(tr("Redacted"));
+        }
         self.resolution.set_text(&size);
         self.resolution.set_tooltip_text(Some(&size));
+        if let Some(rect) = self.selection.get() {
+            if let Some(info) = self.canvas.area.accessible() {
+                info.set_description(&format!(
+                    "{} {} px, {} {} px, {}. {}",
+                    tr("Left"),
+                    rect.x,
+                    tr("Top"),
+                    rect.y,
+                    size,
+                    tr(SELECT_KEYS),
+                ));
+            }
+        }
         self.save
-            .set_sensitive((changed || self.capture()) && !crop);
-        self.copy.set_sensitive(!crop);
+            .set_sensitive((changed || self.capture()) && !selecting);
+        self.copy.set_sensitive(!selecting);
         self.undo.set_sensitive(plan.can_undo());
         self.reset.set_sensitive(changed);
         if fit {
@@ -197,9 +238,19 @@ impl Editor {
                 "crop",
                 "Drag to select a crop or use Set Bounds for exact pixels.",
             ),
+            Mode::Highlight => ("highlight", "Drag to highlight. Text stays readable. Use Redact to hide it."),
+            Mode::Redact => ("redact", "Drag over private details. Apply Redaction replaces these pixels with solid black in copies."),
+            Mode::Text => ("text", "Drag to select a text block or read the whole image. Recognition runs on this device."),
         };
         self.controls.set_visible_child_name(page);
-        self.controls.child_focus(gtk::DirectionType::TabForward);
+        let selecting = mode.selecting();
+        if self.capture() {
+            self.hint.set_visible(selecting);
+            if selecting {
+                self.hint
+                    .set_text(&format!("{} {}", tr(hint), tr(SELECT_KEYS)));
+            }
+        }
         // A tooltip over the photo can hide the exact spot being marked.
         self.canvas
             .area
@@ -207,36 +258,44 @@ impl Editor {
         if let Some(window) = self.canvas.area.window() {
             let cursor = match mode {
                 Mode::Pan => None,
-                Mode::Draw | Mode::Crop => gdk::Cursor::from_name(&window.display(), "crosshair"),
+                _ => gdk::Cursor::from_name(&window.display(), "crosshair"),
             };
             window.set_cursor(cursor.as_ref());
         }
         ui::accessible_name(&self.canvas.area, tr(hint));
-        self.crop.set((mode == Mode::Crop).then(|| {
-            let r = self.plan.borrow().region;
-            Rect {
-                x: r.width / 10,
-                y: r.height / 10,
-                width: r.width - 2 * (r.width / 10),
-                height: r.height - 2 * (r.height / 10),
-            }
-        }));
-        self.update(mode == Mode::Crop);
-    }
-
-    fn apply(&self) {
-        if let Some(rect) = self.crop.take() {
-            let mut plan = self.plan.borrow_mut();
-            if let Some(region) = plan.region.crop(rect) {
-                plan.set(region);
+        if !selecting {
+            if let Some(info) = self.canvas.area.accessible() {
+                info.set_description("");
             }
         }
-        self.mode(Mode::Pan);
-        self.canvas.zoom(1.);
+        self.selection.set(selecting.then(|| {
+            let r = self.plan.borrow().region;
+            let (mx, my) = match mode {
+                Mode::Text => (0, 0),
+                Mode::Highlight | Mode::Redact => (r.width / 4, r.height * 2 / 5),
+                _ => (r.width / 10, r.height / 10),
+            };
+            Rect {
+                x: mx,
+                y: my,
+                width: r.width - 2 * mx,
+                height: r.height - 2 * my,
+            }
+        }));
+        self.canvas.area.set_can_focus(selecting);
+        if selecting {
+            self.canvas.area.grab_focus();
+        } else if let Some(button) = self.return_to.upgrade().filter(|_| mode == Mode::Pan) {
+            button.grab_focus();
+            self.return_to.set(None);
+        } else {
+            self.controls.child_focus(gtk::DirectionType::TabForward);
+        }
+        self.update(selecting);
     }
 
     fn undo(&self) {
-        if self.mode.get() == Mode::Crop {
+        if self.mode.get().selecting() {
             self.mode(Mode::Pan);
             return;
         }
@@ -262,6 +321,12 @@ impl Editor {
             .upgrade()
             .and_then(|window| window.focused_widget());
         let entry = focus.is_some_and(|w| w.is::<gtk::Entry>());
+        if self.mode.get().selecting()
+            && self.canvas.area.has_focus()
+            && self.selection_key(event.keyval(), modifiers)
+        {
+            return Some(glib::Propagation::Stop);
+        }
         match event.keyval().to_lower() {
             key::Escape if self.mode.get() != Mode::Pan => self.mode(Mode::Pan),
             key::s if controls => self.save(false),
@@ -282,11 +347,17 @@ impl Editor {
         let Some(parent) = self.window.upgrade() else {
             return;
         };
-        let Some(rect) = self.crop.get() else { return };
+        let Some(rect) = self.selection.get() else {
+            return;
+        };
         let region = self.plan.borrow().region;
         let dialog = view::dialog(
             &parent,
-            tr("Crop Bounds"),
+            tr(if self.mode.get() == Mode::Crop {
+                "Crop Bounds"
+            } else {
+                "Selection Bounds"
+            }),
             "image-x-generic-symbolic",
             (380, 290),
             &[
@@ -324,11 +395,12 @@ impl Editor {
             glib::clone!(@weak self as editor => move |dialog,response| {
                 if response == Response::Accept {
                     for field in [&x,&y,&w,&h] { field.update(); }
-                    editor.crop.set(Some(Rect { x:x.value_as_int(), y:y.value_as_int(),
+                    editor.selection.set(Some(Rect { x:x.value_as_int(), y:y.value_as_int(),
                         width:w.value_as_int(), height:h.value_as_int() }));
                     editor.update(false);
                 }
                 dialog.close();
+                editor.canvas.area.grab_focus();
             }),
         );
         dialog.show_all();
@@ -392,7 +464,11 @@ impl Editor {
     }
 
     fn capture(&self) -> bool {
-        matches!(self.origin, Origin::Capture(_))
+        !matches!(self.origin, Origin::File(_))
+    }
+
+    fn attachment(&self) -> bool {
+        matches!(self.origin, Origin::Attachment(_))
     }
 
     fn still_copy(&self) -> bool {
@@ -468,8 +544,9 @@ impl Editor {
         let Some(end) = self.point(end, true) else {
             return true;
         };
-        if self.mode.get() == Mode::Crop {
-            self.crop.set(Some(Rect::between(start, end)));
+        if self.mode.get().selecting() {
+            self.selection.set(Some(Rect::between(start, end)));
+            self.canvas.area.grab_focus();
             self.update(false);
         } else if let Some(stroke) = self.pending.borrow_mut().as_mut() {
             let point = self.plan.borrow().region.source(end);
@@ -524,7 +601,7 @@ impl Editor {
                 let _ = cr.stroke();
             }
         }
-        if let Some(rect) = self.crop.get() {
+        if let Some(rect) = self.selection.get() {
             let bounds = || {
                 cr.rectangle(
                     rect.x as f64,
@@ -533,16 +610,24 @@ impl Editor {
                     rect.height as f64,
                 )
             };
-            cr.rectangle(0., 0., w, h);
-            bounds();
-            cr.set_fill_rule(cairo::FillRule::EvenOdd);
-            cr.set_source_rgba(0., 0., 0., 0.64);
-            let _ = cr.fill();
+            if let Some(mark) = self.mark() {
+                let _ = mark.paint(cr, rect);
+            } else {
+                cr.rectangle(0., 0., w, h);
+                bounds();
+                cr.set_fill_rule(cairo::FillRule::EvenOdd);
+                cr.set_source_rgba(0., 0., 0., 0.64);
+                let _ = cr.fill();
+            }
             bounds();
             cr.set_source_rgb(0., 0., 0.);
             cr.set_line_width(4. / scale);
             let _ = cr.stroke_preserve();
-            cr.set_source_rgb(1., 0.75, 0.57);
+            if self.canvas.area.has_focus() {
+                cr.set_source_rgb(1., 0.75, 0.57);
+            } else {
+                cr.set_source_rgb(1., 1., 1.);
+            }
             cr.set_line_width(2. / scale);
             let _ = cr.stroke();
         }
