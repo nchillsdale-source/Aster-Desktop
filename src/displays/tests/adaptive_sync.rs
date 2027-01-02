@@ -75,13 +75,13 @@ fn confirm_and_restore_policy_without_clobbering_other_changes() {
     changed.outputs[0].sync_support = SyncSupport::RequiresModeset;
     assert!(confirm(&changed).is_none());
     let previous = changed.rollback(Scope::Login, &old, &trial).unwrap();
-    let first = changed.with_available_sync(&previous);
+    let first = changed.recovery_choices(&previous);
     assert_eq!(first[0].sync, Some(On));
     assert_eq!(first[0].mode, old.outputs[0].current.mode);
     changed.outputs[0].current = first[0];
-    assert_ne!(changed.with_available_sync(&previous), previous);
+    assert_ne!(changed.recovery_choices(&previous), previous);
     changed.outputs[0].sync_support = SyncSupport::Supported;
-    assert_eq!(changed.with_available_sync(&previous), previous);
+    assert_eq!(changed.recovery_choices(&previous), previous);
     for policy in [None, Some(Off), Some(Automatic)] {
         let mut actual = trial.clone();
         actual.outputs[0].current.sync = policy;
@@ -131,15 +131,15 @@ fn rate_preview_rolls_back_if_the_driver_forces_adaptive_sync_off() {
         .is_none());
         let previous = actual.rollback(Scope::Login, &old, &trial).unwrap();
         assert_eq!(previous, old.choices());
-        let first = actual.with_available_sync(&previous);
+        let first = actual.recovery_choices(&previous);
         assert_eq!(first[0].mode.mhz, 144_000);
         assert_eq!(first[0].sync, Some(Off));
         assert!(actual.validate(Scope::Login, &first).is_ok());
         let mut restored = actual.clone();
         restored.outputs[0].current = first[0];
-        assert_eq!(restored.with_available_sync(&previous), first);
+        assert_eq!(restored.recovery_choices(&previous), first);
         restored.outputs[0].sync_support = SyncSupport::Supported;
-        assert_eq!(restored.with_available_sync(&previous), previous);
+        assert_eq!(restored.recovery_choices(&previous), previous);
 
         // Do not infer a forced change from a missing report, an Off
         // choice on capable hardware, or a concurrent layout edit.
