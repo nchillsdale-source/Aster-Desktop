@@ -30,9 +30,12 @@ pub(super) struct Rig {
     pub missing: bool,
     pub denied: bool,
     pub no_pulse: bool,
+    pub disconnect_after_write: bool,
     pub stale: bool,
     pub writes: Vec<String>,
     pub streams: Vec<serde_json::Value>,
+    pub sinks: Option<Vec<serde_json::Value>>,
+    pub sources: Option<Vec<serde_json::Value>>,
     pub mixer_reads: usize,
     pub sink_reads: usize,
     services: std::collections::BTreeSet<String>,
@@ -303,6 +306,9 @@ impl Rig {
             }
             ["--format=json", "list", "sinks"] => {
                 self.sink_reads += 1;
+                if let Some(sinks) = &self.sinks {
+                    return Ok(serde_json::to_string(sinks).unwrap());
+                }
                 serde_json::json!([
                     make(
                         7,
@@ -314,6 +320,9 @@ impl Rig {
                     make(9, "usb", "Studio headphones", 72, false)
                 ])
                 .to_string()
+            }
+            ["--format=json", "list", "sources"] if self.sources.is_some() => {
+                serde_json::to_string(&self.sources).unwrap()
             }
             ["--format=json", "list", "sources"] => serde_json::json!([
                 make(
@@ -342,6 +351,9 @@ impl Rig {
             [verb, id, args @ ..] => {
                 assert!(id.parse::<u32>().is_ok(), "never write a default alias");
                 self.write(verb)?;
+                if pulse && self.disconnect_after_write {
+                    self.no_pulse = true;
+                }
                 match *verb {
                     "set-sink-input-volume" | "set-sink-input-mute" | "move-sink-input" => {
                         let id = id.parse::<u32>().unwrap();
