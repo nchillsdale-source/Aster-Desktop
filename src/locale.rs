@@ -3,16 +3,24 @@
 mod adaptive_sync;
 mod advanced_search;
 mod appimage;
+mod audio_profiles;
 mod calculator;
+mod canvas;
 mod capture;
+mod carousel;
+mod clip_editor;
 mod dates;
 mod decorations;
 pub(crate) mod devices;
 mod diagnostics;
+mod display_profiles;
+mod downloads;
+mod explain;
 mod extract;
 mod gaming;
 mod history;
 mod launcher;
+mod presentation;
 mod project_windows;
 mod scenes;
 mod settings_forms;
@@ -20,6 +28,11 @@ mod spanish;
 mod startup_apps;
 mod startup_insights;
 mod studio;
+mod studio_image;
+mod studio_record;
+mod support;
+mod time_machine;
+mod transfers;
 mod transitions;
 mod tray;
 mod widgets;
@@ -41,9 +54,16 @@ fn additional_spanish(text: &str) -> &str {
         advanced_search::tr,
         appimage::tr,
         calculator::tr,
+        canvas::tr,
+        carousel::tr,
+        downloads::tr,
+        transfers::tr,
         capture::tr,
+        clip_editor::tr,
         devices::tr,
         diagnostics::tr,
+        display_profiles::tr,
+        explain::tr,
         extract::tr,
         gaming::tr,
         history::tr,
@@ -55,6 +75,12 @@ fn additional_spanish(text: &str) -> &str {
         startup_insights::tr,
         studio::tr,
         decorations::tr,
+        studio_image::tr,
+        studio_record::tr,
+        support::tr,
+        audio_profiles::tr,
+        presentation::tr,
+        time_machine::tr,
         transitions::tr,
         tray::tr,
         widgets::tr,
@@ -118,7 +144,7 @@ thread_local! {
 
 /// Call after acquiring the profile lock, before constructing any shell UI.
 pub(crate) fn initialize() {
-    PREFS.set(config::load("language"));
+    PREFS.set(config::load_for_limited(0, "language", 64 * 1024));
 }
 
 pub(crate) fn spanish() -> bool {
@@ -199,6 +225,19 @@ pub(crate) fn timestamp(now: &glib::DateTime) -> String {
     )
 }
 
+/// Several checkpoints can share a minute. Keep the same local time and
+/// day period as the taskbar, with seconds to distinguish quick edits.
+pub(crate) fn timestamp_seconds(now: &glib::DateTime) -> String {
+    let hours24 = clock().is_some_and(|panel| panel.hours24());
+    let digits = time_digits((now.hour() * 60 + now.minute()) as u16, hours24);
+    let mut time = format!("{digits}:{:02}", now.second());
+    if !hours24 {
+        time.push(' ');
+        time.push_str(period(now.hour() >= 12));
+    }
+    time
+}
+
 /// Offset from Sunday for display only. Weekday recurrences always use
 /// GLib's weekday numbering, independent of the first visible column.
 pub(crate) fn week_offset() -> i32 {
@@ -254,7 +293,7 @@ fn change(root: &gtk::Box, preview: &gtk::Label, update: impl FnOnce(&mut Prefer
             panel.refresh_language(next.language != saved.language);
         }
         if let Some(board) = BOARD.with_borrow(Weak::upgrade) {
-            board.refresh_clock();
+            board.refresh_language(next.language != saved.language);
         }
     }
     if !failed && next.language == saved.language {
