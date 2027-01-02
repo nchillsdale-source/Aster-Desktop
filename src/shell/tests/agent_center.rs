@@ -26,7 +26,12 @@ pub(super) fn body(n: usize) -> Value {
     assert_eq!(messages[0]["role"], "system");
     assert_eq!(messages.iter().filter(|m| m["role"] == "system").count(), 1);
     let guide = messages[0]["content"].as_str().unwrap();
-    assert!(guide.contains(crate::guidance::MANUAL));
+    if request["options"]["num_ctx"] == 8192 {
+        assert!(guide.contains(crate::assistant::ollama::ContextWindow::EightK.guide()));
+        assert!(!guide.contains(crate::guidance::MANUAL));
+    } else {
+        assert!(guide.contains(crate::guidance::MANUAL));
+    }
     assert!(guide.contains("[[aster:dock]]") && guide.contains("Ctrl+Alt+W"));
     assert!(!guide.contains("Iterator Lab") && !guide.contains("/case/fixture"));
     request
@@ -198,7 +203,10 @@ fn workflow() {
         .downcast::<gtk::Label>()
         .unwrap();
     assert!(prompt.text().contains("[[aster:network]]"));
-    assert!(prompt.text().contains(crate::guidance::MANUAL));
+    assert_eq!(
+        prompt.text().as_str(),
+        crate::guidance::Guide::new(&shell.project(), shell.nested).system()
+    );
     assert!(!prompt.text().contains("/case/fixture"));
     click(&shell, "guide-inspect");
     assert_eq!(input.text().as_str(), "wifi");
@@ -375,7 +383,13 @@ fn workflow() {
     // Two chat exchanges each receive exactly one fresh guide. Clear
     // drops the conversation but never the embedded operator instructions.
     shell.show(Page::Assistant);
-    until("assistant discovery", || !shell.assistant.busy(id));
+    // A cached model list can be ready before the new Wayland window
+    // receives keyboard focus. A real click cannot arrive that early.
+    until("Assistant discovery and focus", || {
+        !shell.assistant.busy(id)
+            && opened(&shell) == Some(Page::Assistant)
+            && shell.focus_host().is_active()
+    });
     // Successful discovery must never divert a desktop request to Ollama.
     // Switching to Desktop only also handles unknown input entirely locally.
     text_buffer(&shell, "assistant-prompt").set_text("Switch my wallpaper to Northlight.");
