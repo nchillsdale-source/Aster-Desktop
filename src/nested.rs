@@ -137,6 +137,20 @@ pub(crate) fn floating(window: &gtk::Window, name: &std::ffi::CStr, interactive:
     true
 }
 
+/// Keep all four anchors of a full-output overlay and its negative exclusive
+/// zone. A monitor change must never move the panel or another desktop layer.
+pub(crate) fn overlay_monitor(window: &gtk::Window, monitor: &gdk::Monitor) -> bool {
+    let Some(Ok(api)) = API.get() else {
+        return false;
+    };
+    if window.is_mapped() || monitor.display() != Some(window.display()) {
+        return false;
+    }
+    // SAFETY: The caller initialized an unmapped layer on this GTK display.
+    unsafe { (api.monitor)(window.to_glib_none().0, monitor.to_glib_none().0) };
+    true
+}
+
 /// Place an overlay at a logical-pixel offset inside the specified corner.
 /// The negative exclusive zone keeps it from changing the desktop work area.
 pub(crate) fn position_float(
