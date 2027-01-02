@@ -6,7 +6,10 @@
 //! move a card much farther. On a crowded canvas, preserve a deliberate
 //! overlap when the user drops a card and no free position remains.
 
-use super::model::{Desktop, Recipe, Spot};
+use super::{
+    grid::Grid,
+    model::{Desktop, Recipe, Spot},
+};
 
 type Point = (i32, i32);
 const GAP: i32 = 14;
@@ -25,8 +28,13 @@ impl Rect {
         Self { x, y, w, h }
     }
 
-    fn spot(self, space: Point) -> Spot {
-        Spot::at((self.x, self.y), space, (self.w, self.h))
+    fn spot(self, space: Point, grid: Grid) -> Spot {
+        Spot::at((self.x, self.y), space, (self.w, self.h), grid)
+    }
+
+    fn aligned(self, grid: Grid, space: Point) -> Self {
+        let (x, y) = grid.target((self.x, self.y), (self.w, self.h), space);
+        Self { x, y, ..self }
     }
 
     fn transpose(self) -> Self {
@@ -65,24 +73,27 @@ impl Desktop {
         let occupied = self.layout(space);
         // Start aligned with the default clock, so the first additional
         // widget naturally forms a second row on the same left margin.
-        let start = Rect::at((recipe.width(), recipe.height()), Spot::Clock, space);
-        nearest(start, &occupied, space)
-            .unwrap_or_else(|| least_covered(start, &occupied, space))
-            .spot(space)
+        let start = Rect::at((recipe.width(), recipe.height()), Spot::Clock, space)
+            .aligned(self.grid, space);
+        nearest(start, &occupied, space, self.grid)
+            .unwrap_or_else(|| least_covered(start, &occupied, space, self.grid))
+            .spot(space, self.grid)
     }
 
     pub(super) fn dropped(&self, index: usize, target: Point, space: Point) -> Spot {
         let mut others = self.layout(space);
         let old = others.swap_remove(index);
-        let requested = Spot::at(target, space, (old.w, old.h));
-        let wanted = Rect::at((old.w, old.h), requested, space);
+        let (x, y) = self.grid.target(target, (old.w, old.h), space);
+        let wanted = Rect { x, y, ..old };
         // Honor close but nonoverlapping placements, including flush edges.
         // On an overfull desktop, respect the user's chosen overlap instead
         // of moving their card back to the corner on every release.
         if others.iter().all(|&other| wanted.overlap(other) == 0) {
-            return requested;
+            return wanted.spot(space, self.grid);
         }
-        nearest(wanted, &others, space).map_or(requested, |rect| rect.spot(space))
+        nearest(wanted, &others, space, self.grid)
+            .unwrap_or(wanted)
+            .spot(space, self.grid)
     }
 }
 
@@ -91,20 +102,27 @@ impl Desktop {
 /// At each such X, sweep blockers from top to bottom for free vertical runs.
 /// This finds even single-pixel, exact-fit openings without a screen-sized
 /// grid. Cost depends on card count, independent of display resolution.
-fn fit(wanted: Rect, sorted: &[Rect], space: Point, gap: i32) -> Option<Rect> {
+fn fit(wanted: Rect, sorted: &[Rect], space: Point, gap: i32, grid: Grid) -> Option<Rect> {
     let (max_x, max_y) = (space.0 - wanted.w, space.1 - wanted.h);
     if max_x < 0 || max_y < 0 {
         return None;
     }
     let mut best: Option<Rect> = None;
-    let edges = sorted
-        .iter()
-        .flat_map(|b| [b.x - gap - wanted.w, b.x + b.w + gap]);
+    // Quantize outward from obstacles and inward from each free run.
+    // Rounding after the search could put the card back on a neighbor.
+    let edges = sorted.iter().flat_map(|b| {
+        [
+            grid.below(b.x - gap - wanted.w, max_x),
+            grid.above(b.x + b.w + gap, max_x),
+        ]
+    });
     for x in std::iter::once(wanted.x).chain(edges) {
         if !(0..=max_x).contains(&x) {
             continue;
         }
         let mut consider = |top, bottom| {
+            let top = grid.above(top, max_y);
+            let bottom = grid.below(bottom, max_y);
             if top <= bottom {
                 let trial = Rect {
                     x,
@@ -132,13 +150,21 @@ fn fit(wanted: Rect, sorted: &[Rect], space: Point, gap: i32) -> Option<Rect> {
     best
 }
 
-fn nearest(wanted: Rect, occupied: &[Rect], space: Point) -> Option<Rect> {
+fn nearest(wanted: Rect, occupied: &[Rect], space: Point, grid: Grid) -> Option<Rect> {
     let mut sorted = occupied.to_vec();
     sorted.sort_unstable_by_key(|r| (r.y, r.x));
-    let close = fit(wanted, &sorted, space, 0)?;
+    // A narrow gap may be the only free slot. Prefer fitting the whole
+    // widget there to covering another widget just to honor the grid.
+    let Some(close) = fit(wanted, &sorted, space, 0, grid) else {
+        return if grid.enabled {
+            fit(wanted, &sorted, space, 0, Grid::default())
+        } else {
+            None
+        };
+    };
     // Prefer a small visual gutter unless doing so would force the widget
     // much farther away than simply letting two edges touch.
-    if let Some(padded) = fit(wanted, &sorted, space, GAP) {
+    if let Some(padded) = fit(wanted, &sorted, space, GAP, grid) {
         if (padded.distance(wanted) as f64).sqrt()
             <= (close.distance(wanted) as f64).sqrt() + f64::from(2 * GAP)
         {
@@ -151,7 +177,7 @@ fn nearest(wanted: Rect, occupied: &[Rect], space: Point) -> Option<Rect> {
 /// A full desktop may have no free rectangle. Sample a small, bounded set
 /// of positions for a new card and favor leaving existing headers visible.
 /// A manually dropped card never takes this fallback.
-fn least_covered(start: Rect, others: &[Rect], space: Point) -> Rect {
+fn least_covered(start: Rect, others: &[Rect], space: Point, grid: Grid) -> Rect {
     let width = (space.0 - start.w).max(0);
     let height = (space.1 - start.h).max(0);
     let mut best = (i64::MAX, i64::MAX);
@@ -162,7 +188,8 @@ fn least_covered(start: Rect, others: &[Rect], space: Point) -> Rect {
                 x: width * column / 8,
                 y: height * row / 6,
                 ..start
-            };
+            }
+            .aligned(grid, space);
             let covered = others
                 .iter()
                 .map(|&old| trial.overlap(old) + trial.overlap(Rect { h: 40, ..old }))
@@ -196,7 +223,7 @@ fn anchor(wanted: &[Rect], space: Point, order: impl Iterator<Item = usize>) -> 
     for index in conflicts {
         let card = wanted[index];
         if !failed.contains(&(card.w, card.h)) {
-            if let Some(free) = nearest(card, &fixed, space) {
+            if let Some(free) = nearest(card, &fixed, space, Grid::default()) {
                 out[index] = free;
             } else {
                 failed.push((card.w, card.h));
@@ -426,6 +453,50 @@ mod tests {
     }
 
     #[test]
+    fn snapping_only_applies_to_added_or_moved_cards_and_preserves_clearance() {
+        let mut desktop = Desktop::default();
+        let space = (1250, 766);
+        let original = desktop.layout(space);
+        desktop.grid.enabled = true;
+        for spacing in [8, 16, 24, 32, 48, 64] {
+            desktop.grid.spacing = spacing;
+            assert_eq!(desktop.layout(space), original);
+            add(&mut desktop, space, Recipe::new(Kind::Note));
+            let added = desktop.layout(space)[3];
+            assert_eq!((added.x % spacing, added.y % spacing), (0, 0));
+            assert_clear(&desktop, space);
+            // Dropping onto the clock must resolve the collision on-grid,
+            // even though none of the old cards was originally snapped.
+            let spot = desktop.dropped(3, (original[0].x, original[0].y), space);
+            desktop.widgets[3].spot = spot;
+            let placed = desktop.layout(space);
+            assert_eq!(placed[..3], original);
+            assert_eq!((placed[3].x % spacing, placed[3].y % spacing), (0, 0));
+            assert_clear(&desktop, space);
+            desktop.widgets.pop();
+        }
+    }
+
+    #[test]
+    fn narrow_opening_takes_priority_over_grid_when_no_aligned_space_remains() {
+        let card = Rect {
+            x: 0,
+            y: 0,
+            w: 288,
+            h: 155,
+        };
+        let others = [Rect { w: 246, ..card }, Rect { x: 534, ..card }];
+        let grid = Grid {
+            enabled: true,
+            spacing: 32,
+        };
+        assert_eq!(
+            nearest(card, &others, (822, 155), grid),
+            Some(Rect { x: 246, ..card })
+        );
+    }
+
+    #[test]
     fn edge_search_matches_every_pixel_on_a_small_board() {
         // Independently find the closest legal point. The pure edge sweep
         // should find the same minimum even in a narrow gap between blockers.
@@ -455,23 +526,35 @@ mod tests {
                 points.push(Rect { x, y, w: 4, h: 3 });
             }
         }
-        for gap in [0, 1, 2] {
-            for &target in &points {
-                let brute = points
-                    .iter()
-                    .filter(|r| {
-                        let padded = Rect {
-                            x: r.x - gap,
-                            y: r.y - gap,
-                            w: r.w + gap * 2,
-                            h: r.h + gap * 2,
-                        };
-                        obstacles.iter().all(|&b| padded.overlap(b) == 0)
-                    })
-                    .map(|r| target.distance(*r))
-                    .min();
-                let found = fit(target, &obstacles, (17, 13), gap);
-                assert_eq!(found.map(|r| target.distance(r)), brute, "{target:?}");
+        for grid in [
+            Grid::default(),
+            Grid {
+                enabled: true,
+                spacing: 3,
+            },
+            Grid {
+                enabled: true,
+                spacing: 5,
+            },
+        ] {
+            for gap in [0, 1, 2] {
+                let allowed = || points.iter().filter(|r| **r == r.aligned(grid, (17, 13)));
+                for &target in allowed() {
+                    let brute = allowed()
+                        .filter(|r| {
+                            let padded = Rect {
+                                x: r.x - gap,
+                                y: r.y - gap,
+                                w: r.w + gap * 2,
+                                h: r.h + gap * 2,
+                            };
+                            obstacles.iter().all(|&b| padded.overlap(b) == 0)
+                        })
+                        .map(|r| target.distance(*r))
+                        .min();
+                    let found = fit(target, &obstacles, (17, 13), gap, grid);
+                    assert_eq!(found.map(|r| target.distance(r)), brute, "{target:?}");
+                }
             }
         }
     }
