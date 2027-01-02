@@ -588,7 +588,7 @@ fn context_row(form: &gtk::Box, value: ContextWindow) -> (gtk::ComboBoxText, gtk
     choice.set_active(context_index(value));
     title.set_mnemonic_widget(Some(&choice));
     let help = tr(
-        "The guide, chat, attachments and reply share this limit. Higher limits use more memory.",
+        "8K uses a quick reference. Other sizes include the full guide. Your chat, files and reply share this space. Higher limits use more memory.",
     );
     if let Some(a) = choice.accessible() {
         a.set_description(help);
@@ -860,7 +860,7 @@ fn settings(shell: &Rc<Shell>, project: &Project, back: Option<Page>) -> gtk::Bo
     let commands = option(&folder, "workspace-commands", "Sandboxed Commands",
         hint("Approve each check on read-only copies, without network access. Requires File previews."), access.commands);
     let ai = group("AI Access", "aster-share");
-    ai.add(&ui::paragraph(tr("Saving new permissions clears prepared attachments and edits. Finish active AI requests first."),"pref-help"));
+    ai.add(&ui::paragraph(tr("Changing permissions clears unsent reports, attachments and pending edits. Finish active AI requests first."),"pref-help"));
     let local = option(
         &ai,
         "workspace-local-ai",
