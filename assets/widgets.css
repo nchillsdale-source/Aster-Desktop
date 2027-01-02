@@ -140,3 +140,9 @@ button.widget-development-preset { padding: 10px 5px; }
     border-color: #90dec8;
 }
 #widget-lock:focus { box-shadow: inset 0 0 0 2px #ffbd98; }
+.widget-placement checkbutton { padding: 0 6px; border-radius: 6px; }
+.widget-placement checkbutton check { border-color: #98a6bf; }
+.widget-placement combobox button { background-color: #303746; padding: 7px 10px; }
+.widget-placement combobox button:hover { background-color: #3c4556; }
+.widget-placement checkbutton:focus,
+.widget-placement combobox button:focus { box-shadow: inset 0 0 0 2px #ffbd98; }
