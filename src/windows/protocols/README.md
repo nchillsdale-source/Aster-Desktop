@@ -19,3 +19,5 @@ Aster runs `wayland-scanner` at compile time to generate the client interfaces.
 The obsolete COSMIC workspace protocol is included because older requests in
 the two toplevel specifications refer to its types. At runtime Aster uses the
 standard `ext_workspace_manager_v1` supplied by `wayland-protocols`.
+
+Aster keeps its own [project windows protocol](../../../compositor/src/aster-project-windows-v1.xml) with the compositor source. Version 2 adds the `switcher` request and `dismiss_switcher` event for the authenticated shell. A serial ties dismissal to one active Alt+Tab turn without sending key data. See [Alt+Tab and the panel](../../../docs/compositor.md#alttab-and-the-panel).
