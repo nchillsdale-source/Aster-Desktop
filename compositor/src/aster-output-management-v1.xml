@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="aster_output_management_v1">
+  <copyright>SPDX-License-Identifier: GPL-3.0-only</copyright>
+  <description summary="Aster per-display picture controls">
+    This companion to version 4 of wlr-output-management shares the parent
+    manager's done serial, configuration test, apply and cancellation. All
+    picture values, including a bounded RGB calibration, travel by value.
+    Clients cannot ask the compositor to open a file.
+  </description>
+  <interface name="aster_output_manager_v1" version="2">
+    <request name="get_head">
+      <description summary="observe an existing output head">
+        The initial state is followed by zwlr_output_manager_v1.done.
+        A disabled head retains its preferences for the next enable.
+      </description>
+      <arg name="extended" type="new_id" interface="aster_output_head_v1"/>
+      <arg name="head" type="object" interface="zwlr_output_head_v1"/>
+    </request>
+    <request name="set_picture">
+      <description summary="stage one complete picture with the pending mode">
+        The data uses the version 1 format in picture.rs. Omit this request
+        to retain the head's current picture. An invalid or unsupported
+        picture fails the whole configuration. The X11 policy is shared.
+      </description>
+      <arg name="config_head" type="object" interface="zwlr_output_configuration_head_v1"/>
+      <arg name="data" type="array"/>
+    </request>
+    <request name="destroy" type="destructor"/>
+    <request name="preview" since="2">
+      <description summary="do not persist a trial until it is kept">
+        Mark an unused configuration before apply. The compositor keeps the
+        last saved output configuration intact across a crash or loss of
+        power. Disconnecting the owner abandons an outstanding preview.
+      </description>
+      <arg name="configuration" type="object" interface="zwlr_output_configuration_v1"/>
+    </request>
+    <request name="keep" since="2">
+      <description summary="save a preview if its owner and output serial still match">
+        The compositor responds with exactly one kept event. No second
+        modeset is performed. A replacement monitor invalidates a preview.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+    <event name="kept" since="2">
+      <arg name="accepted" type="uint" summary="one for success, zero for a stale preview"/>
+    </event>
+  </interface>
+  <interface name="aster_output_head_v1" version="1">
+    <event name="state">
+      <description summary="capabilities and current picture in the same atomic snapshot">
+        Capability bits are defined in picture.rs. The recommended peak is
+        in cd/m², or zero if the display did not advertise a luminance.
+        This object becomes inert when its parent head finishes.
+      </description>
+      <arg name="capabilities" type="uint"/>
+      <arg name="recommended_peak" type="uint"/>
+      <arg name="data" type="array"/>
+    </event>
+    <request name="destroy" type="destructor"/>
+  </interface>
+</protocol>
