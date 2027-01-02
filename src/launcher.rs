@@ -79,6 +79,8 @@ struct Preferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     group_by: Option<folders::GroupBy>,
     keep_open: bool,
+    // Show Power in both new and existing workspaces unless explicitly hidden.
+    hide_power: bool,
     // IDs survive display-name/localization changes. Missing apps simply
     // disappear from the list until reinstalled, retaining their stars.
     favorites: BTreeSet<String>,
@@ -136,6 +138,7 @@ pub struct Launcher {
     open_files: Rc<RefCell<Option<Callback>>>,
     open_overview: Rc<RefCell<Option<Callback>>>,
     open_palette: Rc<RefCell<Option<Callback>>>,
+    open_power: Rc<RefCell<Option<Callback>>>,
     open_menu_page: Rc<RefCell<Option<MenuRoute>>>,
     open_help: Rc<RefCell<Option<MenuRoute>>>,
 }
@@ -152,6 +155,7 @@ impl Launcher {
             open_files: Rc::default(),
             open_overview: Rc::default(),
             open_palette: Rc::default(),
+            open_power: Rc::default(),
             open_menu_page: Rc::default(),
             open_help: Rc::default(),
         }
@@ -204,6 +208,10 @@ impl Launcher {
 
     pub fn set_open_palette(&self, callback: Callback) {
         self.open_palette.replace(Some(callback));
+    }
+
+    pub fn set_open_power(&self, callback: Callback) {
+        self.open_power.replace(Some(callback));
     }
 
     /// Start itself is an anchored popup. Its preferences are a movable
@@ -269,11 +277,12 @@ impl Launcher {
             Panel::Menu => browser::build(self, Some(switch(Panel::Settings)), close),
             Panel::Settings => settings::build(
                 self,
+                frame,
                 Some(switch(Panel::Menu)),
                 switch(panel),
                 restore_focus,
             ),
-            Panel::Embedded => settings::build(self, None, switch(panel), restore_focus),
+            Panel::Embedded => settings::build(self, frame, None, switch(panel), restore_focus),
         };
         frame.pack_start(&content, matches!(panel, Panel::Settings), true, 0);
         frame.show_all();
@@ -299,13 +308,14 @@ mod tests {
     fn older_settings_keep_stars_across_reset_and_reopen() {
         let mut prefs: Preferences =
             serde_json::from_str(r#"{"grid":true,"favorites":["dev.desktop"]}"#).unwrap();
-        assert!(prefs.grid && !prefs.keep_open);
+        assert!(prefs.grid && !prefs.keep_open && !prefs.hide_power);
+        prefs.hide_power = true;
         prefs.toggle("web.desktop");
         prefs.toggle("web.desktop");
         prefs.reset();
         let saved = serde_json::to_vec(&prefs).unwrap();
         let loaded: Preferences = serde_json::from_slice(&saved).unwrap();
-        assert!(!loaded.grid);
+        assert!(!loaded.grid && !loaded.hide_power);
         assert_eq!(
             loaded.favorites.into_iter().collect::<Vec<_>>(),
             ["dev.desktop"]
