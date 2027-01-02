@@ -39,6 +39,7 @@ enum Target {
     Project(u64),
     Window(u32, Option<u64>),
     Files,
+    Transfers(bool),
     Terminal,
     ProjectActions,
     AgentActivity,
@@ -187,6 +188,27 @@ fn catalog(shell: &Shell) -> Vec<Item> {
             Target::Page(Page::Overview),
         ),
         (
+            "Open Canvas",
+            "Super+Shift+Space",
+            "aster canvas zoom project desktops move windows mover ventanas escritorios proyectos",
+            "aster-canvas",
+            Target::Page(Page::Canvas),
+        ),
+        (
+            "Open Transfer Manager",
+            "Super+Shift+J",
+            "lumen queue progress files pause resume transferencias archivos cola",
+            "aster-transfers",
+            Target::Transfers(false),
+        ),
+        (
+            "Browser Downloads",
+            "Transfer Manager",
+            "lumen downloads firefox brave origin chrome chromium descargas navegador",
+            "folder-download-symbolic",
+            Target::Transfers(true),
+        ),
+        (
             "Clipboard History",
             "Ctrl+Shift+V",
             "paste copied items",
@@ -220,6 +242,20 @@ fn catalog(shell: &Shell) -> Vec<Item> {
             "clock date month today reminder alarm snooze agenda schedule",
             "x-office-calendar-symbolic",
             Target::Page(Page::Calendar),
+        ),
+        (
+            "Report a Bug",
+            "Ctrl+Alt+B",
+            "instant bug reporting github report issue error logs redact codex errores registros informar fallo",
+            "aster-checklist",
+            Target::Page(Page::Support(crate::support::Mode::Bug)),
+        ),
+        (
+            "Troubleshoot with Assistant",
+            "Review errors and ask Assistant",
+            "intelligent troubleshooting diagnose logs gpu hardware performance check ollama local evidence diagnóstico registros rendimiento",
+            "aster-troubleshoot",
+            Target::Page(Page::Support(crate::support::Mode::Explain)),
         ),
         (
             "Troubleshoot Terminal",
@@ -279,6 +315,16 @@ fn catalog(shell: &Shell) -> Vec<Item> {
         item.terms.push_str(&summary);
         items.push(item);
     }
+    // Never build a snapshot of private names for the presentation
+    // palette. New visits keep app launching and Settings search.
+    if shell.presenting() {
+        items.retain(|item| match item.target {
+            Target::Setting(_) => true,
+            Target::Page(page) => !page.private_when_presenting(),
+            _ => false,
+        });
+        return items;
+    }
     for project in shell
         .workspaces
         .borrow()
@@ -321,6 +367,7 @@ fn catalog(shell: &Shell) -> Vec<Item> {
 
 struct Palette {
     shell: Weak<Shell>,
+    presenting: bool,
     entry: glib::WeakRef<gtk::Entry>,
     apps: Rc<Apps>,
     items: Vec<Item>,
@@ -347,7 +394,12 @@ impl Shell {
         self.palette_search.set(Some(&input));
         input.set_widget_name("palette-input");
         input.style_context().add_class("aster-search");
-        input.set_placeholder_text(Some(tr("Find commands, apps, files, settings and more")));
+        let presenting = self.presenting();
+        input.set_placeholder_text(Some(tr(if presenting {
+            "Find commands, apps and settings"
+        } else {
+            "Find commands, apps, files, settings and more"
+        })));
         if let Some(a) = input.accessible() {
             a.set_name(tr("Command Palette"));
         }
@@ -360,7 +412,9 @@ impl Shell {
         root.add(&header);
         let mut tabs = Vec::new();
         for (kind, name) in Scope::ALL {
-            if kind == Scope::Windows && !self.nested {
+            if (kind == Scope::Windows && !self.nested)
+                || (presenting && matches!(kind, Scope::Projects | Scope::Files | Scope::Windows))
+            {
                 continue;
             }
             let button = ui::button(tr(name), "palette-filter");
@@ -403,6 +457,8 @@ impl Shell {
             "Copy these words into a new Agent Center draft · Ctrl+Enter",
         )));
         draft.set_widget_name("palette-draft");
+        draft.set_no_show_all(presenting);
+        draft.set_visible(!presenting);
         let previous = ui::icon_button("go-previous-symbolic", tr("Previous Page · Page Up"));
         let next = ui::icon_button("go-next-symbolic", tr("Next Page · Page Down"));
         foot.add(&draft);
@@ -411,6 +467,7 @@ impl Shell {
         root.add(&foot);
         let palette = Rc::new(Palette {
             shell: Rc::downgrade(self),
+            presenting,
             entry: input.downgrade(),
             items: catalog(self),
             apps: self.launcher.apps(),
@@ -457,11 +514,15 @@ impl Palette {
             let mods=event.state() & (gtk::accelerator_get_default_mod_mask() | Mod::MOD4_MASK);
             let ctrl=mods == Mod::CONTROL_MASK;
             match event.keyval() {
-                key::Return | key::KP_Enter if ctrl => menu.draft(),
+                key::Return | key::KP_Enter if ctrl => {
+                    // Swallow the draft shortcut rather than activating
+                    // the currently selected app while the draft is hidden.
+                    if !menu.presenting { menu.draft(); }
+                }
                 key::Return | key::KP_Enter if mods==Mod::SHIFT_MASK => menu.reveal_file(),
                 key::f if ctrl => menu.select_files(),
-                key::g if ctrl => menu.edit_filters(),
-                key::F5 if mods.is_empty() && matches!(menu.scope.get(),Scope::All|Scope::Files) => menu.refresh_files(),
+                key::g if ctrl && !menu.presenting => menu.edit_filters(),
+                key::F5 if !menu.presenting && mods.is_empty() && matches!(menu.scope.get(),Scope::All|Scope::Files) => menu.refresh_files(),
                 key::Up if mods.is_empty() => menu.shift(-1),
                 key::Down if mods.is_empty() => menu.shift(1),
                 key::Page_Up if mods.is_empty() => menu.shift(-(PAGE as isize)),
@@ -508,13 +569,29 @@ impl Palette {
             // settings remain reachable by purpose ("Lumen thumbnails")
             // or by name alone when browsing the Settings category.
             if scope == Scope::All
-                && item.target == Target::Setting("lumen")
                 && !text.is_empty()
-                && item.name.starts_with(&text)
+                && "lumen".starts_with(&text)
+                && matches!(
+                    item.target,
+                    Target::Setting("lumen" | "transfers") | Target::Transfers(_)
+                )
             {
                 continue;
             }
             if let Some(rank) = launcher::score(&item.name, &item.terms, &text) {
+                // A substring inside a word in a Settings title is weaker
+                // than a command keyword. "files" must still open Lumen
+                // when a page called "Display Profiles" exists.
+                let rank = if item.scope == Scope::Settings
+                    && rank == 2
+                    && text
+                        .split_whitespace()
+                        .any(|word| !settings::keyword(&item.name, word, &text))
+                {
+                    3
+                } else {
+                    rank
+                };
                 if item.scope == Scope::Settings
                     && rank == 3
                     && text.split_whitespace().any(|word| {
@@ -526,10 +603,14 @@ impl Palette {
                     continue;
                 }
                 offers_files |= item.target == Target::Files;
-                // The monitor covers many devices. An alias such as GPU
-                // should follow a page specifically describing that topic.
-                // An explicit request for System Monitor still ranks first.
-                let bucket = if rank == 3 && item.target == Target::Page(Page::Status(false)) {
+                // The monitor and diagnostics cover many topics. An alias
+                // such as GPU should follow the dedicated Settings page.
+                // Requests matching a tool's own title still rank first.
+                let bucket = if rank == 3
+                    && matches!(
+                        item.target,
+                        Target::Page(Page::Status(false) | Page::Support(_))
+                    ) {
                     4
                 } else {
                     search_bucket(item.scope, rank, &text, &item.terms[item.summary_start..])
@@ -552,7 +633,9 @@ impl Palette {
         self.results
             .replace(buckets.into_iter().flatten().collect());
         self.cursor.set(0);
-        self.search_files(&text);
+        if !self.presenting {
+            self.search_files(&text);
+        }
         self.render();
     }
 
@@ -787,6 +870,7 @@ impl Palette {
             }
             Target::Troubleshoot => shell.troubleshoot(""),
             Target::Files => shell.files(),
+            Target::Transfers(browser) => shell.show_transfers(browser),
             Target::File(index) => self.open_file(index, false),
             Target::Terminal => shell.terminal(),
             Target::AgentActivity => shell.show_agent_activity(),
