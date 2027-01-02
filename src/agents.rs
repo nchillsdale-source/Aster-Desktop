@@ -78,6 +78,7 @@ struct Desk {
     activity_settings: glib::WeakRef<gtk::Button>,
     screen: Cell<Screen>,
     draft: RefCell<Draft>,
+    report_buffers: RefCell<Vec<glib::WeakRef<gtk::TextBuffer>>>,
     reviewed: RefCell<Option<Review>>,
     actions: RefCell<actions::State>,
     journal: Rc<RefCell<activity::Journal>>,
@@ -151,7 +152,7 @@ impl Center {
         let desk = self.desk(project);
         if !text.is_empty() {
             let mut draft = desk.draft.borrow_mut();
-            if !draft.prompt.is_empty() || !draft.context.is_empty() {
+            if draft.occupied() {
                 return Err(
                     "An agent draft is already open. Finish it in Agent Center first.".into(),
                 );
@@ -233,6 +234,60 @@ impl Center {
         )
     }
 
+    /// A reviewed report is a one-off draft. Never change the saved
+    /// destination, import a screenshot, or inherit a tool proposal.
+    pub(crate) fn codex_report(
+        self: &Rc<Self>,
+        project: &Project,
+        text: &str,
+    ) -> Result<(), &'static str> {
+        use crate::locale::tr;
+        if !project.access.external_ai {
+            return Err(tr(
+                "External AI is off. Enable it in Workspace & AI to prepare a Codex draft.",
+            ));
+        }
+        if text.trim().is_empty() {
+            return Err(tr("Add text before preparing a report."));
+        }
+        if text.len() > 8192 {
+            return Err(tr("Shorten the draft to 8 KiB before creating a task."));
+        }
+        if !text.chars().all(crate::support::visible) {
+            return Err(tr(
+                "This text contains hidden control characters. Paste plain text instead.",
+            ));
+        }
+        let desk = self.desk(project);
+        if !desk.draft.borrow_mut().begin_report(text) {
+            return Err(tr("Finish or clear the existing draft first."));
+        }
+        desk.reset_probe();
+        desk.go_with_notice(Screen::New, Some(tr("Check this report for private information. Review the Codex request separately before sending.")));
+        Ok(())
+    }
+
+    /// Lock, workspace changes and access revocation also reach reports
+    /// transferred out of the support window. Leave approved jobs alone.
+    pub(crate) fn revoke_reports(&self) {
+        let desks: Vec<_> = self.desks.borrow().values().cloned().collect();
+        for desk in desks {
+            if !desk.retire_report() {
+                continue;
+            }
+            match desk.screen.get() {
+                Screen::New | Screen::Review | Screen::Copy => {
+                    desk.notice.take();
+                    desk.screen.set(Screen::New);
+                    // No automatic model discovery while locking.
+                    desk.render();
+                }
+                Screen::Task(_) => desk.render(),
+                _ => {}
+            }
+        }
+    }
+
     fn local_draft(
         self: &Rc<Self>,
         project: &Project,
@@ -251,7 +306,7 @@ impl Center {
         let desk = self.desk(project);
         {
             let mut draft = desk.draft.borrow_mut();
-            if !draft.prompt.is_empty() || !draft.context.is_empty() {
+            if draft.occupied() {
                 return Err(tr("Finish or clear the existing draft first.").into());
             }
             // An imported draft always starts local, even when another client
@@ -478,6 +533,7 @@ impl Desk {
             jobs: RefCell::new(jobs),
             next: Cell::new(next),
             draft: RefCell::new(draft),
+            report_buffers: Default::default(),
             view: Default::default(),
             sidebar: Default::default(),
             activity_rows: Default::default(),
@@ -655,8 +711,8 @@ impl Desk {
             self.warn("The task changed. Check the model and review it again.".into());
             return;
         }
-        let id = self.next.get();
-        self.next.set(id.wrapping_add(1));
+        let id = Job::available_id(self.next.get(), &self.jobs.borrow());
+        self.next.set(id + 1);
         let mut row = Job::new(id, &self.draft.borrow());
         if let Destination::External(app) = &review.destination {
             row.model = format!("{} · {}", app.client.label(), app.model);
@@ -674,12 +730,8 @@ impl Desk {
             Status::Queued,
         );
         self.jobs.borrow_mut().push_front(row);
-        {
-            let mut draft = self.draft.borrow_mut();
-            draft.prompt.clear();
-            draft.context.clear();
-            draft.proposal = None;
-        }
+        self.clear_draft();
+        self.draft.borrow_mut().proposal = None;
         self.go(Screen::Task(id));
         owner.dispatch();
     }
