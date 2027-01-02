@@ -31,6 +31,16 @@ pub enum Weight {
     Bold,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HideAnimation {
+    #[default]
+    Slide,
+    Fade,
+    SlideFade,
+    Instant,
+}
+
 // A font family is a single quoted CSS value. Reject control characters,
 // delimiters and escaped quotes from hand-edited profiles or font metadata.
 pub(super) fn family_name(family: &str) -> bool {
@@ -53,11 +63,14 @@ pub struct Look {
     pub opacity: i32,
     pub labels: bool,
     pub zoom: bool,
+    pub wave: bool,
+    pub wave_size: i32,
     pub gap: i32,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub font_family: String,
     pub font_size: i32,
     pub font_weight: Weight,
+    pub hide_animation: HideAnimation,
 }
 
 impl Default for Look {
@@ -70,10 +83,13 @@ impl Default for Look {
             opacity: 100,
             labels: true,
             zoom: false,
+            wave: false,
+            wave_size: 185,
             gap: 0,
             font_family: String::new(),
             font_size: 13,
             font_weight: Weight::Default,
+            hide_animation: HideAnimation::Slide,
         }
     }
 }
@@ -115,6 +131,7 @@ impl Look {
             self.font_family.clear();
         }
         self.size = self.size.clamp(16, 40);
+        self.wave_size = self.wave_size.clamp(140, 220);
         self.spacing = self.spacing.clamp(0, 12);
         self.opacity = self.opacity.clamp(35, 100);
         self.gap = self.gap.clamp(0, 30);
@@ -133,7 +150,6 @@ pub struct Settings {
     pub hide_ms: i32,
     pub reveal_ms: i32,
     pub hit_area: i32,
-    pub animate: bool,
     pub group: bool,
     // A local opt-in to reading a transient, in-memory thumbnail. Do
     // not import this permission from a portable layout backup.
@@ -172,7 +188,6 @@ impl Default for Settings {
             hide_ms: 450,
             reveal_ms: 70,
             hit_area: 4,
-            animate: true,
             group: true,
             live_previews: false,
             preview_apps: true,
@@ -203,6 +218,7 @@ impl Default for Settings {
 #[derive(Default, Deserialize)]
 struct Profile {
     system: Option<bool>,
+    animate: Option<bool>,
     #[serde(flatten)]
     settings: Settings,
 }
@@ -210,6 +226,12 @@ struct Profile {
 impl Profile {
     fn preferences(mut self) -> Settings {
         self.settings.system = self.system.unwrap_or(self.settings.status);
+        // The former Slide Animation switch applied to both layouts.
+        // Migrate it once, keeping an explicit opt-out on either layout.
+        if self.animate == Some(false) {
+            self.settings.bar_style.hide_animation = HideAnimation::Instant;
+            self.settings.dock_style.hide_animation = HideAnimation::Instant;
+        }
         self.settings.normalized()
     }
 }
@@ -217,6 +239,10 @@ impl Profile {
 impl Settings {
     pub(super) fn load() -> Self {
         crate::config::load::<Profile>("taskbar").preferences()
+    }
+
+    pub(super) fn wave(&self) -> bool {
+        self.dock && self.dock_style.zoom && self.dock_style.wave
     }
 
     pub fn look(&mut self) -> &mut Look {
@@ -298,6 +324,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hide_animation_migrates_the_switch_and_remembers_both_layouts() {
+        use HideAnimation::*;
+        let read = |json: &str| serde_json::from_str::<Profile>(json).unwrap().preferences();
+        for (json, expected) in [
+            ("{}", Slide),
+            (r#"{"animate":true}"#, Slide),
+            (r#"{"animate":false}"#, Instant),
+        ] {
+            let mut prefs = read(json);
+            assert_eq!(prefs.style().hide_animation, expected);
+            prefs.look().hide_animation = SlideFade;
+            prefs.dock = true;
+            assert_eq!(prefs.style().hide_animation, expected);
+            prefs.look().hide_animation = Fade;
+            let json = serde_json::to_string(&prefs).unwrap();
+            assert!(!json.contains("\"animate\""));
+            assert_eq!(read(&json), prefs);
+        }
+    }
+
+    #[test]
     fn dodge_uses_panel_bounds_and_ignores_minimized_windows() {
         let dock = (400, 905, 800, 75);
         let mut app = Cover {
@@ -335,6 +382,26 @@ mod tests {
         assert!(Visibility::Always.show(false, false, || panic!("fixed panel")));
         assert!(!Visibility::Auto.show(false, false, || panic!("auto-hide")));
         assert!(Visibility::Dodge.show(false, false, || false));
+    }
+
+    #[test]
+    fn dock_wave_is_opt_in_and_preserved_when_switching_layouts() {
+        let load = |raw: &str| serde_json::from_str::<Profile>(raw).unwrap().preferences();
+        let legacy = load(r#"{"dock":true,"dock_style":{"zoom":true}}"#);
+        assert!(legacy.style().zoom && !legacy.wave());
+        assert_eq!(legacy.style().wave_size, 185);
+        let mut prefs = load(r#"{"dock":true,"dock_style":{"wave":true,"wave_size":500}}"#);
+        assert!(prefs.wave());
+        assert_eq!(prefs.style().wave_size, 220);
+        prefs.dock = false;
+        assert!(!prefs.wave());
+        let mut restored = load(&serde_json::to_string(&prefs).unwrap());
+        restored.dock = true;
+        assert!(restored.wave());
+        assert_eq!(restored.style().wave_size, 220);
+        let off = load(r#"{"dock":true,"dock_style":{"zoom":false,"wave":true,"wave_size":20}}"#);
+        assert!(!off.wave());
+        assert_eq!(off.style().wave_size, 140);
     }
 
     #[test]
