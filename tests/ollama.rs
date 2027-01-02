@@ -4,6 +4,8 @@
 //! Do not run while the same model is in use by another client.
 #[path = "../src/assistant/ollama.rs"]
 mod ollama;
+#[path = "../src/text.rs"]
+mod text;
 
 use serde_json::Value;
 
@@ -52,7 +54,7 @@ fn local_chat() {
     let names = ollama::models(&perform(None)).unwrap();
     assert!(names.contains(&model));
     let mut body = ollama::question(
-        include_str!("../docs/aster-guide.md").into(),
+        ollama::ContextWindow::default().guide().into(),
         &model,
         ollama::ContextWindow::default(),
         &[],
