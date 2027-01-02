@@ -75,9 +75,11 @@
  * viewport for small windows. Keep focus visible even on the color chip. */
 #lumen-detail .lumen-image-tools { padding: 0 13px 9px; }
 #lumen-detail .lumen-image-tools > box > button,
+#lumen-detail .lumen-image-tools > box > box > button,
 #lumen-detail .lumen-detail-tools button { padding: 3px 8px; }
 #lumen-detail .lumen-image-tools button.icon-button { padding: 4px; }
 #lumen-detail .lumen-image-tools > box > button:focus,
+#lumen-detail .lumen-image-tools > box > box > button:focus,
 #lumen-detail .lumen-pen-tools button:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
 #lumen-detail #lumen-image-color { min-width: 44px; }
 /* A shared drawing tool group keeps a checked state visible without
@@ -106,6 +108,29 @@
 }
 #lumen-detail.aster-screenshot-review .lumen-image-tools button:disabled image { opacity: .52; }
 #lumen-image-copy button.primary:focus { box-shadow: inset 0 0 0 2px #30201c; }
+/* Make the editable OCR result distinct from its instructions, even in
+ * hosts where the whole dialogue normally shares one surface color. */
+#studio-text-result, #studio-text-result text {
+    background: #10141e;
+    color: #f2f5fc;
+    caret-color: #ffbd96;
+}
+#studio-text-scroll { border: 2px solid #75849c; border-radius: 6px; }
+#studio-text-scroll.focused { border-color: #ffbd96; }
+#studio-text-result text selection { background-color: #ffbd96; color: #231c19; }
+#lumen-detail.aster-screenshot-review combobox button,
+#studio-image-preferences combobox button {
+    min-height: 22px;
+    padding: 5px 9px;
+    border: 1px solid #8594ab;
+    border-radius: 7px;
+    background: #252a35;
+    color: #f2f5fc;
+}
+#lumen-detail.aster-screenshot-review combobox button:focus,
+#studio-image-preferences combobox button:focus,
+#studio-text-review button:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+#studio-text-review button.primary:focus { box-shadow: inset 0 0 0 2px #30201c; }
 /* The screen review also runs in the shell process, where GTK may use
  * a light host theme. Draw these controls entirely in Aster's palette. */
 window#lumen-brush-picker,
