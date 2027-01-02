@@ -4,13 +4,68 @@
 
 These are Fedora 45 x86-64 prereleases. Use the source, shell, compositor and lock helper from one release. Keep a working alternative desktop and a backup before changing a login session.
 
+## Beta 1 RC 1
+
+This local candidate brings together Aster Studio, desktop profiles, Lumen transfers, Aster Canvas and the live window carousel. [See the new screens](preview.md#beta-1-rc-1) or read the [verification report](verification.md#beta-1-rc-1).
+
+- **Signed updates.** [Verify the RPM and checksum list](updates.md#verify-the-beta-1-candidate) before installing. In an already trusted beta, **Settings → System → Updates → Use Aster Beta Key** supplies the public key and full primary fingerprint. Installation remains a separate, confirmed step.
+- **Setup and keyboard access.** Quick Setup and Accessibility keep explanations with the controls they describe. Settings shows the search count and navigation keys. A language change preserves your place in the desktop.
+- **Browser and file transfers.** Search Settings for **Brave downloads** or **Firefox downloads**. Choose your browser, enable sharing and select **Prepare extension**. Follow the browser instructions using the extension folder or the Firefox manifest. Lumen can reuse an unchanged Alpha 8 extension. File jobs keep keyboard focus when their order changes. For a saved partial copy, reconnect the original drives and choose [Files → Interrupted Copies → Review Interrupted Copy → Resume Copy](transfers.md). Aster checks the saved bytes first.
+- **Rendering and memory.** The 3D switcher prepares its fallback cards in smaller steps while live previews arrive. Software wallpaper rendering can reuse an unchanged scaled frame. The compositor releases closed windows that a preview service could previously keep in memory.
+- **Local Assistant.** Smaller local contexts use a shorter desktop reference so the instructions leave room for a reply. Open the instruction viewer to check the active reference and permissions. It updates when you save changes.
+- **Sign-out.** Aster checks which login owns the desktop portal and shared display settings before cleaning them up. Finish signing out before opening another graphical session on the same account.
+
+The candidate RPM reports `1.0.0~beta.1~rc.1-5.fc45`. Revision 5 keeps the layout name and application ID in view when focus moves into a tab before its fields finish loading. It includes the fixes for closed overlays, graphics buffers, sign-out, large-text package verification and the warning when a transfer fills its destination. When disconnecting the last display also retires the last renderer, the compositor asks the system to reclaim unused memory.
+
+### Moving from an alpha
+
+1. Finish transfers, save your work and [export preferences](backups.md). Back up files and your [full profile](usage.md#files-and-limitations) separately, including your normal profile if you are using Safe Mode. Keep a copy of the previous RPM and any test-machine snapshot.
+2. [Check both signatures](updates.md#verify-the-beta-1-candidate). [Upgrade from another desktop](updates.md#upgrading-an-unsigned-alpha). You can choose **Aster (Safe Mode)** for an initial check without modifying your regular settings.
+3. Check your display profiles, shortcuts, window switcher and project settings on the first normal login. On older builds, a missing carousel preference uses automatic hardware detection. Select **Classic** in [Desktop Effects](carousel.md) if you prefer.
+4. If you use [Browser Downloads](downloads.md), confirm each browser is connected. Keep sharing off if you do not use it. Browser installation and permission prompts still belong to the browser.
+5. [Roll back](updates.md#return-to-the-previous-release) from another desktop if necessary. An earlier unsigned alpha needs a separately trusted recovery path. Downgrading the package leaves your profile in its current state.
+
+## Alpha 8 development notes
+
+- [Lumen Transfer Manager](transfers.md) adds a shared file queue, progress graphs, concurrency and speed controls, comparison and replacement options, optional byte verification, private history and review of interrupted copies. **Super+Shift+J** opens it from the desktop.
+- [Browser Downloads](downloads.md) lets you manage browser-owned downloads from Lumen. Prepare the connector for your browser in **Settings → Apps & Tools → Transfer Manager**. Loading and granting access to the extension is a separate step.
+- [Aster Canvas](canvas.md) puts project desktops on one live map. Zoom in, focus a window or move it to another project using the pointer or keyboard.
+- [3D Carousel](carousel.md) shows live window contents across the active display behind the taskbar or Dock. Choose **Classic** or **3D Carousel** in **Desktop → Effects**. Turn off **Live window previews** to use app icons on the ring. Classic remains available on every system, including software-rendered sessions.
+
+Upgrade the shell and compositor together. An older compositor cannot confirm acceleration for 3D. Before rolling back, finish file transfers, review interruptions and remove any [browser connections](downloads.md#privacy-and-removal) that the older shell cannot serve. See [backup compatibility](backups.md) before importing settings on a previous release.
+
+## Alpha 7 development notes
+
+The [development build](README.md#profiles-presentation-and-recovery) adds four searchable pages. [Desktop Time Machine](time-machine.md) starts with automatic history off. [Presentation Mode](presentation-mode.md) lasts for the current sign-in. [Audio Profiles](audio-profiles.md) affects only apps you save. [Display Profiles](display-profiles.md) requires a confirmed preview to switch setups.
+
+The Alpha 6 tools for [Aster Studio](studio-images.md), [reports](bug-report.md) and [troubleshooting](troubleshooting.md) remain available. Alpha 5 is the published download.
+
+**Before returning to an earlier build**, finish or cancel pending restores in **System → Backup & Restore**. If you want to undo an Alpha 7 selective restore, complete the undo in Alpha 7 first. Earlier builds cannot read plans with individual setting selections. Export a portable backup before switching versions.
+
+### Private settings after an upgrade
+
+Aster creates private settings files automatically. If you copied a profile from a backup, check the affected file before changing permissions. The default directory is `~/.config/aster-desktop/`. New profile directories use mode `0700`. Existing directories must belong to your account and deny writes by other users and groups.
+
+Keep the following files private to your account. Use ordinary files with a single name, owned by you, with read and write access for you alone (mode `0600`). Avoid symbolic links and hard links. Leave missing files alone. Aster creates them as needed.
+
+| If this stops working | Check |
+| --- | --- |
+| Project access or reopening apps | `workspaces.json` and the affected profile’s `project-apps.json` |
+| Calendar reminders or Clipboard History | `calendar.json` and `tray.json` |
+| Login apps or startup records | `startup-apps.json`, `startup-insights.json` and `startup-insights-history.json` |
+| Lumen tags or saved searches | `lumen-tags.json` and `lumen-searches.json` |
+| Saved device choices | `audio-profiles.json` and `display-profiles.json` |
+| Checkpoints or a scheduled restore | `desktop-checkpoints.json` and `restore-plan.json` |
+
+If Aster cannot read the saved clipboard preference, collection starts paused. An unreadable workspace index leaves Home available and project editing blocked. Keep a copy before repairing a file. Verify where it came from and who owns it. If you are unsure, restore a known good private copy. Sign back in after repairs so Aster can reread the choices.
+
 ## 1.0 Alpha 5
 
 [Download Alpha 5](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) · [Screenshots](preview.md#alpha-5) · [Release checks](verification.md#alpha-5) · [Source changes](https://github.com/nchillsdale-source/Aster-Desktop/compare/v1.0.0-alpha.4...v1.0.0-alpha.5)
 
 ### Coming from Alpha 4
 
-[Back up your preferences](backups.md), save your work and sign out of Aster. [Upgrade from another desktop](updates.md#upgrading-an-unsigned-alpha) with the unsigned Fedora 45 RPM. Keep a trusted copy of the [previous release](updates.md#returning-from-alpha-5-to-alpha-4). A package downgrade leaves your files and preferences in place.
+[Back up your preferences](backups.md), save your work and sign out of Aster. [Upgrade from another desktop](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.5/docs/packaging.md#try-the-package-in-a-test-machine) with the unsigned Alpha 5 Fedora 45 RPM. Keep a trusted copy of the [previous release](updates.md#returning-from-alpha-5-to-alpha-4). A package downgrade leaves your files and preferences in place.
 
 Check these changes on your first sign-in.
 
@@ -69,7 +124,7 @@ Open **Settings → Devices → Displays** in an Aster login. Select a monitor, 
 
 ### Before upgrading
 
-Sign out of Aster and [upgrade from another desktop](updates.md#upgrading-an-unsigned-alpha). The trial RPM is unsigned. A [preferences backup](backups.md) can transfer your applied design and switching choices separately. Export other saved designs individually. Keep a separate backup of personal files and projects. A [package rollback](updates.md#returning-from-alpha-4-to-alpha-3) leaves user data in place.
+Sign out of Aster and [upgrade from another desktop](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.4/docs/packaging.md#try-the-package-in-a-test-machine). The Alpha 4 trial RPM is unsigned. A [preferences backup](backups.md) can transfer your applied design and switching choices separately. Export other saved designs individually. Keep a separate backup of personal files and projects. A [package rollback](updates.md#returning-from-alpha-4-to-alpha-3) leaves user data in place.
 
 ## 1.0 Alpha 3
 
