@@ -2,6 +2,44 @@
 
 [Project home](../README.md) · [User guides](README.md) · [Test report](verification.md) · [Offline gallery](../Preview.html)
 
+## Beta 1 RC 1
+
+[![Aster’s full-screen carousel turns from Lumen to a weekend itinerary. Six more live windows curve around the desktop, with the Dock visible in front.](media/beta1-carousel.png)](media/beta1-carousel.mp4)
+
+**[Watch 3D Alt+Tab](media/beta1-carousel.mp4)** · [Timed descriptions](media/beta1-carousel.vtt) · [Window switcher settings](carousel.md)
+
+In six seconds, focus moves through travel photos, a weekend itinerary, a calendar, a collection and a northern lights scene, then returns to Lumen. The progress bar in the collection changes while the window is on the carousel. The Dock stays in front. Its underline follows the active app.
+
+The silent clip uses eight live Wayland windows with sample content in a disposable session. The test renderer steps through each 400 ms turn at 60 samples per second with the switcher held open. This demonstrates the motion and live updates. The clip does not measure performance on a physical GPU. In an installed desktop, 3D needs verified hardware acceleration and live previews require capture permission. You can always choose Classic.
+
+The [offline gallery](../Preview.html#beta1-carousel) has **134 screenshots and eight videos**. Search for **Beta 1** to see the nine latest entries. Alternatively, open the standalone desktop or Lumen tour in the candidate folder. The captures use sample files in disposable Wayland sessions.
+
+### Start a project
+
+Choose your panel in [Quick Setup](settings.md) and open [Canvas](canvas.md) to switch desktops. Select any picture for a full-size view.
+
+| Quick Setup | Aster Canvas |
+| --- | --- |
+| [![Choose a taskbar or Dock, its position, the clock format and whether to reduce motion. Taskbar is selected.](../docs/media/beta1-setup.png)](../docs/media/beta1-setup.png) | [![Studio is the current desktop on the first of two pages. Press Super+Shift+Space to open Canvas. Use the arrows to choose a desktop and Enter to switch.](../docs/media/beta1-canvas.png)](../docs/media/beta1-canvas.png) |
+
+### Copy files and follow browser downloads
+
+The [Files tab](transfers.md) queues local work and lets you adjust the copy speed. The [Browser tab](downloads.md) shows a real Brave session with three sample downloads. The browser controls download speed and safety checks.
+
+| Lumen File Manager | File transfers |
+| --- | --- |
+| [![Lumen lists the Northlight project files. Select Dusk on the lake.png to preview the image in the right pane.](../docs/media/beta1-files.png)](../docs/media/beta1-files.png) | [![Morning film.mov is 19% complete. Two files are queued. Presentation.pdf is next and can be moved down.](../docs/media/beta1-queue.png)](../docs/media/beta1-queue.png) |
+
+[![Trail markers.csv is downloading at 43%. Slope samples.csv is paused at 53%. Lake readings.csv is ready to show in its folder.](../docs/media/beta1-brave.png)](../docs/media/beta1-brave.png)
+
+### Check an update and recover a preference
+
+Compare the full fingerprint with your trusted copy before checking a package. A [desktop checkpoint](time-machine.md) can restore individual settings and window positions. Keep a separate backup of your files.
+
+| Verify a package | Desktop Time Machine |
+| --- | --- |
+| [![Updates & Recovery shows the verified candidate and the full signing key fingerprint. Copy Preview gives you a command to check dependencies.](../docs/media/beta1-verify.png)](../docs/media/beta1-verify.png) | [![The Writing desk checkpoint restored one window. Grid view is selected for the next sign-in, leaving the accent color unchanged.](../docs/media/beta1-restore.png)](../docs/media/beta1-restore.png) |
+
 ## Alpha 5
 
 [![Jellylight behind the clock, System Monitor, a Field Notes reminder and a centered Dock with two icons lifted by Wave](media/alpha5-desktop.png)](media/alpha5-desktop.png)
@@ -46,7 +84,7 @@ The shared Reference window stays put when you switch projects. Press **Super+Ta
 
 ### Browse offline
 
-Extract the [Alpha 5 desktop ZIP](packaging.md#release-files) and open [Preview.html](../Preview.html) in a browser. It includes **126 screenshots and seven videos**. Search for **Alpha 5** to see the 22 new entries. On a narrow screen, choose **Browse** to open the index. Use the left and right arrows outside the search box and video player to move between previews. Choose **Full size** to inspect a screenshot or select a chapter and press Play.
+Extract the [Alpha 5 desktop ZIP](https://github.com/nchillsdale-source/Aster-Desktop/blob/v1.0.0-alpha.5/docs/packaging.md#release-files) and open its `Preview.html` in a browser. That version includes **126 screenshots and seven videos**. Search for **Alpha 5** to see the 22 new entries. On a narrow screen, choose **Browse** to open the index. Use the left and right arrows outside the search box and video player to move between previews. Choose **Full size** to inspect a screenshot or select a chapter and press Play.
 
 ## Alpha 4
 
