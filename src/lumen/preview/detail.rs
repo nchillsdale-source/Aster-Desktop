@@ -6,15 +6,17 @@ mod editor;
 mod file;
 mod plan;
 mod screenshot;
+mod studio;
 use crate::{locale::tr, lumen::view, ui};
 use gdk::{keys::constants as key, prelude::GdkPixbufExt};
 use gdk_pixbuf::Pixbuf;
 use gtk::prelude::*;
-pub(crate) use screenshot::review_screenshot;
+pub(crate) use screenshot::{review_attachment, review_screenshot};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+pub(crate) use studio::screenshot_preferences;
 
 pub(super) struct Detail {
     pub root: gtk::Overlay,
@@ -351,7 +353,22 @@ impl Canvas {
         let borrow = self.frame.borrow();
         let Some(frame) = borrow.as_ref() else { return };
         if let Some(editor) = self.editor.borrow().upgrade() {
+            let _ = cr.save();
             editor.draw(cr, frame);
+            let _ = cr.restore();
+            // Keep keyboard focus visible even if a zoomed selection extends
+            // beyond the viewport. A dark edge works over very light photos.
+            if self.area.has_focus() {
+                let width = f64::from(self.area.allocated_width());
+                let height = f64::from(self.area.allocated_height());
+                cr.rectangle(1., 1., width - 2., height - 2.);
+                cr.set_line_width(4.);
+                cr.set_source_rgb(0., 0., 0.);
+                let _ = cr.stroke_preserve();
+                cr.set_line_width(2.);
+                cr.set_source_rgb(1., 0.75, 0.57);
+                let _ = cr.stroke();
+            }
             return;
         }
         let (x, y, scale) = self.viewport(frame.width, frame.height);
