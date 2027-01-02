@@ -373,6 +373,42 @@ fn project_workspaces() {
 }
 
 #[test]
+#[ignore = "scripts/test-wayland [--cosmic] visible_instructions_follow_saved_settings"]
+fn visible_instructions_follow_saved_settings() {
+    let shell = private_shell("inspect-ai");
+    shell.show(Page::Guide(GuideOrigin::Desktop));
+    pump(150);
+    click(&shell, "guide-inspect");
+    let prompt = control(&shell, "guide-prompt")
+        .downcast::<gtk::Label>()
+        .unwrap();
+    let current = || {
+        assert!(prompt.is_mapped());
+        assert_eq!(
+            prompt.text().as_str(),
+            crate::guidance::Guide::new(&shell.project(), shell.nested).system()
+        );
+    };
+    current();
+    assert!(!prompt.text().contains(crate::guidance::MANUAL));
+    shell.show_setting("workspace");
+    pump(160);
+    let context = control(&shell, "workspace-local-context")
+        .downcast::<gtk::ComboBoxText>()
+        .unwrap();
+    context.set_active(Some(1));
+    current();
+    click(&shell, "workspace-save");
+    current();
+    assert!(prompt.text().contains(crate::guidance::MANUAL));
+    click(&shell, "workspace-local-ai");
+    current();
+    click(&shell, "workspace-save");
+    current();
+    assert!(prompt.text().contains("Local AI: off"));
+}
+
+#[test]
 #[ignore = "scripts/test-wayland [--cosmic] workspace_permissions"]
 fn workspace_permissions() {
     let shell = private_shell("workspace-permissions");
