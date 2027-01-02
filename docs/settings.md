@@ -4,6 +4,10 @@ Press **Ctrl+Alt+S**, choose the sliders on the panel or right-click empty wallp
 
 [![All Settings with seven alphabetical groups and three columns of links](media/settings-alphabetical.png)](media/settings-alphabetical.png)
 
+## Check a signed update
+
+Press **Ctrl+Alt+S** and search **beta key** or **Updates & Recovery**. Choose the local RPM. In a trusted beta, **Use Aster Beta Key** fills the public key and fingerprint fields. You can also choose a different public key and enter its independently verified fingerprint. **Verify Package** checks the local files. On success, choose a transaction and **Copy Preview**. Changes to any input clear the previous result. See [signed updates and recovery](updates.md) for first-time trust and installation.
+
 ## Find and change a setting
 
 **All Settings** lists categories alphabetically in your current language. Within a category, read across each row from left to right. Tab follows the same order. A smaller window switches to two columns or one. On wide screens the list stays centered. The sidebar sorts by its shorter labels. Search accepts either name, such as **Windows** or **Window Management**, and puts the most relevant result first.
@@ -23,6 +27,10 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 
 | Type in Settings | What to open |
 | --- | --- |
+| **automatic checkpoints** or **restore one setting** | [System → Desktop Time Machine](time-machine.md) to compare saved settings and window positions |
+| **hide private details** | [System → Presentation Mode](presentation-mode.md) to hide sensitive desktop details while sharing |
+| **headphones reconnect** | [Devices → Audio Profiles](audio-profiles.md) to choose an app’s saved output and level |
+| **movie night** | [Devices → Display Profiles](display-profiles.md) to save a combination of monitor settings |
 | **fractional scale** | [Displays](displays.md#change-the-layout) to type an exact percentage for one screen |
 | **ICC** | [Color & HDR](displays.md#color-and-brightness) to choose an SDR monitor profile |
 | **HDR** or **SDR white** | [HDR calibration](displays.md#calibrate-hdr) to adjust peak brightness or the level of white in standard apps |
@@ -34,7 +42,15 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 | **saved searches** | [File Search](launcher.md#advanced-file-search) to manage saved searches in Lumen |
 | **glass** | [Theme Studio](appearance.md) for blur, reflections and shadows |
 | **wallpaper** | [Wallpaper](wallpapers.md#choose-a-display) to select a display or [Lock Screen](lock-screen.md) to change the picture shown while locked |
-| **Alt+Tab** | [Desktop Effects](windows.md#desktop-effects) for the switcher style and duration |
+| **3D Alt-Tab** | [Desktop Effects](carousel.md) to choose Classic or the full-screen 3D Carousel |
+| **Alt+Tab previews** | [Live window previews](carousel.md#choose-what-the-carousel-shows) to choose live windows or app icons in 3D Carousel |
+| **Canvas** | [Aster Canvas](canvas.md) for project map zoom, labels and motion |
+| **speed limit** | [Transfer Manager](transfers.md) for file transfer bandwidth |
+| **Brave downloads** | [Browser Downloads](downloads.md) for permission and extension setup |
+| **OCR** or **highlight** | [Screenshot Review](studio-images.md) in Screen Sharing for text language and highlight color |
+| **microphone**, **instant replay** or **hardware encoding** | [Audio, Encoder & Replay](studio-recording.md) in Screen Sharing |
+| **trim** or **GIF** | [Trim or Export GIF](studio-clips.md) in Screen Sharing |
+| **report a bug** or **troubleshoot** | [Reports & Troubleshooting](bug-report.md) to choose evidence, edit a draft or [ask Assistant](troubleshooting.md) |
 | **recording quality** | [Screen Sharing](portals.md#record-a-video) for the next recording’s defaults |
 | **Show in folder** | [Default Apps](default-apps.md#show-in-folder) to review the file manager |
 
@@ -42,13 +58,13 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 
 | Group | Open this page to… |
 | --- | --- |
-| **Apps & Tools** | Enable XWayland in [App Compatibility](windows.md#older-x11-applications), manage [Clipboard & Trash](tray.md), set [Default Apps](default-apps.md), choose drives for [File Search](launcher.md#advanced-file-search), set up [Lumen](lumen.md#file-tools), inspect sign-ins in [Startup Insights](startup.md#startup-insights), choose login apps in [Startup Manager](startup.md) or configure the [Terminal](terminal.md). |
+| **Apps & Tools** | Enable XWayland in [App Compatibility](windows.md#older-x11-applications), manage [Clipboard & Trash](tray.md), set [Default Apps](default-apps.md), choose drives for [File Search](launcher.md#advanced-file-search), set up [Lumen](lumen.md#file-tools) and [Transfer Manager](transfers.md), inspect sign-ins in [Startup Insights](startup.md#startup-insights), choose login apps in [Startup Manager](startup.md) or configure the [Terminal](terminal.md). |
 | **Connections** | Pair [Bluetooth](devices.md#bluetooth) devices, join a network in [Network & Wi-Fi](devices.md#network--wi-fi) or open [Screen Sharing](portals.md#settings-and-privacy) for [Picture-in-Picture](portals.md#picture-in-picture), screenshots, video quality, frame rate and sharing tests. |
-| **Desktop** | Adjust switching under [Desktop Effects](windows.md#desktop-effects), personalize the [Lock Screen](lock-screen.md), draw [Snap Zones](windows.md#snap-zones), customize the [Start Menu](launcher.md) or [Taskbar & Dock](taskbar.md) and design a theme in [Theme Studio](appearance.md). Choose [Wallpaper](wallpapers.md) by display, align [Widgets](widgets.md#align-widgets) on a grid, configure [Window Management](windows.md) or open [Window Tools](windows.md#window-tools) for groups, tabs, Always on Top and Desktop Undo. |
+| **Desktop** | Configure [Aster Canvas](canvas.md), adjust switching under [Desktop Effects](windows.md#desktop-effects), personalize the [Lock Screen](lock-screen.md), draw [Snap Zones](windows.md#snap-zones), customize the [Start Menu](launcher.md) or [Taskbar & Dock](taskbar.md) and design a theme in [Theme Studio](appearance.md). Choose [Wallpaper](wallpapers.md) by display, align [Widgets](widgets.md#align-widgets) on a grid, configure [Window Management](windows.md) or open [Window Tools](windows.md#window-tools) for groups, tabs, Always on Top and Desktop Undo. |
 | **Devices** | Open [Displays](displays.md) for scaling, color, HDR and [Adaptive Sync (VRR)](displays.md#variable-refresh-rate-and-adaptive-sync). Inspect [Graphics](wallpapers.md), adjust [Power & Battery](devices.md#power--battery) or open [Sound](devices.md#sound) to route playback in [App Mixer](devices.md#app-mixer). |
 | **Input & Access** | Adjust Accessibility, add [Keyboard Layouts](layouts.md), choose what **Super+A** opens in [Keyboard Shortcuts](usage.md#shortcuts), change [Language & Time](language.md) or adjust the [Mouse](devices.md#mouse). |
 | **Projects & AI** | Review [Agent Activity](agents.md#activity-and-undo), open [AI Tools](#find-ai-tools), enable [Local MCP](mcp-clients.md), choose [Project Apps](workspaces.md#project-apps) or edit [Workspace & AI](workspaces.md#access-and-history) permissions and [Ollama Context](usage.md#local-model-context). |
-| **System** | Use [Backup & Restore](backups.md), configure [Gaming Mode and the Performance Overlay](gaming.md), open [Help & Setup](#help-and-quick-setup) or adjust [Lock & Sleep](packaging.md#first-login-and-recovery). Inspect [History](system-history.md) or run [Diagnostics](system-diagnostics.md) in System Monitor. Verify packages in [Updates & Recovery](updates.md). |
+| **System** | Use [Backup & Restore](backups.md), configure [Gaming Mode and the Performance Overlay](gaming.md), open [Help & Setup](#help-and-quick-setup) or adjust [Lock & Sleep](packaging.md#first-login-and-recovery). Prepare a report in [Reports & Troubleshooting](bug-report.md). Inspect [History](system-history.md) or run [Diagnostics](system-diagnostics.md) in System Monitor. Verify packages in [Updates & Recovery](updates.md). |
 
 ## Everyday changes
 
@@ -56,6 +72,7 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 
 - Use [Theme Studio](appearance.md) for colors, glass, window buttons and corners. **Apply** uses your draft. **Save** keeps a named copy.
 - Open **Desktop → Wallpaper** and set **Wallpaper for** to a display. Pick [Daybreak or Breakwater](wallpapers.md#follow-the-day) to change the scene with the time of day.
+- In **Desktop → Effects → Alt+Tab switcher**, choose **Classic** or **3D Carousel**. Aster shows which is active and explains any graphics or motion limits. The taskbar and Dock stay in front of the carousel.
 - In **Desktop → Effects → Switching**, choose animations for workspaces and Alt+Tab independently. Set either to **Off** for instant changes.
 
 - Open **Desktop → Widgets** and choose **Calculator**, **Checklist**, **Focus Timer** or **Unit Converter**. Each [widget](widgets.md#desktop-tools) keeps its own data in the current workspace.
@@ -160,6 +177,7 @@ Open a project with **Ctrl+Alt+W**. Go to **Projects & AI → Workspace & AI** a
 
 ### Find AI Tools
 
+For a question about a log or system reading, open [Troubleshoot with Assistant](troubleshooting.md). Review the evidence before asking a local model.
 Open **Projects & AI → AI Tools** or search Settings for “debug”, “model monitor” or “handoff”.
 
 - **Troubleshoot an Error** prepares an editable [Debugger draft](agents.md#troubleshoot-an-error). Finish or clear any existing draft first. Press **Ctrl+Alt+J** and paste an error from any app. In the drawer, **Ctrl+Shift+J** uses selected output. The option to include the last 24 rows when nothing is selected starts off. Check for secrets before sending.
