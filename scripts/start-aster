@@ -13,6 +13,9 @@ export PATH=/usr/bin:/usr/sbin
 # Optional provider credentials go only to the shell. In particular, never
 # import the whole environment into systemd, D-Bus or the compositor.
 export -n CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+# The login compositor handles authentication keys. Keep inherited protocol
+# tracing out of the greeter and user journal.
+unset WAYLAND_DEBUG
 
 refuse() {
     # The greeter can overwrite its session log on the next attempt.
@@ -98,35 +101,12 @@ client=
 imported=no
 qt_import=()
 
-# An already reaped child's PID might be reused. Only signal a direct
-# child that still belongs to this supervisor, including on escalation.
-own_child() {
-    [[ -n $1 ]] && grep -Eq "^PPid:[[:space:]]+$$\$" "/proc/$1/status" 2>/dev/null
-}
-
-stop_child() {
-    local child=$1
-    [[ -n $child ]] || return 0
-    if own_child "$child" && kill -TERM "$child" 2>/dev/null; then
-        for _ in {1..30}; do
-            kill -0 "$child" 2>/dev/null || break
-            sleep .1
-        done
-        if own_child "$child"; then
-            # A stalled compositor must not hang the greeter indefinitely.
-            kill -KILL "$child" 2>/dev/null || :
-            return 0
-        fi
-    fi
-    if ! kill -0 "$child" 2>/dev/null; then wait "$child" 2>/dev/null || :; fi
-}
-
 # Called on sign-out and installed as the EXIT trap for startup errors,
 # exhausted retries and signals. Disarm the trap before doing any work.
 cleanup_session() {
     trap - EXIT
     trap '' HUP INT TERM
-    stop_child "$client"
+    aster_stop_child "$client"
     # Every service we start is tied to this target. Leave seats, system
     # services and unrelated applications outside its lifetime untouched.
     if [[ $imported == yes ]]; then
@@ -135,21 +115,15 @@ cleanup_session() {
         # PartOf= services release their old display before a repeat login.
         if aster_only_graphical_login; then
             timeout --kill-after=1s 8s systemctl --user stop aster-session.target graphical-session.target || :
-            # D-Bus can replace variables but cannot unset them. Erase
-            # stale display addresses on the bus, then remove the entries
-            # entirely from the user manager.
+            aster_retire_portal
             aster_qt_logout
-            timeout 3s dbus-update-activation-environment WAYLAND_DISPLAY= DISPLAY= XAUTHORITY= \
-                XDG_SESSION_DESKTOP= XDG_SESSION_TYPE= XDG_CURRENT_DESKTOP= "${qt_clear[@]}" || :
-            timeout --kill-after=1s 3s systemctl --user unset-environment \
-                WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY XAUTHORITY XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
-                XDG_CURRENT_DESKTOP ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR "${qt_import[@]}" "${qt_clear[@]}" || :
+            aster_clear_activation shared
         else
             timeout --kill-after=1s 8s systemctl --user stop aster-session.target || :
-            timeout 3s systemctl --user unset-environment ASTER_IDLE_CONFIG_HOME ASTER_LOCK_DIR || :
+            aster_clear_activation private
         fi
     fi
-    stop_child "$compositor"
+    aster_stop_child "$compositor"
     cleanup_runtime
 }
 trap cleanup_session EXIT
