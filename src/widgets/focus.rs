@@ -315,6 +315,7 @@ pub(super) fn fields(parent: &gtk::Box, durations: Durations) -> Fields {
         let control = gtk::SpinButton::with_range(1., f64::from(MAX_MINUTES), 1.);
         control.set_widget_name(id);
         control.set_numeric(true);
+        control.set_alignment(0.5);
         control.set_value(f64::from(minutes.clamp(1, MAX_MINUTES)));
         control.set_width_chars(3);
         ui::accessible_name(&control, label);
