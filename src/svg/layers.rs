@@ -107,7 +107,7 @@ pub(super) struct Cache {
     // moving groups. The CPU path can draw at this density before scaling.
     native: (i32, i32),
     // Allocated lazily on the GTK thread only when CPU scaling pays off.
-    buffer: RefCell<Option<cairo::ImageSurface>>,
+    buffer: RefCell<Option<cpu::Scratch>>,
 }
 
 fn is_track(node: Node<'_, '_>) -> bool {
