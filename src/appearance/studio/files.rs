@@ -128,6 +128,10 @@ impl Studio {
             let Some(files) = root.child_by_name("files") else {
                 return;
             };
+            // Settings may cancel the picker as Presentation Mode begins.
+            if path.is_some() && Studio::active(&owner, &files).is_none() {
+                return;
+            }
             root.set_visible_child_name("studio");
             root.remove(&files);
             if let Some(path) = path {
