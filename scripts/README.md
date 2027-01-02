@@ -9,7 +9,7 @@ Run commands from the checkout root. Use a normal account for building, testing 
 | [doctor](doctor) | Check launch requirements or use `--dev`, `--nested` and `--session` for a particular environment. |
 | [build](build) | Compile the locked shell and Lumen executable, validate its version and replace `dist/aster-desktop` atomically. |
 | [build-locker](build-locker) | Verify, test and build the private [swaylock helper](../locker/README.md). Supports an offline source supplement. |
-| [build-compositor](build-compositor) | Verify the pinned Fedora source and libraries and build `dist/aster-comp` in isolation. See the [source and offline options](../docs/compositor.md). |
+| [build-compositor](build-compositor) | Check Fedora RPM signatures, pinned RPM and Rust archive digests, then build `dist/aster-comp` in isolation. See the [source and offline options](../docs/compositor.md). |
 | [fetch-layer-shell](fetch-layer-shell) | Extract the signed Fedora GTK Layer Shell runtime locally for systems missing the system library. |
 | [fetch-cosmic](fetch-cosmic) | Run the two compositor setup helpers for older installation instructions. |
 | [launchers](launchers) | Write three machine-local shortcuts to the project directory. Rerun after moving the checkout. |
