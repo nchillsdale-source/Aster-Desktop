@@ -1,7 +1,8 @@
 // Loaded by the nested compositor only. The private session bus selects the
 // Aster process that owns this desktop, even if a host preview also exists.
 {
-    (modifiers: [Super], key: "a"): Spawn("gapplication action io.asterdesktop.Shell launcher"),
+    // Aster resolves the user's Super+A preference without restarting the compositor.
+    (modifiers: [Super], key: "a"): Spawn("gapplication action io.asterdesktop.Shell super-a"),
     // Preserve Ctrl+Shift+P inside editors. The global chord uses Super.
     (modifiers: [Super, Shift], key: "p"): Spawn("gapplication action io.asterdesktop.Shell palette"),
     (modifiers: [Super, Shift], key: "g"): Spawn("gapplication action io.asterdesktop.Shell gaming-mode"),
