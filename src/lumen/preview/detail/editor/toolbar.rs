@@ -86,9 +86,14 @@ impl Editor {
         source: Image,
         token: Cancel,
     ) -> Rc<Self> {
-        let capture = matches!(origin, Origin::Capture(_));
+        let capture = !matches!(origin, Origin::File(_));
+        let attachment = matches!(origin, Origin::Attachment(_));
         let (copy, save) = if capture {
-            let save = action("save-as", "Save As…", None);
+            let save = if attachment {
+                action("attach", "Use Image", None)
+            } else {
+                action("save-as", "Save As…", None)
+            };
             save.style_context().remove_class("secondary");
             save.style_context().add_class("primary");
             (action("clipboard", "Copy", None), save)
@@ -98,6 +103,17 @@ impl Editor {
                 action("save", "Save", None),
             )
         };
+        let studio = if capture {
+            studio::Options::load()
+        } else {
+            studio::Options::default()
+        };
+        let hint = ui::paragraph("", "caption");
+        hint.set_widget_name("studio-selection-hint");
+        hint.set_margin_start(14);
+        hint.set_margin_end(14);
+        hint.set_margin_bottom(10);
+        hint.set_no_show_all(true);
         let editor = Rc::new(Self {
             window: window.downgrade(),
             canvas: canvas.clone(),
@@ -109,7 +125,11 @@ impl Editor {
             tool: Cell::new(Tool::Freehand),
             pointer: Cell::default(),
             pending: RefCell::default(),
-            crop: Cell::default(),
+            selection: Cell::default(),
+            highlight: Cell::new(studio.highlight),
+            language: Cell::new(studio.language),
+            return_to: glib::WeakRef::new(),
+            hint,
             controls: gtk::Stack::new(),
             resolution: resolution.clone(),
             color: Cell::new(color::Rgb::RED),
@@ -173,18 +193,17 @@ impl Editor {
         )));
         crop.connect_clicked(glib::clone!(@weak editor => move |_| editor.mode(Mode::Crop)));
         draw.connect_clicked(glib::clone!(@weak editor => move |_| editor.mode(Mode::Draw)));
-        if capture {
-            row.pack_start(&draw, false, false, 0);
-            row.reorder_child(&draw, 0);
-            row.pack_start(&crop, false, false, 0);
-            row.reorder_child(&crop, 1);
-        } else {
+        if !capture {
             row.add(&crop);
             row.add(&draw);
         }
         row.add(&editor.undo);
         row.add(&editor.reset);
-        editor.controls.add_named(&row, "pan");
+        if capture {
+            editor.studio_actions(&draw, &crop, &row);
+        } else {
+            editor.controls.add_named(&row, "pan");
+        }
         let row = ui::hbox(6);
         editor.width.set_widget_name("lumen-image-width");
         editor.width.set_value(
@@ -247,7 +266,12 @@ impl Editor {
                 editor.plan.borrow_mut().reset(&editor.source);
                 editor.update(true);
             }));
-        let copy_hint = if capture {
+        let copy_hint = if attachment {
+            editor
+                .save
+                .set_tooltip_text(Some(tr("Use the edited image in the local report")));
+            ""
+        } else if capture {
             editor.save.set_tooltip_text(Some(tr("Save As (Ctrl+S)")));
             "Copy Image (Ctrl+C)"
         } else if editor.still_copy() {
@@ -261,7 +285,9 @@ impl Editor {
         editor.copy.set_tooltip_text(Some(tr(copy_hint)));
         editor
             .save
-            .connect_clicked(glib::clone!(@weak editor => move |_| editor.save(false)));
+            .connect_clicked(glib::clone!(@weak editor => move |_| {
+                if attachment { editor.attach(); } else { editor.save(false); }
+            }));
         editor
             .copy
             .connect_clicked(glib::clone!(@weak editor => move |_| {
