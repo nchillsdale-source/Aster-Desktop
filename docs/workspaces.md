@@ -18,6 +18,10 @@ All workspaces in one profile share the taskbar appearance, terminal preferences
 
 ![Project picker with a current workspace, other projects and archived folders](media/workspaces.png)
 
+## See projects together
+
+Press **Super+Shift+Space** to open [Aster Canvas](canvas.md). Zoom in to see where your windows sit, or zoom out to compare projects. Drag a window to a project or focus it and press **Ctrl+M** to choose a destination. **Esc** closes the map.
+
 ## Session Handoff
 
 To leave yourself a reminder, open a project and choose **Session Handoff** in the command palette, **Aster Settings → Projects & AI → AI Tools → Open Handoff** or `./run --handoff`. In Home, choose **Project Workspaces** first. Handoff works with AI, history and folder access turned off.
