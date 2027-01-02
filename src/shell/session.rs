@@ -239,6 +239,7 @@ impl Shell {
             return;
         }
         self.end_transitions();
+        self.revoke_support();
         crate::portals::stop();
         self.close();
         if action == Action::SignOut {
