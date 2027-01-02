@@ -207,18 +207,43 @@ pub(super) enum Size {
 }
 
 #[derive(Default)]
-pub(super) struct Cache(HashMap<(Icon, Size), Option<Pixbuf>>);
+pub(crate) struct Cache(HashMap<(Icon, Size), Option<Pixbuf>>);
 
 impl Cache {
     /// Keep only the current list size and the two sizes used elsewhere
     /// (Places and the preview). Zooming must not keep a full icon set at
     /// every step for the lifetime of the window.
-    pub fn retain_size(&mut self, current: Size) {
+    pub(in crate::lumen) fn retain_size(&mut self, current: Size) {
         self.0
             .retain(|(_, size), _| *size == current || matches!(size, Size::Sidebar | Size::Grid));
     }
 
-    pub fn get(&mut self, icon: Icon, size: Size) -> Option<Pixbuf> {
+    /// Reuse Lumen's bundled artwork for the visible palette rows without
+    /// loading metadata, thumbnails or an icon from the matching file.
+    pub(crate) fn result(&mut self, name: &str, folder: bool, drive: bool) -> gtk::Image {
+        let folded = name.to_ascii_lowercase();
+        let icon = if drive {
+            Icon::Removable
+        } else if folder {
+            classify::folder(&folded)
+        } else {
+            classify::file(&folded, "", false, false)
+        };
+        if let Some(pixbuf) = self.get(icon, Size::Details) {
+            gtk::Image::from_pixbuf(Some(&pixbuf))
+        } else {
+            crate::ui::icon(
+                if folder {
+                    "folder-symbolic"
+                } else {
+                    "text-x-generic-symbolic"
+                },
+                22,
+            )
+        }
+    }
+
+    pub(in crate::lumen) fn get(&mut self, icon: Icon, size: Size) -> Option<Pixbuf> {
         self.0
             .entry((icon, size))
             .or_insert_with(|| {
