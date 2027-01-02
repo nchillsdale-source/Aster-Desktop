@@ -363,7 +363,7 @@ fn execute(mut cmd: Command, cancel: &AtomicBool, timeout: Duration) -> Result<S
                 // prints markup or terminal control sequences.
                 let output: String = String::from_utf8_lossy(&bytes)
                     .chars()
-                    .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                    .filter(|&c| crate::support::visible(c))
                     .collect();
                 let text = format!("{status}\n\n{}", output.trim_end());
                 return if status.success() {
