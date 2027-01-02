@@ -186,10 +186,13 @@ impl Page {
         };
         let desktop = (scope == Scope::Login).then(|| {
             let body = Section::Desktop.card();
-            let primary = self.desktop_picker(&body, &d.layout);
+            let (primary, hint) = self.desktop_picker(&body, &d.layout);
             self.x11(&body, d);
+            let profiles = self.related_button();
+            profiles.set_halign(gtk::Align::Start);
+            body.add(&profiles);
             root.add(&body);
-            primary
+            (primary, hint, profiles)
         });
 
         let summary = ui::paragraph("", "pref-value");
@@ -217,7 +220,7 @@ impl Page {
             if !b.is_mapped() || !b.is_sensitive() { return }
             let data = page.draft.borrow();
             if let Some(d) = data.as_ref() {
-                let request = Request::Preview(d.layout.serial, d.choices.clone());
+                let request = Request::Preview(d.layout.serial, super::guard::Trial::Draft(d.choices.clone()));
                 drop(data);
                 page.request(request);
             }
@@ -243,7 +246,7 @@ impl Page {
 /// references, and removing a form drops the old controls immediately.
 pub(super) struct Review {
     scope: Scope,
-    desktop: Option<(gtk::ComboBoxText, gtk::Label)>,
+    desktop: Option<(gtk::ComboBoxText, gtk::Label, gtk::Button)>,
     summary: gtk::Label,
     hint: gtk::Label,
     reset: gtk::Button,
@@ -257,8 +260,9 @@ impl Review {
         let changed = !d.layout.matches(&d.choices);
         self.summary.set_text(&changes.join("\n"));
         self.summary.set_visible(changed);
-        if let Some((desktop, hint)) = &self.desktop {
+        if let Some((desktop, hint, profiles)) = &self.desktop {
             desktop.set_sensitive(!changed);
+            profiles.set_sensitive(!changed);
             hint.set_text(tr(if changed {
                 "Apply or reset your layout first."
             } else {
