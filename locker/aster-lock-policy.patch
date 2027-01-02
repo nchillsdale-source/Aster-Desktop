@@ -1,0 +1,341 @@
+--- a/include/password-buffer.h
++++ b/include/password-buffer.h
+@@ -3,6 +3,8 @@
+ 
+ #include <stddef.h>
+ 
++#define PASSWORD_BUFFER_SIZE 1024
++
+ char *password_buffer_create(size_t size);
+ void password_buffer_destroy(char *buffer, size_t size);
+ 
+--- a/comm.c
++++ b/comm.c
+@@ -1,3 +1,5 @@
++#define _GNU_SOURCE
++#include <fcntl.h>
+ #include <assert.h>
+ #include <signal.h>
+ #include <stdbool.h>
+@@ -61,7 +63,9 @@
+ 	if (n <= 0) {
+ 		return n;
+ 	}
+-	assert(size > 0);
++	if (size == 0 || size > PASSWORD_BUFFER_SIZE) {
++		return -1;
++	}
+ 
+ 	swaylock_log(LOG_DEBUG, "received pw check request");
+ 
+@@ -70,12 +74,12 @@
+ 		return -1;
+ 	}
+ 
+-	if (read_full(fd, buf, size) <= 0) {
++	if (read_full(fd, buf, size) <= 0 || buf[size - 1] != '\0') {
++		password_buffer_destroy(buf, size);
+ 		swaylock_log_errno(LOG_ERROR, "failed to read pw");
+ 		return -1;
+ 	}
+ 
+-	assert(buf[size - 1] == '\0');
+ 	*buf_ptr = buf;
+ 	return size;
+ }
+@@ -85,11 +89,11 @@
+ }
+ 
+ bool spawn_comm_child(void) {
+-	if (pipe(comm[0]) != 0) {
++	if (pipe2(comm[0], O_CLOEXEC) != 0) {
+ 		swaylock_log_errno(LOG_ERROR, "failed to create pipe");
+ 		return false;
+ 	}
+-	if (pipe(comm[1]) != 0) {
++	if (pipe2(comm[1], O_CLOEXEC) != 0) {
+ 		swaylock_log_errno(LOG_ERROR, "failed to create pipe");
+ 		return false;
+ 	}
+--- a/pam.c
++++ b/pam.c
+@@ -30,16 +30,21 @@
+ static int handle_conversation(int num_msg, const struct pam_message **msg,
+ 		struct pam_response **resp, void *data) {
+ 	struct conv_state *state = data;
++	if (!state || !msg || !resp || num_msg <= 0 || num_msg > PAM_MAX_NUM_MSG) {
++		return PAM_CONV_ERR;
++	}
+ 
+ 	/* PAM expects an array of responses, one for each message */
+ 	struct pam_response *pam_reply =
+ 		calloc(num_msg, sizeof(struct pam_response));
+ 	if (pam_reply == NULL) {
+ 		swaylock_log(LOG_ERROR, "Allocation failed");
+-		return PAM_ABORT;
++		return PAM_BUF_ERR;
+ 	}
+-	*resp = pam_reply;
+ 	for (int i = 0; i < num_msg; ++i) {
++		if (!msg[i]) {
++			goto error;
++		}
+ 		switch (msg[i]->msg_style) {
+ 		case PAM_PROMPT_ECHO_OFF:
+ 		case PAM_PROMPT_ECHO_ON:
+@@ -48,12 +53,12 @@
+ 			 * https://github.com/systemd/systemd/blob/main/src/home/pam_systemd_home.c#L594-L599
+ 			 * if the password has already been rejected once, abort the conversation */
+ 			if (state->password == NULL) {
+-				return PAM_ABORT;
++				goto error;
+ 			}
+ 			pam_reply[i].resp = strdup(state->password); // PAM clears and frees this
+ 			if (pam_reply[i].resp == NULL) {
+ 				swaylock_log(LOG_ERROR, "Allocation failed");
+-				return PAM_ABORT;
++				goto error;
+ 			}
+ 			state->password = NULL;
+ 			break;
+@@ -63,9 +68,23 @@
+ 		case PAM_TEXT_INFO:
+ 			prompt_send(prompt_match(msg[i]->msg));
+ 			break;
++		default:
++			goto error;
+ 		}
+ 	}
++	*resp = pam_reply;
+ 	return PAM_SUCCESS;
++
++error:
++	// On failure PAM does not take ownership of partially filled replies.
++	for (int i = 0; i < num_msg; ++i) {
++		if (pam_reply[i].resp) {
++			clear_buffer(pam_reply[i].resp, strlen(pam_reply[i].resp));
++			free(pam_reply[i].resp);
++		}
++	}
++	free(pam_reply);
++	return PAM_CONV_ERR;
+ }
+ 
+ static const char *get_pam_auth_error(int pam_status) {
+@@ -110,7 +129,7 @@
+ 	/* This code does not run as root */
+ 	swaylock_log(LOG_DEBUG, "Prepared to authorize user %s", username);
+ 
+-	int pam_status = PAM_SUCCESS;
++	int pam_status = PAM_ABORT;
+ 	while (1) {
+ 		ssize_t size = read_comm_request(&pw_buf);
+ 		if (size < 0) {
+@@ -120,7 +139,7 @@
+ 		}
+ 
+ 		state.password = pw_buf;
+-		int pam_status = pam_authenticate(auth_handle, 0);
++		pam_status = pam_authenticate(auth_handle, 0);
+ 		prompt_send(PROMPT_NONE);
+ 		password_buffer_destroy(pw_buf, size);
+ 		pw_buf = NULL;
+@@ -143,7 +162,9 @@
+ 		}
+ 	}
+ 
+-	pam_setcred(auth_handle, PAM_REFRESH_CRED);
++	if (pam_status == PAM_SUCCESS) {
++		pam_setcred(auth_handle, PAM_REFRESH_CRED);
++	}
+ 
+ 	if (pam_end(auth_handle, pam_status) != PAM_SUCCESS) {
+ 		swaylock_log(LOG_ERROR, "pam_end failed");
+--- a/main.c
++++ b/main.c
+@@ -4,7 +4,7 @@
+ #include <fcntl.h>
+ #include <getopt.h>
+ #include <poll.h>
+-#include <signal.h>
++#include <sys/prctl.h>
+ #include <stdbool.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -303,12 +303,6 @@
+ 	.global_remove = handle_global_remove,
+ };
+ 
+-static int sigusr_fds[2] = {-1, -1};
+-
+-void do_sigusr(int sig) {
+-	(void)write(sigusr_fds[1], "1", 1);
+-}
+-
+ static cairo_surface_t *select_image(struct swaylock_state *state,
+ 		struct swaylock_surface *surface) {
+ 	struct swaylock_image *image;
+@@ -321,23 +315,6 @@
+ 		}
+ 	}
+ 	return default_image;
+-}
+-
+-static char *join_args(char **argv, int argc) {
+-	assert(argc > 0);
+-	int len = 0, i;
+-	for (i = 0; i < argc; ++i) {
+-		len += strlen(argv[i]) + 1;
+-	}
+-	char *res = malloc(len);
+-	len = 0;
+-	for (i = 0; i < argc; ++i) {
+-		strcpy(res + len, argv[i]);
+-		len += strlen(argv[i]);
+-		res[len++] = ' ';
+-	}
+-	res[len - 1] = '\0';
+-	return res;
+ }
+ 
+ static void load_image(char *arg, struct swaylock_state *state) {
+@@ -373,23 +350,7 @@
+ 		}
+ 	}
+ 
+-	// The shell will not expand ~ to the value of $HOME when an output name is
+-	// given. Also, any image paths given in the config file need to have shell
+-	// expansions performed
+-	wordexp_t p;
+-	while (strstr(image->path, "  ")) {
+-		image->path = realloc(image->path, strlen(image->path) + 2);
+-		char *ptr = strstr(image->path, "  ") + 1;
+-		memmove(ptr + 1, ptr, strlen(ptr) + 1);
+-		*ptr = '\\';
+-	}
+-	if (wordexp(image->path, &p, 0) == 0) {
+-		free(image->path);
+-		image->path = join_args(p.we_wordv, p.we_wordc);
+-		wordfree(&p);
+-	}
+-
+-	// Load the actual image
++	// Aster passes literal filenames. Never interpret the image as shell input.
+ 	image->cairo_surface = load_background_image(image->path);
+ 	if (!image->cairo_surface) {
+ 		free(image);
+@@ -972,7 +933,11 @@
+ 	wordexp_t p;
+ 	char *path;
+ 	for (size_t i = 0; i < sizeof(config_paths) / sizeof(char *); ++i) {
+-		if (wordexp(config_paths[i], &p, 0) == 0) {
++		if (wordexp(config_paths[i], &p, WRDE_NOCMD) == 0) {
++			if (!p.we_wordc) {
++				wordfree(&p);
++				continue;
++			}
+ 			path = strdup(p.we_wordv[0]);
+ 			wordfree(&p);
+ 			if (file_exists(path)) {
+@@ -1030,6 +995,12 @@
+ }
+ 
+ static struct swaylock_state state;
++static bool authenticated;
++
++// Ending a display loop is not evidence of a successful authentication.
++static bool may_unlock(void) {
++	return state.locked && authenticated;
++}
+ 
+ static void display_in(int fd, short mask, void *data) {
+ 	if (wl_display_dispatch(state.display) == -1) {
+@@ -1044,7 +1015,8 @@
+ 			exit(EXIT_FAILURE);
+ 		}
+ 		if (auth_success) {
+-			// Authentication succeeded
++			// Only a successful reply from the private PAM child authorizes unlock.
++			authenticated = true;
+ 			state.run_display = false;
+ 		} else {
+ 			state.auth_state = AUTH_STATE_INVALID;
+@@ -1056,10 +1028,6 @@
+ 		swaylock_log(LOG_ERROR,	"Password checking subprocess crashed; exiting.");
+ 		exit(EXIT_FAILURE);
+ 	}
+-}
+-
+-static void term_in(int fd, short mask, void *data) {
+-	state.run_display = false;
+ }
+ 
+ // Check for --debug 'early' we also apply the correct loglevel
+@@ -1090,6 +1058,11 @@
+ 
+ int main(int argc, char **argv) {
+ 	log_init(argc, argv);
++	// Both this process and its PAM child will hold sensitive input.
++	if (prctl(PR_SET_DUMPABLE, 0L, 0L, 0L, 0L) != 0) {
++		swaylock_log_errno(LOG_ERROR, "Could not disable core dumps");
++		return EXIT_FAILURE;
++	}
+ 	initialize_pw_backend(argc, argv);
+ 	srand(time(NULL));
+ 
+@@ -1154,21 +1127,12 @@
+ 	}
+ 
+ 	state.password.len = 0;
+-	state.password.buffer_len = 1024;
++	state.password.buffer_len = PASSWORD_BUFFER_SIZE;
+ 	state.password.buffer = password_buffer_create(state.password.buffer_len);
+ 	if (!state.password.buffer) {
+ 		return EXIT_FAILURE;
+ 	}
+ 	state.password.buffer[0] = 0;
+-
+-	if (pipe(sigusr_fds) != 0) {
+-		swaylock_log(LOG_ERROR, "Failed to pipe");
+-		return EXIT_FAILURE;
+-	}
+-	if (fcntl(sigusr_fds[1], F_SETFL, O_NONBLOCK) == -1) {
+-		swaylock_log(LOG_ERROR, "Failed to make pipe end nonblocking");
+-		return EXIT_FAILURE;
+-	}
+ 
+ 	wl_list_init(&state.surfaces);
+ 	state.xkb.context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+@@ -1251,14 +1215,6 @@
+ 	loop_add_fd(state.eventloop, get_comm_reply_fd(), POLLIN, comm_in, NULL);
+ 	indicator_watch_prompts(&state);
+ 
+-	loop_add_fd(state.eventloop, sigusr_fds[0], POLLIN, term_in, NULL);
+-
+-	struct sigaction sa;
+-	sa.sa_handler = do_sigusr;
+-	sigemptyset(&sa.sa_mask);
+-	sa.sa_flags = SA_RESTART;
+-	sigaction(SIGUSR1, &sa, NULL);
+-
+ 	state.run_display = true;
+ 	while (state.run_display) {
+ 		errno = 0;
+@@ -1269,8 +1225,16 @@
+ 		indicator_after_poll(&state);
+ 	}
+ 
++	if (!may_unlock()) {
++		password_buffer_destroy(state.password.buffer, state.password.buffer_len);
++		return EXIT_FAILURE;
++	}
+ 	ext_session_lock_v1_unlock_and_destroy(state.ext_session_lock_v1);
+-	wl_display_roundtrip(state.display);
++	int done = wl_display_roundtrip(state.display);
++	password_buffer_destroy(state.password.buffer, state.password.buffer_len);
++	if (done < 0) {
++		return EXIT_FAILURE;
++	}
+ 
+ 	free(state.args.font);
+ 	cairo_destroy(state.test_cairo);
