@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Lumen Downloads",
+  "version": "1.0.0",
+  "description": "Pause, resume, cancel and locate browser downloads in Aster’s Lumen Transfer Manager.",
+  "permissions": [
+    "downloads",
+    "nativeMessaging"
+  ],
+  "incognito": "not_allowed",
+  "action": {
+    "default_title": "Connect Lumen Downloads"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "lumen-downloads@asterdesktop.org",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "background": {
+    "scripts": [
+      "connector.js"
+    ]
+  }
+}
