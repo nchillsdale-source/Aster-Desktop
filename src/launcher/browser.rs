@@ -122,6 +122,11 @@ pub(super) fn build(
     // Let the search field absorb the difference between translated
     // button labels instead of widening Start past its grid.
     entry.set_width_chars(12);
+    if !quick {
+        // Leave enough room for the search hint on a normal display. The
+        // toolbar can still contract with a narrow window or larger labels.
+        entry.set_max_width_chars(18);
+    }
     entry.set_icon_from_icon_name(EntryIconPosition::Primary, Some("edit-find-symbolic"));
     entry.set_placeholder_text(Some(tr("Search applications")));
     entry.set_max_length(256);
@@ -183,6 +188,31 @@ pub(super) fn build(
         let customize = icon_button("preferences-system-symbolic", tr("Customize Start Menu"));
         customize.connect_clicked(move |_| show());
         search.add(&customize);
+        if let Some(open) = launcher
+            .open_power
+            .borrow()
+            .clone()
+            .filter(|_| !prefs.hide_power)
+        {
+            let button = gtk::Button::with_label(tr("Power"));
+            button.set_widget_name("start-power");
+            button.style_context().add_class("secondary");
+            button.set_height_request(44);
+            let glyph = icon("aster-power", 16);
+            glyph.set_margin_end(4);
+            button.set_image(Some(&glyph));
+            button.set_always_show_image(true);
+            let help = tr("Lock, suspend, sign out, restart or shut down");
+            button.set_tooltip_text(Some(help));
+            if let Some(info) = button.accessible() {
+                info.set_name(tr("Power"));
+                info.set_description(help);
+            }
+            button.connect_clicked(clone!(@weak prefs.workspace as _current => move |button| {
+                if button.is_mapped() { open(); }
+            }));
+            search.add(&button);
+        }
     }
 
     let browser = Rc::new_cyclic(|weak: &std::rc::Weak<Browser>| Browser {
