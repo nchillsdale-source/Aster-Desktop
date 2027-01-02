@@ -1,6 +1,7 @@
 //! Read-only taskbar previews are separate from an explicit screenshot or
 //! recording. A lock, a permission change or opening Print revokes both a
 //! visible strip and any still-pending hover delay.
+pub(crate) mod cards;
 use super::{
     live::{Feed, View},
     Hub, HUB,
@@ -20,10 +21,18 @@ use std::{
 pub(super) struct State {
     epoch: Cell<u64>,
     visible: RefCell<Weak<Strip>>,
+    cards: RefCell<Weak<cards::Cards>>,
 }
 
 impl State {
     pub fn revoke(&self) {
+        self.stop_hover();
+        if let Some(cards) = self.cards.take().upgrade() {
+            cards.revoke();
+        }
+    }
+
+    fn stop_hover(&self) {
         self.epoch.set(self.epoch.get().wrapping_add(1));
         if let Some(strip) = self.visible.take().upgrade() {
             strip.feeds.borrow_mut().clear();
@@ -43,6 +52,10 @@ fn allowed(hub: &Hub) -> Option<u64> {
 
 pub(crate) fn ticket() -> Option<u64> {
     HUB.with(|hub| allowed(hub))
+}
+
+pub(crate) fn stop_hover() {
+    HUB.with(|hub| hub.previews.stop_hover());
 }
 
 pub(crate) fn stop() {
@@ -162,7 +175,13 @@ pub(crate) fn build(ticket: u64, windows: &Windows, ids: &[u32], width: i32) -> 
 }
 
 fn create(hub: &Hub, ticket: u64, windows: &Windows, ids: &[u32], width: i32) -> Option<Rc<Strip>> {
-    if ids.is_empty() || width < 200 || allowed(hub) != Some(ticket) {
+    // Revealing an auto-hidden panel can leave a task underneath the
+    // pointer. A delayed hover must never interrupt keyboard switching.
+    if ids.is_empty()
+        || width < 200
+        || allowed(hub) != Some(ticket)
+        || hub.previews.cards.borrow().upgrade().is_some()
+    {
         return None;
     }
     // Keep the number of full-size compositor buffers bounded, regardless
@@ -177,7 +196,7 @@ fn create(hub: &Hub, ticket: u64, windows: &Windows, ids: &[u32], width: i32) ->
     if group.is_empty() {
         return None;
     }
-    hub.previews.revoke();
+    hub.previews.stop_hover();
     let mut strip = Strip {
         root: ui::hbox(10),
         feeds: RefCell::default(),
