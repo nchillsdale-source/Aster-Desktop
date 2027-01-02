@@ -1,22 +1,41 @@
-//! GIO copies single files with progress and cancellation. A folder needs
+//! Bounded chunks support pausing and cancellation. A folder needs
 //! an explicit walk. Build every top-level result privately beside its
 //! destination and publish it in one no-replacement rename. A cancelled
 //! copy therefore never exposes a half-written item at the requested name.
 
-use super::engine::{checkpoint, failed, rename_exclusive, Error, Result, Stamp};
+use super::engine::{failed, rename_exclusive, Error, Result, Stamp};
 use super::manifest::{self, Manifest};
+use super::transfers::{
+    flow::{self, Progress},
+    journal::Lease,
+};
 use gio::prelude::*;
 use std::{
     cell::Cell,
     collections::HashSet,
     fs, io,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    },
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
+#[cfg(test)]
+use std::sync::atomic::AtomicU64;
+
 pub(super) struct Stage {
+    checkpoint: Option<Lease>,
+    interrupted: bool,
+    cleanup_pending: Option<Arc<AtomicBool>>,
+    created: Vec<(PathBuf, (u64, u64))>,
+    tracked_bytes: usize,
     base: PathBuf,
+    root: fs::File,
     identity: Stamp,
     // The depth-first walk finishes the root last. Retain its exact ctime
     // until publication, since rename will change that timestamp itself.
@@ -24,7 +43,7 @@ pub(super) struct Stage {
     published: Cell<bool>,
     readonly: Vec<(PathBuf, Stamp)>,
     // Only a cross-device move needs a second pass over its sources.
-    // Ordinary copies retain one cursor per directory depth.
+    // Ordinary copies keep only their bounded rollback identities.
     inventory: Option<Manifest>,
 }
 
@@ -49,19 +68,36 @@ fn inside_stage(error: impl Into<Error>, input: &Path) -> Error {
     }
 }
 
+// Some removable filesystems ignore the mode requested by create_new.
+// Refuse wider group/other access before the first byte or recovery lease.
+fn check_initial_access(source: u32, created: u32) -> Result<()> {
+    if created & 0o077 & !source != 0 {
+        return Err(failed("The destination cannot preserve file permissions."));
+    }
+    Ok(())
+}
+
 impl Stage {
     fn reserve(parent: &Path, moving: bool) -> Result<Self> {
-        static SERIAL: AtomicU64 = AtomicU64::new(0);
         for _ in 0..64 {
-            let id = SERIAL.fetch_add(1, Ordering::Relaxed);
-            let base = parent.join(format!(".lumen-{}-{id}", std::process::id()));
+            let base = parent.join(format!(".lumen-{}", glib::uuid_string_random()));
             // Exclusive mkdir will never reuse a pre-existing file, symlink
             // or directory, even if another process predicts this name.
             match fs::DirBuilder::new().mode(0o700).create(&base) {
                 Ok(()) => {
-                    let identity = Stamp::new(&fs::symlink_metadata(&base)?);
+                    let root = fs::File::options()
+                        .read(true)
+                        .custom_flags(libc::O_DIRECTORY | libc::O_PATH | libc::O_NOFOLLOW)
+                        .open(&base)?;
+                    let identity = Stamp::new(&root.metadata()?);
                     return Ok(Self {
                         base,
+                        checkpoint: None,
+                        interrupted: false,
+                        cleanup_pending: None,
+                        created: Vec::new(),
+                        tracked_bytes: 0,
+                        root,
                         identity,
                         completed: None,
                         published: Cell::new(false),
@@ -76,6 +112,32 @@ impl Stage {
         Err(failed("Could not reserve a private copy folder."))
     }
 
+    // Track from creation, including a partial regular file before its
+    // first pause. Never recursively remove an unknown file on rollback.
+    // Bound this independently of a move's verification manifest. Larger
+    // copies can still succeed. If interrupted, leave untracked files alone.
+    fn created(&mut self, path: &Path, meta: &fs::Metadata) {
+        let cost = path.as_os_str().len() + size_of::<(PathBuf, (u64, u64))>();
+        self.tracked_bytes = self.tracked_bytes.saturating_add(cost);
+        if self.tracked_bytes <= 24 * 1024 * 1024 {
+            self.created.push((path.to_owned(), Stamp::new(meta).id));
+        }
+    }
+
+    fn incomplete(&self) {
+        if let Some(pending) = &self.cleanup_pending {
+            pending.store(true, Ordering::Relaxed);
+        }
+    }
+
+    // Use the open staging folder, even for children with relative links.
+    // All writes keep the same root while the logical name is rechecked
+    // separately before publication and removal.
+    fn item(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}/item", self.root.as_raw_fd()))
+    }
+
+    #[cfg(test)]
     pub fn copy(
         source: &Path,
         parent: &Path,
@@ -83,7 +145,29 @@ impl Stage {
         cancel: &gio::Cancellable,
         bytes: &AtomicU64,
     ) -> Result<Self> {
+        Self::transfer(
+            source,
+            parent,
+            moving,
+            None,
+            &Progress {
+                token: cancel,
+                bytes,
+                flow: None,
+            },
+        )
+    }
+
+    pub fn transfer(
+        source: &Path,
+        parent: &Path,
+        moving: bool,
+        target: Option<&Path>,
+        progress: &Progress<'_>,
+    ) -> Result<Self> {
+        let cancel = progress.token;
         let mut stage = Self::reserve(parent, moving)?;
+        stage.cleanup_pending = progress.flow.map(|flow| flow.cleanup_pending.clone());
         let root = fs::symlink_metadata(source)?;
         let boundary = root
             .is_dir()
@@ -93,12 +177,12 @@ impl Stage {
             HashSet::from([stage.identity.id, Stamp::new(&fs::metadata(parent)?).id]);
         let mut folders: Vec<Folder> = Vec::new();
         let mut completed = None;
-        let mut next = Some((source.to_owned(), stage.base.join("item")));
+        let mut next = Some((source.to_owned(), stage.item()));
         // Iterate depth-first. Never follow links or traverse mounted
         // subtrees. A bind mount can point back into our own staging area
         // while reporting the same device, so track ancestor inodes too.
         while let Some((input, output)) = next.take() {
-            checkpoint(cancel)?;
+            progress.checkpoint()?;
             let meta = fs::symlink_metadata(&input)?;
             let stamp = Stamp::new(&meta);
             if ancestors.contains(&stamp.id)
@@ -114,6 +198,7 @@ impl Stage {
                     .mode(0o700)
                     .create(&output)
                     .map_err(|error| inside_stage(error, &input))?;
+                stage.created(&output, &fs::symlink_metadata(&output)?);
                 ancestors.insert(stamp.id);
                 folders.push(Folder {
                     children: fs::read_dir(&input)?,
@@ -126,6 +211,7 @@ impl Stage {
                 // Preserve raw link text, including non-UTF-8 targets.
                 std::os::unix::fs::symlink(fs::read_link(&input)?, &output)
                     .map_err(|error| inside_stage(error, &input))?;
+                stage.created(&output, &fs::symlink_metadata(&output)?);
                 completed = Some(manifest::finish(
                     &input,
                     &output,
@@ -134,20 +220,38 @@ impl Stage {
                     cancel,
                 )?);
             } else if meta.is_file() {
-                let offset = bytes.load(Ordering::Relaxed);
-                gio::File::for_path(&input)
-                    .copy(
-                        &gio::File::for_path(&output),
-                        gio::FileCopyFlags::NOFOLLOW_SYMLINKS,
-                        Some(cancel),
-                        Some(&mut |done, _| {
-                            bytes.store(
-                                offset.saturating_add(done.max(0) as u64),
-                                Ordering::Relaxed,
-                            );
-                        }),
-                    )
-                    .map_err(|error| inside_stage(error, &input))?;
+                let mut from = flow::source_file(&input, stamp)?;
+                let mut copy =
+                    flow::create(&output).map_err(|error| inside_stage(error, &input))?;
+                let initial = copy.metadata()?;
+                stage.created(&output, &initial);
+                check_initial_access(meta.permissions().mode(), initial.permissions().mode())?;
+                // Only a whole, regular top-level file is eligible for a
+                // restart. Never adopt or reconstruct an unfinished tree.
+                if input == source && meta.len() >= flow::MIB {
+                    if let (Some(flow), Some(target)) =
+                        (progress.flow.filter(|f| f.recovery), target)
+                    {
+                        stage.checkpoint =
+                            Lease::begin(source, target, &stage.base, &copy, stamp, meta.len())
+                                .ok();
+                        if stage.checkpoint.is_none() {
+                            flow.unrecorded.store(true, Ordering::Relaxed);
+                        }
+                    }
+                }
+                let written = match progress.copy(&mut from, &mut copy, meta.len(), 0) {
+                    Ok(written) => written,
+                    Err(e) => {
+                        stage.interrupted = stage.checkpoint.is_some()
+                            && (!cancel.is_cancelled()
+                                || progress
+                                    .flow
+                                    .is_some_and(|f| f.disconnected.load(Ordering::Relaxed)));
+                        return Err(e);
+                    }
+                };
+                flow::attributes(&input, &output, stamp, &copy, written, cancel)?;
                 completed = Some(manifest::finish(
                     &input,
                     &output,
@@ -161,7 +265,7 @@ impl Stage {
             }
 
             while let Some(folder) = folders.last_mut() {
-                checkpoint(cancel)?;
+                progress.checkpoint()?;
                 if let Some(entry) = folder.children.next() {
                     let entry = entry?;
                     next = Some((entry.path(), folder.target.join(entry.file_name())));
@@ -192,7 +296,7 @@ impl Stage {
         if !self.identity.same_directory(&self.base) {
             return Err(failed("The private copy folder changed."));
         }
-        let item = self.base.join("item");
+        let item = self.item();
         let published = Stamp::new(&fs::symlink_metadata(&item)?);
         if self.completed != Some(published) {
             return Err(failed("The private copy changed before publication."));
@@ -208,6 +312,7 @@ impl Stage {
             .filter(|after| after.id == published.id))
     }
 
+    #[cfg(test)]
     pub fn verify_move(
         &self,
         source: &Path,
@@ -218,7 +323,16 @@ impl Stage {
         self.inventory
             .as_ref()
             .ok_or("The original was kept.")?
-            .verify(source, target, published, cancel)
+            .verify(
+                source,
+                target,
+                published,
+                &Progress {
+                    token: cancel,
+                    bytes: &AtomicU64::default(),
+                    flow: None,
+                },
+            )
     }
 
     /// A source-side failure after publication must keep the new copy
@@ -228,32 +342,42 @@ impl Stage {
         source: &Path,
         target: &Path,
         published: Option<Stamp>,
-        cancel: &gio::Cancellable,
+        progress: &Progress<'_>,
     ) -> std::result::Result<(), String> {
-        self.verify_move(source, target, published, cancel)?;
+        let inventory = self.inventory.as_ref().ok_or("The original was kept.")?;
+        let _permit =
+            progress.verify_retirement(|| inventory.verify(source, target, published, progress))?;
         gio::File::for_path(source)
-            .trash(Some(cancel))
+            .trash(Some(progress.token))
             .map_err(|_| "Could not move the original to Trash. Both copies were kept.".into())
     }
 }
 
 impl Drop for Stage {
     fn drop(&mut self) {
+        if self.interrupted {
+            return;
+        }
+        if let Some(lease) = self.checkpoint.take() {
+            let _ = lease.remove();
+        }
         // Only our private directory may be removed. If it was exchanged
         // for another folder or a symlink, leave it alone.
         if !self.identity.same_directory(&self.base) {
+            self.incomplete();
             return;
         }
         if self.published.get() {
-            let _ = fs::remove_dir(&self.base);
+            if fs::remove_dir(&self.base).is_err() {
+                self.incomplete();
+            }
             return;
         }
         // A replacement at the top-level staged path is no longer ours to
         // remove. Leave the private folder in place for manual recovery.
         if let Some(completed) = self.completed {
-            if fs::symlink_metadata(self.base.join("item"))
-                .is_ok_and(|meta| completed.id != Stamp::new(&meta).id)
-            {
+            if fs::symlink_metadata(self.item()).is_ok_and(|meta| completed != Stamp::new(&meta)) {
+                self.incomplete();
                 return;
             }
         }
@@ -274,13 +398,36 @@ impl Drop for Stage {
                 }
             }
         }
-        let _ = fs::remove_dir_all(&self.base);
+        for (path, id) in self.created.iter().rev() {
+            let Ok(meta) = fs::symlink_metadata(path) else {
+                continue;
+            };
+            if Stamp::new(&meta).id != *id {
+                continue;
+            }
+            if meta.is_dir() {
+                let _ = fs::remove_dir(path);
+            } else {
+                let _ = fs::remove_file(path);
+            }
+        }
+        if !self.identity.same_directory(&self.base) || fs::remove_dir(&self.base).is_err() {
+            self.incomplete();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mount_cannot_expose_private_payload_before_chmod() {
+        assert!(check_initial_access(0o600, 0o644).is_err());
+        assert!(check_initial_access(0o640, 0o660).is_err());
+        assert!(check_initial_access(0o400, 0o600).is_ok());
+        assert!(check_initial_access(0o644, 0o644).is_ok());
+    }
 
     #[test]
     fn private_collisions_never_ask_to_renumber_the_outer_folder() {
@@ -315,6 +462,13 @@ mod tests {
         }
         assert!(!target.exists());
         assert_eq!(fs::read(&source).unwrap(), b"original");
+        let private = stage.base.join("item");
+        drop(stage);
+        assert_eq!(
+            fs::read(private).unwrap(),
+            b"modified",
+            "preserve an intervening edit"
+        );
     }
 
     #[test]
@@ -338,5 +492,51 @@ mod tests {
         drop(stage);
         assert_eq!(fs::read(&private).unwrap(), b"replacement");
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn partial_cleanup_removes_only_recorded_files_with_the_same_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let mut stage = Stage::reserve(root.path(), false).unwrap();
+        let base = stage.base.clone();
+        let partial = flow::create(&stage.item()).unwrap();
+        stage.created(&stage.item(), &partial.metadata().unwrap());
+        fs::rename(stage.item(), base.join("moved")).unwrap();
+        fs::write(stage.item(), b"replacement").unwrap();
+        fs::write(base.join("extra"), b"unrelated").unwrap();
+        drop(stage);
+        assert_eq!(fs::read(base.join("item")).unwrap(), b"replacement");
+        assert_eq!(fs::read(base.join("extra")).unwrap(), b"unrelated");
+        assert!(base.join("moved").exists());
+
+        let mut stage = Stage::reserve(root.path(), false).unwrap();
+        let base = stage.base.clone();
+        fs::create_dir(stage.item()).unwrap();
+        stage.created(&stage.item(), &fs::metadata(stage.item()).unwrap());
+        let child = stage.item().join("owned");
+        let file = flow::create(&child).unwrap();
+        stage.created(&child, &file.metadata().unwrap());
+        fs::write(stage.item().join("extra"), b"unrelated").unwrap();
+        drop(stage);
+        assert!(!base.join("item/owned").exists());
+        assert_eq!(fs::read(base.join("item/extra")).unwrap(), b"unrelated");
+    }
+
+    #[test]
+    fn a_replaced_stage_cannot_redirect_the_copy_or_be_cleaned_up() {
+        let fixture = tempfile::tempdir().unwrap();
+        let folder = fixture.path();
+        let stage = Stage::reserve(folder, false).unwrap();
+        let moved = folder.join("moved");
+        let replacement = stage.base.clone();
+        fs::rename(&replacement, &moved).unwrap();
+        fs::create_dir(&replacement).unwrap();
+        fs::write(replacement.join("item"), b"unrelated").unwrap();
+        fs::write(stage.item(), b"copy").unwrap();
+        assert!(stage.publish(&folder.join("published")).is_err());
+        drop(stage);
+        assert_eq!(fs::read(replacement.join("item")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(moved.join("item")).unwrap(), b"copy");
+        assert!(!folder.join("published").exists());
     }
 }
