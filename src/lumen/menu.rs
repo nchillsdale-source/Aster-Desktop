@@ -157,7 +157,7 @@ impl Browser {
     }
 }
 
-/// Use native buttons and the native thumbnail check box. Headings,
+/// Use native buttons and check boxes. Headings,
 /// separators and disabled actions have no stops in keyboard navigation.
 fn bind_navigation(body: &gtk::Box, frame: &gtk::ScrolledWindow) {
     // Intercept before GtkScrolledWindow's default Home/End/Page bindings
