@@ -1,6 +1,11 @@
 //! Window arrangement and custom region controls.
 pub(super) fn tr(text: &str) -> &str {
     match text {
+        "The workspace changed. Open Snap Zones again." => "Cambió el espacio de trabajo. Abre de nuevo Zonas de ajuste.",
+        "Profile & Workspace" => "Perfil y espacio",
+        "Using Home’s zones. Editing or cycling layouts saves a copy for this workspace." => "Se usan las zonas de Home. Al editar o cambiar la distribución, se guarda una copia en este espacio.",
+        "Changes to these zones apply only to this workspace." => "Los cambios en estas zonas solo afectan a este espacio.",
+        "Move Window in Overview" => "Mover ventana en la vista general",
         "Snap Zones" => "Zonas de ajuste",
         "Window Tools" => "Herramientas de ventanas",
         "Open Snap Zones" => "Abrir zonas de ajuste",
