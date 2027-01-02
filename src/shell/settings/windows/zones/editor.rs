@@ -1,6 +1,6 @@
 //! A drag is a draft only. Every operation has a keyboard equivalent
 //! through the region picker and labelled numeric fields.
-use super::super::{action, entry};
+use super::super::{action, entry, workspace_label};
 use super::*;
 use crate::ui::{self, preferences as pref};
 use gtk::{gdk, prelude::*};
@@ -45,6 +45,8 @@ impl Drag {
 }
 
 pub(super) struct Editor {
+    pub(super) scope: Scope,
+    source: gtk::Label,
     prefs: RefCell<Profiles>,
     draft: RefCell<Vec<Region>>,
     current: Cell<usize>,
@@ -96,7 +98,21 @@ impl Editor {
         self.delete.set_label(tr("Delete Layout"));
     }
 
-    pub(super) fn open(&self, prefs: Profiles) {
+    fn reload(&self) {
+        let (prefs, inherited) = Profiles::read(self.scope.project);
+        self.open(prefs, inherited);
+    }
+
+    fn show_source(&self, inherited: bool) {
+        self.source.set_text(tr(if inherited {
+            "Using Home’s zones. Editing or cycling layouts saves a copy for this workspace."
+        } else {
+            "Changes to these zones apply only to this workspace."
+        }));
+    }
+
+    pub(super) fn open(&self, prefs: Profiles, inherited: bool) {
+        self.show_source(inherited);
         self.busy.set(true);
         self.disarm();
         self.drag.set(None);
@@ -179,7 +195,7 @@ impl Editor {
     }
 
     fn persist(&self, next: Profiles) {
-        if let Err(msg) = next.persist() {
+        if let Err(msg) = next.persist(&self.scope) {
             self.message(msg);
             self.busy.set(true);
             self.enabled.set_active(self.prefs.borrow().enabled);
@@ -188,7 +204,7 @@ impl Editor {
             self.busy.set(false);
             return;
         }
-        self.open(next);
+        self.open(next, false);
         self.message("Layout saved.");
     }
 
@@ -335,12 +351,15 @@ impl Editor {
                 if e.busy.get() {return}
                 let mut next = e.prefs.borrow().clone();
                 next.enabled = c.is_active();
-                if let Err(msg) = next.persist() {
+                if let Err(msg) = next.persist(&e.scope) {
                     e.busy.set(true);
                     c.set_active(!next.enabled);
                     e.busy.set(false);
                     e.message(msg);
-                } else { e.prefs.replace(next); }
+                } else {
+                    e.prefs.replace(next);
+                    e.show_source(false);
+                }
             }));
         self.layout
             .connect_changed(glib::clone!(@weak self as e => move |layout| {
@@ -383,8 +402,7 @@ impl Editor {
             }));
         self.reset
             .connect_clicked(glib::clone!(@weak self as e => move |_| {
-                let p=e.prefs.borrow().clone();
-                e.open(p);
+                e.reload();
                 e.layout.grab_focus();
                 e.message("");
             }));
@@ -455,14 +473,23 @@ impl Editor {
     }
 }
 
-pub(in crate::shell::settings) fn panel() -> gtk::Widget {
+pub(in crate::shell::settings) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     let page = ui::vbox(12);
     let (enabled,_)=crate::shell::settings::toggle("zones-enabled", "Use Custom Snap Zones",
         "Hold Shift while dragging a window. Super+Alt+1 through 9 moves it to a zone. Super+Alt+Z switches layouts.");
     let controls = pref::group("");
+    let scope = Scope::new(shell);
+    controls.add(&workspace_label(shell));
+    let source = ui::paragraph("", "pref-help");
+    source.set_widget_name("zones-source");
+    if scope.project != 0 {
+        controls.add(&source);
+    }
     controls.add(&enabled);
     let field_labels = ["Left (%)", "Top (%)", "Width (%)", "Height (%)"];
     let e = Rc::new(Editor {
+        scope,
+        source,
         prefs: RefCell::default(),
         draft: RefCell::default(),
         current: Cell::new(0),
@@ -478,8 +505,6 @@ pub(in crate::shell::settings) fn panel() -> gtk::Widget {
                 if i < 2 { 95. } else { 100. },
                 1.,
             );
-            f.style_context().add_class("window-number");
-            f.style_context().add_class("field");
             f.set_digits(2);
             f.set_numeric(true);
             f.set_width_chars(6);
@@ -546,12 +571,12 @@ pub(in crate::shell::settings) fn panel() -> gtk::Widget {
     }
     card.add(&e.status);
     page.add(&card);
-    e.open(Profiles::load());
+    e.reload();
     e.bind();
     EDITOR.with_borrow_mut(|active| *active = Rc::downgrade(&e));
     page.connect_map(move |_| {
-        if !e.editing() {
-            e.open(Profiles::load());
+        if e.scope.current() && !e.editing() {
+            e.reload();
         }
     });
     page.upcast()
