@@ -19,7 +19,7 @@ const LIMIT: usize = 12;
 const FILE: &str = "project-apps";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 struct LaunchSet {
     apps: Vec<Shortcut>,
     // Bound to the exact app, folder and desktop-entry details reviewed.
@@ -28,6 +28,7 @@ struct LaunchSet {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct Shortcut {
     desktop_id: String,
     #[serde(default)]
@@ -35,10 +36,17 @@ struct Shortcut {
 }
 
 impl LaunchSet {
-    fn load(project: &Project) -> Self {
-        let mut saved = config::load_for::<Self>(project.id, FILE);
-        saved.clean(project.root.is_some());
-        saved
+    fn load(project: &Project) -> Option<Self> {
+        // Reopening is a persistent grant. Never arm a truncated list or
+        // silently recover a malformed file into a writable empty list.
+        let saved = config::private_profile::<Self>(project.id, FILE, 256 * 1024).ok()?;
+        let mut checked = saved.clone();
+        checked.clean(project.root.is_some());
+        (checked == saved
+            && saved.reopen.as_ref().is_none_or(|digest| {
+                digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+            }))
+        .then_some(saved)
     }
 
     fn clean(&mut self, has_folder: bool) {
@@ -49,10 +57,7 @@ impl LaunchSet {
             }
             entry.folder &= has_folder;
             let id = &entry.desktop_id;
-            id.ends_with(".desktop")
-                && !id.contains('/')
-                && !id.contains(char::is_control)
-                && seen.insert(id.clone())
+            App::valid_id(id) && seen.insert(id.clone())
         });
     }
 }
@@ -125,7 +130,7 @@ impl Shell {
         let view = Rc::new(Apps {
             shell: Rc::downgrade(self),
             revision: self.workspace_revision.get(),
-            set: RefCell::new(LaunchSet::load(&project)),
+            set: RefCell::default(),
             shown: RefCell::default(),
             project,
             count,
@@ -154,7 +159,7 @@ impl Shell {
         // The parent page is the sole strong owner. Buttons removed by a
         // catalog refresh or a project switch cannot restart an old session.
         page.connect_map(move |_| {
-            view.populate();
+            view.reload();
             view.live();
         });
         page.upcast()
@@ -231,6 +236,27 @@ fn app_row(app: Option<&App>, id: &str) -> gtk::Box {
     row
 }
 
+/// Keep launch details in memory for the duration of a review only.
+/// Changing a launcher override or the program it invokes expires it.
+fn launcher_identity(info: &gio::AppInfo) -> Option<serde_json::Value> {
+    let info = info.downcast_ref::<gio::DesktopAppInfo>()?;
+    serde_json::to_value((
+        info.filename(),
+        info.display_name().to_string(),
+        info.commandline(),
+        info.boolean("DBusActivatable"),
+        info.boolean("Terminal"),
+        info.supports_files(),
+        info.supports_uris(),
+        info.string("Path").map(|s| s.to_string()),
+    ))
+    .ok()
+}
+
+fn matches_launcher(shown: &gio::AppInfo, current: &gio::AppInfo) -> bool {
+    launcher_identity(shown).is_some_and(|before| launcher_identity(current) == Some(before))
+}
+
 fn supports_folder(app: &App) -> bool {
     app.info.supports_files() || app.info.supports_uris()
 }
@@ -248,8 +274,34 @@ impl Apps {
         self.status.set_visible(!text.is_empty());
     }
 
+    fn reload(self: &Rc<Self>) {
+        let saved = LaunchSet::load(&self.project);
+        let readable = saved.is_some();
+        self.set.replace(saved.unwrap_or_default());
+        self.populate();
+        if !readable {
+            self.query.set_sensitive(false);
+            clear(&self.matches);
+            self.notice(tr("Project apps are paused. Check that project-apps.json is private and readable, then reopen Settings."));
+        }
+    }
+
+    fn unchanged(self: &Rc<Self>) -> bool {
+        let saved = LaunchSet::load(&self.project);
+        if saved.as_ref() == Some(&*self.set.borrow()) {
+            return true;
+        }
+        self.reload();
+        if saved.is_some() {
+            self.notice(tr(
+                "The app list changed. Review the updated list before launching.",
+            ));
+        }
+        false
+    }
+
     fn edit(self: &Rc<Self>, update: impl FnOnce(&mut LaunchSet)) {
-        if self.current().is_none() {
+        if self.current().is_none() || !self.unchanged() {
             return;
         }
         let mut next = self.set.borrow().clone();
@@ -441,6 +493,9 @@ impl Apps {
 
     fn launch(self: &Rc<Self>, single: Option<&str>) {
         let Some(shell) = self.current() else { return };
+        if shell.presenting() || !self.unchanged() {
+            return;
+        }
         // Check the whole batch before launching even the first app. An
         // unavailable app might have reappeared while this page was open.
         let pending: Vec<_> = self
@@ -454,12 +509,7 @@ impl Apps {
         let changed = pending.iter().any(|(item, current)| {
             match (self.shown.borrow().get(&item.desktop_id), current) {
                 (None, None) => false,
-                (Some(shown), Some(app)) => {
-                    shown.display_name() != app.info.display_name()
-                        || shown.commandline() != app.info.commandline()
-                        || shown.supports_files() != app.info.supports_files()
-                        || shown.supports_uris() != app.info.supports_uris()
-                }
+                (Some(shown), Some(app)) => !matches_launcher(shown, &app.info),
                 _ => true,
             }
         });
@@ -755,6 +805,8 @@ mod tests {
                 {"desktop_id":"editor.desktop","folder":true},
                 {"desktop_id":"../../fake.desktop"},
                 {"desktop_id":"\u{7}.desktop"},
+                {"desktop_id":"app\u{202e}.desktop"},
+                {"desktop_id":".desktop"},
                 {"desktop_id":"command"},
                 {"desktop_id":"files.desktop","folder":true}
             ]
