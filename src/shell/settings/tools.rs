@@ -48,6 +48,12 @@ pub(super) fn ai(shell: &Rc<Shell>) -> gtk::Widget {
         |s| s.troubleshoot(""),
     );
     page.add(&debug);
+    let evidence = preferences::group(tr("Troubleshoot with Assistant"));
+    evidence.add(&ui::paragraph(tr("Choose logs, hardware readings or a performance check. Review the text before asking a local model."), "pref-help"));
+    link(&evidence, shell, "Review Evidence", "open-evidence", |s| {
+        s.show(Page::Support(crate::support::Mode::Explain))
+    });
+    page.add(&evidence);
     let models = preferences::group(tr("Model Monitor"));
     models.add(&ui::paragraph(
         tr("Check loaded Ollama models, memory and recent response speed on this computer."),
