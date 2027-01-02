@@ -6,6 +6,14 @@
 use super::{Cache, Fit};
 use cairo::{Context, Error, Extend, Filter, Format, ImageSurface, Matrix, Operator};
 
+// A larger destination may need multiple redraws at the same animation
+// timestamp. Keep the sample with the existing bitmap, never a second frame.
+pub(super) struct Scratch {
+    image: ImageSurface,
+    time: f64,
+    fit: Fit,
+}
+
 fn clear(cr: &Context) -> Result<(), Error> {
     cr.set_source_rgb(12. / 255., 20. / 255., 37. / 255.);
     cr.paint()
@@ -98,14 +106,6 @@ impl Cache {
             return self.composite(cr, time, width, height, fit);
         };
 
-        let surface = match self
-            .buffer
-            .take()
-            .filter(|s| (s.width(), s.height()) == (sw, sh))
-        {
-            Some(surface) => surface,
-            None => ImageSurface::create(Format::ARgb32, sw, sh)?,
-        };
         // Contain has already been fitted into (x,y,w,h). Using Stretch for
         // the native bitmap fills it exactly without a second set of bars.
         let source_fit = if fit == Fit::Cover {
@@ -113,7 +113,21 @@ impl Cache {
         } else {
             Fit::Stretch
         };
-        self.composite(&Context::new(&surface)?, time, sw, sh, source_fit)?;
+        let previous = self
+            .buffer
+            .take()
+            .filter(|s| (s.image.width(), s.image.height()) == (sw, sh));
+        let surface = match previous {
+            Some(s) if s.time == time && s.fit == source_fit => s.image,
+            other => {
+                let image = match other {
+                    Some(s) => s.image,
+                    None => ImageSurface::create(Format::ARgb32, sw, sh)?,
+                };
+                self.composite(&Context::new(&image)?, time, sw, sh, source_fit)?;
+                image
+            }
+        };
         if fit == Fit::Contain {
             clear(cr)?;
             cr.rectangle(x, y, w, h);
@@ -129,7 +143,11 @@ impl Cache {
         source.set_extend(Extend::Pad);
         cr.set_operator(Operator::Source);
         cr.paint()?;
-        self.buffer.replace(Some(surface));
+        self.buffer.replace(Some(Scratch {
+            image: surface,
+            time,
+            fit: source_fit,
+        }));
         Ok(())
     }
 
@@ -313,12 +331,12 @@ mod tests {
         assert_eq!(frame(1919, 1139), 0xff000000);
         assert_eq!(frame(1919, 1140), 0xff0c1425);
         assert_eq!(frame(602, 600), 0xffffffff);
-        let original = cache.buffer.borrow().clone().unwrap();
+        let original = cache.buffer.borrow().as_ref().unwrap().image.clone();
         let frame = paint(&cache, 1., 1920, 1200, Fit::Stretch);
         assert_eq!(frame(1919, 1199), 0xff000000);
         assert_eq!(
             original.to_raw_none(),
-            cache.buffer.borrow().as_ref().unwrap().to_raw_none()
+            cache.buffer.borrow().as_ref().unwrap().image.to_raw_none()
         );
         // A GPU handover can release the intermediate immediately. Should
         // the context fail later, the same source pixels must still work.
@@ -328,9 +346,29 @@ mod tests {
         assert_eq!(restored(602, 600), 0xffffffff);
         assert_ne!(
             original.to_raw_none(),
-            cache.buffer.borrow().as_ref().unwrap().to_raw_none()
+            cache.buffer.borrow().as_ref().unwrap().image.to_raw_none()
         );
         drop(paint(&cache, 1., 960, 540, Fit::Cover));
         assert!(cache.buffer.borrow().is_none());
+    }
+
+    #[test]
+    fn scaled_frames_reuse_only_the_same_timestamp_and_geometry() {
+        let cache = cache();
+        let draw = |time, fit| paint(&cache, time, 1920, 1080, fit)(600, 540);
+        let first = draw(0., Fit::Cover);
+        let poses = cache.poses.borrow().clone();
+        assert_eq!(draw(0., Fit::Cover), first);
+        // A new composite must sample the motion tracks again, replacing
+        // this shared allocation. Repainting a paused frame must not.
+        assert!(std::rc::Rc::ptr_eq(&poses, &cache.poses.borrow()));
+        assert_ne!(draw(1., Fit::Cover), first);
+        assert!(!std::rc::Rc::ptr_eq(&poses, &cache.poses.borrow()));
+        let poses = cache.poses.borrow().clone();
+        draw(1., Fit::Stretch);
+        assert!(!std::rc::Rc::ptr_eq(&poses, &cache.poses.borrow()));
+        let poses = cache.poses.borrow().clone();
+        drop(paint(&cache, 1., 1920, 1440, Fit::Cover));
+        assert!(!std::rc::Rc::ptr_eq(&poses, &cache.poses.borrow()));
     }
 }
