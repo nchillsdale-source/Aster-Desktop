@@ -34,18 +34,7 @@ impl Capacity {
     }
 }
 
-// A path on the machine can still name a network share, GVfs bridge or
-// automounter. Never probe one just because it has a local-looking address.
-fn local(kind: &str, source: &Path, root: &Path) -> bool {
-    match kind {
-        "overlay" => root == Path::new("/"),
-        "fuseblk" => source.starts_with("/dev"),
-        "ext2" | "ext3" | "ext4" | "xfs" | "btrfs" | "bcachefs" | "zfs" | "f2fs" | "vfat"
-        | "msdos" | "exfat" | "ntfs" | "ntfs3" | "hfs" | "hfsplus" | "udf" | "iso9660"
-        | "squashfs" | "erofs" | "jfs" | "reiserfs" => true,
-        _ => false,
-    }
-}
+use super::mount::local;
 
 type Readings = HashMap<PathBuf, Option<Capacity>>;
 
