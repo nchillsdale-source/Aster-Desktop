@@ -20,6 +20,17 @@ fn cancelled_probe_stops_before_discovery_or_opening_a_client() {
 }
 
 #[test]
+fn client_probe_rejects_misleading_canonical_paths_before_opening_a_runner() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a\u{202e}b", "a\u{200b}b", "a\nb", "a\u{2066}b"] {
+        let file = dir.path().join(name);
+        fs::write(&file, "inert").unwrap();
+        let error = probe_at(Client::Codex, &file, &Cancellation::default()).unwrap_err();
+        assert!(error.contains("displayed safely"), "{name:?}");
+    }
+}
+
+#[test]
 fn client_selection_has_stable_unique_keys() {
     for (index, client) in Client::ALL.iter().enumerate() {
         assert_eq!(serde_json::to_value(client).unwrap(), client.key());
