@@ -113,7 +113,7 @@ impl Desk {
             // It is just an editable draft, even if the previous job failed.
             let reuse = self.action("Reuse Task", "secondary", move |d| d.reuse(id));
             let draft = self.draft.borrow();
-            if !draft.prompt.is_empty() || !draft.context.is_empty() {
+            if draft.occupied() {
                 reuse.set_sensitive(false);
                 reuse.set_tooltip_text(Some("Finish or clear the current draft first"));
             }
@@ -133,6 +133,9 @@ impl Desk {
                 return;
             };
             let mut draft = self.draft.borrow_mut();
+            if draft.occupied() {
+                return;
+            }
             draft.prompt.clone_from(&job.prompt);
             draft.role = job.role;
             draft.proposal = None;
