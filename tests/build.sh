@@ -39,7 +39,9 @@ printf '#!/usr/bin/bash\ntouch stale\n' > "$source_dir/target/release/aster-desk
 launch() {
     local result=$1 target=$2
     shift 2
-    printf previous > "$source_dir/dist/aster-desktop"
+    if [[ ! -L $source_dir/dist && ! -L $source_dir/dist/aster-desktop ]]; then
+        printf previous > "$source_dir/dist/aster-desktop"
+    fi
     env -i PATH="$work/bin:/usr/bin:/bin" HOME="$work/home" EXPECTED_TARGET="$target" \
         CODEX_API_KEY=example ANTHROPIC_API_KEY=example GEMINI_API_KEY=example \
         RESULT="$result" CARGO_BUILD_TARGET=wrong-linux-gnu "$@" "$source_dir/scripts/build"
@@ -68,4 +70,14 @@ for failure in compile-error load-error mismatch; do
         exit 1
     fi
 done
-echo 'PASS  6 isolated release build cases'
+# The release wrapper must leave a linked destination and its target alone.
+for dest in dist/aster-desktop dist; do
+    mv -- "$source_dir/$dest" "$work/original"
+    ln -s -- "$work/original" "$source_dir/$dest"
+    if launch ok "$default" >"$work/log" 2>&1; then exit 1; fi
+    grep -Fq 'Refusing a linked release destination.' "$work/log"
+    [[ -L $source_dir/$dest && $(<"$source_dir/dist/aster-desktop") == previous ]]
+    rm -- "$source_dir/$dest"
+    mv -- "$work/original" "$source_dir/$dest"
+done
+echo 'PASS  8 isolated release build cases'
