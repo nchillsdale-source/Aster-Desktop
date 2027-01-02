@@ -5,7 +5,7 @@ use crate::config;
 use serde_json::{json, Value};
 use std::os::unix::{fs::PermissionsExt, net::UnixDatagram};
 
-fn peer() -> impl FnOnce() -> Vec<Value> {
+pub(super) fn peer() -> impl FnOnce() -> Vec<Value> {
     assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
     assert_eq!(
         env::var("ASTER_TEST_OUTPUT").as_deref(),
@@ -443,6 +443,50 @@ fn window_tools_roster() {
     );
 }
 
+/// An accessibility client can move focus synchronously when the page
+/// switches, before the first frame allocates the layout name field.
+#[test]
+#[ignore = "scripts/test-wayland --nested window_layout_early_focus"]
+fn window_layout_early_focus() {
+    let finish = peer();
+    let shell = private_shell("layout-early");
+    config::save("language", &json!({"language":"spanish"})).unwrap();
+    crate::locale::initialize();
+    config::save("settings-window", &json!({"width":700,"height":450})).unwrap();
+    shell.show_setting("accessibility");
+    pump(150);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    shell.show_setting("windows");
+    until("inventory", || {
+        named(&shell, "window-move").is_some_and(|w| w.is_sensitive())
+    });
+    // No pump between the tab activation and focus request.
+    button(&shell, "Distribuciones").clicked();
+    let name = field(&shell, "window-layout-name");
+    name.grab_focus();
+    let view = name.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+    until("early focus visible after layout", || {
+        name.translate_coordinates(&view, 0, 0)
+            .is_some_and(|(x, y)| {
+                name.is_focus()
+                    && name.allocated_width() > 1
+                    && name.allocated_height() > 1
+                    && x >= 0
+                    && y >= 0
+                    && x + name.allocated_width() <= view.allocated_width()
+                    && y + name.allocated_height() <= view.allocated_height()
+            })
+    });
+    snapshot(&shell, "window-layout-early-focus");
+    let tab = button(&shell, "Distribuciones");
+    tab.grab_focus();
+    pump(175);
+    assert!(tab.is_focus());
+    shell.window.close();
+    finish();
+}
+
 #[test]
 #[ignore = "scripts/test-wayland --nested window_tools_compact_spanish"]
 fn window_tools_compact_spanish() {
@@ -467,6 +511,19 @@ fn window_tools_compact_spanish() {
             "{id}"
         );
         let view = w.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+        // GTK scrolls the target into view on a frame clock. Keep the
+        // full-rectangle assertion, including for a tab opened by search.
+        until(&format!("scroll to focused {id}"), || {
+            w.translate_coordinates(&view, 0, 0).is_some_and(|(x, y)| {
+                x >= 0
+                    && y >= 0
+                    && w.allocated_width() > 1
+                    && w.allocated_height() > 1
+                    && x + w.allocated_width() <= view.allocated_width()
+                    && y + w.allocated_height() <= view.allocated_height()
+            })
+        });
+        assert_focus(&shell, id);
         let (x, y) = w.translate_coordinates(&view, 0, 0).unwrap();
         let (width, height) = (w.allocated_width(), w.allocated_height());
         let (vw, vh) = (view.allocated_width(), view.allocated_height());
