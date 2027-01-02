@@ -51,7 +51,7 @@ Play audio in an app, then open **Devices → Sound** or choose **App Mixer** in
 - Aster groups related streams, for example several tabs in one browser. The row shows the highest channel level. **Set** applies one level to all channels in the group. **Multiple outputs** means the app is using more than one device.
 - If another tool boosted an app above 100%, the mixer shows that reading separately. **Set** always applies the value beside the slider. Numbers before duplicate app or device names distinguish the current streams and outputs.
 
-The mixer uses the local PulseAudio or PipeWire Pulse service and a JSON-capable `pactl`. It shows up to 32 apps with up to 32 identifiable streams per app. Aster checks the stream and device identities again before applying changes. If an app restarts or a device disconnects partway through, check the reported levels and outputs before trying again. The mixer controls current streams. Aster does not save routing rules for future launches.
+The mixer uses the local PulseAudio or PipeWire Pulse service and a JSON-capable `pactl`. It shows up to 32 apps with up to 32 identifiable streams per app. Aster checks the stream and device identities again before applying changes. If an app restarts or a device disconnects partway through, check the reported levels and outputs before trying again. The mixer controls current streams. To remember volume and output for future playback, open [Audio Profiles](audio-profiles.md) with **Ctrl+Alt+U** in a regular Aster login.
 
 ### Default devices
 
