@@ -82,7 +82,8 @@ impl Shell {
     /// replace a pending confirmation, active tool, or visible terminal.
     pub(super) fn show_handoff_if_enabled(self: &Rc<Self>) {
         let project = self.project();
-        if project.id == 0
+        if self.presenting()
+            || project.id == 0
             || project.archived
             || project.root.is_none()
             || self.quitting.get()
