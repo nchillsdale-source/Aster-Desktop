@@ -41,12 +41,15 @@ ASTER_SHELL_EXE="$shell" XDG_STATE_HOME="$XDG_RUNTIME_DIR/state" XDG_DATA_DIRS="
 compositor=$!
 client=
 cleanup_children() {
-    if [[ -n $client ]]; then kill "$client" 2>/dev/null || :; fi
-    kill "$compositor" 2>/dev/null || :
-    wait "$compositor" 2>/dev/null || :
-    if [[ -n $client ]]; then wait "$client" 2>/dev/null || :; fi
+    trap - EXIT
+    trap '' HUP INT TERM
+    aster_stop_child "$client"
+    aster_stop_child "$compositor"
 }
 trap cleanup_children EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if ! aster_read_displays "$compositor" "$ASTER_SESSION_DIR" "$mode"; then
     echo 'The nested Aster compositor did not report a valid private display.' >&2
@@ -68,4 +71,10 @@ dbus-update-activation-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CONFI
 ) &
 client=$!
 unset CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
-wait -n "$compositor" "$client"
+status=0
+wait -n -p ended "$compositor" "$client" || status=$?
+# The first child was already reaped. Its PID is no longer ours.
+if [[ ${ended:-} == "$compositor" ]]; then compositor=; fi
+if [[ ${ended:-} == "$client" ]]; then client=; fi
+cleanup_children
+exit "$status"
