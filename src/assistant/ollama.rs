@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::ffi::OsStr;
 
 const MAX_CHAT_REPLY: usize = 128 * 1024;
+const MAX_MODEL_RECORDS: usize = 1024;
 
 /// Aster's system message includes the manual, desktop capabilities and the
 /// action catalogue. On some tokenizers this alone exceeds 4,096 tokens.
@@ -28,6 +29,18 @@ pub(crate) enum ContextWindow {
 impl ContextWindow {
     pub(crate) const ALL: [Self; 4] =
         [Self::EightK, Self::SixteenK, Self::ThirtyTwoK, Self::Server];
+
+    /// Choose the complete public reference for this profile before adding
+    /// the safety policy, current mode or user data. Never drop a message or
+    /// silently expand the user's memory budget to fit a growing handbook.
+    pub(crate) fn guide(self) -> &'static str {
+        match self {
+            Self::EightK => include_str!("../../docs/assistant-reference.md"),
+            Self::SixteenK | Self::ThirtyTwoK | Self::Server => {
+                include_str!("../../docs/aster-guide.md")
+            }
+        }
+    }
 
     pub(crate) fn tokens(self) -> Option<u32> {
         match self {
@@ -91,6 +104,11 @@ fn long_chat_replies_keep_a_unicode_prefix_and_an_explicit_notice() {
 /// attempts to configure any service. Local server routing remains its own.
 pub(crate) fn models(tags: &Value) -> Result<Vec<String>, String> {
     let array = tags["models"].as_array().ok_or("Unexpected model list")?;
+    // Even a bounded JSON response could generate thousands of GTK rows.
+    // Never truncate a list before checking all remote aliases.
+    if array.len() > MAX_MODEL_RECORDS {
+        return Err("Ollama returned too many model entries (limit 1024).".into());
+    }
     let mut names = Vec::new();
     let mut remote = std::collections::HashSet::new();
     for record in array {
@@ -98,8 +116,10 @@ pub(crate) fn models(tags: &Value) -> Result<Vec<String>, String> {
             continue;
         };
         if name.len() > 128
-            || name.trim().is_empty()
-            || name.contains(char::is_control)
+            || name.is_empty()
+            || name.contains(char::is_whitespace)
+            || name.contains(crate::text::invisible)
+            || name.contains(['\u{200b}', '\u{2060}', '\u{feff}', '\u{00ad}'])
             || name.to_ascii_lowercase().contains("cloud")
         {
             continue;
@@ -125,6 +145,20 @@ pub(crate) fn models(tags: &Value) -> Result<Vec<String>, String> {
         .filter(|name| !remote.contains(name))
         .map(str::to_owned)
         .collect())
+}
+
+#[test]
+fn selectors_reject_disguised_labels_and_oversized_model_lists() {
+    let tags = json!({"models": [
+        {"name":"Desktop Only"}, {"name":"local "}, {"name":"a\u{202e}b"},
+        {"name":"a\u{200b}b"}, {"name":"dev"}, {"name":"音声:1"}
+    ]});
+    assert_eq!(models(&tags).unwrap(), ["dev", "音声:1"]);
+    let mut records = vec![json!({"name":"dev"}); 1024];
+    assert_eq!(models(&json!({"models":records})).unwrap(), ["dev"]);
+    // Reject the entire oversized list so truncation cannot hide a remote alias.
+    records.push(json!({"name":"dev", "remote_host":"test"}));
+    assert!(models(&json!({"models":records})).is_err());
 }
 
 #[test]
@@ -176,15 +210,62 @@ pub(crate) fn question(
     body
 }
 
-/// Translate only a known capacity error. Do not retry a reviewed task,
-/// manipulate its attachments or echo prompt text from the server here.
+/// Agent Center may save a failed job. A service's diagnostic can quote
+/// private prompts or attachments, so return only local, fixed messages.
 fn request_error(message: &str) -> String {
     if message.contains("exceeds the available context size")
         || message.contains("exceeds the context length")
     {
         return "Ollama context is full. Increase it in Workspace & AI. For chat, copy your draft before clearing history. For tasks, choose Reuse task and attach less.".into();
     }
-    message.replace('\0', "�").chars().take(220).collect()
+    match message {
+        "model unavailable" | "model not found" => message.into(),
+        _ => {
+            "Ollama could not complete this request. Check the local service or try another model."
+                .into()
+        }
+    }
+}
+
+fn checked_response(value: Value) -> Result<Value, String> {
+    if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
+        return Err(request_error(error.as_str().unwrap_or_default()));
+    }
+    Ok(value)
+}
+
+#[test]
+fn service_errors_cannot_copy_private_input_into_job_history() {
+    for error in [
+        json!("model unavailable\nPrivate attachment text"),
+        json!("Private attachment text exceeds the context length"),
+        json!({"description":"Private attachment text"}),
+    ] {
+        let reply =
+            json!({"error":error, "done":true, "message":{"content":"Private attachment text"}});
+        let message = checked_response(reply).unwrap_err();
+        assert!(!message.contains("Private") && !message.is_empty());
+    }
+    let ok = json!({"models":[]});
+    assert_eq!(checked_response(ok.clone()).unwrap(), ok);
+}
+
+#[test]
+fn small_context_has_its_own_complete_reference() {
+    let short = ContextWindow::EightK.guide();
+    // A size guard for documentation edits. Token counts vary by model.
+    assert!(short.len() <= 8192 && short.ends_with("for Local MCP.\n"));
+    assert!(short.contains("Ctrl+Alt+A") && short.contains("Agent Center"));
+    assert!(!short.contains('@'));
+    let full = include_str!("../../docs/aster-guide.md");
+    assert_ne!(short, full);
+    for option in [
+        ContextWindow::SixteenK,
+        ContextWindow::ThirtyTwoK,
+        ContextWindow::Server,
+    ] {
+        assert_eq!(option.guide(), full);
+    }
 }
 
 #[test]
@@ -221,6 +302,10 @@ fn incomplete_answers_cannot_offer_actions_or_structured_edits() {
     for mut response in [
         json!({"done":true,"done_reason":"length"}),
         json!({"done":false}),
+        json!({}),
+        json!({"done":true,"done_reason":"cancelled"}),
+        json!({"done":true,"done_reason":false}),
+        json!({"done":"true"}),
     ] {
         assert!(answer(&response).unwrap_err().contains("incomplete"));
         response["message"] = json!({"content":"Partial text\n[[aster:dock]]"});
@@ -236,13 +321,17 @@ fn incomplete_answers_cannot_offer_actions_or_structured_edits() {
 }
 
 fn interrupted(response: &Value) -> bool {
-    response["done"] == false || response["done_reason"] == "length"
+    // Require explicit completion and a normal stop if a reason is supplied.
+    response["done"] != true
+        || response
+            .get("done_reason")
+            .is_some_and(|reason| reason != "stop")
 }
 
 /// A proposal may happen to be valid JSON even if the model was stopped.
 /// Never offer an incomplete action for review, even as an editable draft.
 pub(crate) fn proposal_answer(response: &Value) -> Result<String, String> {
-    if response["done"] != true || interrupted(response) {
+    if interrupted(response) {
         return Err("Ollama returned an incomplete proposal. Ask for a smaller change.".into());
     }
     answer(response)
@@ -336,10 +425,7 @@ impl Query {
                 }
                 let value: Value = serde_json::from_str(out.as_deref().unwrap_or_default())
                     .map_err(|_| "Ollama returned an unreadable response.")?;
-                if let Some(e) = value["error"].as_str() {
-                    return Err(request_error(e));
-                }
-                Ok(value)
+                checked_response(value)
             })();
             finished(result);
         });
