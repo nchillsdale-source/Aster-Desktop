@@ -74,23 +74,11 @@
 /* Editing tools replace one another in the same row, preserving the
  * viewport for small windows. Keep focus visible even on the color chip. */
 #lumen-detail .lumen-image-tools { padding: 0 13px 9px; }
-#lumen-detail .lumen-image-tools button,
+#lumen-detail .lumen-image-tools > box > button,
 #lumen-detail .lumen-detail-tools button { padding: 3px 8px; }
 #lumen-detail .lumen-image-tools button.icon-button { padding: 4px; }
-/* .field also receives the high-contrast provider's border and focus. */
-#lumen-detail .lumen-image-tools spinbutton,
-#lumen-image-crop-bounds spinbutton {
-    min-height: 32px;
-    background: #303746;
-    border-radius: 8px;
-    color: #eef1f8;
-    padding: 0 4px;
-}
-#lumen-detail .lumen-image-tools spinbutton button,
-#lumen-image-crop-bounds spinbutton button { min-width: 22px; padding: 0 6px; }
-#lumen-detail .lumen-image-tools button:focus,
-#lumen-detail .lumen-image-tools spinbutton:focus,
-#lumen-image-crop-bounds spinbutton:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+#lumen-detail .lumen-image-tools > box > button:focus,
+#lumen-detail .lumen-pen-tools button:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
 #lumen-detail #lumen-image-color { min-width: 44px; }
 /* A shared drawing tool group keeps a checked state visible without
  * moving focus away from the color and width fields. */
