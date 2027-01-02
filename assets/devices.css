@@ -60,3 +60,25 @@
     border-radius: 100%;
 }
 .devices scale:focus slider { box-shadow: 0 0 0 3px rgba(255,179,139,.36); }
+
+/* The app selector and the saved output share a single persistent
+   editor. Give keyboard users a solid ring on every active control. */
+#audio-profiles combobox button {
+    background: #303746;
+    border: 1px solid #8191aa;
+    padding: 8px 10px;
+}
+#audio-profiles combobox button:hover { background-color: #3c4556; }
+#audio-profiles button:not(.primary):focus,
+#audio-profiles checkbutton:focus,
+#audio-profiles scale:focus {
+    box-shadow: inset 0 0 0 2px #ffbf9e;
+    border-radius: 7px;
+}
+#audio-profiles checkbutton { padding: 0 6px; }
+#audio-profiles scale trough { background: #65728a; }
+#audio-profiles scale highlight { background: #ffc4a0; }
+#audio-profiles scale slider {
+    background: #fff3e9;
+    box-shadow: inset 0 0 0 2px #1a1a1a;
+}
