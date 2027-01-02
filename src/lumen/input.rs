@@ -209,7 +209,11 @@ impl Browser {
             let tab_shortcut = ctrl
                 && !alt
                 && (matches!(k, key::Tab | key::ISO_Left_Tab)
-                    || !shift && matches!(k, key::w | key::t | key::n | key::l | key::f | key::g));
+                    || !shift
+                        && matches!(
+                            k,
+                            key::w | key::t | key::n | key::l | key::f | key::g | key::j
+                        ));
             if !window_shortcut && !tab_shortcut {
                 return false;
             }
@@ -241,6 +245,7 @@ impl Browser {
             self.act(Action::NewFile);
         } else if ctrl && !alt && !shift {
             match k {
+                key::j => self.run_tool(tools::Tool::Transfers),
                 key::k => self.run_tool(tools::Tool::Server),
                 key::t => self.new_tab(self.folder()),
                 key::n => self.new_window(self.folder()),
