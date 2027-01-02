@@ -13,7 +13,7 @@ pub(super) struct Poster {
     frame: Rc<RefCell<Pixbuf>>,
 }
 
-pub(super) fn pixbuf(pixels: Pixels) -> Pixbuf {
+pub(crate) fn pixbuf(pixels: Pixels) -> Pixbuf {
     let bytes = glib::Bytes::from_owned(pixels.data);
     Pixbuf::from_bytes(
         &bytes,
