@@ -1,6 +1,6 @@
 #!/usr/bin/bash
-# Build Aster's compositor from one pinned Fedora snapshot. DNF only downloads
-# missing inputs. Compilation happens without a network, user files or seats.
+# Build from a signed Fedora snapshot and a small, pinned set of updated
+# Rust crates. Compilation runs without a network, user files or seats.
 set -euo pipefail
 export PATH=/usr/bin:/bin LC_ALL=C
 unset CDPATH CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
@@ -9,7 +9,7 @@ cd -P -- "$(dirname -- "$0")/.."
 usage() {
     printf '%s\n' 'Usage: scripts/build-compositor [--offline | --fetch-only]' \
         'Build dist/aster-comp on Fedora 45 x86_64. No installation or display required.' \
-        '--offline     Require all signed RPMs in build/compositor-inputs.' \
+        '--offline     Require all pinned RPMs and crates in build/compositor-inputs.' \
         '--fetch-only  Download and verify inputs without compiling.' \
         'Set ASTER_COMP_JOBS to limit parallel compiler jobs. Default is at most six.'
 }
@@ -92,6 +92,38 @@ for file in "${packages[@]}"; do
         mv -T --no-copy --update=none-fail -- "$stage/new-input" "$cache/$file"
     fi
 done
+
+# Use the registry archive exactly as Cargo would. The SHA-256 is also
+# recorded in the updated lockfile. Never extract directly from the cache.
+crate_manifest=$PWD/compositor/crates.sha256
+mkdir "$stage/crates"
+declare -A archives=()
+while read -r digest file; do
+    [[ $digest =~ ^[a-f0-9]{64}$ &&
+       $file =~ ^([a-z0-9][a-z0-9_-]*)-[0-9]+\.[0-9]+\.[0-9]+\.crate$ ]] ||
+        fail 'Invalid compositor crate manifest.'
+    name=${BASH_REMATCH[1]}
+    [[ ! -v archives[$file] ]] || fail "Duplicate archive $file."
+    archives[$file]=$digest
+    if [[ -e $cache/$file || -L $cache/$file ]]; then
+        [[ -f $cache/$file && ! -L $cache/$file ]] || fail "Expected a regular file for $file."
+        cp --reflink=auto -- "$cache/$file" "$stage/crates/"
+    elif [[ $mode == --offline ]]; then
+        fail "Missing $file in build/compositor-inputs. Restore the archive or run --fetch-only."
+    else
+        "${clean[@]}" curl --disable --proto '=https' --fail --silent --show-error \
+            --connect-timeout 15 --max-time 90 --max-filesize 16777216 --retry 2 \
+            --output "$stage/crates/$file" "https://static.crates.io/crates/$name/$file"
+    fi
+done < "$crate_manifest"
+(( ${#archives[@]} == 17 )) || fail 'Expected the 17 pinned registry archives.'
+(cd "$stage/crates" && sha256sum --check --strict "$crate_manifest")
+for file in "${!archives[@]}"; do
+    if [[ ! -e $cache/$file ]]; then
+        cp --reflink=auto -- "$stage/crates/$file" "$stage/new-input"
+        mv -T --no-copy --update=none-fail -- "$stage/new-input" "$cache/$file"
+    fi
+done
 if [[ $mode == --fetch-only ]]; then
     echo 'Verified the compositor inputs in build/compositor-inputs.'
     exit
@@ -111,6 +143,15 @@ tar --no-same-owner -C "$src" --strip-components=1 -xzf "$stage/source/cosmic-co
 tar --no-same-owner -C "$src" -xzf "$stage/source/vendor-1.12.0.tar.gz"
 install -Dm644 "$stage/source/vendor-config-1.12.0.toml" "$src/.cargo/config.toml"
 patch --directory="$src" --batch --forward --fuzz=0 -p1 < compositor/aster-comp.patch
+patch --directory="$src" --batch --forward --fuzz=0 -p1 < compositor/dependencies.patch
+for file in "${!archives[@]}"; do
+    # Keep the signed snapshot's copy untouched. Frozen Cargo selects the
+    # new version by the package checksum in the reviewed lockfile.
+    dest=$src/vendor/${file%.crate}
+    mkdir -- "$dest"
+    tar --no-same-owner -C "$dest" --strip-components=1 -xzf "$stage/crates/$file"
+    printf '{"files":{},"package":"%s"}\n' "${archives[$file]}" > "$dest/.cargo-checksum.json"
+done
 install -Dm644 compositor/src/aster.rs "$src/src/shell/aster.rs"
 install -Dm644 -t "$src/src/shell/aster" compositor/src/{frame_reads,geometry,motion,mouse,performance,placement,pointer,project_windows,protocol,recall,reopen,smoothing,tools}.rs
 install -Dm644 compositor/src/transition.rs "$src/src/shell/layout/transition.rs"
@@ -122,6 +163,7 @@ install -Dm644 compositor/src/output_protocol.rs "$src/src/wayland/protocols/out
 install -Dm644 compositor/src/atomic_picture.rs "$src/vendor/smithay/src/backend/drm/surface/atomic/aster.rs"
 install -Dm644 -t "$src/src/backend/render" compositor/src/{output_transform.rs,picture.frag,input_color.rs,input_color.frag,picture_test.rs}
 install -Dm644 compositor/src/kms_picture.rs "$src/src/backend/kms/picture.rs"
+install -Dm644 compositor/src/mirroring.rs "$src/src/config/mirroring.rs"
 install -Dm644 compositor/src/connector_change.rs "$src/src/backend/kms/connector_change.rs"
 install -Dm644 -t "$src/src/wayland/protocols" compositor/src/{tearing,color_management,color_params}.rs
 
@@ -158,7 +200,7 @@ mkdir -p dist
 pending=$(mktemp "$PWD/dist/.aster-comp.XXXXXXXX")
 install -m755 "$src/target/release/aster-comp" "$pending"
 message=$("${sandbox[@]}" --ro-bind "$pending" /aster-comp /aster-comp --version)
-[[ $message == "aster-comp 1.12.0-aster.1 (cosmic-comp $revision)" ]] ||
+[[ $message == "aster-comp 1.12.0-aster.6 (cosmic-comp $revision)" ]] ||
     fail 'Unexpected version or source revision. Kept the previous compositor.'
 mv -fT -- "$pending" dist/aster-comp
 pending=
