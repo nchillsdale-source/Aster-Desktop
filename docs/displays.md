@@ -2,6 +2,8 @@
 
 Press **Ctrl+Alt+S** and open **Devices → Displays**. Select a screen before making changes. For a specific control, press **Ctrl+F** in Settings and search for **fractional scale**, **ICC**, **HDR**, **SDR white**, **VRR** or **X11 scaling**.
 
+Use [Display Profiles](display-profiles.md) to save a confirmed setup and switch between named combinations of layout, refresh rate, scaling, brightness, color and HDR. Press **Ctrl+Alt+D** or select **Display Profiles** under **Desktop**.
+
 [Layout and scale](#change-the-layout) · [Color profiles](#color-and-brightness) · [HDR10](#calibrate-hdr) · [X11 scaling](#desktop-and-legacy-app-scaling) · [Adaptive Sync and tearing](#variable-refresh-rate-and-adaptive-sync) · [Recovery](#recovery-and-limits)
 
 | Where Aster runs | What you can adjust |
@@ -112,7 +114,7 @@ Aster preserves reflection. Layouts with active mirroring are read-only. Control
 
 Aster uses the [WLR output management protocol](https://docs.rs/crate/wayland-protocols-wlr/0.3.11/source/wlr-protocols/unstable/wlr-output-management-unstable-v1.xml) for atomic snapshots and real mode objects. The [COSMIC extension](https://github.com/pop-os/cosmic-protocols/blob/882e24ff7a9c188d666b78a2e0abeba6520ea100/unstable/cosmic-output-management-unstable-v1.xml) supplies mirror state and scale in thousandths. The [nested backend](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/winit.rs#L106-L176) advertises a single virtual output.
 
-Aster validates drafts locally and waits for **Apply** before requesting any configuration change. The [downstream compositor](compositor.md#display-output-and-recovery) keeps test requests separate from changes to the live layout and saved state. **Keep Changes** requires a successful response and a fresh snapshot matching the submitted choices.
+Aster validates drafts and saved profiles locally and waits for **Apply** or **Try Profile** before requesting any configuration change. The preview helper rechecks each profile against the connected hardware. The [downstream compositor](compositor.md#display-output-and-recovery) keeps test requests separate from changes to the live layout and saved state. **Keep Changes** requires a successful response and a fresh snapshot matching the submitted choices.
 
 The [COSMIC extension from version 2](../src/displays/protocols/cosmic-output-management-unstable-v1.xml) distinguishes all three Adaptive Sync policies and reports per-connector availability. Aster omits unchanged policies and sends scale and policy edits through a single configuration head. The [Aster compositor patch](../compositor/aster-comp.patch) checks explicit VRR switches with the DRM backend and updates the reported policy after queuing the change for rendering. Automatic switching follows the compositor's [full-screen check](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/kms/surface/mod.rs#L1058-L1064).
 
