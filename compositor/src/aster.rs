@@ -9,6 +9,7 @@ mod mouse;
 pub(crate) mod performance;
 mod placement;
 pub(crate) mod pointer;
+pub(crate) mod project_windows;
 mod protocol;
 mod recall;
 mod reopen;
@@ -201,6 +202,7 @@ pub(crate) fn install(common: &Common) -> Result<()> {
         return Ok(());
     };
     let expected = fs::metadata(env::var_os("ASTER_SHELL_EXE").context("missing Aster shell")?)?;
+    project_windows::install(&common.display_handle, expected.clone());
     common.shell.write().aster_recall.load();
     let socket = UnixDatagram::bind(dir.join("windows"))?;
     socket.set_nonblocking(true)?;
