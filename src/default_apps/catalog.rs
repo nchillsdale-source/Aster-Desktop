@@ -237,7 +237,7 @@ pub(super) fn overview() -> Vec<Defaults> {
 fn profile(path: &Path) -> Result<Option<Stamp>> {
     let file = match OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)
     {
         Ok(file) => file,
@@ -245,14 +245,28 @@ fn profile(path: &Path) -> Result<Option<Stamp>> {
         Err(_) => return Err(UNSAFE),
     };
     let meta = file.metadata().map_err(|_| UNSAFE)?;
-    if !meta.is_file() || meta.len() > LIMIT || meta.permissions().readonly() {
+    // This file controls launches for the whole profile. Do not write
+    // through another name, take over another owner's file, or accept a
+    // file that any local user can edit. Keep private user groups working.
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    if !meta.is_file()
+        || meta.len() > LIMIT
+        || meta.uid() != uid
+        || meta.nlink() != 1
+        || meta.mode() & 0o202 != 0o200
+    {
         return Err(UNSAFE);
     }
     let mut text = String::new();
-    file.take(LIMIT + 1)
+    (&file)
+        .take(LIMIT + 1)
         .read_to_string(&mut text)
         .map_err(|_| UNSAFE)?;
-    if text.len() as u64 != meta.len() || text.contains('\0') {
+    if text.len() as u64 != meta.len()
+        || text.contains('\0')
+        || stamp(&file.metadata().map_err(|_| UNSAFE)?) != stamp(&meta)
+    {
         return Err(UNSAFE);
     }
     if !text.trim().is_empty() {
@@ -428,7 +442,16 @@ impl Plan {
         let mut saved = Vec::new();
         for i in self.checked {
             let (label, mime) = role.types[i];
-            let failure = if info.set_as_default_for_type(mime).is_err() {
+            // Each successful GIO write can replace the profile. Recheck
+            // its safety before issuing a second write to the new file.
+            let failure = if !saved.is_empty()
+                && (cancelled.load(Ordering::Acquire)
+                    || !matches!(
+                        profile(&glib::user_config_dir().join("mimeapps.list")),
+                        Ok(Some(_))
+                    )) {
+                Some("stopped before updating the default")
+            } else if info.set_as_default_for_type(mime).is_err() {
                 Some("could not save the default")
             } else if current(mime)
                 .as_ref()
