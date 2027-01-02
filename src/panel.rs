@@ -6,6 +6,8 @@ mod model;
 mod motion;
 mod order;
 mod preferences;
+mod transfers;
+pub(crate) use transfers::TransferStatus;
 mod visibility;
 pub(crate) mod wave;
 
@@ -47,7 +49,9 @@ pub struct Panel {
     row: gtk::Box,
     tray: gtk::Box,
     indicators: gtk::Widget,
+    end_presentation: gtk::Button,
     restore: gtk::Button,
+    transfers: transfers::Indicator,
     before: gtk::Box,
     after: gtk::Box,
     tools: Vec<Tool>,
@@ -139,6 +143,7 @@ impl Panel {
         let windows = Windows::for_panel(shell.nested);
         let tasks = Tasks::new(launcher, windows.clone());
         tasks.set_shell(Rc::downgrade(shell));
+        tasks.set_presenting(shell.presenting());
         let root = gtk::EventBox::new();
         root.style_context().add_class("panel-hit");
         let revealer = gtk::Revealer::new();
@@ -171,7 +176,22 @@ impl Panel {
             glib::clone!(@weak shell => move |button|shell.minimized_menu(button)),
         );
         row.add(&restore);
+        let transfers = transfers::Indicator::new(shell);
+        row.add(&transfers.button);
         row.pack_start(&after, true, true, 0);
+        let end_presentation = ui::button(tr("End presentation"), "presentation-end");
+        end_presentation.set_widget_name("panel-presentation");
+        end_presentation.set_no_show_all(true);
+        end_presentation.set_focus_on_click(false);
+        end_presentation.set_height_request(44);
+        end_presentation.set_tooltip_text(Some(tr("End Presentation Mode · Ctrl+Alt+H")));
+        ui::accessible_name(&end_presentation, tr("End Presentation Mode · Ctrl+Alt+H"));
+        end_presentation.connect_clicked(glib::clone!(@weak shell => move |button| {
+            if button.is_mapped() && shell.presenting() {
+                shell.toggle_presentation_mode();
+            }
+        }));
+        row.add(&end_presentation);
         row.add(&tray);
         revealer.add(&row);
         crate::appearance::blur::watch(&row, Some(revealer.upcast_ref()));
@@ -362,7 +382,9 @@ impl Panel {
             row,
             tray,
             indicators,
+            end_presentation,
             restore,
+            transfers,
             before,
             after,
             tools,
@@ -431,6 +453,7 @@ impl Panel {
             return;
         }
         self.clock.set_tooltip_text(Some(tr("Calendar")));
+        self.presentation_label();
         if let Some(accessible) = self.clock.accessible() {
             accessible.set_name(tr("Calendar"));
         }
@@ -469,6 +492,13 @@ impl Panel {
 
     fn style(&self) {
         let settings = self.settings();
+        let presenting = self.shell.upgrade().is_some_and(|s| s.presenting());
+        self.end_presentation.set_visible(presenting);
+        if presenting {
+            if let Some(child) = self.end_presentation.child() {
+                child.show_all();
+            }
+        }
         if self.shell.upgrade().is_some_and(|shell| !shell.nested) {
             self.tasks.preview_apps(settings.preview_apps);
         }
@@ -477,9 +507,10 @@ impl Panel {
         // Collapse labels and padding first. Reserve room for at least one
         // running app even at the minimum supported window width.
         let narrow = width < 1000;
+        self.transfers.style(presenting, narrow);
         let motion = motion::enabled(&self.root);
         let size = look.size.min(if narrow { 25 } else { 40 });
-        let wave = settings.wave() && motion;
+        let wave = settings.wave() && motion && !presenting;
         let zoom = !wave && look.zoom && width >= 840 && motion;
         let required = 1230
             + (size - 19).max(0) * 10
@@ -605,11 +636,24 @@ impl Panel {
                 | Glyph::Expand => size.min(23),
                 _ => size,
             };
-            tool.style(show, icon, zoom, labels);
+            let private = matches!(
+                tool.mark,
+                Glyph::Projects
+                    | Glyph::Agents
+                    | Glyph::Terminal
+                    | Glyph::Widgets
+                    | Glyph::Files
+                    | Glyph::Assistant
+                    | Glyph::Clipboard
+                    | Glyph::Bin
+                    | Glyph::System
+                    | Glyph::Status
+            );
+            tool.style(show && !(private && presenting), icon, zoom, labels);
         }
         self.clock.set_visible(settings.clock);
         self.date.set_visible(settings.date);
-        crate::indicators::set_enabled(&self.indicators, settings.indicators);
+        crate::indicators::set_enabled(&self.indicators, settings.indicators, presenting);
         self.refresh_tray_visibility();
         if let Ok(now) = glib::DateTime::now_local() {
             self.update_clock(&now);
@@ -619,7 +663,24 @@ impl Panel {
         } else {
             0
         };
-        let room = width - minimized - self.tray.preferred_width().1 - 2 * gap - 4 * spacing - 36;
+        let extra = if presenting {
+            self.end_presentation.preferred_width().1 + spacing
+        } else {
+            0
+        };
+        let transfers = if self.transfers.button.get_visible() {
+            self.transfers.button.preferred_width().1 + spacing
+        } else {
+            0
+        };
+        let room = width
+            - minimized
+            - transfers
+            - extra
+            - self.tray.preferred_width().1
+            - 2 * gap
+            - 4 * spacing
+            - 36;
         if labels {
             // Leave room for two labeled tasks on a laptop. Measure the
             // user's visible shortcuts at their real font size. Prefer to
@@ -667,7 +728,7 @@ impl Panel {
         let hours24 = value.hours24;
         let previous = self.settings.replace(value);
         if previous.live_previews && !self.live_previews() {
-            crate::portals::previews::stop();
+            crate::portals::previews::stop_hover();
         }
         if previous.hours24 != hours24 {
             crate::locale::clock_changed(hours24);
@@ -689,16 +750,20 @@ impl Panel {
     }
 
     pub fn flush(&self) {
-        if !self.dirty.replace(false) {
-            return;
-        }
-        if let Err(error) = crate::config::save("taskbar", &*self.settings.borrow()) {
+        if let Err(error) = self.try_flush() {
             eprintln!("Could not save the taskbar settings: {error}");
-            self.dirty.set(true);
             if let Some(shell) = self.shell.upgrade() {
                 shell.message("Couldn’t save taskbar settings. Check the configuration directory.");
             }
         }
+    }
+
+    pub(crate) fn try_flush(&self) -> std::io::Result<()> {
+        if self.dirty.get() {
+            crate::config::save("taskbar", &*self.settings.borrow())?;
+            self.dirty.set(false);
+        }
+        Ok(())
     }
 
     pub fn adjust(self: &Rc<Self>, action: Adjustment) {
@@ -732,6 +797,22 @@ impl Panel {
 
     pub fn dismiss_tasks(&self) {
         self.tasks.dismiss_menu();
+    }
+
+    fn presentation_label(&self) {
+        self.end_presentation.set_label(tr("End presentation"));
+        let hint = tr("End Presentation Mode · Ctrl+Alt+H");
+        self.end_presentation.set_tooltip_text(Some(hint));
+        ui::accessible_name(&self.end_presentation, hint);
+    }
+
+    pub(crate) fn set_presenting(&self, enabled: bool) {
+        if enabled {
+            self.presentation_label();
+        }
+        self.wave.stop();
+        self.tasks.set_presenting(enabled);
+        self.style();
     }
 
     pub(crate) fn restore_count(&self, count: usize) {
@@ -841,6 +922,7 @@ impl Panel {
 
     pub(crate) fn live_previews(&self) -> bool {
         self.settings.borrow().live_previews
+            && !self.shell.upgrade().is_some_and(|s| s.presenting())
     }
 
     /// Return the actual center of a panel button in output coordinates.
