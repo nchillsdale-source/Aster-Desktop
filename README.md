@@ -1,16 +1,75 @@
-# Aster Desktop · 1.0 Alpha 4
+# Aster Desktop · 1.0 Alpha 5
 
 <img src="assets/aster.svg" alt="" width="68" align="right">
 
-**Aster is a Linux desktop that gives each project its own workspace.** Right-click a folder in [Lumen](docs/lumen.md) and choose **Open as Aster Project**. Each project keeps its widgets, terminal tabs, pinned apps and agent permissions. Aster is written in Rust and runs on Wayland. [AI tools](#use-ai-on-your-terms) are optional.
+**Aster is a Wayland desktop for Linux that organizes your work by project.** Right-click a folder in [Lumen](docs/lumen.md), Aster’s file manager, and choose **Open as Aster Project**. Give it a window layout, terminal tabs, widgets and pinned apps. Switch projects to put one set of windows away and bring another back. Aster is written in Rust. [AI tools](#use-ai-on-your-terms) are optional.
 
-[Download Alpha 4](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4) · [What’s new](#new-in-alpha-4) · [34-second demo](docs/media/aster-appearance.mp4) · [Try it on Plasma](#try-it-on-plasma) · [Install alongside Plasma](#install-alongside-plasma) · [Help](docs/README.md)
+[**Download Alpha 5**](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) · [What’s new](#new-in-alpha-5) · [Screenshots and videos](docs/preview.md#alpha-5) · [Try it on Plasma](#try-it-on-plasma) · [Install alongside Plasma](#install-alongside-plasma) · [User guides](docs/README.md)
 
-[![Aster Desktop with the Starveil wallpaper, clock, System Monitor, Quick Note and centered Dock](docs/media/dock.png)](docs/media/dock.png)
+[![Aster Desktop with the Jellylight wallpaper, a clock, System Monitor, a Field Notes reminder and the Dock magnifying the Aster and Search icons](docs/media/alpha5-desktop.png)](docs/media/alpha5-desktop.png)
 
-**Fedora 45 x86-64 · Prerelease.** For a first look, open the [offline gallery](docs/preview.md#alpha-4) or run Aster in a window. You can also try the compositor inside Plasma or add a separate login. The session RPM is **unsigned**. Keep a working fallback desktop and check [what was tested](docs/verification.md#alpha-4) before installing.
+**Fedora 45 x86-64 · Prerelease.** To explore without installing, extract the [desktop ZIP](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-alpha.5/Aster-Desktop-1.0-Alpha-5.zip) and open `Preview.html`. The optional session RPM is **unsigned**. Check the [verification results](docs/verification.md#alpha-5) and [upgrade notes](docs/releases.md#coming-from-alpha-4) before installing.
 
-## New in Alpha 4
+## New in Alpha 5
+
+### HDR10, color profiles and fractional scaling
+
+Sign in to Aster and open **Settings → Devices → Displays**. Select a monitor to tune its picture. Choose **Apply** to try a change, then **Keep Changes** within 15 seconds. If the screen goes blank, wait for Aster to restore the previous settings.
+
+- **[HDR10 output](docs/displays.md#calibrate-hdr)** lets you use HDR content and standard apps side by side. Aster’s compositor reads color information from compatible Wayland apps and sends a 10-bit PQ signal with BT.2020 color to supported displays. Set peak brightness for highlights, then adjust **SDR white** for everyday apps. Move Settings to that screen to compare the calibration patches.
+- **[SDR color profiles](docs/displays.md#color-and-brightness)** let you use native colors, choose sRGB where available or import an ICC or ICM monitor profile. Aster supports RGB matrix profiles with tone curves in ICC v2 and v4. You can also dim the picture in software, adjust sRGB intensity and use dithering to smooth gradients.
+
+| [HDR10 and SDR white](docs/displays.md#calibrate-hdr) | [An imported monitor profile](docs/displays.md#color-and-brightness) |
+| --- | --- |
+| [![Color and HDR controls with an 800 nit peak and SDR white set to 300 nits](docs/media/display-hdr.png)](docs/media/display-hdr.png) | [![An imported Studio Display RGB profile selected for SDR output](docs/media/display-icc.png)](docs/media/display-icc.png) |
+
+The screenshots show simulated displays in standard dynamic range. In a [physical display test](docs/verification.md#physical-display-check), Aster sent HDR10 at **3440 × 1440 and 240 Hz**.
+
+- **[Exact fractional scaling](docs/displays.md#change-the-layout)** accepts 100% to 400% in steps of 0.1%. Try 137.5% if 125% feels too small and 150% too large. Arrange displays with the mouse or arrow keys, choose the primary desktop and set a separate [scaling policy for X11 apps](docs/displays.md#desktop-and-legacy-app-scaling).
+- **[Motion](docs/displays.md#variable-refresh-rate-and-adaptive-sync)** brings Adaptive Sync and optional fullscreen tearing together. Availability depends on the monitor, driver and display mode.
+
+[![A 2560 × 1080 virtual display at 125% scale with 2048 × 864 logical pixels](docs/media/display-scale.png)](docs/media/display-scale.png)
+
+### Switch projects without losing your place
+
+Keep a [Reference window](docs/preview.md#alpha-5-screenshots) in **All Workspaces** while you switch between Field Notes and Travel Plans. In an Aster login or nested session, press **Super+Tab** to open [Window Overview](docs/overview.md#move-a-window-between-projects). Drag a card to a project, or press **Ctrl+M**, choose a destination with the arrow keys and press **Enter**.
+
+[![Moving a window to Travel Plans in Window Overview while other windows stay shared](docs/media/project-overview.png)](docs/media/project-overview.png)
+
+- **[Project windows](docs/workspaces.md#assign-open-windows-in-aster)** return with their dialogs and last focused window. Windows you minimized stay minimized. Disconnecting a display brings its windows back to a remaining screen.
+- **[Named layouts](docs/windows.md#save-and-restore-a-layout)** belong to each workspace. Projects inherit Home’s [Snap Zones](docs/windows.md#snap-zones) until you customize them with **Super+Z**.
+- **[Project Apps](docs/workspaces.md#reopen-apps-at-sign-in)** can reopen selected apps for the active project at sign-in. Review the list and enable reopening to opt in. Each app decides which documents it restores.
+
+### Find files across drives and save a search
+
+**Super+A** (Win+A) now opens the [Command Palette](docs/launcher.md#command-palette) by default. Press **Ctrl+F** to search files, folders and mounted local drives. **Enter** opens a document. **Shift+Enter** reveals it in Lumen. The first query builds a local index of names and paths. To limit it to Home, change [Apps & Tools → File Search](docs/launcher.md#find-files-and-drives) before searching.
+
+Press **Ctrl+G** in the palette or Lumen to combine [location, type, date and size](docs/launcher.md#advanced-file-search). To find today’s harbor documents, choose the Field Notes project, type `harbor`, then pick **Documents** and **Today**. Choose **Save Search** in Lumen and give it a name. Open the [saved search](docs/lumen.md#advanced-and-saved-searches) tomorrow and **Today** will mean the new date.
+
+| [Filter documents in Lumen](docs/lumen.md#advanced-and-saved-searches) | [Compare memory at sign-in](docs/startup.md#compare-sign-ins) |
+| --- | --- |
+| [![Lumen filtering Field Notes for documents named harbor that changed today](docs/media/lumen-advanced-search.png)](docs/media/lumen-advanced-search.png) | [![Startup Insights comparing two sign-ins with memory available for 35 of 37 processes](docs/media/startup-insights.png)](docs/media/startup-insights.png) |
+
+### Choose what runs at sign-in
+
+- **[Startup Manager](docs/startup.md)** separates your app list from Aster’s session helpers. Aster no longer requests the entire shared desktop startup list. If you rely on an app that used to open automatically, check its launcher here after upgrading.
+- **[Startup Insights](docs/startup.md#startup-insights)** explains why a process is running when it has evidence. Optional memory measurements keep up to five sign-in summaries on your computer. Search Settings for **why running** or **compare logins**.
+
+### Customize the desktop
+
+[![Lumen’s Gallery and preview panes over Jellylight beside the glass controls in Theme Studio](docs/media/lumen-glass.png)](docs/media/lumen-glass.png)
+
+- **Lumen** uses [Theme Studio glass](docs/appearance.md) across the sidebar, file views and preview. Toggle [folder sizes](docs/lumen.md#folder-sizes) from **F10**. Number fields across Aster now use a single focus ring.
+- **[Dock Wave](docs/taskbar.md#dock-magnification)** lifts neighboring icons as the pointer moves. Set magnification from 140% to 220%. Preview **Slide**, **Fade**, **Slide and Fade** or **Instant** separately for the Taskbar and Dock.
+- **[Widget placement](docs/widgets.md#align-widgets)** offers six grid sizes from 8 to 64 px per workspace. Existing widgets stay where they are until you move them.
+- **[Start → Power](docs/launcher.md)** puts lock, suspend, sign out, restart and shutdown beside search. If you prefer Quick Launcher on **Super+A**, change **Input & Access → Keyboard Shortcuts → Super+A opens**.
+
+[Watch Dock Wave](docs/media/dock-wave.mp4) · [Watch Hide and Reveal](docs/media/hide-and-reveal.mp4) · [Timed descriptions](docs/preview.md#watch-the-dock-and-taskbar) · [Full release history](docs/releases.md)
+
+## Everyday tools
+
+<details>
+<summary>Also included from Alpha 4 · Theme Studio, per-display wallpapers, recording and more</summary>
 
 - **Find a setting.** Press **Ctrl+Alt+S** to browse [Settings](docs/settings.md) alphabetically in English or Spanish. **Ctrl+F** searches by relevance. Try “glass” or “recording quality”.
 - **Design your windows.** Preview a preset in [Theme Studio](docs/appearance.md), adjust glass and shadows, move the title buttons or share a saved theme. Aster windows and dialogs keep the same glass across the title bar and body while you drag them.
@@ -23,9 +82,9 @@
 | --- | --- |
 | [![Theme Studio preview and color choices](docs/media/theme-studio.png)](docs/media/theme-studio.png) | [![Daybreak selected for the second display with lighting and weather options](docs/media/display-scenes.png)](docs/media/display-scenes.png) |
 
-[Watch the appearance demo](docs/preview.md#alpha-4) · [Timed descriptions](docs/media/aster-appearance.vtt) · [Upgrading from Alpha 3](docs/releases.md#coming-from-alpha-3) · [Release history](docs/releases.md)
+[Watch the appearance demo](docs/preview.md#alpha-4) · [Timed descriptions](docs/media/aster-appearance.vtt) · [Alpha 4 release notes](docs/releases.md#10-alpha-4)
 
-## Everyday tools
+</details>
 
 ### Set up your desktop
 
@@ -39,7 +98,7 @@
 
 ### Browse, edit and record
 
-Open Pictures in **Gallery** and Downloads in **Details**. [Lumen remembers each folder’s view](docs/lumen.md#choose-a-file-view), even in another tab or split pane. [Folder totals](docs/lumen.md#folder-sizes) update in the background. Lumen reuses monitored totals across launches in an Aster session and refreshes the folders that change.
+Open Pictures in **Gallery** and Downloads in **Details**. [Lumen remembers each folder’s view](docs/lumen.md#choose-a-file-view), even in another tab or split pane. Use **F10 → Show Folder Sizes** or **Settings → Apps & Tools → Lumen → File Display** to turn [background folder totals](docs/lumen.md#folder-sizes) on or off. Search Settings for **Lumen glass** to adjust the file area, sidebar and preview together in [Theme Studio](docs/appearance.md).
 
 - [Resize Places and Preview](docs/lumen.md#resize-the-places-sidebar) independently, check free space under **Devices** and [drag to select files](docs/lumen.md#select-multiple-files) in any of the five layouts.
 - Right-click an archive to [extract it](docs/lumen.md#browse-an-archive), or review and [run a trusted AppImage](docs/lumen.md#run-an-appimage).
@@ -60,7 +119,8 @@ Press **Super+Alt+W** for [Window Tools](docs/windows.md#window-tools). Move a g
 
 - **System Monitor** has its own tray icon. Inspect up to an hour of [resource history](docs/system-history.md), including GPU load, video memory and temperatures where available. Run a [10-second check](docs/system-diagnostics.md) while repeating a slow action. In a full login, [End Task](docs/tray.md#tasks) asks an eligible process to exit.
 - **Gaming Mode** quiets notifications and pauses animated wallpaper. Toggle the [performance overlay](docs/gaming.md) separately to check display frame timing. Use [App Mixer](docs/devices.md#app-mixer) to send one app’s audio to headphones or change its volume.
-- **Startup Manager** lets you [choose apps for sign-in](docs/startup.md). In an Aster login, tune [mouse speed and acceleration](docs/devices.md#mouse) and set [Adaptive Sync](docs/displays.md#variable-refresh-rate-and-adaptive-sync) per supported display. Keep a display change only if the picture is stable.
+- **Startup Manager** lets you [choose apps for sign-in](docs/startup.md). In an Aster login, tune [mouse speed and acceleration](docs/devices.md#mouse).
+- **[Displays](docs/displays.md)** lets you arrange screens and try resolution, fractional scale, brightness, ICC profiles, HDR10 calibration and Adaptive Sync on supported displays. Try a change for 15 seconds before keeping it.
 
 ## Watch the walkthrough
 
@@ -70,7 +130,7 @@ https://github.com/user-attachments/assets/0f0ae51a-a349-4d5d-8851-bb17dbe46335
 
 [Tour chapters](docs/preview.md#desktop-walkthrough) · [Compact MP4](docs/media/aster-desktop.mp4) · [Timed descriptions of the full tour](docs/media/aster-desktop.vtt) · [Window effects in motion](docs/media/aster-effects.mp4)
 
-For the **Alpha 4 offline gallery**, extract the [desktop ZIP](docs/packaging.md#release-files) and open [Preview.html](Preview.html) in a browser. Search for a feature or browse 106 screenshots and five videos with the arrow keys.
+For the **Alpha 5 offline gallery**, extract the [desktop ZIP](docs/packaging.md#release-files) and open [Preview.html](Preview.html) in a browser. Search for a feature or browse 126 screenshots and seven videos with the arrow keys.
 
 The Alpha 2 tour uses sample projects, simulated model replies and some simulated devices. File edits, checks, Undo and a local MCP request run in a test workspace.
 
@@ -110,10 +170,10 @@ sudo dnf install git-core rust cargo gcc pkgconf-pkg-config gtk3-devel \
 
 ### 2. Build and open the desktop
 
-Clone the release tag as your regular user.
+To build Alpha 5, clone its release tag as your regular user.
 
 ```bash
-git clone --branch v1.0.0-alpha.4 https://github.com/nchillsdale-source/Aster-Desktop.git
+git clone --branch v1.0.0-alpha.5 https://github.com/nchillsdale-source/Aster-Desktop.git
 cd Aster-Desktop
 ```
 
@@ -133,7 +193,7 @@ scripts/build
 ./run
 ```
 
-Look for `Aster Desktop 1.0.0-alpha.4`. New profiles offer [Quick Setup](docs/settings.md#help-and-quick-setup). Use `./run --project .` to open this folder as a project or `./run --safe` for a temporary profile. Direct launches and Safe Mode skip the automatic setup prompt. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
+Check that the version reads `Aster Desktop 1.0.0-alpha.5`. New profiles offer [Quick Setup](docs/settings.md#help-and-quick-setup). Use `./run --project .` to open this folder as a project or `./run --safe` for a temporary profile. Direct launches and Safe Mode skip the automatic setup prompt. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
 
 ### 3. Try the Aster compositor
 
@@ -150,11 +210,11 @@ Save work in the nested session before closing its outer window. To build a logi
 
 ## Install alongside Plasma
 
-The [Fedora session RPM](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.4) adds **Aster** and **Aster (Safe Mode)** to the Wayland session menu. It leaves Plasma, the existing login manager and its session entries in place.
+The [Alpha 5 Fedora session RPM](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) adds **Aster** and **Aster (Safe Mode)** to the Wayland session menu. It leaves Plasma, the existing login manager and its session entries in place.
 
 **Upgrading from an earlier alpha?** [Back up your settings](docs/backups.md), save your work and sign out of Aster completely. Do the upgrade from Plasma or another desktop. Keep the previous RPM for [recovery](docs/packaging.md#recover-a-session).
 
-1. **Check the package.** [Build the RPM](docs/packaging.md#build-and-inspect-the-package) or download `Aster-Desktop-1.0-Alpha-4.fc45.x86_64.rpm` and `SHA256SUMS` from the same release. Verify the source and checksum. Aster’s update verifier rejects this **unsigned** RPM. Keep any signature policies enabled and [sign a trusted local build](docs/updates.md#sign-a-local-build) if needed.
+1. **Check the package.** [Build the RPM](docs/packaging.md#build-and-inspect-the-package) or download `Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm` and `SHA256SUMS` from the same release. Verify the source and checksum. Aster’s update verifier rejects this **unsigned** RPM. Keep any signature policies enabled and [sign a trusted local build](docs/updates.md#sign-a-local-build) if needed.
 2. **Review the transaction.** Follow the [DNF preview and install steps](docs/packaging.md#try-the-package-in-a-test-machine). Stop if it proposes removing or replacing your desktop. Run `/usr/libexec/aster-desktop/scripts/doctor --session` before leaving Plasma.
 3. **Choose a session.** Save your work, close any nested preview and sign out completely. Choose **Aster** in the login screen’s session menu before signing in. Safe Mode uses temporary preferences and a still wallpaper.
 4. **Return to Plasma.** Press **Ctrl+Alt+Delete → Sign Out**. Choose **Plasma** at login. Some login screens remember your last choice. To remove Aster, review [the removal command](docs/packaging.md#recover-a-session) from Plasma.
@@ -167,14 +227,14 @@ Both desktops share your account’s files, Recycle Bin, app defaults and some d
 
 ## Make the desktop yours
 
-**Ctrl+Alt+S** opens [Aster Settings](docs/settings.md). Press **Ctrl+F** and try “calculator”, “app folders” or “lock wallpaper”. In a managed Aster session, **Super+Shift+P** searches applications, windows, projects, settings and actions together.
+**Ctrl+Alt+S** opens [Aster Settings](docs/settings.md). Press **Ctrl+F** and try “HDR”, “saved searches” or “project layouts”. In a managed Aster session, **Super+Shift+P** searches applications, windows, files, projects, settings and actions together.
 
 | [Aster Settings](docs/settings.md) | [Window management](docs/windows.md) |
 | --- | --- |
 | [![Settings home with alphabetized groups and pages](docs/media/settings-alphabetical.png)](docs/media/settings-alphabetical.png) | [![Position controls for a Lumen window with saved layouts and app rules](docs/media/window-management.png)](docs/media/window-management.png) |
 
 - **Desktop and panel** · Right-click the wallpaper for desktop actions. Choose from [six 3440 × 1440 SVG scenes](docs/wallpapers.md#choose-a-scene), including animated editions of Jellylight, Cindergrove and Prismflow. Switch between the [Taskbar and Dock](docs/taskbar.md) and drag shortcuts to reorder them.
-- **Apps and windows** · **Super+A** filters installed apps as you type. Use **Ctrl+Space** with Aster focused if Plasma captures the shortcut. **Super+Tab** opens the [window overview](docs/overview.md). [XWayland](docs/windows.md#older-x11-applications) is optional and off by default.
+- **Apps and windows** · **Super+A** (Win+A) opens the full [Command Palette](docs/launcher.md#command-palette) by default. With Aster focused, **Ctrl+Space** opens Quick Launcher. **Super+Tab** opens the [window overview](docs/overview.md). [XWayland](docs/windows.md#older-x11-applications) is optional and off by default.
 - **[Desktop Effects](docs/windows.md#desktop-effects)** · Tune window wobble, drag opacity and minimize or maximize transitions. Search Settings for **Window Renderer** to see what draws your windows. [Check the accelerated path](docs/compositor.md#checking-the-accelerated-path) in a nested session.
 - **Tray and calendar** · Open [clipboard history, notifications and the Recycle Bin](docs/tray.md) from the panel. Select the clock for [events, tasks and alarms](docs/calendar.md), with a 12- or 24-hour display.
 - **Graphics and access** · Check wallpaper acceleration in **Devices → Graphics**. In **Input & Access**, adjust text size, contrast, motion, keyboard layouts and language.
