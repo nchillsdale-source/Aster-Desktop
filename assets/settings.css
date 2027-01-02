@@ -40,6 +40,13 @@
 .aster-settings .compact-index .settings-link { min-height: 33px; padding: 0 9px; }
 .aster-settings .compact-index .settings-caption { font-size: 13px; }
 .aster-settings .compact-index .pref-help { font-size: 12px; }
+/* A narrow window already scrolls. Restore spacing and regular text on
+ * stacked groups while preserving the three-column laptop layout. */
+#settings-index .stacked-index .settings-card { padding: 5px 8px; }
+#settings-index .stacked-index .index-title { padding: 5px 10px; }
+#settings-index .stacked-index .settings-link { min-height: 36px; padding: 4px 10px; }
+#settings-index .stacked-index .settings-caption { font-size: 14px; }
+#settings-index .stacked-index .pref-help { font-size: 13px; }
 .aster-settings #settings-lumen-thumbnails:focus,
 .aster-settings #settings-lumen-folder-sizes:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
 /* Settings has room for full-size targets, including on a touch display. */
@@ -135,7 +142,7 @@
 .quick-setup .setup-title { font-size: 22px; font-weight: 700; }
 .quick-setup .setup-layout {
     background-color: #20242e;
-    border: 2px solid #545e70;
+    border: 2px solid #7b889f;
     border-radius: 10px;
     padding: 7px;
 }
@@ -145,10 +152,17 @@
     border-color: #ffb38b;
     color: #ffcdaf;
 }
-.quick-setup .pref-check { min-height: 36px; padding: 0 5px; border-radius: 6px; }
-.quick-setup combobox button { min-height: 34px; padding: 0 10px; background: #303746; }
+.quick-setup .pref-check { padding: 0 5px; border-radius: 6px; }
+.quick-setup .explained-check, .reading-page .explained-check {
+    padding: 4px 6px;
+    border-radius: 7px;
+}
+.quick-setup .pref-segments button, .reading-page .pref-segments button { min-height: 42px; }
+.quick-setup combobox button { min-height: 44px; padding: 0 10px; background: #303746; }
 .quick-setup combobox button:hover { background-color: #3c4556; }
-.quick-setup button:focus, .quick-setup checkbutton:focus { box-shadow: inset 0 0 0 2px #f5f7ff; }
+.quick-setup button:focus, .quick-setup checkbutton:focus,
+.reading-page button:focus, .reading-page checkbutton:focus { box-shadow: inset 0 0 0 2px #f5f7ff; }
+.reading-page .pref-segments button:checked:focus,
 .quick-setup .pref-segments button:checked:focus, .quick-setup button.primary:focus {
     box-shadow: inset 0 0 0 2px #212431, inset 0 0 0 4px #fff0df;
 }
