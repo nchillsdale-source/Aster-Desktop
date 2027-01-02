@@ -246,6 +246,65 @@ fn sidebar_user_width() {
     pump(100);
 }
 
+/// GTK also sets :focus on the entry and both buttons. A second frame
+/// around any of them breaks the solid band above the centered dividers.
+fn check_width_control(
+    window: &gtk::Window,
+    spin: &gtk::SpinButton,
+    reset: &gtk::Button,
+    mode: &str,
+) {
+    let group = window.child().unwrap();
+    for focused in [false, true] {
+        if focused {
+            spin.grab_focus();
+        } else {
+            reset.grab_focus();
+        }
+        spin.select_region(-1, -1);
+        pump(200);
+        assert_eq!(spin.has_focus(), focused);
+        let (w, h) = (spin.allocated_width(), spin.allocated_height());
+        assert!(w >= 3 * 44 && h >= 44);
+        let mut image = cairo::ImageSurface::create(cairo::Format::Rgb24, w, h).unwrap();
+        spin.draw(&cairo::Context::new(&image).unwrap());
+        let stride = image.stride();
+        let data = image.data().unwrap();
+        let pixel = |x: i32, y: i32| {
+            let index = (y * stride + 4 * x) as usize;
+            &data[index..index + 3]
+        };
+        for y in [5, h - 6] {
+            for x in 8..w - 8 {
+                assert_eq!(pixel(x, y), pixel(8, y), "inner border at {x}, {y}");
+            }
+        }
+        if focused {
+            // During a GTK theme transition the border and inset can
+            // differ slightly. Both pixels must stand out from the fill.
+            for y in [0, 1, h - 2, h - 1] {
+                assert!(pixel(w / 2, y)[1].abs_diff(pixel(w / 2, 5)[1]) > 90);
+            }
+        }
+        // Both marks need a visible horizontal stroke. Only + extends up.
+        let increase = w - 2 - 44 / 2;
+        for (x, plus) in [(increase - 44, false), (increase, true)] {
+            let lit = |y| (x - 8..x + 8).filter(|&x| pixel(x, y)[1] > 150).count();
+            assert!(lit(h / 2) >= 8);
+            assert_eq!(lit(h / 2 - 4) >= 1, plus);
+        }
+        let state = if focused { "focus" } else { "idle" };
+        ui::capture_widget(&group, &format!("lumen-width-{mode}-{state}"));
+    }
+    menus::modified_keypress(
+        window,
+        gdk::keys::constants::a,
+        gdk::ModifierType::CONTROL_MASK,
+    );
+    assert_eq!(spin.selection_bounds(), Some((0, 3)));
+    ui::capture_widget(&group, &format!("lumen-width-{mode}-selected"));
+}
+
 #[test]
 #[ignore = "scripts/test-wayland sidebar_width_settings"]
 fn sidebar_width_settings() {
@@ -265,7 +324,12 @@ fn sidebar_width_settings() {
     let places = &full.view.sidebar;
     let preview = &full.preview.root;
     let settings = gtk::Window::new(gtk::WindowType::Toplevel);
-    settings.add(&dividers::panel());
+    settings.style_context().add_class("aster-settings");
+    // Leave room for the help text to wrap when the type size changes.
+    settings.set_default_size(500, 220);
+    let group = dividers::panel();
+    group.set_valign(gtk::Align::Start);
+    settings.add(&group);
     settings.show_all();
     pump(170);
     let spin: gtk::SpinButton = named(&settings, "lumen-sidebar-width")
@@ -277,9 +341,14 @@ fn sidebar_width_settings() {
         .downcast()
         .unwrap();
     let error = named(&settings, "lumen-sidebar-error").unwrap();
+    check_width_control(&settings, &spin, &reset, "standard");
     assert!(!path.exists(), "opening Settings must not save a width");
     assert_eq!(places.allocated_width(), 188);
     assert_eq!(spin.value_as_int(), 188);
+    menus::keypress(&settings, key::Up);
+    until(|| places.allocated_width() == 189);
+    menus::keypress(&settings, key::Down);
+    until(|| places.allocated_width() == 188);
     spin.set_value(680.);
     until(|| places.allocated_width() == 680);
     assert_eq!(preview.allocated_width(), 333);
@@ -344,6 +413,13 @@ fn sidebar_width_settings() {
     assert_eq!(saved(), Some(188));
     assert_eq!(preview.allocated_width(), 333);
     full.window.upgrade().unwrap().close();
+    config::save(
+        "accessibility",
+        &serde_json::json!({"contrast":true, "size":"larger"}),
+    )
+    .unwrap();
+    until(crate::accessibility::high_contrast);
+    check_width_control(&settings, &spin, &reset, "contrast");
     settings.close();
     pump(120);
 }
