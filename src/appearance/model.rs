@@ -12,6 +12,8 @@ use std::{
 
 pub(super) const LIMIT: usize = 32;
 const BYTES: u64 = 16 * 1024;
+// Allow ample room for legacy formatting of all 32 saved themes.
+pub(super) const LIBRARY_BYTES: u64 = 2 * 1024 * 1024;
 pub(super) const KEY: &str = "appearance";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,7 +256,7 @@ impl Library {
     pub fn load() -> Self {
         // Invalid profiles follow the same recovery-copy path as a
         // syntax error, preserving the original library before any edit.
-        crate::config::load::<Self>(KEY)
+        crate::config::load_for_limited(0, KEY, LIBRARY_BYTES)
     }
 
     pub fn valid(&self) -> bool {
@@ -280,15 +282,15 @@ impl Library {
 pub(super) fn read_theme(path: &Path) -> io::Result<Named> {
     let file = File::options()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > BYTES {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut bytes = Vec::new();
-    file.take(BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > BYTES {
+    file.take(meta.len() + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != meta.len() {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let exported: Document = serde_json::from_slice(&bytes)?;
