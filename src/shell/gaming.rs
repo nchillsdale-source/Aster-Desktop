@@ -125,6 +125,7 @@ impl Shell {
             self.board.set_gaming(next.enabled());
             crate::appearance::set_gaming(next.enabled());
             self.notifications.set_gaming(next.enabled());
+            self.refresh_carousel();
         }
         if old != next {
             self.gaming.editors.notify();
