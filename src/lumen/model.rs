@@ -2,6 +2,10 @@
 //! Every operation gets the original PathBuf, including names that aren't UTF-8.
 //! Folder enumeration, MIME guesses and collation all run on a worker.
 use super::{icons::Icon, operations};
+use crate::file_search::{
+    filters::{Category, Filters},
+    Location, SavedRoot,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
@@ -95,6 +99,8 @@ pub(super) struct Place {
     pub scroll: f64,
     pub query: String,
     pub recursive: bool,
+    pub filters: Filters,
+    pub scope: Option<(SavedRoot, Location)>,
 }
 
 impl Place {
@@ -103,6 +109,10 @@ impl Place {
             folder,
             ..Self::default()
         }
+    }
+
+    pub fn searching(&self) -> bool {
+        !self.query.is_empty() || self.filters.active() || self.scope.is_some()
     }
 
     pub fn within(&self, root: &Path) -> bool {
@@ -146,7 +156,7 @@ impl Tab {
     }
 
     pub fn go(&mut self, next: Place) {
-        if self.place.folder == next.folder && self.place.query.is_empty() {
+        if self.place.folder == next.folder && !self.place.searching() && !next.searching() {
             self.place = next;
             return;
         }
@@ -315,6 +325,9 @@ pub(super) struct Scan {
     pub descending: bool,
     pub recursive: bool,
     pub query: String,
+    pub filters: Filters,
+    pub scope: Option<(SavedRoot, Location)>,
+    pub week_start: i32,
 }
 
 impl Scan {
@@ -323,6 +336,10 @@ impl Scan {
         if cancelled.load(Ordering::Relaxed) {
             return Err(io::ErrorKind::Interrupted.into());
         }
+        if let Some((root, scope)) = &self.scope {
+            root.check(&self.folder, scope)?;
+        }
+        let matcher = self.filters.compile(self.week_start)?;
         let bins = operations::TrashPaths::load();
         let bin = bins.configured.as_path();
         let resolved = match self.folder.canonicalize() {
@@ -351,7 +368,7 @@ impl Scan {
         };
         result.resolved = (address != self.folder).then_some(address);
         let descend = self.recursive
-            && !self.query.trim().is_empty()
+            && (!self.query.trim().is_empty() || self.filters.active() || self.scope.is_some())
             && !bins.contains(root)
             && !bins.contains(&self.folder);
         let terms = self
@@ -439,10 +456,12 @@ impl Scan {
                     continue;
                 }
                 // Deleted files are matched against their original names below.
-                let is_match = trash || terms.is_empty() || {
-                    let folded = name.to_string_lossy().to_lowercase();
-                    terms.iter().all(|word| folded.contains(word))
-                };
+                let is_match = trash
+                    || (terms.is_empty() || {
+                        let folded = name.to_string_lossy().to_lowercase();
+                        terms.iter().all(|word| folded.contains(word))
+                    }) && (matches!(matcher.category, Category::Any | Category::Folders)
+                        || matcher.category.matches(Path::new(&name), false));
                 if !is_match {
                     if !descend {
                         continue;
@@ -475,7 +494,23 @@ impl Scan {
                 if descend && meta.is_dir() {
                     dirs.push_back(path.clone());
                 }
+                // Queue directories before filtering. A folder can fail
+                // every predicate while containing the only matching file.
+                if !matcher.metadata(&meta)
+                    || (matcher.category != Category::Any
+                        && ((!meta.is_file() && !meta.is_dir())
+                            || (!trash && !matcher.category.matches(&path, meta.is_dir()))))
+                {
+                    continue;
+                }
                 let mut entry = Entry::read(path, &meta, trash);
+                if trash
+                    && !matcher
+                        .category
+                        .matches(Path::new(&entry.name), entry.folder)
+                {
+                    continue;
+                }
                 if result.resolved.is_some() {
                     let relative = entry
                         .path
