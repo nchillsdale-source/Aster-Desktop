@@ -1,6 +1,6 @@
-//! Offline help and an inspectable local-model prompt. Only the public
-//! reference is sent to external clients. Keep both views tied to the
-//! same embedded text so documentation can never drift between windows.
+//! Offline help and an inspectable local-model prompt. The prompt uses
+//! the same builder as local chat. External clients get the full public
+//! guide without the workspace flags.
 use super::*;
 use crate::{locale::tr, shell::GuideOrigin};
 
@@ -86,7 +86,7 @@ pub fn page(shell: &Rc<Shell>, origin: GuideOrigin, search: &gtk::SearchEntry) -
     }));
 
     let prompt = ui::vbox(12);
-    prompt.add(&ui::paragraph(tr("Assistant and local Agent Center tasks receive this guide with the current mode and permissions. External clients receive the public guide without those details."), "caption"));
+    prompt.add(&ui::paragraph(tr("Local chat and Agent Center use the quick reference at 8K and the full guide at other sizes. The instructions below include your mode and permissions. External clients receive the public guide without those details."), "caption"));
     let raw = ui::paragraph("", "guide-prompt");
     raw.set_widget_name("guide-prompt");
     raw.set_selectable(true);
@@ -96,7 +96,7 @@ pub fn page(shell: &Rc<Shell>, origin: GuideOrigin, search: &gtk::SearchEntry) -
     stack.add_named(&prompt, "prompt");
     // Refresh the flag snapshot when reopening a minimized guide, too.
     raw.connect_map(glib::clone!(@weak shell => move |label| {
-        label.set_text(&Guide::new(&shell.project(), shell.nested).system());
+        shell.inspect_guide_prompt(label);
     }));
     inspect.connect_toggled(glib::clone!(@weak stack, @weak search => move |toggle| {
         if toggle.is_active() {
