@@ -57,6 +57,12 @@ Under **Behavior → Hide and Reveal**, set **Taskbar Animation** and **Dock Ani
 
 To slide a window toward the panel when you minimize it, choose **Minimize → Slide** in [Desktop Effects](windows.md#desktop-effects). **Drag Opacity** on that page affects moving windows independently of the panel’s own opacity.
 
+## Switch windows and follow transfers
+
+The taskbar or Dock stays in front of the [3D Alt+Tab carousel](carousel.md). If you use auto-hide, the panel appears for the switch on that display. Click a panel button to use it straight away.
+
+Active [Lumen transfers](transfers.md) and [connected browser downloads](downloads.md) share a progress button. Select it to open Transfer Manager. Hover over it to see the percentage when the total is known, the number paused and any pending decisions. An exclamation mark flags work that needs your attention. Presentation Mode hides the button. The panel receives counts and byte totals without filenames or web addresses. When only browser downloads are active it opens the Browser tab.
+
 ## Pins, tasks and tray items
 
 In **Start**, click the pin beside an app, right-click the app, or select it and press **Ctrl+P**. A star marks a favorite in Start independently of pinning.
