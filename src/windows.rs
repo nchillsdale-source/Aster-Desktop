@@ -49,6 +49,8 @@ pub struct Task {
     pub title: String,
     pub active: bool,
     pub minimized: bool,
+    pub(crate) project: Option<u64>,
+    pub(crate) project_hidden: bool,
     pub maximized: bool,
     pub fullscreen: bool,
     pub rect: Option<Rect>,
@@ -98,6 +100,8 @@ fn sync_snapshot<'a>(snapshot: &mut Vec<Task>, visible: impl Iterator<Item = &'a
             || old.title != task.title
             || old.active != task.active
             || old.minimized != task.minimized
+            || old.project != task.project
+            || old.project_hidden != task.project_hidden
         {
             *old = task.clone();
             change = Change::Tasks;
@@ -136,10 +140,19 @@ pub struct Windows {
 }
 
 impl Windows {
+    #[cfg(test)]
     pub fn new(nested: bool) -> Rc<Self> {
+        Self::open(nested, false)
+    }
+
+    pub(crate) fn for_panel(nested: bool) -> Rc<Self> {
+        Self::open(nested, !crate::session::recovery())
+    }
+
+    fn open(nested: bool, manage_projects: bool) -> Rc<Self> {
         let windows = Rc::new(Self::default());
         if nested {
-            *windows.client.borrow_mut() = Client::open(Rc::downgrade(&windows));
+            *windows.client.borrow_mut() = Client::open(Rc::downgrade(&windows), manage_projects);
         }
         windows
     }
@@ -148,6 +161,50 @@ impl Windows {
     /// one of the protocols or actions required for live task controls.
     pub fn supported(&self) -> bool {
         self.client.borrow().is_some()
+    }
+
+    pub(crate) fn manages_projects(&self) -> bool {
+        self.client
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.model.projects.is_some())
+    }
+
+    pub(crate) fn select_project(&self, id: u64, hide: bool, archived: &[u64], focus: Option<u32>) {
+        self.update(|client| {
+            if let Some(projects) = &client.model.projects {
+                for project in archived {
+                    projects.release(project.to_string());
+                }
+                projects.select(id.to_string(), hide as u32, focus.unwrap_or(0));
+            }
+            true
+        });
+    }
+
+    pub(crate) fn assign_project(&self, window: u32, id: Option<u64>) {
+        self.update(|client| {
+            client.model.assign_project(window, id);
+            true
+        });
+    }
+
+    pub(crate) fn release_projects(&self) {
+        self.update(|client| {
+            if let Some(projects) = &client.model.projects {
+                projects.release(String::new());
+            }
+            true
+        });
+    }
+
+    pub(crate) fn project_launched(&self, pid: i32, project: u64) {
+        self.update(|client| {
+            if let Some(projects) = &client.model.projects {
+                projects.launched(pid, project.to_string());
+            }
+            true
+        });
     }
 
     /// Subscribe after constructing the panel. Obtain the initial contents
@@ -244,6 +301,11 @@ impl Windows {
 
     /// All visible compositor workspaces, independent of Aster project
     /// assignments. Tests compare IDs without depending on application names.
+    #[cfg(test)]
+    pub(crate) fn disconnect_for_test(&self) {
+        self.client.borrow_mut().take();
+    }
+
     #[cfg(test)]
     pub(crate) fn unminimized_ids(&self) -> Vec<u32> {
         let slot = self.client.borrow();
@@ -352,8 +414,8 @@ struct Client {
 }
 
 impl Client {
-    fn open(owner: Weak<Windows>) -> Option<Self> {
-        let (queue, model) = Model::connect()?;
+    fn open(owner: Weak<Windows>, manage_projects: bool) -> Option<Self> {
+        let (queue, model) = Model::connect(manage_projects)?;
         let mut client = Self {
             owner,
             queue,
