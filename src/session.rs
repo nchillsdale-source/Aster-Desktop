@@ -7,6 +7,7 @@
 //! power decisions still belong to logind, polkit and their system services.
 
 pub(crate) mod lock_screen;
+pub(crate) mod peers;
 pub(crate) mod power;
 use gio::prelude::*;
 use std::{
@@ -147,7 +148,14 @@ pub(crate) fn preview_bus(layered: bool) -> bool {
 pub(crate) const IDLE_MINUTES: [u32; 8] = [0, 1, 2, 5, 10, 15, 30, 60];
 
 pub(crate) fn idle_minutes() -> u32 {
-    read_idle(&crate::config::directory().join("idle.json")).unwrap_or(10)
+    profile_idle(&crate::config::directory())
+}
+
+fn profile_idle(root: &Path) -> u32 {
+    crate::config::ProfileDir::open(root, 0, false)
+        .ok()
+        .and_then(|profile| read_idle(&profile.path().join("idle.json")))
+        .unwrap_or(10)
 }
 
 /// The watcher must still start if a damaged profile contains a pipe or
@@ -162,18 +170,29 @@ fn read_idle(path: &Path) -> Option<u32> {
 /// launchers, wallpaper or widget data on a recovery path. A missing or
 /// malformed opt-in can never start an X server.
 pub(crate) fn startup_mode() -> &'static str {
-    let root = crate::config::directory();
+    startup_mode_at(&crate::config::directory())
+}
+
+fn startup_mode_at(root: &Path) -> &'static str {
+    use std::os::fd::AsRawFd;
     // GTK forwards a second invocation to the active shell. Opening e.g.
     // Settings there is not a restart and must leave "safe once" armed.
     // Keep the profile lock until the read/clear pair has completed.
-    let _profile = match crate::lock_profile(&root) {
-        Ok(lock) => Some(lock),
+    let profile = match crate::lock_profile(root) {
+        Ok(lock) => lock,
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return "wayland",
-        Err(_) => None,
+        Err(_) => {
+            eprintln!("Aster could not lock the settings folder. Starting in Safe Mode.");
+            return "safe";
+        }
     };
-    let enabled = |name: &str| crate::config::read::<bool>(&root.join(name)).unwrap_or(false);
+    // Bind both reads and the one-shot update to the locked directory,
+    // even if the user's XDG path changes during login.
+    let root = std::path::PathBuf::from(format!("/proc/self/fd/{}", profile.as_raw_fd()));
+    let enabled =
+        |name: &str| crate::config::read_limited::<bool>(&root.join(name), 64).unwrap_or(false);
     if enabled("safe-start.json") {
-        if crate::config::save("safe-start", &false).is_err() {
+        if crate::config::write(&root.join("safe-start.json"), &false).is_err() {
             eprintln!("Aster could not clear the safe mode flag. Check profile permissions.");
         }
         "safe"
@@ -197,6 +216,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn startup_flags_require_a_trusted_exclusive_profile() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let x11 = root.join("xwayland.json");
+        let safe = root.join("safe-start.json");
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::config::write(&x11, &true).unwrap();
+        // Older settings may be readable by others, but must be owner-writable only.
+        fs::set_permissions(&x11, fs::Permissions::from_mode(0o644)).unwrap();
+        crate::config::write(&safe, &true).unwrap();
+        crate::config::write(&root.join("idle.json"), &0).unwrap();
+        let busy = crate::lock_profile(root).unwrap();
+        assert_eq!(startup_mode_at(root), "wayland");
+        assert_eq!(fs::read(&safe).unwrap(), b"true\n");
+        drop(busy);
+        fs::set_permissions(root, fs::Permissions::from_mode(0o770)).unwrap();
+        assert_eq!(startup_mode_at(root), "safe");
+        assert_eq!(fs::read(&safe).unwrap(), b"true\n");
+        assert_eq!(profile_idle(root), 10);
+        fs::remove_file(&safe).unwrap();
+        assert_eq!(startup_mode_at(root), "safe");
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(profile_idle(root), 0);
+        assert_eq!(startup_mode_at(root), "xwayland");
+        crate::config::write(&safe, &true).unwrap();
+        assert_eq!(startup_mode_at(root), "safe");
+        assert_eq!(fs::read(&safe).unwrap(), b"false\n");
+        assert_eq!(startup_mode_at(root), "xwayland");
+        fs::set_permissions(&x11, fs::Permissions::from_mode(0o664)).unwrap();
+        assert_eq!(startup_mode_at(root), "wayland");
+    }
+
+    // A sibling test can fork while a listener is open. Until that child
+    // execs, even a close-on-exec descriptor keeps the socket listening.
+    // Wait for the kernel to report the refusal in this test process only.
+    fn close_test_listener(path: &Path, listener: std::os::unix::net::UnixListener) {
+        drop(listener);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while !stale_display(path) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "listener still active"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(path.exists());
+    }
+
+    #[test]
     fn xwayland_needs_a_live_owned_local_listener() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("X17");
@@ -216,7 +285,7 @@ mod tests {
         }
         std::os::unix::fs::symlink(&path, tmp.path().join("X2")).unwrap();
         assert!(!live(":2"));
-        drop(listener);
+        close_test_listener(&path, listener);
         assert!(!live(":17"));
         assert!(path.exists());
     }
@@ -227,7 +296,7 @@ mod tests {
         let path = tmp.path().join("wayland-1");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         assert!(!stale_display(&path));
-        drop(listener);
+        close_test_listener(&path, listener);
         assert!(stale_display(&path));
         assert!(path.exists());
         fs::remove_file(&path).unwrap();
