@@ -2,6 +2,7 @@
 //! display media titles, command lines or the contents of an application.
 //! The app label is presentation text, never a command target.
 mod panel;
+pub(in crate::devices) mod profiles;
 #[cfg(test)]
 mod tests;
 pub(in crate::devices) use panel::widget;
@@ -22,15 +23,28 @@ struct Output {
     serial: Option<u64>,
     name: String,
     label: String,
+    // Headphones and speakers may share a sink. Keep the port with the
+    // observation so a delayed route cannot be applied to the other jack.
+    port: Option<String>,
+    available: bool,
+    independent_volume: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Key {
     App(String, String),
     Program(String, String),
+    // Ephemeral IDs can identify an open mixer row but are never valid
+    // profile keys and cannot appear in the on-disk representation.
+    #[serde(skip)]
     Client(u32, Option<u64>),
+    #[serde(skip)]
     Single(u32),
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Instance(u32, Option<u64>, Option<u32>, Option<u64>);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Stream {
@@ -44,9 +58,12 @@ struct Stream {
 }
 
 impl Stream {
+    fn instance(&self) -> Instance {
+        Instance(self.id, self.serial, self.client, self.pid)
+    }
+
     fn same_instance(&self, other: &Self) -> bool {
-        (self.id, self.serial, self.client, self.pid)
-            == (other.id, other.serial, other.client, other.pid)
+        self.instance() == other.instance()
     }
 
     fn matches(&self, change: &Change) -> bool {
@@ -88,7 +105,7 @@ impl App {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct Snapshot {
     outputs: Vec<Output>,
     apps: Vec<App>,
@@ -125,6 +142,38 @@ fn property(value: &Value) -> Option<&str> {
 fn output(info: &Value) -> Option<Output> {
     let name = property(&info["name"])?;
     let serial = &info["properties"]["object.serial"];
+    let label = clean(property(&info["description"]).unwrap_or(name));
+    let port = property(&info["active_port"]);
+    let ports = info["ports"].as_array();
+    let current = ports.and_then(|ports| {
+        let mut matching = ports
+            .iter()
+            .filter(|p| property(&p["name"]) == port && port.is_some());
+        let first = matching.next()?;
+        matching.next().is_none().then_some(first)
+    });
+    let available = match (port, current) {
+        (None, _) => {
+            info["active_port"].is_null()
+                && (info["ports"].is_null() || ports.is_some_and(Vec::is_empty))
+        }
+        (Some(_), Some(current)) => !matches!(
+            property(&current["availability"]),
+            Some("not available" | "no" | "unavailable")
+        ),
+        (Some(_), None) => info["ports"].is_null(),
+    };
+    let port_label = current.and_then(|p| property(&p["description"])).map(clean);
+    // With PulseAudio flat volumes a per-stream adjustment can alter
+    // hardware gain. Never apply an automatic profile on such an output.
+    let independent_volume = match &info["flags"] {
+        Value::Null => true,
+        Value::Array(flags) => flags
+            .iter()
+            .all(|flag| flag.as_str().is_some_and(|s| !s.contains("FLAT_VOLUME"))),
+        Value::String(flags) => !flags.contains("FLAT_VOLUME"),
+        _ => false,
+    };
     Some(Output {
         id: index(&info["index"])?,
         serial: if serial.is_null() {
@@ -133,7 +182,13 @@ fn output(info: &Value) -> Option<Output> {
             Some(number(serial)?)
         },
         name: name.into(),
-        label: clean(property(&info["description"]).unwrap_or(name)),
+        label: match port_label {
+            Some(port) if !port.is_empty() && port != label => clean(&format!("{port} · {label}")),
+            _ => label,
+        },
+        port: port.map(str::to_owned),
+        available,
+        independent_volume,
     })
 }
 
@@ -143,18 +198,23 @@ fn identity(info: &Value) -> Option<(Key, String)> {
     let properties = &info["properties"];
     let app = property(&properties["application.id"]);
     let binary = property(&properties["application.process.binary"]);
-    let label = property(&properties["application.name"])
-        .or(binary)
-        .or(app)
-        .unwrap_or_default();
-    let key = if let Some(app) = app {
-        Key::App(app.into(), binary.unwrap_or_default().into())
-    } else if let Some(binary) = binary {
-        Key::Program(binary.into(), label.into())
-    } else if let Some(client) = index(&info["client"]) {
-        Key::Client(client, number(&properties["application.process.id"]))
-    } else {
-        Key::Single(index(&info["index"])?)
+    let name = property(&properties["application.name"]);
+    let label = name.or(binary).or(app).unwrap_or_default();
+    // A missing app ID permits the documented program/name fallback. A
+    // malformed ID must not be silently downgraded to a different profile.
+    // Likewise, a binary displayed as a label is not a reported app name.
+    let key = match (app, binary, name) {
+        (Some(id), Some(binary), _) => Key::App(id.into(), binary.into()),
+        (Some(id), None, _) if properties["application.process.binary"].is_null() => {
+            Key::App(id.into(), String::new())
+        }
+        (None, Some(binary), Some(name)) if properties["application.id"].is_null() => {
+            Key::Program(binary.into(), name.into())
+        }
+        _ => match index(&info["client"]) {
+            Some(client) => Key::Client(client, number(&properties["application.process.id"])),
+            None => Key::Single(index(&info["index"])?),
+        },
     };
     Some((key, clean(label.trim())))
 }
@@ -288,6 +348,18 @@ impl Request {
     }
 
     fn apply(&self, job: &Job) -> Result<Snapshot> {
+        self.apply_selected(job, &self.app.streams, |_| true)
+    }
+
+    /// Profile restores select newly opened streams without resetting
+    /// existing manual adjustments. Validate the whole group and the
+    /// preferred physical port on each write, including volume changes.
+    fn apply_selected(
+        &self,
+        job: &Job,
+        selected: &[Stream],
+        ready: impl Fn(&Snapshot) -> bool,
+    ) -> Result<Snapshot> {
         // Check the entire group first. A stream can disappear, move or
         // get a new owner while the slider is being edited.
         let mut snapshot = read(job)?;
@@ -301,6 +373,12 @@ impl Request {
             _ => return Err(STALE),
         };
         for (i, saved) in self.app.streams.iter().enumerate() {
+            if !selected.iter().any(|s| s.same_instance(saved)) {
+                continue;
+            }
+            if !ready(&snapshot) {
+                return Err(STALE);
+            }
             let stream = &self.current(&snapshot)?.streams[i];
             if stream.matches(&self.change) {
                 continue;
@@ -313,15 +391,19 @@ impl Request {
             // group before touching another ID. Never replay a failed write.
             snapshot = read(job)?;
         }
-        self.verified(&snapshot)?;
+        if !ready(&snapshot) {
+            return Err(STALE);
+        }
+        self.verified(&snapshot, selected)?;
         Ok(snapshot)
     }
 
-    fn verified(&self, snapshot: &Snapshot) -> Result<()> {
+    fn verified(&self, snapshot: &Snapshot, selected: &[Stream]) -> Result<()> {
         if self
             .current(snapshot)?
             .streams
             .iter()
+            .filter(|s| selected.iter().any(|target| target.same_instance(s)))
             .all(|s| s.matches(&self.change))
         {
             Ok(())
