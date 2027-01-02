@@ -445,6 +445,28 @@ fn lumen_thumbnail_preferences() {
     assert!(shell.focus_host().activate_focus());
     until("reset Places width", || width.value_as_int() == 188);
     fits(&shell);
+    // Re-open the same page from search. Focus the matching checkbox
+    // even when scrolled down, without changing the value on navigation.
+    for query in ["folder size", "tamaño de carpeta"] {
+        press(&shell, Mod::CONTROL_MASK, key::f);
+        let input = search(&shell);
+        input.set_text(query);
+        input.emit_activate();
+        let sizes = named(&shell, "settings-lumen-folder-sizes")
+            .unwrap()
+            .downcast::<gtk::CheckButton>()
+            .unwrap();
+        until("focused Folder Sizes search result", || sizes.is_focus());
+        assert!(sizes.is_active() && sizes.allocated_height() >= 44);
+        assert_eq!(
+            sizes.accessible().unwrap().name().as_deref(),
+            Some("Show Folder Sizes")
+        );
+        assert!(!config::directory().join("lumen-tools.json").exists());
+        pump(260);
+        fits(&shell);
+        screenshot(&shell, "settings-lumen-folder-sizes");
+    }
     assert_eq!(config::load::<serde_json::Value>("lumen"), window);
     shell.window.close();
 }
@@ -607,7 +629,9 @@ fn preferences_keyboard() {
     for id in [
         "clipboard",
         "default-apps",
+        "file-search",
         "lumen",
+        "startup-insights",
         "startup-apps",
         "terminal",
         "bluetooth",
@@ -765,15 +789,18 @@ pub(super) fn check_index_order(shell: &Shell, spanish: bool) {
     let expected = if spanish {
         ["apps connections devices input desktop projects system",
          "panel effects theme-studio wallpaper windows window-tools start lock-screen widgets snap-zones",
-         "startup-apps default-apps compatibility clipboard lumen terminal"]
+         "startup-insights startup-apps default-apps file-search compatibility clipboard lumen terminal",
+         "updates help session backups gaming system"]
     } else {
         ["apps connections desktop devices input projects system",
          "effects lock-screen snap-zones start panel theme-studio wallpaper widgets windows window-tools",
-         "compatibility clipboard default-apps lumen startup-apps terminal"]
+         "compatibility clipboard default-apps file-search lumen startup-insights startup-apps terminal",
+         "backups gaming help session system updates"]
     };
     assert_eq!(order("settings-page-home", "settings-card-"), expected[0]);
     assert_eq!(order("settings-card-desktop", "settings-nav-"), expected[1]);
     assert_eq!(order("settings-card-apps", "settings-nav-"), expected[2]);
+    assert_eq!(order("settings-card-system", "settings-nav-"), expected[3]);
     let window_page = button(shell, "settings-nav-windows");
     assert_eq!(
         window_page.accessible().unwrap().name().as_deref(),
@@ -1136,7 +1163,7 @@ fn shortcut_reference() {
     fits(&shell);
     input.set_text("start+a");
     pump(80);
-    assert_eq!(labels(), ["Quick Launcher"]);
+    assert_eq!(labels(), ["Command Palette"]);
     assert_eq!(
         height,
         shell
@@ -1186,6 +1213,67 @@ fn shortcut_reference() {
     pump(100);
     visit(&shell, "keyboard");
     let field = search_keys();
+    let choice = named(&shell, "shortcut-super-a")
+        .unwrap()
+        .downcast::<gtk::ComboBoxText>()
+        .unwrap();
+    assert_eq!(choice.active_text().as_deref(), Some("Command Palette"));
+    assert_eq!(
+        choice.accessible().unwrap().name().as_deref(),
+        Some("Super+A opens")
+    );
+    let file = config::directory().join("super-a.json");
+    assert!(
+        !file.exists(),
+        "visiting Keyboard Shortcuts never writes a default"
+    );
+    field.set_text("Win+A");
+    pump(80);
+    assert_eq!(labels(), ["Command Palette"]);
+    // A failed write must keep the UI, index and live binding in agreement.
+    std::fs::create_dir_all(&file).unwrap();
+    choice.set_active(Some(1));
+    pump(80);
+    assert_eq!(choice.active_text().as_deref(), Some("Command Palette"));
+    assert_eq!(labels(), ["Command Palette"]);
+    assert_eq!(shell.super_a.get(), keyboard::SuperA::Palette);
+    std::fs::remove_dir(&file).unwrap();
+    choice.grab_focus();
+    send_key(&shell, key::Down);
+    assert_eq!(choice.active_text().as_deref(), Some("Quick Launcher"));
+    assert_eq!(labels(), ["Quick Launcher"]);
+    assert_eq!(
+        config::load::<keyboard::SuperA>("super-a"),
+        keyboard::SuperA::Quick
+    );
+    screenshot(&shell, "shortcut-super-a");
+    shell.show(Page::Keys);
+    pump(80);
+    let tray = search_keys();
+    tray.set_text("Windows+A");
+    pump(80);
+    assert_eq!(labels(), ["Quick Launcher"]);
+    press(&shell, Mod::MOD4_MASK, key::a);
+    assert_eq!(opened(&shell), Some(Page::Quick));
+    press(&shell, Mod::MOD4_MASK, key::a);
+    assert!(!shell.menu_open());
+    press(&shell, Mod::SUPER_MASK | Mod::SHIFT_MASK, key::p);
+    assert_eq!(opened(&shell), Some(Page::Palette));
+    press(&shell, Mod::empty(), key::Escape);
+    shell.show_setting("keyboard");
+    pump(90);
+    assert_eq!(field, search_keys());
+    choice.set_active(Some(0));
+    pump(80);
+    assert_eq!(labels(), ["Command Palette"]);
+    assert_eq!(
+        config::load::<keyboard::SuperA>("super-a"),
+        keyboard::SuperA::Palette
+    );
+    assert!(!tray.is_mapped());
+    field.set_text("Ctrl+Space");
+    pump(80);
+    assert_eq!(labels(), ["Quick Launcher"]);
     field.set_text("lumen");
     pump(100);
     assert!(labels().iter().any(|label| label == "New File"));
@@ -1195,6 +1283,9 @@ fn shortcut_reference() {
     shell.show(Page::Keys);
     pump(80);
     assert!(search_keys().text().is_empty());
+    search_keys().set_text("Meta+A");
+    pump(80);
+    assert_eq!(labels(), ["Command Palette"]);
     shell.show(Page::Settings);
     pump(90);
     assert_eq!(field, search_keys());
