@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="aster_project_windows_v1">
-  <interface name="aster_project_manager_v1" version="1">
+  <interface name="aster_project_manager_v1" version="2">
     <description summary="Aster shell's session-local project window assignments">
       Only the supervised shell's task connection may manage assignments.
       Project IDs are opaque decimal strings. An empty string means shared.
@@ -40,6 +40,19 @@
       <arg name="cookie" type="uint"/>
       <arg name="project" type="string"/>
       <arg name="hidden" type="uint" summary="hidden by the project manager"/>
+    </event>
+    <request name="switcher" since="2">
+      <description summary="arm a single, short-lived visual dismissal">
+        Use a fresh nonzero serial for each visible turn. Zero disarms it.
+        No keyboard focus or keyboard grab is requested.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+    <event name="dismiss_switcher" since="2">
+      <description summary="remove the matching visual">
+        Contains only the serial provided by the shell, never input data.
+      </description>
+      <arg name="serial" type="uint"/>
     </event>
   </interface>
 </protocol>
