@@ -139,7 +139,7 @@ fn brightness(job: &Job, bus: Option<&Bus>) -> Card {
     let lights = lights(job);
     if lights.is_empty() {
         return card
-            .explain("No built-in backlight reported. Use your external monitor’s controls.");
+            .explain("No built-in backlight detected. Use Displays to dim the picture in Aster, or adjust the monitor’s own brightness.");
     }
     let enabled = bus.is_some_and(can_adjust);
     for light in lights {
