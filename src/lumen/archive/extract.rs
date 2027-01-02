@@ -46,6 +46,13 @@ fn fd_path(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
+/// A filesystem can ignore the requested Unix mode. Confirm the owner
+/// and effective permissions before entrusting a new inode with any data.
+fn private(meta: &fs::Metadata) -> bool {
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() }
+}
+
 pub(super) struct Stage {
     // The linked path below /proc/self/fd includes this descriptor.
     parent: File,
@@ -77,6 +84,13 @@ impl Stage {
             .map_err(|_| WRITE)?;
         let root = open_folder(&temporary)?;
         let meta = root.metadata().map_err(|_| WRITE)?;
+        if !private(&meta) {
+            // Do not take ownership of an unexpected directory's contents.
+            if Stamp::new(&meta).same_directory(&temporary) {
+                let _ = fs::remove_dir(&temporary);
+            }
+            return Err("Choose a destination that supports private folders.");
+        }
         let stage = Self {
             parent,
             identity: Stamp::new(&meta),
@@ -86,9 +100,6 @@ impl Stage {
             folders: HashMap::new(),
             published: false,
         };
-        if meta.mode() & 0o077 != 0 {
-            return Err("Choose a destination that supports private folders.");
-        }
         Ok(stage)
     }
 
@@ -109,7 +120,11 @@ impl Stage {
                     .map_err(|_| WRITE)?;
             }
             let child = open_folder(&at)?;
-            let now = Stamp::new(&child.metadata().map_err(|_| UNSAFE)?);
+            let meta = child.metadata().map_err(|_| UNSAFE)?;
+            if !private(&meta) {
+                return Err(UNSAFE);
+            }
+            let now = Stamp::new(&meta);
             match prior {
                 None => {
                     self.folders.insert(relative.clone(), now);
@@ -129,6 +144,9 @@ impl Stage {
         input: &mut dyn BufRead,
         cancel: &Cancel,
     ) -> Result<()> {
+        if !private(&self.root.metadata().map_err(|_| UNSAFE)?) {
+            return Err(UNSAFE);
+        }
         let mut buf = vec![0; 65536];
         let count = catalog::frames(input, cancel, |i, item, stream| {
             if archive.entries.get(i) != Some(&item) {
@@ -150,6 +168,10 @@ impl Stage {
                 .mode(0o600)
                 .open(out)
                 .map_err(|_| WRITE)?;
+            let meta = file.metadata().map_err(|_| WRITE)?;
+            if !private(&meta) || meta.nlink() != 1 {
+                return Err(UNSAFE);
+            }
             while left > 0 {
                 if cancel.stopped() {
                     return Err(CANCELLED);
@@ -171,6 +193,7 @@ impl Stage {
         let (_, expected) = catalog::pin(self.output.parent().ok_or(DEST)?, true)?;
         if expected.id != Stamp::new(&self.parent.metadata().map_err(|_| UNSAFE)?).id
             || !self.identity.same_directory(&self.temporary)
+            || !private(&self.root.metadata().map_err(|_| UNSAFE)?)
         {
             return Err(UNSAFE);
         }
