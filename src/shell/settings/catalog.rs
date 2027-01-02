@@ -29,6 +29,8 @@ pub(super) enum Section {
     Language,
     DefaultApps,
     StartupApps,
+    StartupInsights,
+    FileSearch,
     Lumen,
     Terminal,
     Clipboard,
@@ -131,13 +133,13 @@ impl Entry {
 pub(in crate::shell) const ENTRIES: &[Entry] = &[
     Entry { section: Panel, id: "panel", label: "Taskbar & Dock", group: 0, icon: "aster-taskbar",
         summary: "Size, fonts and tray icons", scope: "All Workspaces", effect: "Applies Immediately",
-        terms: "layout appearance position alignment icons items size height width font fonts family weight bold text clock date system tray indicators notification notifications hide unhide app icons pinned tools behavior visibility auto-hide autohide auto hide covered opacity floating compact task bar screen edge show launched apps running apps windowed preview host desktop plasma live window previews hover preview task thumbnails miniaturas ventanas vistas previas en directo altura tamaño letra fuente grosor negrita bandeja ocultar iconos reloj notificaciones mostrar aplicaciones abiertas vista previa ventana" },
+        terms: "layout appearance position alignment icons items size height width font fonts family weight bold text clock date system tray indicators notification notifications hide unhide app icons pinned tools behavior visibility auto-hide autohide auto hide covered opacity floating compact task bar screen edge show launched apps running apps windowed preview host desktop plasma live window previews hover preview task thumbnails miniaturas ventanas vistas previas en directo altura tamaño letra fuente grosor negrita bandeja ocultar iconos reloj notificaciones mostrar aplicaciones abiertas vista previa ventana dock wave magnification magnify on hover single icon zoom wave size flowing ripple mac macos hide and reveal reappear animation animations slide fade instant motion onda del dock ampliación ampliar al apuntar un icono zoom tamaño de la onda mostrar reaparecer visibilidad animación animaciones deslizar fundido instantáneo" },
     Entry { section: Start, id: "start", label: "Start Menu", group: 0, icon: "aster-start",
         summary: "App views, folders and menu layout", scope: "This Workspace", effect: "Applies Immediately",
-        terms: "apps launcher list grid compact spacing favorite search accent color pin open to default view views by app type folders app folders grouped categories alphabetical a z a–z a-z first letter letters index all apps favorites orden alfabético por tipo de aplicación carpetas categorías favoritas letras vista inicio primera letra todas las aplicaciones" },
+        terms: "apps launcher list grid compact spacing favorite search accent color pin open to default view views by app type folders app folders grouped categories alphabetical a z a–z a-z first letter letters index all apps favorites show power button hide orden alfabético por tipo de aplicación carpetas categorías favoritas letras vista inicio primera letra todas las aplicaciones mostrar botón de energía ocultar boton de energia botón de encendido" },
     Entry { section: ThemeStudio, id: "theme-studio", label: "Theme Studio", group: 0, icon: "aster-theme",
         summary: "Colors, glass and window decorations", scope: "This Profile", effect: "Apply to use",
-        terms: "theme studio themes appearance theme editor import export share save presets base accent color colour colours palette position efectos de cristal acento color de fondo importar exportar guardar tint glass glass effects frosted blur background blur transparency reflection reflections shadows shadow window decorations window controls title bar height titlebar button style placement buttons classic left right round colored corners radius minimize maximize close apariencia estudio de temas tema colores cristal vidrio desenfoque transparencia reflejos sombras decoraciones de ventana barra de título titulo altura de la barra estilo clásico redondo botones izquierda derecha cerrar maximizar minimizar esquinas radio" },
+        terms: "theme studio themes appearance theme editor import export share save presets base accent color colour colours palette position efectos de cristal acento color de fondo importar exportar guardar tint glass glass effects @lumen frosted blur background blur transparency reflection reflections shadows shadow window decorations window controls title bar height titlebar button style placement buttons classic left right round colored corners radius minimize maximize close apariencia estudio de temas tema colores cristal vidrio desenfoque transparencia reflejos sombras decoraciones de ventana barra de título titulo altura de la barra estilo clásico redondo botones izquierda derecha cerrar maximizar minimizar esquinas radio" },
     Entry { section: Wallpaper, id: "wallpaper", label: "Wallpaper", group: 0, icon: "aster-wallpaper",
         summary: "Dynamic scenes and per-display backgrounds", scope: "This Workspace", effect: "Applies Immediately",
         terms: "dynamic wallpapers per monitor per display backgrounds monitor wallpaper display wallpaper multiple screens connector output changing skies lighting time of day weather sunrise sunset night sky clouds rain fog snow scenery daybreak breakwater daylight fondo pantalla monitor pantallas fondos dinámicos dinámico dinamico clima iluminación iluminacion atardecer amanecer nieve lluvia animated background svg motion smooth animation frames fps refresh rate dusk night plain northlight emberfall tidelight starveil jellylight cindergrove prismflow sunspoke overtone umbra still cartoon cartoony abstract glass future futuristic hyper realistic sci-fi space ocean alpine mountains cat fondo animado abstracto espacio pantalla pausa pause scale" },
@@ -145,14 +147,14 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         summary: "Wallpaper and unlock prompts", scope: "Aster Login", effect: "Next lock",
         terms: "background wallpaper picture image photo screen lock unlock fingerprint finger print scanner reader swipe touch password keyboard layout security biometric huella digital escáner lector biométrico bloqueo desbloqueo pantalla fondo imagen foto contraseña teclado" },
     Entry { section: Widgets, id: "widgets", label: "Widgets", group: 0, icon: crate::widgets::ICON,
-        summary: "Add, edit or arrange widgets", scope: "This Workspace", effect: "",
-        terms: "clock system monitor notes git overview template create lock positions checklist tasks to-do todo focus timer countdown pomodoro unit converter conversion temperature distance speed storage calculator scientific arithmetic math memory calculations history degrees radians lista tareas temporizador enfoque conversor unidades calculadora científica cientifica matemáticas historial memoria temperatura longitud distancia velocidad descanso" },
+        summary: "Add widgets and snap to grid", scope: "This Workspace", effect: "",
+        terms: "snap to grid grid size sizes grid spacing alignment align edit arrange placement snapping move drag widgets ajustar a la cuadrícula cuadricula tamaño espaciado alinear alineación mover posición colocar organizar arrastrar editar clock system monitor notes git overview template create lock positions checklist tasks to-do todo focus timer countdown pomodoro unit converter conversion temperature distance speed storage calculator scientific arithmetic math memory calculations history degrees radians lista tareas temporizador enfoque conversor unidades calculadora científica cientifica matemáticas historial memoria temperatura longitud distancia velocidad descanso" },
     Entry { section: Windows, id: "windows", label: "Window Management", group: 0, icon: "aster-windows",
-        summary: "Snap, save layouts and place apps", scope: "This Profile", effect: "Applies Immediately",
-        terms: "placement rules snapping edges corners quarter half drag preview window positions restore arrange remember size sizes dimensions position reopen closed monitor recordar posiciones tamaños tamaño ventanas" },
+        summary: "Snap, save layouts and place apps", scope: "Profile & Workspace", effect: "Applies Immediately",
+        terms: "placement rules snapping edges corners quarter half drag preview window positions restore arrange remember size sizes dimensions position reopen closed monitor recordar posiciones tamaños tamaño ventanas saved layouts project layouts workspace layouts diseños guardados por proyecto distribuciones de proyecto guardar posiciones actuales" },
     Entry { section: SnapZones, id: "snap-zones", label: "Snap Zones", group: 0, icon: "aster-snap-zones",
-        summary: "Draw custom layouts for your windows", scope: "This Profile", effect: "Applies Immediately",
-        terms: "custom snap zones layout editor edit draw ultrawide shift wide center halves thirds quarters grid columns zonas de ajuste personalizadas diseño distribuir ventanas" },
+        summary: "Draw custom layouts for your windows", scope: "This Workspace", effect: "Applies Immediately",
+        terms: "custom snap zones layout editor edit draw ultrawide shift wide center halves thirds quarters grid columns project snap zones workspace zones zonas de ajuste personalizadas diseño distribuir ventanas zonas por proyecto espacio de trabajo" },
     Entry { section: WindowTools, id: "window-tools", label: "Window Tools", group: 0, icon: "aster-window-tools",
         summary: "Window Groups, tabs, pins and Desktop Undo", scope: "Aster Session", effect: "Applies Immediately",
         terms: "window groups link move together minimize restore combine window tabs tabbed frame stack separate pin pinned always on top desktop undo last position resize group herramientas grupos pestañas de ventanas fijar siempre encima deshacer escritorio" },
@@ -160,8 +162,8 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         summary: "Wobbly windows, opacity and animations", scope: "This Profile", effect: "Applies Immediately",
         terms: "workspace workspaces workspace transitions project switching switcher alt tab alt+tab alt+shift+tab window switching transition transitions animations animated espacios de trabajo proyectos cambio cambiar animación animacion transiciones alternar ventanas window renderer gpu opengl es cairo software rendering renderizador de ventanas window effects wobble wobbly windows strength damping bounce spring drag dragging and drop moving opacity transparency transparent minimize maximize restore restoring minimized unminimize zoom fade slide transition duration speed animations motion efectos de escritorio al ventanas gelatinosas elásticas elasticas arrastrar mover opacidad transparencia intensidad amortiguación amortiguacion rebote minimizar maximizar restaurar minimizadas fundido deslizar duración duracion animaciones" },
     Entry { section: Displays, id: "displays", label: "Displays", group: 1, icon: "aster-displays",
-        summary: "Layout, scale and refresh rate", scope: "Aster Session", effect: "Try Before Keeping",
-        terms: "monitor display layout output arrangement fractional scale resolution rotation rotate orientation orientación rotación rotacion girar pantalla escala resolución resolucion frecuencia refresh hz primary vrr variable refresh rate adaptive sync adaptivesync freesync g sync gsync display flicker flickering screen static parpadeo interferencias frecuencia de actualización variable sincronización adaptativa" },
+        summary: "Layout, scale, color and HDR", scope: "Aster Session", effect: "Try Before Keeping",
+        terms: "monitor display layout output arrangement fractional scale resolution rotation rotate orientation orientación rotación rotacion girar pantalla escala resolución resolucion frecuencia refresh hz primary vrr variable refresh rate adaptive sync adaptivesync freesync g sync gsync display flicker flickering screen static parpadeo interferencias frecuencia de actualización variable sincronización adaptativa color profile color profiles colour profile colour profiles icc icm srgb color intensity brightness accuracy calibrate calibration hdr hdr10 high dynamic range hdr calibration peak brightness paper white sdr nits luminance gamut pq fullscreen tearing screen tearing @x11 scaling @legacy scaling @xwayland scaling dpi custom scaling exact scale escala exacta display brightness brightness slider software dimming monitor settings perfil de color perfiles de color brillo intensidad srgb precisión precision calibración calibracion calibrar hdr alto rango dinámico dinamico blanco sdr luminancia desgarro de pantalla pantalla completa escalado @x11 aplicaciones antiguas" },
     Entry { section: Audio, id: "audio", label: "Sound", group: 1, icon: "aster-speaker",
         summary: "App Mixer, speakers and microphone", scope: "This Computer", effect: "",
         terms: "audio output input speaker headphones microphone volume default mute unmute per app apps application applications mixer playback device routing move sound browser game music stream mezclador volumen aplicación aplicaciones apps salida audio silenciar reproducción auriculares altavoces" },
@@ -187,8 +189,8 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         summary: "Input sources and layout switching", scope: "Aster Session", effect: "",
         terms: "language keymap input source xkb layout variant switch keyboard type international" },
     Entry { section: Keyboard, id: "keyboard", label: "Keyboard Shortcuts", group: 3, icon: "aster-keys",
-        summary: "Find keyboard commands", scope: "This Session", effect: "",
-        terms: "keyboard keys bindings hotkeys capture release quick launch fullscreen" },
+        summary: "Set Super+A and find shortcuts", scope: "This Profile", effect: "",
+        terms: "keyboard keys bindings hotkeys capture release quick launcher fullscreen super a win+a windows+a meta+a command palette paleta de comandos lanzador rápido atajos" },
     Entry { section: Accessibility, id: "accessibility", label: "Accessibility", group: 3, icon: "aster-accessibility",
         summary: "Text size, contrast and reduced motion", scope: "All Workspaces", effect: "Applies Immediately",
         terms: "font type size large larger high contrast focus reduced motion zoom pause animation accessibility vision reading text accesibilidad contraste movimiento" },
@@ -199,11 +201,17 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         summary: "Web links, mail, files and folders", scope: "Your Account", effect: "",
         terms: "applications browser email text PDF open with file associations video audio image mime editor manager preferred programs default file manager show in folder reveal download downloads brave mostrar en carpeta descargas gestor de archivos" },
     Entry { section: StartupApps, id: "startup-apps", label: "Startup Manager", group: 4, icon: "aster-startup",
-        summary: "Apps that open at sign-in", scope: "Aster Login", effect: "Next Sign-In",
-        terms: "startup applications app launch programs automatically autostart auto start enable disable on boot login sign in sign-in session open at logon manage inicio automático arranque aplicaciones al iniciar sesión programas" },
+        summary: "Apps that open at Aster sign-in", scope: "Aster Login", effect: "Next Sign-In",
+        terms: "session helpers networkmanager applet blueman applet bluetooth wifi xwayland bridge video automatic lock authentication helper status servicios de inicio asistentes de sesión aster login startup apps programs separate independent kde plasma xdg auto start login items inicio de aster independiente programas de inicio startup applications app launch programs automatically autostart auto start enable disable on boot login sign in sign-in session open at logon manage inicio automático arranque aplicaciones al iniciar sesión programas" },
+    Entry { section: StartupInsights, id: "startup-insights", label: "Startup Insights", group: 4, icon: "aster-startup-insights",
+        summary: "Sign-in memory and processes", scope: "Aster Login", effect: "",
+        terms: "startup insights login sign in compare logins proportional memory pss app process origin why running why is this running what started this app launch source inspect processes compare memory at sign in sign ins system login usage startup history compare startups login history análisis del inicio sesión comparar memoria proporcional procesos origen historial arranque inspeccionar procesos comparar memoria al iniciar sesión por qué se está ejecutando" },
+    Entry { section: FileSearch, id: "file-search", label: "File Search", group: 4, icon: "aster-file-search",
+        summary: "Local files and external drives", scope: "This Profile", effect: "Applies Immediately",
+        terms: "file search index refresh clear rebuild cache find files folders filename path command palette win super a ctrl f all results enabled hidden home only local system computer mounted removable usb ssd external hard drive drives disk f5 búsqueda buscar archivos nombres carpetas ruta paleta de comandos índice actualizar borrar reconstruir caché ocultos personal locales sistema unidades montadas discos externos disco duro externo advanced file search filters modified date time today yesterday this week file type size minimum maximum project drive saved searches @lumen ctrl g búsqueda avanzada filtros fecha modificación tipo tamaño mínimo máximo proyecto unidad búsquedas guardadas" },
     Entry { section: Lumen, id: "lumen", label: "Lumen", group: 4, icon: "aster-files",
-        summary: "File tools, split view, tags and thumbnails", scope: "This Profile", effect: "",
-        terms: "folder sizes size cache cached totals remember folder view views layout per folder default saved memory recordar vista de cada carpeta predeterminada caché tamaños guardar directory directories calculate recursive subfolders contents hidden files tamaño tamaños tamano tamanos carpetas carpeta subcarpetas calcular contenido ocultos drag to select files multiple selection rectangle box marquee rubber band arrastrar seleccionar selección múltiple archivos motion photo ultra hdr gain map still photo fotos con movimiento foto fija image editing edit draw on drawing pen brush markup annotate crop flip rotate save as jpeg jpg png photos editor edición de imágenes editar dibujar pincel lápiz recortar girar voltear guardar como drive drives space remaining free available total capacity usage mounted volume volumes disk storage espacio libre disponible restante capacidad disco unidades almacenamiento places devices sidebar side bar left column panel width resize divider splitter f9 shift drag bookmarks favorites barra lateral lugares dispositivos ancho columna izquierda cambiar tamaño ajustar separador marcadores favoritos appimage appimages .appimage .appimages app image run review portable executable ejecutar aplicaciones portátiles revisar permisos view views layout details compact tiles gallery icon size spacing density zoom vista detalles mosaicos galería tamaño espaciado show file thumbnails icons preview images photos videos audio album covers music portadas álbumes albumes música musica pdf grid list file browser manager tools split view switch dual pane panes folder copy move archive archives browse extraction extract zip tar batch bulk rename renaming live preview find finder duplicate duplicates disk usage space visualization storage color tags tag tagged items checksums checksum hash sha256 sha512 sha 256 512 network shares connect to server remote storage locations smb sftp webdav file shelf f2 f3 f6 f8 herramientas archivos vista dividida paneles extraer comprimidos lote renombrar duplicados uso espacio disco etiquetas color sumas verificación verificacion red compartidos servidor remoto estante mostrar miniaturas de archivos iconos vista previa imágenes imagenes fotos vídeos videos cuadrícula cuadricula lista explorador" },
+        summary: "Thumbnails, folder sizes, views and tools", scope: "This Profile", effect: "",
+        terms: "show folder sizes size folders hide enable disable turn on off automatic counting activar desactivar ocultar cache cached totals remember folder view views layout per folder default saved memory recordar vista de cada carpeta predeterminada caché tamaños guardar directory directories calculate recursive subfolders contents hidden files tamaño tamaños tamano tamanos carpetas carpeta subcarpetas calcular contenido ocultos drag to select files multiple selection rectangle box marquee rubber band arrastrar seleccionar selección múltiple archivos motion photo ultra hdr gain map still photo fotos con movimiento foto fija image editing edit draw on drawing pen brush markup annotate crop flip rotate save as jpeg jpg png photos editor edición de imágenes editar dibujar pincel lápiz recortar girar voltear guardar como drive drives space remaining free available total capacity usage mounted volume volumes disk storage espacio libre disponible restante capacidad disco unidades almacenamiento places devices sidebar side bar left column panel width resize divider splitter f9 shift drag bookmarks favorites barra lateral lugares dispositivos ancho columna izquierda cambiar tamaño ajustar separador marcadores favoritos appimage appimages .appimage .appimages app image run review portable executable ejecutar aplicaciones portátiles revisar permisos view views layout details compact tiles gallery icon size spacing density zoom vista detalles mosaicos galería tamaño espaciado show file thumbnails icons preview images photos videos audio album covers music portadas álbumes albumes música musica pdf grid list file browser manager tools split view switch dual pane panes folder copy move archive archives browse extraction extract zip tar batch bulk rename renaming live preview find finder duplicate duplicates disk usage space visualization storage color tags tag tagged items checksums checksum hash sha256 sha512 sha 256 512 network shares connect to server remote storage locations smb sftp webdav file shelf f2 f3 f6 f8 herramientas archivos vista dividida paneles extraer comprimidos lote renombrar duplicados uso espacio disco etiquetas color sumas verificación verificacion red compartidos servidor remoto estante mostrar miniaturas de archivos iconos vista previa imágenes imagenes fotos vídeos videos cuadrícula cuadricula lista explorador" },
     Entry { section: Terminal, id: "terminal", label: "Terminal", group: 4, icon: "aster-terminal",
         summary: "Font, opacity, size and position", scope: "All Workspaces", effect: "Applies Immediately",
         terms: "top attach detach anchor float move drag strip bottom tabs drawer tabs shell text font size family width height alignment position opacity transparency drop down f12" },
@@ -214,8 +222,8 @@ pub(in crate::shell) const ENTRIES: &[Entry] = &[
         summary: "XWayland for older apps and games", scope: "This Profile", effect: "Next Session",
         terms: "legacy x11 xwayland xorg games support native x server steam proton kde xwaylandvideobridge video bridge screen sharing compartir pantalla juegos" },
     Entry { section: ProjectApps, id: "project-apps", label: "Project Apps", group: 5, icon: "aster-project-apps",
-        summary: "Launch apps and assign windows", scope: "This Workspace", effect: "",
-        terms: "application launch workspace windows assign shortcuts folder set" },
+        summary: "Launch apps and assign windows", scope: "Profile & Workspace", effect: "",
+        terms: "application launch workspace windows assign shortcuts folder set project windows hide other projects switch projects show shared windows every workspace move between projects remember focus ctrl m reopen project apps login overview reopen at sign in review apps hide inactive project windows hide windows from other projects show all windows share all windows move to project shared dialogs restore focus return to the last focused window ventanas de proyecto ocultar ventanas de otros proyectos mostrar todas las ventanas compartir todas las ventanas mover diálogos restaurar foco volver a la última ventana activa asignar todos los espacios cambiar enfoque reabrir al iniciar sesión revisar aplicaciones vista general" },
     Entry { section: Workspace, id: "workspace", label: "Workspace & AI", group: 5, icon: "aster-privacy",
         summary: "Workspace name and AI permissions", scope: "This Workspace", effect: "Save to Apply",
         terms: "search project files literal lines excerpt match case buscar archivos permisos permissions projects folders names file previews edits commands access privacy ollama local ai external clients agent center assistant chat history codex claude gemini antigravity context window length limit tokens 8k 16k 32k 8192 16384 32768 num ctx server default contexto de ventana tamaño longitud límite limite valor del servidor" },
@@ -285,14 +293,16 @@ fn tokens(text: &str) -> String {
 
 // Keywords are separate search hints in several languages. Match from
 // the start of a word so a search for Lumen never finds Spanish “volumen”.
+// A keyword prefixed with @ needs another search word. This lets “Lumen
+// glass” find Theme Studio while “Lumen” alone still finds just the app.
 // Titles and descriptive text retain their ordinary substring matching.
-pub(in crate::shell) fn keyword(terms: &str, word: &str) -> bool {
-    terms.match_indices(word).any(|(i, _)| {
-        terms[..i]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_alphanumeric())
-    })
+pub(in crate::shell) fn keyword(terms: &str, word: &str, query: &str) -> bool {
+    terms
+        .match_indices(word)
+        .any(|(i, _)| match terms[..i].chars().next_back() {
+            Some('@') => query != word,
+            previous => previous.is_none_or(|c| !c.is_alphanumeric()),
+        })
 }
 
 struct SearchText {
@@ -357,8 +367,10 @@ pub(super) fn results(query: &str) -> Vec<&'static Entry> {
     }
     // A–Z is the name of one view. Single-letter matches otherwise make
     // unrelated page titles (e.g. Snap Zones) outrank the view itself.
-    if words == "a z" {
-        words = "alphabetical".to_owned();
+    match words.as_str() {
+        "a z" => words = "alphabetical".to_owned(),
+        "win a" | "windows a" | "meta a" | "start a" => words = "super a".to_owned(),
+        _ => {}
     }
     let mut ranked = Vec::new();
     for SearchText {
@@ -370,6 +382,7 @@ pub(super) fn results(query: &str) -> Vec<&'static Entry> {
     } in index()
     {
         let mut rank = 0;
+        let mut keywords_only = true;
         let matches = words.split_whitespace().all(|word| {
             let weight = if label.starts_with(word) || alias.starts_with(word) {
                 12
@@ -379,11 +392,12 @@ pub(super) fn results(query: &str) -> Vec<&'static Entry> {
                 6
             } else if group.contains(word) {
                 4
-            } else if keyword(entry.terms, word) {
+            } else if keyword(entry.terms, word, &words) {
                 2
             } else {
                 return false;
             };
+            keywords_only &= weight == 2;
             rank += weight;
             true
         });
@@ -391,7 +405,10 @@ pub(super) fn results(query: &str) -> Vec<&'static Entry> {
             // "App folders" belongs together in Start, even though Default
             // Apps separately mentions both apps and opening folders.
             if words.contains(' ') && entry.terms.contains(&words) {
-                rank += 5;
+                // A control named only in the keywords should still outrank
+                // a coincidental title fragment ("de" in Desktop Effects
+                // for "ventanas de proyecto", "Apps" for "All Apps").
+                rank += if keywords_only { 12 } else { 5 };
             }
             ranked.push((rank, *entry));
         }
@@ -489,6 +506,9 @@ mod tests {
             ("base color", "theme-studio"),
             ("importar tema", "theme-studio"),
             ("glass effects", "theme-studio"),
+            ("Lumen glass", "theme-studio"),
+            ("Lumen blur", "theme-studio"),
+            ("transparencia de Lumen", "theme-studio"),
             ("blur", "theme-studio"),
             ("corner radius", "theme-studio"),
             ("title bar height", "theme-studio"),
@@ -513,6 +533,11 @@ mod tests {
             ("first letter", "start"),
             ("alphabetical", "start"),
             ("categorías", "start"),
+            ("Show Power Button", "start"),
+            ("hide power button", "start"),
+            ("botón de energía", "start"),
+            ("boton de energia", "start"),
+            ("botón de encendido", "start"),
             ("calculator", "widgets"),
             ("calculadora científica", "widgets"),
             ("unit converter", "widgets"),
@@ -567,6 +592,10 @@ mod tests {
             ("dibujar imágenes", "lumen"),
             ("drive space", "lumen"),
             ("folder sizes", "lumen"),
+            ("folder size", "lumen"),
+            ("disable folder size", "lumen"),
+            ("Show Folder Sizes", "lumen"),
+            ("desactivar tamaños de carpetas", "lumen"),
             ("folder size cache", "lumen"),
             ("remember folder view", "lumen"),
             ("per folder", "lumen"),
@@ -588,6 +617,28 @@ mod tests {
             ("ejecutar appimage", "lumen"),
             ("stutters", "system"),
             ("diagnóstico de rendimiento", "system"),
+            ("display brightness", "displays"),
+            ("backlight", "power"),
+            ("exact scale", "displays"),
+            ("HDR10", "displays"),
+            ("HDR", "displays"),
+            ("high dynamic range", "displays"),
+            ("ICC", "displays"),
+            ("color profile", "displays"),
+            ("colour profiles", "displays"),
+            ("calibrate HDR brightness", "displays"),
+            ("sRGB color intensity", "displays"),
+            ("SDR white", "displays"),
+            ("screen tearing", "displays"),
+            ("X11 scaling", "displays"),
+            ("legacy scaling", "displays"),
+            ("XWayland scaling", "displays"),
+            ("legacy", "compatibility"),
+            ("perfil de color", "displays"),
+            ("alto rango dinámico", "displays"),
+            ("brillo", "displays"),
+            ("calibrar HDR", "displays"),
+            ("escalado X11", "displays"),
             ("VRR", "displays"),
             ("screen flicker", "displays"),
             ("parpadeo", "displays"),
@@ -595,10 +646,74 @@ mod tests {
             ("Adaptive Sync", "displays"),
             ("G-SYNC", "displays"),
             ("sincronización adaptativa", "displays"),
+            ("startup", "startup-apps"),
             ("startup apps", "startup-apps"),
+            ("startup insights", "startup-insights"),
+            ("compare logins", "startup-insights"),
+            ("why running", "startup-insights"),
+            ("why is this running", "startup-insights"),
+            ("what started this app", "startup-insights"),
+            ("por qué se está ejecutando", "startup-insights"),
+            ("Inspect Processes", "startup-insights"),
+            ("Compare memory at sign-in", "startup-insights"),
+            ("Inspeccionar procesos", "startup-insights"),
+            ("proportional memory", "startup-insights"),
+            ("análisis del inicio", "startup-insights"),
+            ("memoria proporcional", "startup-insights"),
+            ("project windows", "project-apps"),
+            ("Reopen at Sign-In", "project-apps"),
+            ("Show All Windows", "project-apps"),
+            ("Share All Windows", "project-apps"),
+            ("Hide windows from other projects", "project-apps"),
+            ("Return to the last focused window", "project-apps"),
+            ("Compartir todas las ventanas", "project-apps"),
+            ("Volver a la última ventana activa", "project-apps"),
+            ("Hide inactive project windows", "project-apps"),
+            ("Move to project", "project-apps"),
+            ("Reabrir al iniciar sesión", "project-apps"),
+            ("Ocultar ventanas de otros proyectos", "project-apps"),
+            ("Mostrar todas las ventanas", "project-apps"),
+            ("reopen project apps", "project-apps"),
+            ("shared windows", "project-apps"),
+            ("ventanas de proyecto", "project-apps"),
+            ("project snap zones", "snap-zones"),
+            ("zonas por proyecto", "snap-zones"),
+            ("saved layouts", "windows"),
+            ("project layouts", "windows"),
+            ("distribuciones de proyecto", "windows"),
+            ("KDE startup programs", "startup-apps"),
+            ("separate startup apps", "startup-apps"),
+            ("inicio de Aster", "startup-apps"),
+            ("programas de inicio", "startup-apps"),
+            ("session helpers", "startup-apps"),
+            ("blueman applet", "startup-apps"),
+            ("networkmanager applet", "startup-apps"),
+            ("servicios de inicio", "startup-apps"),
+            ("snap to grid", "widgets"),
+            ("widget grid size", "widgets"),
+            ("alinear widgets", "widgets"),
+            ("ajustar a la cuadrícula", "widgets"),
             ("autostart", "startup-apps"),
             ("inicio automático", "startup-apps"),
             ("running apps", "panel"),
+            ("dock wave", "panel"),
+            ("wave size", "panel"),
+            ("onda del dock", "panel"),
+            ("hide and reveal", "panel"),
+            ("slide and fade", "panel"),
+            ("animaciones del dock", "panel"),
+            ("file search", "file-search"),
+            ("advanced file search", "file-search"),
+            ("saved searches", "file-search"),
+            ("Lumen filters", "file-search"),
+            ("modified date", "file-search"),
+            ("búsqueda avanzada", "file-search"),
+            ("búsquedas guardadas", "file-search"),
+            ("external hard drives", "file-search"),
+            ("search USB", "file-search"),
+            ("disco duro externo", "file-search"),
+            ("buscar archivos", "file-search"),
+            ("refresh index", "file-search"),
             ("mostrar aplicaciones abiertas", "panel"),
             ("Wi‑Fi", "network"),
             ("wifi", "network"),
@@ -610,6 +725,12 @@ mod tests {
             ("mezclador de aplicaciones", "audio"),
             ("microphone", "audio"),
             ("keyboard layouts", "layouts"),
+            ("Win+A", "keyboard"),
+            ("Super+A", "keyboard"),
+            ("Command Palette", "keyboard"),
+            ("Quick Launcher", "keyboard"),
+            ("Paleta de comandos", "keyboard"),
+            ("Lanzador rápido", "keyboard"),
             ("Terminal opacity", "terminal"),
             ("GPU", "graphics"),
             ("window renderer", "effects"),
