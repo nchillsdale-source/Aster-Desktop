@@ -177,23 +177,20 @@ impl Controls {
     }
 }
 
-fn option(body: &gtk::Box, id: &str, title: &str, detail: &str) -> gtk::CheckButton {
-    let button = gtk::CheckButton::with_label(tr(title));
-    button.set_widget_name(id);
-    button.style_context().add_class("pref-check");
-    if let Some(a) = button.accessible() {
-        a.set_name(tr(title));
-        a.set_description(tr(detail));
-    }
-    let help = ui::paragraph(tr(detail), "pref-help");
-    help.set_margin_start(25);
-    body.add(&button);
-    body.add(&help);
+/// Setup stages this choice, while the Settings page applies it live.
+pub(crate) fn motion_choice(id: &str) -> gtk::CheckButton {
+    let (button, _) = ui::preferences::form::explained_check(
+        id,
+        "Reduce Motion",
+        "Pause animated wallpapers and Dock zoom. Reduce transitions without changing saved settings.",
+    );
+    button.set_active(reduce_motion());
     button
 }
 
 pub(crate) fn panel(board: &Rc<Board>, panel: &Rc<Panel>) -> gtk::Widget {
     let root = ui::vbox(12);
+    root.style_context().add_class("reading-page");
     let type_group = ui::preferences::group("");
     let title = ui::hbox(9);
     title.add(&ui::icon("aster-zoom-text", 20));
@@ -225,19 +222,19 @@ pub(crate) fn panel(board: &Rc<Board>, panel: &Rc<Panel>) -> gtk::Widget {
     root.add(&type_group);
 
     let appearance = ui::preferences::group("");
-    let contrast = option(
-        &appearance,
+    let (contrast, _) = ui::preferences::form::explained_check(
         "access-contrast",
         "High Contrast",
         "Brighten text, control edges and keyboard focus. Scrollbars stay in their own space.",
     );
+    appearance.add(&contrast);
     appearance.add(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    let still=option(&appearance,"access-motion","Reduce Motion","Pause animated wallpapers, disable Dock magnification and reduce transitions. Your workspace preferences are preserved.");
+    let still = motion_choice("access-motion");
+    appearance.add(&still);
     root.add(&appearance);
 
     let row = ui::hbox(12);
-    let reset = ui::button(tr("Use Defaults"), "secondary");
-    reset.set_widget_name("access-reset");
+    let reset = ui::preferences::form::action("access-reset", "Use Defaults", false);
     reset.set_valign(gtk::Align::Center);
     let help = ui::paragraph(tr("These options only affect Aster apps."), "pref-help");
     row.pack_start(&help, true, true, 0);
@@ -246,6 +243,10 @@ pub(crate) fn panel(board: &Rc<Board>, panel: &Rc<Panel>) -> gtk::Widget {
     let status = ui::paragraph("", "warning");
     status.set_widget_name("access-error");
     status.set_no_show_all(true);
+    if let Some(info) = status.accessible() {
+        info.set_role(gtk::atk::Role::Alert);
+    }
+    status.connect_label_notify(|label| ui::accessible_name(label, &label.text()));
     root.add(&status);
     let form = Rc::new(Controls {
         board: Rc::downgrade(board),
