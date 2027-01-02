@@ -118,8 +118,8 @@ impl Colors {
         let row = field(&library, "Name", &name);
         let save = ui::button(tr("Save"), "secondary");
         save.set_widget_name("theme-save");
-        save.connect_clicked(glib::clone!(@strong owner => move |_|{
-            if let Some(e)=owner.upgrade(){e.save();}
+        save.connect_clicked(glib::clone!(@strong owner => move |button|{
+            if let Some(e)=Studio::active(&owner, button){e.save();}
         }));
         row.add(&save);
         let buttons = ui::hbox(8);
@@ -131,15 +131,15 @@ impl Colors {
         ] {
             b.set_widget_name(id);
             b.connect_clicked(glib::clone!(@strong owner => move |b|{
-                if let Some(e)=owner.upgrade(){e.choose(writing,b);}
+                if let Some(e)=Studio::active(&owner, b){e.choose(writing,b);}
             }));
             buttons.add(b);
         }
         let remove = ui::button(tr("Delete"), "secondary");
         remove.set_widget_name("theme-delete");
         remove.set_no_show_all(true);
-        remove.connect_clicked(glib::clone!(@strong owner => move |_|{
-            if let Some(e)=owner.upgrade(){e.remove();}
+        remove.connect_clicked(glib::clone!(@strong owner => move |button|{
+            if let Some(e)=Studio::active(&owner, button){e.remove();}
         }));
         // A fresh confirmation is required after leaving a button, page
         // or tab, even when GTK keeps this editor alive in Settings.
