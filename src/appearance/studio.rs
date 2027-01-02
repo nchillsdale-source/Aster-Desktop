@@ -106,11 +106,11 @@ pub(crate) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
         apply.set_widget_name("theme-apply");
         revert.set_widget_name("theme-revert");
         revert.set_tooltip_text(Some(tr("Return to the current theme")));
-        apply.connect_clicked(glib::clone!(@strong owner => move |_|{
-            if let Some(e)=owner.upgrade(){ e.apply(); }
+        apply.connect_clicked(glib::clone!(@strong owner => move |button|{
+            if let Some(e)=Studio::active(&owner, button){ e.apply(); }
         }));
-        revert.connect_clicked(glib::clone!(@strong owner => move |_|{
-            if let Some(e)=owner.upgrade(){e.reset();}
+        revert.connect_clicked(glib::clone!(@strong owner => move |button|{
+            if let Some(e)=Studio::active(&owner, button){e.reset();}
         }));
         footer.pack_start(&status, true, true, 0);
         footer.add(&revert);
@@ -147,6 +147,14 @@ pub(crate) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
 }
 
 impl Studio {
+    // Settings keeps the draft alive across pages. An activation queued
+    // before leaving the editor must not commit or discard that draft.
+    fn active(owner: &Weak<Self>, control: &impl IsA<gtk::Widget>) -> Option<Rc<Self>> {
+        let editor = owner.upgrade()?;
+        let shell = editor.shell.upgrade()?;
+        (control.is_sensitive() && !shell.presenting() && shell.in_front(control)).then_some(editor)
+    }
+
     fn edit(&self, update: impl FnOnce(&mut Design)) {
         if self.syncing.get() {
             return;
