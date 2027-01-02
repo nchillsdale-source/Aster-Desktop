@@ -28,6 +28,10 @@ export CARGO_ENCODED_RUSTFLAGS
 
 # Test the staged executable before publishing it. A linker or version
 # failure must leave the last working desktop available to new sessions.
+if [[ -L dist || -L dist/aster-desktop ]]; then
+    echo 'Refusing a linked release destination.' >&2
+    exit 1
+fi
 mkdir -p dist
 pending=$(mktemp dist/.aster-desktop.XXXXXXXX)
 trap 'rm -f -- "$pending"' EXIT
