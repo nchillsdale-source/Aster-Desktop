@@ -158,7 +158,7 @@ impl Cpu {
 
 /// Process labels are untrusted. Apply the same plain-text rules in
 /// the overview, task list and performance reports.
-pub(super) fn displayable(name: &str) -> bool {
+pub(crate) fn displayable(name: &str) -> bool {
     !name.trim().is_empty() && !name.chars().any(|c| {
         c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
     })
