@@ -387,6 +387,12 @@ fn app_indicators_choices_survive_only_stable_registrations() {
     assert!(choices().is_empty());
     let app = register_studio(false);
     until("studio", || fixture.icon().is_some());
+    // An app-provided title can include private information. Hiding the
+    // icons also covers an existing Settings view without changing choices.
+    shell.toggle_presentation_mode();
+    assert!(choices().is_empty() && fixture.icon().is_none());
+    shell.toggle_presentation_mode();
+    assert!(fixture.icon().is_some() && saved().is_empty());
     let toggle = choices().pop().unwrap();
     toggle.grab_focus();
     toggle.clicked();
@@ -563,6 +569,7 @@ fn app_indicators_watch_items_and_relay_user_actions() {
         ["Activate", "SecondaryActivate", "show 0"]
     );
     let options = fixture.action("Options").unwrap();
+    let old_start = fixture.action("Start").unwrap();
     options.grab_focus();
     assert!(options.is_focus());
     model.lock().unwrap().changed = true;
@@ -575,6 +582,17 @@ fn app_indicators_watch_items_and_relay_user_actions() {
     )
     .unwrap();
     until("live layout refresh", || fixture.action("Stop").is_some());
+    // The client has reused the action ID for Stop. Neither a detached
+    // Start button nor the explicitly disabled row can activate it.
+    assert!(!old_start.is_mapped());
+    old_start.clicked();
+    fixture.action("Locked").unwrap().clicked();
+    pump(95);
+    assert!(menu_open(&fixture.strip));
+    assert_eq!(
+        model.lock().unwrap().clicks,
+        ["Activate", "SecondaryActivate", "show 0"]
+    );
     assert_eq!(fixture.action("Options").unwrap(), options);
     assert!(options.is_focus());
     fixture.action("Options").unwrap().clicked();
