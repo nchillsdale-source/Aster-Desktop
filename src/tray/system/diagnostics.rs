@@ -1,4 +1,5 @@
 //! On-demand checks for slow frames, shell pauses and high resource use.
+pub(crate) mod evidence;
 mod model;
 mod record;
 #[cfg(test)]
@@ -13,12 +14,13 @@ use std::rc::Rc;
 struct Page {
     run: gtk::Button,
     clear: gtk::Button,
+    explain: Option<gtk::Button>,
     progress: gtk::ProgressBar,
     status: gtk::Label,
     results: gtk::Box,
 }
 
-pub(super) fn panel() -> gtk::Widget {
+pub(super) fn panel(shell: Option<&Rc<crate::shell::Shell>>) -> gtk::Widget {
     let body = ui::vbox(12);
     body.style_context().add_class("system-page");
     body.set_margin_end(6);
@@ -46,7 +48,27 @@ pub(super) fn panel() -> gtk::Widget {
     let results = ui::vbox(11);
     results.set_widget_name("diagnostics-results");
     body.add(&results);
+    let explain = shell.map(|shell| {
+        let button = ui::button(tr("Explain Results"), "secondary");
+        button.set_no_show_all(true);
+        button.set_widget_name("diagnostics-explain");
+        button.set_halign(gtk::Align::Start);
+        button.set_tooltip_text(Some(tr("Review this performance check with Assistant")));
+        let owner = Rc::downgrade(shell);
+        button.connect_clicked(move |b| {
+            if let Some(shell) = owner.upgrade().filter(|s| s.sensitive_action(b)) {
+                if let Some(text) = evidence::performance_report() {
+                    if let Err(error) = shell.review_evidence(text) {
+                        shell.message(error);
+                    }
+                }
+            }
+        });
+        body.add(&button);
+        button
+    });
     let page = Rc::new(Page {
+        explain,
         run,
         clear,
         progress,
@@ -84,6 +106,9 @@ impl Page {
 
     fn update(&self, state: &State) {
         self.clear.set_visible(matches!(state, State::Done(_)));
+        if let Some(explain) = &self.explain {
+            explain.set_visible(matches!(state, State::Done(_)));
+        }
         self.progress
             .set_visible(matches!(state, State::Running { .. }));
         for child in self.results.children() {
