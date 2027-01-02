@@ -6,6 +6,7 @@ fn request(folder: &Path) -> Request {
     Request {
         source: String::new(),
         cursor: false,
+        studio: Studio::default(),
         options: Options::default(),
         folder: folder.to_owned(),
         region: Some(((13, 17, 81, 49), (128, 96))),
@@ -18,6 +19,60 @@ fn sample() -> Frame {
         height: 96,
         rgba: [255, 0, 0, 255].repeat(128 * 96),
     }
+}
+
+#[test]
+fn startup_refresh_replaces_stale_pixels_and_keeps_unchanged_storage() {
+    let stop = AtomicBool::new(false);
+    let frame = sample();
+    let ptr = frame.rgba.as_ptr();
+    let fresh = refresh_first(frame, &stop, |mut rgba| {
+        rgba.as_chunks_mut::<4>().0.fill([0, 255, 0, 255]);
+        Ok(Frame {
+            width: 128,
+            height: 96,
+            rgba,
+        })
+    })
+    .unwrap();
+    assert_eq!(fresh.rgba, [0, 255, 0, 255].repeat(128 * 96));
+    let quiet = refresh_first(fresh, &stop, |rgba| {
+        Ok(Frame {
+            width: 128,
+            height: 96,
+            rgba,
+        })
+    })
+    .unwrap();
+    assert_eq!(quiet.rgba.as_ptr(), ptr);
+    assert_eq!(quiet.rgba, [0, 255, 0, 255].repeat(128 * 96));
+    assert!(matches!(
+        refresh_first(sample(), &stop, |_| Err(frames::CHANGED)),
+        Err(RESIZE)
+    ));
+    assert!(matches!(
+        refresh_first(sample(), &stop, |_| Err(LOST)),
+        Err(LOST)
+    ));
+    assert!(matches!(
+        refresh_first(sample(), &stop, |rgba| Ok(Frame {
+            width: 96,
+            height: 128,
+            rgba
+        })),
+        Err(RESIZE)
+    ));
+    assert!(matches!(
+        refresh_first(sample(), &stop, |_| {
+            stop.store(true, Ordering::Release);
+            Ok(sample())
+        }),
+        Err(CANCELED)
+    ));
+    assert!(matches!(
+        refresh_first(sample(), &stop, |_| panic!("canceled before refresh")),
+        Err(CANCELED)
+    ));
 }
 
 #[test]
@@ -387,6 +442,12 @@ fn capture_native_recording() {
         let request = Request {
             source: source.id.clone(),
             cursor: crop.is_none(),
+            // Odd crop dimensions force software fallback but still take the
+            // post-probe frame refresh path, even on a completely static seat.
+            studio: Studio {
+                hardware: crop.is_some(),
+                ..Studio::default()
+            },
             folder: dir.path().join("Videos"),
             options: Options {
                 fps: 15,
@@ -395,13 +456,17 @@ fn capture_native_recording() {
             region: crop.map(|rect| (rect, (1600, 1000))),
         };
         let mut timer = None;
-        let (path, reason) = run(request, stop, Arc::new(AtomicBool::new(false)), || {
-            timer = Some(thread::spawn(move || {
-                thread::sleep(Duration::from_millis(850));
-                control.store(true, Ordering::Release);
-            }));
-        })
-        .unwrap();
+        let Report::Saved(path, reason, _) =
+            run(request, stop, Arc::new(AtomicBool::new(false)), |_| {
+                timer = Some(thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(850));
+                    control.store(true, Ordering::Release);
+                }));
+            })
+            .unwrap()
+        else {
+            panic!("normal capture buffered")
+        };
         timer.unwrap().join().unwrap();
         assert_eq!(reason, None);
         let details = inspect(&path);
@@ -419,5 +484,159 @@ fn capture_native_recording() {
             "Recorded {} × {} for {duration:.3}s",
             expected.0, expected.1
         );
+    }
+}
+
+#[test]
+#[ignore = "synthetic audio/video fixtures require FFmpeg with VP8, Opus and FFprobe"]
+fn studio_audio_and_replay_export() {
+    let root = tempdir().unwrap();
+    let no = AtomicBool::new(false);
+    // Exercise both direct WebM and the encoded replay ring at a faster
+    // than real-time clock, with and without PCM samples.
+    for (replay, audio) in [(false, true), (true, false), (true, true)] {
+        let folder = root.path().join(format!("audio-{audio}-replay-{replay}"));
+        let studio = Studio {
+            microphone: audio,
+            replay_seconds: if replay { 10 } else { 0 },
+            ..Default::default()
+        };
+        let out = (!replay).then(|| Output::new(&folder).unwrap());
+        let mut encoder = Encoder::begin(
+            out.as_ref(),
+            128,
+            96,
+            Options::default(),
+            studio,
+            &Backend::Software,
+        )
+        .unwrap();
+        for i in 0u64..636 {
+            if i % 10 == 0 {
+                // Red is deliberately too old for a replay export.
+                let rgba = if i < 110 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 255, 0, 255]
+                };
+                encoder
+                    .frame(&rgba.repeat(128 * 96), Duration::from_millis(20 * i), &no)
+                    .unwrap();
+            }
+            if audio {
+                let mut pcm = Vec::with_capacity(3840);
+                for n in 0..960 {
+                    let sample = if n % 32 < 16 { 4096i16 } else { -4096i16 };
+                    pcm.extend_from_slice(&sample.to_le_bytes());
+                    pcm.extend_from_slice(&sample.to_le_bytes());
+                }
+                encoder.packet(0x82, &pcm, 20 * i, &no).unwrap();
+            }
+        }
+        let ready = encoder.finish(&no).unwrap();
+        let file = if replay {
+            assert!(!folder.exists());
+            let clip = ready.unwrap();
+            assert!(
+                (9.0..=10.0).contains(&clip.length().as_secs_f64()),
+                "buffered {:?}",
+                clip.length()
+            );
+            let file = clip.save(&folder, &no).unwrap();
+            assert!(file
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("Replay "));
+            file
+        } else {
+            assert!(ready.is_none());
+            out.unwrap().publish(&no).unwrap()
+        };
+        let data = inspect(&file);
+        let streams = data["streams"].as_array().unwrap();
+        let duration = data["format"]["duration"]
+            .as_str()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        eprintln!("Replay {replay}, audio {audio}, duration {duration}, streams {streams:?}");
+        assert_eq!(streams.len(), 1 + usize::from(audio));
+        assert_eq!(streams[0]["codec_name"], "vp8");
+        if audio {
+            assert_eq!(streams[1]["codec_name"], "opus");
+            let decoded = Command::new(FFMPEG)
+                .env_clear()
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(&file)
+                .args(["-map", "0:a:0", "-vn", "-f", "s16le", "pipe:1"])
+                .output()
+                .unwrap();
+            assert!(decoded.status.success());
+            let samples = decoded.stdout.as_chunks::<2>().0;
+            assert!((samples.len() as f64 / 96000.0 - duration).abs() < 0.2);
+            assert!(samples
+                .iter()
+                .any(|b| i16::from_le_bytes(*b).unsigned_abs() > 1000));
+        }
+        if replay {
+            assert!((9.0..10.1).contains(&duration), "{duration}");
+            let decoded = Command::new(FFMPEG)
+                .env_clear()
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(&file)
+                .args([
+                    "-an",
+                    "-frames:v",
+                    "1",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                ])
+                .output()
+                .unwrap();
+            assert!(decoded.status.success());
+            assert_eq!(decoded.stdout.len(), 128 * 96 * 3);
+            assert!(decoded
+                .stdout
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .all(|p| p[0] < 24 && p[1] > 230 && p[2] < 24));
+        } else {
+            assert!((12.5..12.85).contains(&duration));
+        }
+    }
+}
+
+#[test]
+#[ignore = "synthetic replay fixture requires FFmpeg with VP8"]
+fn replay_discard_and_cancel_do_not_create_a_file() {
+    let root = tempdir().unwrap();
+    let folder = root.path().join("Videos");
+    for canceled in [false, true] {
+        let mut encoder = Encoder::begin(
+            None,
+            128,
+            96,
+            Options::default(),
+            Studio {
+                replay_seconds: 10,
+                ..Studio::default()
+            },
+            &Backend::Software,
+        )
+        .unwrap();
+        let no = AtomicBool::new(false);
+        encoder.frame(&sample().rgba, Duration::ZERO, &no).unwrap();
+        let clip = encoder.finish(&no).unwrap().unwrap();
+        if canceled {
+            assert_eq!(clip.save(&folder, &AtomicBool::new(true)), Err(CANCELED));
+        } else {
+            drop(clip);
+        }
+        assert!(!folder.exists());
     }
 }
