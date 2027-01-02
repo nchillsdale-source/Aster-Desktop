@@ -41,6 +41,11 @@ fn widget_drag_and_layout() {
     board.set_coverage(false, true);
     assert!(second.upgrade().is_none(), "gaming");
     board.set_coverage(false, false);
+    let private = sampler();
+    surface.set_presenting(true);
+    board.refresh();
+    assert!(private.upgrade().is_none() && board.sampling.borrow().is_none());
+    surface.set_presenting(false);
     let active = sampler();
     let space = board.space();
     assert_eq!(board.canvas.allocated_height() - space.1, 84);
@@ -136,7 +141,12 @@ fn gallery_frames() {
     gtk::init().unwrap();
     crate::install_styles();
     config::save("templates", &[Recipe::default()]).unwrap();
-    let board = Board::new(|_| {}, |message| panic!("{message}"));
+    let warning = Rc::new(RefCell::new(String::new()));
+    let report = warning.clone();
+    let board = Board::new(
+        |_| {},
+        move |message| *report.borrow_mut() = message.to_owned(),
+    );
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_default_size(540, 420);
     let done = Rc::new(|| panic!("Back must return to the gallery"));
@@ -179,6 +189,25 @@ fn gallery_frames() {
         }
         assert!(inspect("Create Widget").is_sensitive());
         assert!(window.action_group("aster-picker").is_none());
+        assert!(warning.borrow().is_empty());
+        // An externally replaced library invalidates even a still-mapped
+        // row. Keep the rest of the editor accessible and preserve the file.
+        let stale = descendants(&page)
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Button>().ok())
+            .find(|b| {
+                b.is_mapped()
+                    && b.accessible().and_then(|a| a.name()).as_deref() == Some("Add · My Widget")
+            })
+            .expect("accessible saved template");
+        let before = board.active.borrow().desktop.borrow().widgets.len();
+        config::save("templates", &false).unwrap();
+        stale.clicked();
+        assert!(warning.take().contains("template library changed"));
+        assert_eq!(board.active.borrow().desktop.borrow().widgets.len(), before);
+        assert!(inspect("Create Widget").is_sensitive());
+        assert!(!config::read::<bool>(&config::directory().join("templates.json")).unwrap());
+        config::save("templates", &[Recipe::default()]).unwrap();
         window.remove(&page);
     }
     window.close();
@@ -740,6 +769,29 @@ fn development_widgets(large_text: bool) {
         texts(GIT).contains("Refresh"),
         "manual card should remain idle"
     );
+    // A queued one-time read and counters arriving under the presentation
+    // cover must not refill retained accessibility labels or tooltips.
+    click("git-overview-refresh");
+    board.set_presenting(true);
+    board.agent_progress(project.id, 3, 4);
+    click("agent-queue-open");
+    settle();
+    assert_eq!(opens.get(), 1);
+    assert!(texts(FILES).is_empty());
+    assert!(texts(GIT).contains("Refresh"));
+    assert!(by_name(GIT).tooltip_text().is_none());
+    for id in [
+        "agent-queue-running",
+        "agent-queue-waiting",
+        "agent-queue-project",
+    ] {
+        assert!(texts(id).is_empty() && by_name(id).tooltip_text().is_none());
+    }
+    board.set_presenting(false);
+    wait(FILES, "Watching");
+    assert_eq!(texts("agent-queue-project"), "Beacon");
+    assert_eq!(texts("agent-queue-running"), "3");
+    assert!(texts(GIT).contains("Refresh"));
     click("git-overview-live");
     wait(GIT, "cccccccccc");
 
