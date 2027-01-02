@@ -189,6 +189,16 @@ impl Tasks {
         self.root.clone().upcast()
     }
 
+    pub(crate) fn wave_icons(&self, mut add: impl FnMut(&crate::panel::wave::Icon)) {
+        for tile in self.tiles.borrow().iter() {
+            add(&tile.wave);
+        }
+    }
+
+    pub(crate) fn viewport(&self) -> &gtk::ScrolledWindow {
+        &self.scroll
+    }
+
     pub(crate) fn preview_members(&self, button: &gtk::Button) -> Vec<u32> {
         self.tiles
             .borrow()
@@ -300,13 +310,21 @@ impl Tasks {
     /// when its membership or grouping could change. COSMIC often changes
     /// focus in two separate messages after a minimize request.
     fn refresh_windows(&self) {
-        self.set_windows(self.windows.list().into_iter().map(Window::from).collect());
+        let list = self.windows.list();
+        let changed = self.sync_assignments(&list);
+        self.update_windows(list.into_iter().map(Window::from).collect(), changed);
     }
 
+    #[cfg(test)]
     fn set_windows(&self, incoming: Vec<Window>) {
+        self.update_windows(incoming, false);
+    }
+
+    fn update_windows(&self, incoming: Vec<Window>, assignments_changed: bool) {
         let old = self.live.replace(incoming);
         let live = self.live.borrow();
-        let rebuild = live.len() != old.len()
+        let rebuild = assignments_changed
+            || live.len() != old.len()
             || live
                 .iter()
                 .zip(&old)
