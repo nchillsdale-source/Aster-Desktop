@@ -4,6 +4,7 @@
 //! another application can use to keep a pending layout.
 use super::{
     layout::{Choice, Layout, Scope},
+    profiles::Setup,
     wire::{Commit, Result, Wire},
 };
 use glib::{ControlFlow, IOCondition, SourceId};
@@ -30,8 +31,36 @@ const INVALID: &str = "This session cannot configure displays.";
 const CHANGED: &str = "Displays changed. Check the current arrangement before applying.";
 
 #[derive(Serialize, Deserialize)]
+pub(super) enum Trial {
+    Draft(Vec<Choice>),
+    Saved(Setup),
+}
+
+impl Trial {
+    fn prepare(&self, scope: Scope, old: &Layout) -> Result<Vec<Choice>> {
+        match self {
+            Self::Draft(choices) => {
+                old.validate(scope, choices)?;
+                Ok(choices.clone())
+            }
+            Self::Saved(setup) if scope == Scope::Login => setup.resolve(old),
+            Self::Saved(_) => Err(INVALID),
+        }
+    }
+
+    // A dormant screen's policy is not known when a profile is submitted.
+    // Never offer Keep on a partial profile, even if the modeset succeeded.
+    fn accepts(&self, actual: &Layout) -> bool {
+        match self {
+            Self::Draft(_) => true,
+            Self::Saved(setup) => setup.matches(actual),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub(super) enum Request {
-    Preview(u32, Vec<Choice>),
+    Preview(u32, Trial),
     Keep(u32),
     Revert,
     Refresh,
@@ -130,6 +159,10 @@ fn peer(fd: RawFd) -> Option<libc::pid_t> {
 
 pub(super) fn open(scope: Scope, path: &Path) -> Result<Wire> {
     let socket = UnixStream::connect(path).map_err(|_| INVALID)?;
+    attach(scope, socket)
+}
+
+pub(super) fn attach(scope: Scope, socket: UnixStream) -> Result<Wire> {
     let pid = peer(socket.as_raw_fd()).ok_or(INVALID)?;
     let executable = fs::read_link(format!("/proc/{pid}/exe")).map_err(|_| INVALID)?;
     if executable
@@ -352,29 +385,41 @@ fn preview(
     parent: &Channel,
     scope: Scope,
     serial: u32,
-    values: &[Choice],
+    request: Trial,
 ) -> Result<&'static str> {
     let old = wire
         .snapshot()
         .filter(|l| l.serial == serial)
         .ok_or(CHANGED)?;
-    old.validate(scope, values)?;
-    if old.matches(values) {
+    let values = request.prepare(scope, &old)?;
+    if old.matches(&values) {
         return Ok("");
     }
-    if let Some(trial) = confirmation(&old, values, wire.preview(serial, values))? {
-        if keep(wire, parent, &trial).unwrap_or(false) {
+    if let Some(trial) = confirmation(&old, &values, wire.preview(serial, &values))? {
+        let exact = request.accepts(&trial);
+        if exact && keep(wire, parent, &trial).unwrap_or(false) {
             return Ok("Display settings kept.");
         }
         // A newly enabled connector reported its policy only after Apply.
         // Compare against that snapshot so a later policy edit wins.
-        return restore(wire, scope, &old, &trial);
+        let restored = restore(wire, scope, &old, &trial)?;
+        return Ok(
+            if !exact
+                && wire
+                    .snapshot()
+                    .is_some_and(|now| now.same_heads(&old) && now.matches(&old.choices()))
+            {
+                "The profile could not be applied in full. Previous layout restored."
+            } else {
+                restored
+            },
+        );
     }
     // A replacement monitor, a concurrent external edit or a reordered
     // list must never become the baseline for overwriting another user's
     // choice. Restore only values we sent to the same original heads.
     let mut expected = old.clone();
-    for (output, &value) in expected.outputs.iter_mut().zip(values) {
+    for (output, value) in expected.outputs.iter_mut().zip(values) {
         output.current = value;
     }
     restore(wire, scope, &old, &expected)
@@ -393,9 +438,9 @@ fn serve(parent: &Channel, scope: Scope, mut wire: Wire) -> Result<()> {
         }
         if wire.wait(parent.0.as_raw_fd(), None)? {
             match parent.receive::<Request>()? {
-                Request::Preview(serial, values) => {
+                Request::Preview(serial, request) => {
                     message =
-                        preview(&mut wire, parent, scope, serial, &values).unwrap_or_else(|e| e);
+                        preview(&mut wire, parent, scope, serial, request).unwrap_or_else(|e| e);
                 }
                 Request::Refresh => message = "",
                 Request::Keep(_) | Request::Revert => continue,
@@ -483,6 +528,21 @@ pub(super) struct Client {
     watch: Option<SourceId>,
 }
 impl Client {
+    /// Exercise the real request framing without starting a display worker
+    /// or contacting a compositor in synthetic Settings tests.
+    #[cfg(test)]
+    pub(super) fn fixture() -> (Self, impl Fn() -> Result<Request>) {
+        let (socket, fd) = Channel::pair().unwrap();
+        let peer = Channel(fd);
+        (
+            Self {
+                socket: Rc::new(socket),
+                watch: None,
+            },
+            move || peer.receive(),
+        )
+    }
+
     pub fn start(callback: impl Fn(Result<Update>) + 'static) -> Option<Self> {
         let (socket, child) = Channel::pair().ok()?;
         let mut command = Command::new("/proc/self/exe");
@@ -568,6 +628,33 @@ impl Drop for Client {
             }
         });
     }
+}
+
+/// Feed a synthetic selection through the real worker's preview, confirmation
+/// and recovery paths. Used only with an anonymous Wayland transcript.
+#[cfg(test)]
+pub(super) fn confirm_fixture_profile(wire: &mut Wire, wanted: &Layout) -> &'static str {
+    let (shell, fd) = Channel::pair().unwrap();
+    let worker = Channel(fd);
+    let setup = Setup::capture(wanted).unwrap();
+    let serial = wire.snapshot().unwrap().serial;
+    let request = || Trial::Saved(setup.clone());
+    assert_eq!(
+        preview(wire, &worker, Scope::Login, serial + 1, request()),
+        Err(CHANGED)
+    );
+    assert_eq!(
+        preview(wire, &worker, Scope::Virtual, serial, request()),
+        Err(INVALID)
+    );
+    assert!(shell.receive::<Update>().is_err());
+    shell.send(&Request::Keep(serial + 1)).unwrap();
+    let result = preview(wire, &worker, Scope::Login, serial, request()).unwrap();
+    let prompt = shell.receive::<Update>().unwrap();
+    assert!(prompt.confirm_by_us.is_some());
+    assert!(setup.matches(&prompt.layout));
+    assert_eq!(prompt.layout.serial, serial + 1);
+    result
 }
 
 #[test]
