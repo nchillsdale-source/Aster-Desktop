@@ -25,9 +25,13 @@ pub(super) fn x11_label(system: bool) -> &'static str {
     })
 }
 
+fn icc_label(icc: Icc) -> String {
+    format!("ICC · {}", crate::text::external_label(icc.label(), 32))
+}
+
 pub(super) fn profile_label(p: Picture) -> String {
     match p.icc {
-        Some(profile) => format!("ICC · {}", profile.label()),
+        Some(profile) => icc_label(profile),
         None if p.profile == 1 => "sRGB".into(),
         None => tr("Built-in").into(),
     }
@@ -43,6 +47,14 @@ pub(super) fn describe_changes(edits: &mut Vec<String>, old: Picture, new: Pictu
         if a != b {
             edits.push(format!("{}   {} → {}", tr(label), flag(a), flag(b)));
         }
+    }
+    if old.hdr == new.hdr && old.hdr_calibrated != new.hdr_calibrated {
+        edits.push(format!(
+            "{}   {} → {}",
+            tr("Saved HDR calibration"),
+            flag(old.hdr_calibrated),
+            flag(new.hdr_calibrated)
+        ));
     }
     if (old.profile, old.icc) != (new.profile, new.icc) {
         edits.push(format!(
