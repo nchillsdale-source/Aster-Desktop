@@ -45,6 +45,13 @@ pub(super) fn tr(text: &str) -> &str {
         "After Launch" => "Al abrir",
         "Close Menu" => "Cerrar menú",
         "Stay Open" => "Mantener abierto",
+        "Show Power Button" => "Mostrar botón de energía",
+        "Lock, suspend, sign out, restart or shut down" => {
+            "Bloquear, suspender, cerrar sesión, reiniciar o apagar"
+        }
+        "Sign in to Aster to use these actions." => {
+            "Inicia sesión en Aster para usar estas acciones."
+        }
         "Accent" => "Color",
         "Apricot" => "Damasco",
         "Mint" => "Menta",
