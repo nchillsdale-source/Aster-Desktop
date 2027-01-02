@@ -72,8 +72,8 @@ impl Controls {
         ] {
             let button = ui::button(tr(title), "secondary");
             button.set_widget_name(&format!("theme-link-{id}"));
-            button.connect_clicked(glib::clone!(@strong owner => move |_|{
-                if let Some(shell)=owner.upgrade().and_then(|e|e.shell.upgrade()){shell.show_setting(id);}
+            button.connect_clicked(glib::clone!(@strong owner => move |button|{
+                if let Some(shell)=Studio::active(&owner, button).and_then(|e|e.shell.upgrade()){shell.show_setting(id);}
             }));
             links.add(&button);
         }
