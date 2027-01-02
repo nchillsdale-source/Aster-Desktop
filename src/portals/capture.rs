@@ -6,6 +6,7 @@ mod area;
 mod chooser;
 mod picture;
 mod preferences;
+mod studio;
 #[cfg(test)]
 mod tests;
 
@@ -37,7 +38,9 @@ enum Phase {
     Select,
     Review,
     Starting,
+    Canceling,
     Record,
+    Replay,
     Picture,
     Finish,
     Closed,
@@ -50,6 +53,7 @@ struct Selection {
     cursor: bool,
     delay: u32,
     video: recording::Options,
+    studio: recording::Studio,
 }
 
 pub(super) struct Tool {
@@ -61,6 +65,8 @@ pub(super) struct Tool {
     stop: Arc<AtomicBool>,
     discard: Arc<AtomicBool>,
     started: Cell<Option<Instant>>,
+    studio: Cell<recording::Studio>,
+    encoder: Cell<Option<&'static str>>,
     countdown: Cell<u32>,
     notify: RefCell<Option<Notify>>,
 }
@@ -78,8 +84,8 @@ pub(super) fn open(hub: &Rc<Hub>, mode: Mode, notify: Notify) -> Result<(), &'st
     let existing = hub.tool.borrow().clone();
     if let Some(tool) = existing {
         match tool.phase.get() {
-            Phase::Choose => tool.chooser.window.present(),
-            Phase::Select | Phase::Review => {
+            Phase::Choose if tool.child.borrow().is_none() => tool.chooser.window.present(),
+            Phase::Choose | Phase::Select | Phase::Review | Phase::Replay => {
                 if let Some(window) = tool.child.borrow().as_ref() {
                     window.present();
                 }
@@ -98,6 +104,8 @@ pub(super) fn open(hub: &Rc<Hub>, mode: Mode, notify: Notify) -> Result<(), &'st
         stop: Arc::default(),
         discard: Arc::default(),
         started: Cell::default(),
+        studio: Cell::default(),
+        encoder: Cell::default(),
         countdown: Cell::default(),
         notify: RefCell::new(Some(notify)),
     });
@@ -164,7 +172,8 @@ pub(super) fn update_indicator(hub: &Hub) {
         Phase::Wait if tool.countdown.get() > 0 => {
             (format!("{} s", tool.countdown.get()), "Cancel Capture")
         }
-        Phase::Starting => ("00:00".to_string(), "Stop Recording · Print"),
+        Phase::Starting => (tr("Starting…").to_owned(), "Cancel Recording · Print"),
+        Phase::Canceling => (tr("Canceling…").to_owned(), "Canceling…"),
         Phase::Record => (elapsed(tool.seconds()), "Stop Recording · Print"),
         Phase::Picture => ("PiP".into(), "Close Picture-in-Picture · Print"),
         Phase::Finish => ("…".to_string(), "Saving recording…"),
@@ -173,10 +182,46 @@ pub(super) fn update_indicator(hub: &Hub) {
             return;
         }
     };
+    let mut text = text;
+    let mut hint = tr(hint).to_owned();
+    if matches!(phase, Phase::Starting | Phase::Record) {
+        let options = tool.studio.get();
+        let mut details = Vec::new();
+        if options.replay() {
+            text = format!("{} {text}", tr("Replay"));
+            hint = tr(if phase == Phase::Starting {
+                "Cancel Replay · Print"
+            } else {
+                "Stop Replay · Print"
+            })
+            .to_owned();
+        }
+        if options.audio() {
+            let label = match (options.microphone, options.desktop_audio) {
+                (true, true) => "Mic + audio",
+                (true, false) => "Mic",
+                _ => "Audio",
+            };
+            text = format!("{} · {text}", tr(label));
+            details.push(tr(studio::sound(options)));
+        }
+        if let Some(encoder) = tool.encoder.get() {
+            details.push(tr(encoder));
+        }
+        if phase == Phase::Starting {
+            hint = format!("{} · {hint}", tr("Starting…"));
+        }
+        if !details.is_empty() {
+            hint = format!("{hint}\n{}", details.join(" · "));
+        }
+    }
+    if phase == Phase::Finish && tool.studio.get().replay() {
+        hint = tr("Finishing replay…").to_owned();
+    }
     button.set_label(&text);
-    button.set_tooltip_text(Some(tr(hint)));
-    ui::accessible_name(&button, tr(hint));
-    button.set_sensitive(phase != Phase::Finish);
+    button.set_tooltip_text(Some(&hint));
+    ui::accessible_name(&button, &hint);
+    button.set_sensitive(!matches!(phase, Phase::Canceling | Phase::Finish));
     button.show();
 }
 
@@ -195,7 +240,18 @@ impl Tool {
 
     pub(super) fn status(&self) -> (&'static str, &'static str) {
         match self.phase.get() {
-            Phase::Record | Phase::Starting => (
+            Phase::Replay => ("Save your replay or discard it.", "Discard"),
+            Phase::Starting if self.studio.get().replay() => {
+                ("Starting replay… Press Print to cancel.", "Cancel")
+            }
+            Phase::Starting => ("Starting recording… Press Print to cancel.", "Cancel"),
+            Phase::Canceling => ("Canceling capture…", "Canceling…"),
+            Phase::Finish if self.studio.get().replay() => ("Finishing replay…", "Saving…"),
+            Phase::Record if self.studio.get().replay() => (
+                "Replay active. Press Print to stop and review.",
+                "Stop Replay",
+            ),
+            Phase::Record => (
                 "Recording the selected source. Press Print to stop.",
                 "Stop Recording",
             ),
@@ -208,19 +264,35 @@ impl Tool {
                 "Review your screenshot before saving or copying it.",
                 "Cancel",
             ),
-            _ => ("Screen Capture is open.", "Cancel"),
+            _ => ("Aster Studio is open.", "Cancel"),
+        }
+    }
+
+    /// A lock, logout or permission change is not an explicit decision to
+    /// retain a replay, even when its encoder or export is still draining.
+    pub(super) fn revoke(&self) {
+        if self.studio.get().replay()
+            || matches!(self.phase.get(), Phase::Starting | Phase::Canceling)
+        {
+            self.discard.store(true, Ordering::Release);
+            self.complete(String::new());
+        } else {
+            self.stop();
         }
     }
 
     pub(super) fn stop(&self) {
         match self.phase.get() {
-            Phase::Closed | Phase::Finish => (),
-            Phase::Starting | Phase::Record => {
+            Phase::Closed | Phase::Finish | Phase::Canceling => (),
+            Phase::Starting => {
+                self.discard.store(true, Ordering::Release);
+                self.stop.store(true, Ordering::Release);
+                self.phase.set(Phase::Canceling);
+                self.update();
+            }
+            Phase::Record => {
                 // Stop the stream immediately. Give the encoder time to seal
                 // the selected clip without blocking GTK or the lock service.
-                if self.phase.get() == Phase::Starting {
-                    self.discard.store(true, Ordering::Release);
-                }
                 self.stop.store(true, Ordering::Release);
                 self.phase.set(Phase::Finish);
                 self.update();
@@ -270,12 +342,17 @@ impl Tool {
     }
 
     fn confirm(self: &Rc<Self>) {
-        if self.phase.get() != Phase::Choose {
+        if self.phase.get() != Phase::Choose || self.child.borrow().is_some() {
             return;
         }
         let Some(choice) = self.chooser.selection() else {
             return;
         };
+        if choice.mode == Mode::Video {
+            self.studio.set(choice.studio);
+        } else {
+            self.studio.set(recording::Studio::default());
+        }
         self.chooser.window.hide();
         let delay = if choice.mode == Mode::Video && choice.area {
             0
@@ -356,6 +433,7 @@ impl Tool {
             frame,
             choice.mode,
             choice.video,
+            choice.studio,
             move |frame, bounds| {
                 let Some(tool) = owner.upgrade().filter(|t| t.phase.get() == Phase::Select) else {
                     return;
@@ -427,6 +505,7 @@ impl Tool {
             source: choice.id,
             cursor: choice.cursor,
             options: choice.video,
+            studio: choice.studio,
             folder: destination(true),
             region,
         };
@@ -434,31 +513,32 @@ impl Tool {
         let discard = self.discard.clone();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let owner = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(200), move || {
-            let Some(tool) = owner.upgrade() else {
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            let Some(tool) = owner.upgrade().filter(|t| t.phase.get() == Phase::Starting) else {
                 return glib::ControlFlow::Break;
             };
-            match tool.phase.get() {
-                Phase::Starting if receiver.try_recv().is_ok() => {
-                    tool.started.set(Some(Instant::now()));
-                    tool.phase.set(Phase::Record);
-                    tool.update();
-                }
-                Phase::Starting => (),
-                Phase::Record => {
-                    // Keep only a one-second UI tick while a clip is live.
-                    tool.tick();
-                    return glib::ControlFlow::Break;
-                }
-                _ => return glib::ControlFlow::Break,
-            }
-            glib::ControlFlow::Continue
+            let Ok(backend) = receiver.try_recv() else {
+                return glib::ControlFlow::Continue;
+            };
+            let backend: recording::Backend = backend;
+            tool.encoder.set(Some(
+                if tool.studio.get().hardware && backend == recording::Backend::Software {
+                    "GPU unavailable · software VP8"
+                } else {
+                    backend.label()
+                },
+            ));
+            tool.started.set(Some(Instant::now()));
+            tool.phase.set(Phase::Record);
+            tool.update();
+            tool.tick();
+            glib::ControlFlow::Break
         });
         let owner = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(move || {
-                recording::run(request, stop, discard, move || {
-                    let _ = sender.send(());
+                recording::run(request, stop, discard, move |backend| {
+                    let _ = sender.send(backend);
                 })
             })
             .await
@@ -466,12 +546,31 @@ impl Tool {
             let Some(tool) = owner.upgrade() else {
                 return;
             };
+            if tool.phase.get() == Phase::Canceling
+                && !matches!(result, Ok(recording::Report::Saved(..)))
+            {
+                let message = if tool.studio.get().replay() {
+                    "Replay canceled."
+                } else {
+                    "Recording canceled."
+                };
+                tool.complete(tr(message).to_owned());
+                return;
+            }
             let message = match result {
-                Ok((path, why)) => format!(
-                    "{}  {}",
-                    tr(why.unwrap_or("Recording saved")),
-                    path.display()
-                ),
+                Ok(recording::Report::Saved(path, why, backend)) => {
+                    let status =
+                        if tool.studio.get().hardware && backend == recording::Backend::Software {
+                            "GPU unavailable · saved with software VP8"
+                        } else {
+                            "Recording saved"
+                        };
+                    format!("{}  {}", tr(why.unwrap_or(status)), path.display())
+                }
+                Ok(recording::Report::Buffered(clip)) => {
+                    tool.review_replay(clip);
+                    return;
+                }
                 Err(_) if tool.discard.load(Ordering::Acquire) => String::new(),
                 Err(error) => tr(error).to_owned(),
             };
