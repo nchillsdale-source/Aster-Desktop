@@ -1,6 +1,7 @@
 //! Compositor-free fixtures. These are always safe to run on Plasma.
 use super::layout::*;
 mod adaptive_sync;
+pub(super) mod picture;
 
 /// Publish an identical announcement or an independent scale change
 /// while the preview helper is waiting. Only the test harness's private
@@ -12,6 +13,12 @@ pub(crate) fn announce_virtual_layout(scale: Option<i32>) {
     assert_eq!(scope, Scope::Virtual);
     let mut wire = guard::open(scope, &path).unwrap();
     let before = wire.snapshot().unwrap();
+    if std::env::var_os("ASTER_TEST_PICTURE_PROTOCOL").is_some() {
+        // Verify the real shell-only companion handshake on a nested
+        // compositor. No hardware controls should be offered on winit.
+        assert!(before.outputs[0].current.picture.is_some());
+        assert_eq!(before.outputs[0].picture_caps, 0);
+    }
     let mut choices = before.choices();
     if let Some(scale) = scale {
         choices[0].scale = scale;
@@ -57,6 +64,8 @@ pub(super) fn sample(count: u64) -> Layout {
                 preferred: Some(mode),
                 mirrored: false,
                 sync_support: SyncSupport::Unknown,
+                picture_caps: 0,
+                recommended_peak: 0,
                 current: Choice {
                     mode,
                     x: 1920 * index as i32,
@@ -65,6 +74,7 @@ pub(super) fn sample(count: u64) -> Layout {
                     scale: 1000,
                     transform: 0,
                     sync: None,
+                    picture: None,
                 },
             })
             .collect(),
@@ -331,7 +341,13 @@ fn display_controls_confirmation() {
     parent.show_all();
     let mut layout = sample(1);
     let output = &mut layout.outputs[0];
-    output.name = "DP-3".into();
+    output.name = super::connector(0).unwrap_or_else(|| "DP-3".into());
+    output.picture_caps = picture::ALL;
+    output.current.picture = Some(super::picture::Picture {
+        hdr: true,
+        brightness: 85,
+        ..Default::default()
+    });
     output.current.sync = Some(AdaptiveSync::Automatic);
     output.sync_support = SyncSupport::Supported;
     output.current.mode = Mode {
@@ -340,26 +356,50 @@ fn display_controls_confirmation() {
         mhz: 240_000,
     };
     output.modes.push(output.current.mode);
-    let show = |us| {
+    let show = |layout: &Layout, us| {
         page.updated(super::Update {
             layout: layout.clone(),
             confirm_by_us: Some(glib::monotonic_time() + us),
             message: String::new(),
         })
     };
-    show(-1);
+    let pump = |ms| {
+        let wait = glib::MainLoop::new(None, false);
+        let done = wait.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || done.quit());
+        wait.run();
+    };
+    let guidance = |dialog: &gtk::Window| {
+        super::find_field(dialog.upcast_ref(), "display-hdr-guidance")
+            .unwrap()
+            .downcast::<gtk::Label>()
+            .unwrap()
+            .text()
+    };
+    show(&layout, -1);
     assert!(page.prompt.borrow().is_none());
-    show(9_000_000);
+    show(&layout, 9_000_000);
     let dialog = page.prompt.borrow().clone().unwrap();
-    let wait = glib::MainLoop::new(None, false);
-    let done = wait.clone();
-    glib::timeout_add_local_once(std::time::Duration::from_millis(350), move || done.quit());
-    wait.run();
+    pump(650);
     assert!(dialog.is_mapped());
+    assert!(guidance(&dialog).contains("SDR"));
+    if env::var_os("ASTER_TEST_COLOR_MANAGER").is_some() {
+        assert!(guidance(&dialog).contains("PQ"));
+        // A real decorated dialog receives another GTK allocation after
+        // the PQ labels appear. The synchronized child must resize with it.
+        let chart = super::find_field(dialog.upcast_ref(), "display-hdr-chart").unwrap();
+        let initial = chart.allocated_height();
+        chart.set_height_request(initial + 4);
+        pump(250);
+        assert!(chart.allocated_height() > initial);
+        assert!(guidance(&dialog).contains("PQ"));
+    }
+    crate::ui::capture_widget(&dialog, "display-confirm-240");
     assert!(dialog.allocated_width() < 700 && dialog.allocated_height() < 480);
     let info = dialog.accessible().unwrap();
     let description = info.description().unwrap();
     assert!(description.contains("3440 × 1440") && description.contains("240 Hz"));
+    assert!(description.contains("HDR 1000 nits") && description.contains("85%"));
     assert!(description.contains(if large {
         "VRR Automática"
     } else {
@@ -371,9 +411,19 @@ fn display_controls_confirmation() {
             Some("¿Guardar los cambios de pantalla?")
         );
     }
-    crate::ui::capture_widget(&dialog, "display-confirm-240");
+    // A prompt on a different monitor must never label ordinary GTK
+    // whites as HDR, even when support for tagged surfaces is present.
+    layout.outputs[0].name = "Other-Display".into();
+    show(&layout, 9_000_000);
+    pump(425);
+    assert!(!dialog.is_mapped());
+    let second = page.prompt.borrow().clone().unwrap();
+    let fallback = guidance(&second);
+    assert!(fallback.contains("SDR") && !fallback.contains("PQ"));
     page.disconnect();
     parent.close();
+    pump(100);
+    assert!(!second.is_mapped());
 }
 
 #[test]
