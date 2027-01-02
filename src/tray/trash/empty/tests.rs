@@ -48,6 +48,8 @@ fn restore_and_empty_share_one_nonblocking_directory_lock() {
     ));
     assert_eq!(execute(reviewed), Outcome::Busy);
     assert_eq!(fs::read(folder.join("keep")).unwrap(), b"original");
+    // Simulate a descriptor briefly inherited by another process.
+    let _duplicate = restoring.directory.try_clone().unwrap();
     drop(restoring);
 
     // Check the other direction with a fresh, independent open. A lock
@@ -172,8 +174,30 @@ fn refuses_links_for_each_storage_directory_and_rechecks_after_review() {
         symlink(&moved, &path).unwrap();
         assert!(EmptyPlan::scan(data.to_owned(), &gio::Cancellable::new()).is_err());
         assert!(BinLock::for_restore(data).is_err());
+        let root = data.join("Trash");
+        assert!(!super::super::files::has_items(&root));
+        assert!(super::super::files::snapshot(&root).is_err());
+        assert!(super::super::files::Entry::read(&root, "item").is_none());
         assert!(initial.apply(&gio::Cancellable::new()).is_err());
         assert_eq!(fs::read(data.join("Trash/files/item")).unwrap(), b"test");
+    }
+}
+
+#[test]
+fn untrusted_bin_contents_cannot_be_reviewed_or_emptied() {
+    use std::os::unix::fs::PermissionsExt;
+    for relative in ["Trash", "Trash/files", "Trash/info"] {
+        let data = fixture();
+        let root = data.path();
+        let file = root.join("Trash/files/item");
+        fs::write(&file, "test").unwrap();
+        let initial = scan(root);
+        fs::set_permissions(root.join(relative), fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(Storage::open(root).is_err());
+        assert!(initial.apply(&gio::Cancellable::new()).is_err());
+        assert!(BinLock::for_restore(root).is_err());
+        assert!(super::super::files::snapshot(&root.join("Trash")).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"test");
     }
 }
 
