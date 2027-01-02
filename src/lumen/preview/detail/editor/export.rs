@@ -92,8 +92,11 @@ impl Editor {
     }
 
     pub(super) fn copy_to_clipboard(self: &Rc<Self>) {
+        if self.attachment() {
+            return;
+        }
         self.finish();
-        if !self.capture() || self.mode.get() == Mode::Crop || self.busy.get() {
+        if !self.capture() || self.mode.get().selecting() || self.busy.get() {
             return;
         }
         let Some(parent) = self.window.upgrade() else {
@@ -125,12 +128,15 @@ impl Editor {
     }
 
     pub(super) fn save(self: &Rc<Self>, copy: bool) {
+        if self.attachment() {
+            return;
+        }
         self.finish();
         let replace = match self.origin {
             Origin::File(stamp) if !copy => stamp,
             _ => None,
         };
-        if self.mode.get() == Mode::Crop
+        if self.mode.get().selecting()
             || (replace.is_some() && !self.plan.borrow().changed())
             || self.busy.get()
         {
@@ -183,6 +189,36 @@ impl Editor {
                     editor.set_exporting(false);
                     alert(&parent, error);
                 }
+            }
+        }));
+    }
+
+    pub(super) fn attach(self: &Rc<Self>) {
+        if !self.attachment() || self.mode.get().selecting() || self.busy.get() {
+            return;
+        }
+        self.finish();
+        let Some(parent) = self.window.upgrade() else {
+            return;
+        };
+        let source = self.source.clone();
+        let plan = self.plan.borrow().clone();
+        self.set_exporting(true);
+        glib::spawn_future_local(glib::clone!(@strong self as editor => async move {
+            if editor.token.stopped() { return; }
+            let result = gio::spawn_blocking(move || plan.render(&source))
+                .await.unwrap_or(Err(FAILED));
+            if editor.token.stopped() { return; }
+            editor.set_exporting(false);
+            match result {
+                Ok(image) => {
+                    if let Origin::Attachment(result) = &editor.origin {
+                        result.set(Some(image.pixbuf()));
+                        editor.plan.replace(Plan::new(&editor.source));
+                        parent.close();
+                    }
+                }
+                Err(error) => alert(&parent, error),
             }
         }));
     }
