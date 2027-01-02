@@ -10,6 +10,7 @@ mod data;
 mod editor;
 mod focus;
 mod git;
+mod grid;
 mod layout;
 mod model;
 mod views;
@@ -40,6 +41,7 @@ struct Drag {
     offset: (f64, f64),
     start: (i32, i32),
     target: (i32, i32),
+    moving: bool,
 }
 
 pub struct Board {
@@ -188,6 +190,18 @@ impl Board {
         board.active.borrow().restore_wallpaper();
         board.canvas.add_overlay(&board.layout);
         board.layout.style_context().add_class("canvas");
+        board.layout.connect_draw(
+            glib::clone!(@weak board => @default-return glib::Propagation::Proceed, move |_, cr| {
+                let active = board.active.borrow();
+                if active.drag.get().is_some_and(|drag| drag.moving) {
+                    let grid = active.desktop.borrow().grid;
+                    if grid.enabled {
+                        grid::dots(cr, grid.spacing);
+                    }
+                }
+                glib::Propagation::Proceed
+            }),
+        );
         // GtkPopover dismisses an outside click on release. Without the
         // matching event, clicking empty wallpaper can strand the app menu.
         board
@@ -442,6 +456,7 @@ impl Workspace {
             ),
             start,
             target: start,
+            moving: false,
         }));
     }
 
@@ -450,17 +465,25 @@ impl Workspace {
             return;
         };
         let desktop = self.desktop.borrow();
-        let (widget_width, widget_height) = desktop.widgets[index].size();
-        let (width, height) = self.space();
         let x = (pointer.0 - drag.offset.0).round() as i32;
         let y = (pointer.1 - drag.offset.1).round() as i32;
-        drag.target = (
-            x.clamp(0, (width - widget_width).max(0)),
-            y.clamp(0, (height - widget_height).max(0)),
-        );
+        if desktop.grid.enabled && !drag.moving {
+            // A click or small shake must not snap a previously free card.
+            if x.abs_diff(drag.start.0).max(y.abs_diff(drag.start.1)) < 4 {
+                return;
+            }
+            self.layout.queue_draw();
+        }
+        let previous = drag.target;
+        drag.moving = true;
+        drag.target = desktop
+            .grid
+            .target((x, y), desktop.widgets[index].size(), self.space());
         self.drag.set(Some(drag));
-        let (x, y) = drag.target;
-        self.layout.move_(&self.views.borrow()[index].widget, x, y);
+        if drag.target != previous {
+            let (x, y) = drag.target;
+            self.layout.move_(&self.views.borrow()[index].widget, x, y);
+        }
     }
 
     fn finish_drag(&self, index: usize, commit: bool) {
@@ -468,6 +491,9 @@ impl Workspace {
             return;
         };
         self.drag.set(None);
+        if drag.moving && self.desktop.borrow().grid.enabled {
+            self.layout.queue_draw();
+        }
         if commit && drag.start != drag.target && !self.desktop.borrow().locked {
             let spot = self
                 .desktop
@@ -479,6 +505,31 @@ impl Workspace {
         // An interrupted grab discards the preview. This also reconciles
         // any viewport changes deferred until the pointer was released.
         self.reposition();
+    }
+
+    fn nudge(self: &Rc<Self>, index: usize, direction: (i32, i32)) {
+        let space = self.space();
+        let desktop = self.desktop.borrow();
+        if desktop.locked || self.drag.get().is_some() {
+            return;
+        }
+        let views = self.views.borrow();
+        let widget = &views[index].widget;
+        let start = (self.layout.child_x(widget), self.layout.child_y(widget));
+        let target = desktop
+            .grid
+            .nudge(start, direction, desktop.widgets[index].size(), space);
+        if target == start {
+            return;
+        }
+        let spot = desktop.dropped(index, target, space);
+        drop(desktop);
+        drop(views);
+        self.desktop.borrow_mut().widgets[index].spot = spot;
+        self.reposition();
+        // Holding an arrow key down should not rewrite the desktop at the
+        // repeat rate. Workspace changes and exit still flush immediately.
+        self.defer_save();
     }
 
     fn refresh_clock(&self) {
@@ -594,6 +645,7 @@ impl Workspace {
 fn drag_handle(
     board: &Rc<Workspace>,
     index: usize,
+    title: &str,
     content: &impl IsA<gtk::Widget>,
 ) -> gtk::EventBox {
     let handle = gtk::EventBox::new();
@@ -604,9 +656,51 @@ fn drag_handle(
             | gdk::EventMask::BUTTON_RELEASE_MASK
             | gdk::EventMask::BUTTON1_MOTION_MASK,
     );
-    handle.set_tooltip_text(Some(crate::locale::tr(
-        "Drag to move · Right-click to edit",
-    )));
+    handle.set_can_focus(true);
+    handle.set_widget_name("widget-move-handle");
+    let hint = crate::locale::tr(
+        "Drag or use the arrow keys to move · Right-click or press Enter to edit",
+    );
+    handle.set_tooltip_text(Some(hint));
+    if let Some(info) = handle.accessible() {
+        info.set_name(title);
+        info.set_description(hint);
+    }
+    handle.connect_draw(|handle, cr| {
+        if handle.has_visible_focus() {
+            // Draw after the child so an opaque high-contrast clock face
+            // cannot hide the focus indicator.
+            if let Some(child) = handle.child() {
+                handle.propagate_draw(&child, cr);
+            }
+            let w = f64::from(handle.allocated_width());
+            let h = f64::from(handle.allocated_height());
+            crate::ui::preferences::rounded(cr, 1., 1., w - 2., h - 2., 7.);
+            cr.set_line_width(4.);
+            cr.set_source_rgb(0.06, 0.08, 0.14);
+            let _ = cr.stroke_preserve();
+            cr.set_line_width(2.);
+            cr.set_source_rgb(1., 0.83, 0.65);
+            let _ = cr.stroke();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    handle.connect_key_press_event(glib::clone!(@weak board => @default-return glib::Propagation::Proceed, move |handle, event| {
+        use gdk::{keys::constants as key, ModifierType as Mod};
+        if !handle.is_mapped() || event.state().intersects(Mod::CONTROL_MASK | Mod::SHIFT_MASK | Mod::MOD1_MASK | Mod::SUPER_MASK | Mod::MOD4_MASK | Mod::META_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        match event.keyval() {
+            key::Left => board.nudge(index, (-1, 0)),
+            key::Right => board.nudge(index, (1, 0)),
+            key::Up => board.nudge(index, (0, -1)),
+            key::Down => board.nudge(index, (0, 1)),
+            key::Return | key::KP_Enter => (board.open)(Some(index)),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    }));
     let weak: Weak<Workspace> = Rc::downgrade(board);
     handle.connect_button_press_event(glib::clone!(@strong weak => move |_,event| {
         if let Some(board) = weak.upgrade() {
