@@ -40,6 +40,13 @@ struct Suspended {
     pin: AtomicU8,
 }
 
+pub(super) fn suspended_group(surface: &CosmicSurface) -> u64 {
+    surface
+        .user_data()
+        .get::<Suspended>()
+        .map_or(0, |state| state.group.load(Ordering::Relaxed))
+}
+
 impl Arrangement {
     // Fullscreen remaps the same surface in a fresh CosmicMapped. Carry
     // just these scalars on that surface, never a compositor reference.
@@ -107,6 +114,7 @@ pub(super) struct Before {
 
 #[derive(Default, Debug)]
 pub(crate) struct WindowTools {
+    pub(super) projects: super::project_windows::Projects,
     zones: Vec<Region>,
     history: VecDeque<Vec<Before>>,
     drag: Vec<Before>,
@@ -279,6 +287,7 @@ impl Shell {
             let ws = self.active_space(output)?;
             let w = ws.floating_layer.mapped().find(|w| {
                 id(w) == instance
+                    && self.aster_project_visible(&w.active_window())
                     && (normal(w)
                         || (allow_maximized
                             && !w.is_minimized()
@@ -302,6 +311,9 @@ impl Shell {
                 continue;
             }
             for w in ws.floating_layer.mapped().filter(|w| normal(w)) {
+                if !self.aster_project_visible(&w.active_window()) {
+                    continue;
+                }
                 let app = w.active_window().app_id();
                 if !valid_id(&app) || self.deepest_modal_child_for(&w.active_window()).is_some() {
                     continue;
@@ -568,6 +580,9 @@ impl Shell {
     }
 
     pub(super) fn aster_manage(&mut self, action: Tool) -> Reply {
+        if matches!(action, Tool::AddTab(..) | Tool::Link(..)) {
+            self.aster_projects_changed();
+        }
         let seat = self.seats.last_active().clone();
         let focused = || match seat.get_keyboard()?.current_focus()? {
             KeyboardFocusTarget::Element(w) => Some(w),
