@@ -3,6 +3,7 @@
 //! and nested Bubblewrap helpers. It needs FFmpeg with ffprobe, the seekable
 //! fd protocol, SVG decoding, VP8 encoding, lavfi and Poppler's pdftoppm. All inputs are
 //! generated inside the private session. No audio server is contacted.
+mod studio;
 use super::*;
 use std::{
     env,
