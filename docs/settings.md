@@ -19,10 +19,19 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 | --- | --- |
 | [![Aster Settings search results](media/settings-search.png)](media/settings-search.png) | [![Terminal font, opacity and position with live previews](media/settings-terminal.png)](media/settings-terminal.png) |
 
-### Quick searches in Alpha 4
+### Quick searches
 
 | Type in Settings | What to open |
 | --- | --- |
+| **fractional scale** | [Displays](displays.md#change-the-layout) to type an exact percentage for one screen |
+| **ICC** | [Color & HDR](displays.md#color-and-brightness) to choose an SDR monitor profile |
+| **HDR** or **SDR white** | [HDR calibration](displays.md#calibrate-hdr) to adjust peak brightness or the level of white in standard apps |
+| **X11 scaling** | [Desktop](displays.md#desktop-and-legacy-app-scaling) on the Displays page to choose how legacy apps scale |
+| **project windows** | [Project Apps](workspaces.md#project-apps) to share or assign windows and review which apps to reopen at sign-in |
+| **project layouts** | [Window Management](windows.md#save-and-restore-a-layout) to save matching windows for this workspace |
+| **project snap zones** | [Snap Zones](windows.md#snap-zones) to select a layout for this workspace |
+| **why running** | [Startup Insights](startup.md#startup-insights) to inspect processes and compare sign-ins |
+| **saved searches** | [File Search](launcher.md#advanced-file-search) to manage saved searches in Lumen |
 | **glass** | [Theme Studio](appearance.md) for blur, reflections and shadows |
 | **wallpaper** | [Wallpaper](wallpapers.md#choose-a-display) to select a display or [Lock Screen](lock-screen.md) to change the picture shown while locked |
 | **Alt+Tab** | [Desktop Effects](windows.md#desktop-effects) for the switcher style and duration |
@@ -33,11 +42,11 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 
 | Group | Open this page to… |
 | --- | --- |
-| **Apps & Tools** | Enable XWayland in [App Compatibility](windows.md#older-x11-applications), manage [Clipboard & Trash](tray.md), set [Default Apps](default-apps.md), set up [Lumen](lumen.md#file-tools), choose login apps in [Startup Manager](startup.md) or configure the [Terminal](terminal.md). |
+| **Apps & Tools** | Enable XWayland in [App Compatibility](windows.md#older-x11-applications), manage [Clipboard & Trash](tray.md), set [Default Apps](default-apps.md), choose drives for [File Search](launcher.md#advanced-file-search), set up [Lumen](lumen.md#file-tools), inspect sign-ins in [Startup Insights](startup.md#startup-insights), choose login apps in [Startup Manager](startup.md) or configure the [Terminal](terminal.md). |
 | **Connections** | Pair [Bluetooth](devices.md#bluetooth) devices, join a network in [Network & Wi-Fi](devices.md#network--wi-fi) or open [Screen Sharing](portals.md#settings-and-privacy) for [Picture-in-Picture](portals.md#picture-in-picture), screenshots, video quality, frame rate and sharing tests. |
-| **Desktop** | Adjust switching under [Desktop Effects](windows.md#desktop-effects), personalize the [Lock Screen](lock-screen.md), draw [Snap Zones](windows.md#snap-zones), customize the [Start Menu](launcher.md) or [Taskbar & Dock](taskbar.md) and design a theme in [Theme Studio](appearance.md). Choose [Wallpaper](wallpapers.md) by display, arrange [Widgets](widgets.md), configure [Window Management](windows.md) or open [Window Tools](windows.md#window-tools) for groups, tabs, Always on Top and Desktop Undo. |
-| **Devices** | Set up [Displays](displays.md) and [Adaptive Sync (VRR)](displays.md#variable-refresh-rate-and-adaptive-sync), inspect [Graphics](wallpapers.md), adjust [Power & Battery](devices.md#power--battery) or open [Sound](devices.md#sound) to route playback in [App Mixer](devices.md#app-mixer). |
-| **Input & Access** | Adjust Accessibility, add [Keyboard Layouts](layouts.md), look up [Keyboard Shortcuts](usage.md#shortcuts), change [Language & Time](language.md) or adjust the [Mouse](devices.md#mouse). |
+| **Desktop** | Adjust switching under [Desktop Effects](windows.md#desktop-effects), personalize the [Lock Screen](lock-screen.md), draw [Snap Zones](windows.md#snap-zones), customize the [Start Menu](launcher.md) or [Taskbar & Dock](taskbar.md) and design a theme in [Theme Studio](appearance.md). Choose [Wallpaper](wallpapers.md) by display, align [Widgets](widgets.md#align-widgets) on a grid, configure [Window Management](windows.md) or open [Window Tools](windows.md#window-tools) for groups, tabs, Always on Top and Desktop Undo. |
+| **Devices** | Open [Displays](displays.md) for scaling, color, HDR and [Adaptive Sync (VRR)](displays.md#variable-refresh-rate-and-adaptive-sync). Inspect [Graphics](wallpapers.md), adjust [Power & Battery](devices.md#power--battery) or open [Sound](devices.md#sound) to route playback in [App Mixer](devices.md#app-mixer). |
+| **Input & Access** | Adjust Accessibility, add [Keyboard Layouts](layouts.md), choose what **Super+A** opens in [Keyboard Shortcuts](usage.md#shortcuts), change [Language & Time](language.md) or adjust the [Mouse](devices.md#mouse). |
 | **Projects & AI** | Review [Agent Activity](agents.md#activity-and-undo), open [AI Tools](#find-ai-tools), enable [Local MCP](mcp-clients.md), choose [Project Apps](workspaces.md#project-apps) or edit [Workspace & AI](workspaces.md#access-and-history) permissions and [Ollama Context](usage.md#local-model-context). |
 | **System** | Use [Backup & Restore](backups.md), configure [Gaming Mode and the Performance Overlay](gaming.md), open [Help & Setup](#help-and-quick-setup) or adjust [Lock & Sleep](packaging.md#first-login-and-recovery). Inspect [History](system-history.md) or run [Diagnostics](system-diagnostics.md) in System Monitor. Verify packages in [Updates & Recovery](updates.md). |
 
@@ -52,10 +61,23 @@ On a narrow screen the sidebar makes room for the controls. Use Home or search t
 - Open **Desktop → Widgets** and choose **Calculator**, **Checklist**, **Focus Timer** or **Unit Converter**. Each [widget](widgets.md#desktop-tools) keeps its own data in the current workspace.
 - Open **Desktop → Start Menu → Open To** to pick a [starting view](launcher.md). Try **Categories** for app folders or **A–Z** to browse by first letter.
 - Open **Desktop → Lock Screen** to choose a background for the next lock. The [unlock guide](lock-screen.md#unlocking) explains when the fingerprint prompt appears. Open **Lock & Sleep Settings** to change the idle timeout.
+- To align widgets, open **Desktop → Widgets → Widget Placement** and enable **Snap to Grid**. Try 8 px for fine adjustments or 32 px for wider steps. Changing the spacing leaves existing cards in place.
+
+### Find files on a drive
+
+Search for **external drives** and open **Apps & Tools → File Search**. **Include System Folders and Mounted Drives** includes mounted USB drives and external disks by default. Clear it to search only Home. Press **Win+A** and then **Ctrl+F** to [try a file search](launcher.md#find-files-and-drives).
+
+Press **Ctrl+G** in the Files category of the Command Palette or in [Lumen](lumen.md). Filter by modification date, type, size, drive or project. Save a search in Lumen to run it again from Places. Search Settings for **saved searches** to manage them.
 
 ### Open an app at sign-in
 
-Search for **startup** and open **Apps & Tools → Startup Manager → Add App**. Check the name and desktop ID, then select **Add**. Uncheck the app to pause it. The [startup list](startup.md) applies across workspaces at your next Aster sign-in. To launch a group of apps manually for a project, use [Project Apps](workspaces.md#project-apps).
+Search for **startup** and open **Apps & Tools → Startup Manager → Add App**. Check the name and desktop ID, then select **Add**. Uncheck the app to pause it. The [startup list](startup.md) applies across workspaces at your next Aster sign-in. **Aster Session Helpers** shows the status of services separately from your app choices. To launch a group of apps manually for a project, use [Project Apps](workspaces.md#project-apps).
+
+For apps tied to one workspace, choose **Projects & AI → Project Apps → Review Apps**. Check the folder and app list before enabling reopening. Changing the list requires another review.
+
+### Compare sign-ins
+
+Open **Apps & Tools → Startup Insights**. On **Sign-ins**, enable recording before the logins you want to compare. For an immediate check without recording, open **Processes** and select **Inspect Processes**. The [startup guide](startup.md) explains which measurements can be compared.
 
 ### Investigate a slowdown
 
@@ -63,6 +85,10 @@ Open **System → System Monitor** from Settings or click the monitor icon in th
 
 - Open [History](system-history.md) to see resource graphs. Choose a range from one minute to one hour. To capture an intermittent problem, enable **Keep recording when History is closed** before switching away. Turn it off when you finish. The readings stay in memory for this shell session.
 - Open [Diagnostics](system-diagnostics.md), choose **Start check** and repeat the action that stutters within 10 seconds. Return to compare delays in Aster’s shell with peak CPU and memory use by process. In a dedicated login with kernel mode setting (KMS) timing support, the report counts frames that took longer to draw than one refresh cycle. A simultaneous CPU spike is a clue. It cannot establish the cause by itself.
+
+### Adjust scale, color and HDR
+
+Open **Devices → Displays** in an Aster login. Select a screen, then choose **Exact scale (%)** to enter a custom percentage. Under **Color & HDR**, adjust software brightness and choose either an [SDR color profile](displays.md#color-and-brightness) or [HDR10](displays.md#calibrate-hdr) where supported. Choose **Apply**. Check every screen before selecting **Keep Changes** within 15 seconds. Press **Esc** or wait to restore your previous settings.
 
 ### Enable variable refresh
 
@@ -90,7 +116,7 @@ Use **Tab** to move between controls and the arrow keys to change a selection. C
 
 ### Center the Dock and keep the tray separate
 
-Open **Desktop → Taskbar & Dock**. Under **Appearance**, choose **Dock** and **Center**. Check the miniature panel and the actual edge. Use **Behavior** to choose when it hides. In **Items** choose visible controls. Drag shortcuts along the panel to reorder them. Tray items have their own shaded group and move within it. Returning to Taskbar restores that layout’s last appearance.
+Open **Desktop → Taskbar & Dock**. Under **Appearance**, choose **Dock** and **Center**. Check the miniature panel and the actual edge. Choose **Magnify on Hover → Wave** to lift icons above a bottom Dock or below a top Dock. Under **Behavior → Hide and Reveal**, [preview a hide animation](taskbar.md#behavior) for each layout. In **Items** choose visible controls. Drag shortcuts along the panel to reorder them. Tray items have their own shaded group and move within it. Returning to Taskbar restores that layout’s last appearance.
 
 In the windowed preview, go to **Desktop → Taskbar & Dock → Items → Show Launched Apps** or search for “running apps”. This switch is on by default. Turn it off to clear [temporary app shortcuts](taskbar.md#apps-in-the-plasma-preview) and stop following launches. Your pins stay in place. In nested Aster and an Aster login, the panel always follows real windows.
 
@@ -106,9 +132,11 @@ Open **Apps & Tools → Lumen → File Views** to choose a default layout, icon 
 
 In **Places Sidebar Width**, enter the width in logical pixels or select **Reset Width** for 188. You can also [drag the sidebar divider](lumen.md#resize-the-places-sidebar) in Lumen. The same width applies to open windows and future launches.
 
-On the same page, use **Show File Thumbnails** under **File Icons**. This is on by default for visible local images, video frames, first PDF pages and embedded album covers. The same switch appears in Lumen’s **F10** menu. Turning it off restores file-type icons across the current profile and leaves the **F4** preview pane available. See [supported files and limits](lumen.md#show-file-thumbnails).
+On the same page, use **Show File Thumbnails** under **File Display**. This is on by default for visible local images, video frames, first PDF pages and embedded album covers. The same switch appears in Lumen’s **F10** menu. Turning it off restores file-type icons across the current profile and leaves the **F4** preview pane available. See [supported files and limits](lumen.md#show-file-thumbnails).
 
 ### Set Lumen defaults
+
+Search for **folder size** to focus **Show Folder Sizes** under **Apps & Tools → Lumen → File Display**. The same option is in Lumen’s **F10** menu beside **Show File Thumbnails**. [Folder totals](lumen.md#folder-sizes) start on in Details and Tiles. Turning them off stops automatic counts and clears the cached totals for all open windows. File sizes stay visible.
 
 Search Settings for **file shelf** or open **Apps & Tools → Lumen → File Tools**. Use **Open File Tools**, **File Shelf…**, **Tagged Items…** or **Connect to Server…** to open the corresponding tool in a new Lumen window at Home. To work with an existing selection, press **F8** in [Lumen](lumen.md#file-tools).
 
@@ -116,7 +144,6 @@ Search Settings for **file shelf** or open **Apps & Tools → Lumen → File Too
 | --- | --- | --- |
 | **Start in Split View** | Off | Open new windows with two folder panes. **F3** toggles the current window. |
 | **Show Drive Space** | On | Show free space and total capacity for mounted local drives in [Devices](lumen.md#removable-devices). |
-| **Show Folder Sizes** | On | Reuse [recursive totals](lumen.md#folder-sizes) until contents change. Turning it off clears cached totals. |
 | **Drag to Select Files** | On | [Drag from empty space](lumen.md#select-multiple-files) to select a group in any layout. |
 | **Enable Image Editing** | On | [Draw, crop, rotate, flip and save](lumen.md#edit-an-image) supported PNG and JPEG images from the enlarged preview. Export the still from a recognized Motion Photo or Ultra HDR JPEG as a copy. |
 | **Browse Archives on Open** | Off | Open supported ZIP and TAR files in Lumen. **Browse Archive…** is available either way. |
