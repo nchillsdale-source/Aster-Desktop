@@ -37,6 +37,9 @@ impl Shell {
     }
 
     pub(crate) fn show_agent_activity(self: &Rc<Self>) {
+        if self.block_project_access() {
+            return;
+        }
         self.agents.open_activity(&self.project());
         self.show(Page::Agents);
     }
@@ -88,24 +91,51 @@ impl Shell {
         self.identify(&project);
     }
 
+    pub(crate) fn inspect_guide_prompt(&self, label: &gtk::Label) {
+        self.guide_prompt.set(Some(label));
+        label.set_text(&crate::guidance::Guide::new(&self.project(), self.nested).system());
+    }
+
+    // A visible Guide can stay open behind Settings. Refresh it after a
+    // successful save even when GTK never unmaps or remaps the prompt.
+    fn refresh_guide_prompt(&self, project: &Project) {
+        if let Some(label) = self.guide_prompt.upgrade().filter(|l| l.is_mapped()) {
+            label.set_text(&crate::guidance::Guide::new(project, self.nested).system());
+        }
+    }
+
     fn identify(&self, project: &Project) {
+        self.refresh_guide_prompt(project);
         // Revocation must also clear an already visible Git snapshot. This
         // runs on permission edits even when the active ID did not change.
         self.board.configure_git(project);
         self.agent_progress();
-        let title = if project.id == 0 {
+        self.project_caption(project);
+        self.taskbar()
+            .tasks()
+            .sync_projects(&self.workspaces.borrow());
+    }
+
+    pub(super) fn project_caption(&self, project: &Project) {
+        let title = if self.presenting() || project.id == 0 {
             "Aster Desktop".into()
         } else {
             format!("Aster Desktop · {}", project.name)
         };
         self.window.set_title(&title);
-        self.taskbar()
-            .tasks()
-            .sync_projects(&self.workspaces.borrow());
-        self.taskbar().workspace(project.id, &project.name);
+        if self.presenting() {
+            self.taskbar().workspace(0, crate::locale::tr("Projects"));
+        } else {
+            self.taskbar().workspace(project.id, &project.name);
+        }
     }
 
     fn commit_workspace(&self, mut next: Registry, direction: Option<bool>) -> Result<(), String> {
+        if self.presenting() {
+            return Err(
+                crate::locale::tr("End Presentation Mode to change workspaces.").to_owned(),
+            );
+        }
         let changed = next.active().id != self.project().id;
         if changed {
             self.board
@@ -231,11 +261,19 @@ impl Shell {
         if context_only && before.same_permissions(project.access) {
             self.workspaces.replace(next);
             self.agents.configure(&project);
+            if self.project().id == id {
+                self.refresh_guide_prompt(&project);
+            }
             self.retry_history_cleanup(id);
             return Ok(());
         }
         self.workspace_revision
             .set(self.workspace_revision.get().wrapping_add(1));
+        // Reports belong to the workspace ID and its effective permissions.
+        // A rename must not discard reviewed text or the attached image.
+        if self.project().id == id && !before.same_permissions(project.access) {
+            self.revoke_support();
+        }
         self.invalidate_registry_views(self.project().id == id);
         self.workspaces.replace(next);
         self.agents.configure(&project);
@@ -269,6 +307,12 @@ impl Shell {
     }
 
     pub(crate) fn cycle(&self, forward: bool) {
+        if self.presenting() {
+            self.feedback(crate::locale::tr(
+                "End Presentation Mode to change workspaces.",
+            ));
+            return;
+        }
         let id = self.workspaces.borrow().neighbor(forward);
         if id == self.project().id {
             self.message("Open a project with Ctrl+Alt+W to switch workspaces.");
