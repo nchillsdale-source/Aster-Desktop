@@ -1,6 +1,8 @@
 //! On-demand controls for the same Linux machine running Aster. Each page
-//! belongs to a single Settings view. No session-wide hardware monitor runs.
+//! belongs to a Settings view. Saved audio profiles can opt into a local
+//! playback event subscription outside Settings in a normal Aster login.
 mod audio;
+pub(crate) use audio::mixer::profiles::AudioProfiles;
 pub(crate) use audio::quick as quick_audio;
 mod bluetooth;
 mod bus;
