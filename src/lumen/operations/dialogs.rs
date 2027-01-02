@@ -4,15 +4,22 @@
 use super::{
     display,
     engine::{name_error, Action, Item, Planned},
+    transfers::conflict::{Replacement, Review, Version},
     Operations,
 };
 use crate::{locale::tr, lumen::view, ui};
 use gtk::{prelude::*, ResponseType};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, UNIX_EPOCH},
+};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Choice {
     KeepBoth,
+    Rename(String),
+    Replace(Replacement),
     Skip,
     Cancel,
 }
@@ -33,7 +40,7 @@ impl Operations {
             &parent,
             title,
             icon,
-            (422, -1),
+            (if id == "lumen-conflict" { 528 } else { 422 }, -1),
             &[
                 (tr("Cancel"), ResponseType::Cancel),
                 (accept, ResponseType::Accept),
@@ -50,7 +57,29 @@ impl Operations {
         Some(dialog)
     }
 
+    fn stopped(&self) -> bool {
+        self.parent.upgrade().is_none()
+            || self
+                .active
+                .borrow()
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
+    }
+
     async fn ask(&self, dialog: &gtk::Dialog) -> ResponseType {
+        // Several batches can need a decision in the same window. Avoid
+        // stacking modal dialogs or dismissing another job's question.
+        while self.prompt.borrow().is_none() && self.current_dialog().is_some() {
+            if self.stopped() {
+                dialog.close();
+                return ResponseType::Cancel;
+            }
+            glib::timeout_future(Duration::from_millis(75)).await;
+        }
+        if self.stopped() {
+            dialog.close();
+            return ResponseType::Cancel;
+        }
         // A worker can discover a conflict just as the user opens a stop
         // prompt. Retire the older question and only let the current one
         // clear the slot when its response future resumes.
@@ -63,6 +92,9 @@ impl Operations {
         }
         // GTK already closes the window for a title bar or Escape request.
         if !matches!(answer, ResponseType::DeleteEvent | ResponseType::None) {
+            // gtk_window_close queues a delete event. A second modal can
+            // otherwise absorb that event, leaving the old review behind.
+            dialog.hide();
             dialog.close();
         }
         answer
@@ -127,37 +159,168 @@ impl Operations {
             .then(|| PathBuf::from(name.as_str()))
     }
 
-    pub(super) async fn conflict(&self, item: &Item, remaining: usize) -> (Choice, bool) {
+    pub(super) async fn conflict(&self, item: &Arc<Item>, remaining: usize) -> (Choice, bool) {
+        while !self.stopped() {
+            if let Some(choice) = self.conflict_prompt(item, remaining).await {
+                return choice;
+            }
+        }
+        (Choice::Cancel, false)
+    }
+
+    async fn conflict_prompt(&self, item: &Arc<Item>, remaining: usize) -> Option<(Choice, bool)> {
         let Some(path) = &item.target else {
-            return (Choice::Cancel, false);
+            return Some((Choice::Cancel, false));
         };
-        let Some(dialog) = self.dialog("lumen-conflict", "Name Already in Use", "Keep Both") else {
-            return (Choice::Cancel, false);
+        let worker = item.clone();
+        let review = gio::spawn_blocking(move || Review::inspect(&worker))
+            .await
+            .ok()
+            .flatten();
+        let Some(dialog) =
+            self.dialog("lumen-conflict", tr("Name Already in Use"), tr("Keep Both"))
+        else {
+            return Some((Choice::Cancel, false));
         };
         let area = dialog.content_area();
-        // Keep all of a deeply nested path available for inspection without
-        // pushing the decision buttons below the edge of a small display.
-        let name = ui::paragraph(&display(path), "title");
+        let body = ui::vbox(8);
+        let compare = gio::Cancellable::new();
+        let mut replace = None;
+        if matches!(item.action, Action::Copy | Action::Move) {
+            show_version(
+                &body,
+                "Incoming",
+                &item.source,
+                review.as_ref().map(|r| &r.incoming),
+            );
+            show_version(
+                &body,
+                "Existing",
+                path,
+                review.as_ref().map(|r| &r.existing),
+            );
+            if let Some(review) = review {
+                replace = review.replacement.clone();
+                compare_button(&body, review, &compare);
+            }
+            decision_button(
+                &body,
+                &dialog,
+                "lumen-conflict-rename",
+                "Choose Another Name…",
+                1,
+            );
+            if replace.is_some() {
+                decision_button(
+                    &body,
+                    &dialog,
+                    "lumen-conflict-replace",
+                    "Replace and Keep Previous…",
+                    2,
+                );
+            }
+        } else {
+            let name = ui::paragraph(&display(path), "title");
+            name.set_selectable(true);
+            body.add(&name);
+        }
+        body.add(&ui::paragraph(
+            tr("Keep both adds a number to the new name. Skip leaves this item in place."),
+            "muted",
+        ));
+        let scroll = ui::scroll(&body);
+        scroll.set_max_content_height(404);
+        scroll.set_propagate_natural_height(true);
+        area.pack_start(&scroll, true, true, 0);
+        let apply =
+            gtk::CheckButton::with_label(tr("Repeat Keep Both or Skip for remaining conflicts"));
+        if let Some(label) = apply.child().and_downcast::<gtk::Label>() {
+            label.set_line_wrap(true);
+            label.set_line_wrap_mode(pango::WrapMode::WordChar);
+        }
+        if remaining > 0 {
+            area.add(&apply);
+        }
+        dialog.add_button(tr("Skip"), ResponseType::Reject);
+        let answer = self.ask(&dialog).await;
+        compare.cancel();
+        let decision = match answer {
+            ResponseType::Accept => Choice::KeepBoth,
+            ResponseType::Reject => Choice::Skip,
+            ResponseType::Other(1) => {
+                return self.choose_name(path).await.map(|choice| (choice, false))
+            }
+            ResponseType::Other(2) => {
+                return self
+                    .replace_file(&replace?)
+                    .await
+                    .map(|choice| (choice, false))
+            }
+            _ => Choice::Cancel,
+        };
+        Some((decision, apply.is_active()))
+    }
+
+    async fn choose_name(&self, path: &Path) -> Option<Choice> {
+        let dialog = self.dialog(
+            "lumen-incoming-name",
+            tr("Choose Another Name"),
+            tr("Use Name"),
+        )?;
+        let area = dialog.content_area();
+        let entry = gtk::Entry::new();
+        entry.set_widget_name("lumen-incoming-name-field");
+        ui::accessible_name(&entry, tr("New name for incoming item"));
+        let current = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let warning = ui::paragraph("", "warning");
+        dialog.set_default_response(ResponseType::Accept);
+        dialog.set_response_sensitive(ResponseType::Accept, false);
+        entry.set_activates_default(true);
+        entry.connect_changed(glib::clone!(@weak warning,@weak dialog,@strong current=>move|entry|{
+            let value=entry.text();
+            let reason=name_error(&value);
+            warning.set_text(tr(reason.unwrap_or_default()));
+            dialog.set_response_sensitive(ResponseType::Accept,reason.is_none() && value.as_str()!=current);
+        }));
+        entry.set_text(&current);
+        area.add(&entry);
+        area.add(&warning);
+        entry.grab_focus();
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map_or(-1, |s| s.chars().count() as i32);
+        entry.select_region(0, stem);
+        let answer = self.ask(&dialog).await;
+        let value = entry.text();
+        if answer == ResponseType::Accept
+            && name_error(&value).is_none()
+            && value.as_str() != current
+        {
+            Some(Choice::Rename(value.to_string()))
+        } else {
+            None
+        }
+    }
+
+    async fn replace_file(&self, review: &Replacement) -> Option<Choice> {
+        let dialog = self.dialog("lumen-replace", tr("Replace This File?"), tr("Replace"))?;
+        let area = dialog.content_area();
+        area.add(&ui::paragraph(tr("Lumen will save the previous file here before putting the incoming file in its place."),"transfer-detail"));
+        let name = ui::paragraph(&display(&review.backup), "muted");
         name.set_selectable(true);
         let scroll = ui::scroll(&name);
         scroll.set_max_content_height(132);
         scroll.set_propagate_natural_height(true);
         area.add(&scroll);
-        area.add(&ui::paragraph(
-            "Keep both adds a number to the new name. Skip leaves this item in place.",
-            "muted",
-        ));
-        let apply = gtk::CheckButton::with_label("Use this choice for remaining conflicts");
-        if remaining > 0 {
-            area.add(&apply);
+        if let Some(cancel) = dialog.widget_for_response(ResponseType::Cancel) {
+            cancel.grab_focus();
         }
-        dialog.add_button("Skip", ResponseType::Reject);
-        let decision = match self.ask(&dialog).await {
-            ResponseType::Accept => Choice::KeepBoth,
-            ResponseType::Reject => Choice::Skip,
-            _ => Choice::Cancel,
-        };
-        (decision, apply.is_active())
+        (self.ask(&dialog).await == ResponseType::Accept).then(|| Choice::Replace(review.clone()))
     }
 
     /// A cut claim from another application can request a move. Review the
@@ -329,4 +492,67 @@ impl Operations {
             .pack_start(&ui::scroll(&text), true, true, 0);
         self.ask(&dialog).await;
     }
+}
+
+fn show_version(body: &gtk::Box, title: &str, path: &Path, version: Option<&Version>) {
+    let mut text = tr(title).to_owned();
+    if let Some(version) = version {
+        text.push_str(&format!("  ·  {}", glib::format_size(version.size)));
+        if let Some(when) = version
+            .modified
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .and_then(|s| glib::DateTime::from_unix_local(s.as_secs() as i64).ok())
+            .and_then(|d| d.format("%x %H:%M").ok())
+        {
+            text.push_str(&format!("  ·  {when}"));
+        }
+    }
+    body.add(&ui::paragraph(&text, "transfer-version"));
+    let name = ui::paragraph(&display(path), "muted");
+    name.set_selectable(true);
+    body.add(&name);
+}
+
+fn decision_button(body: &gtk::Box, dialog: &gtk::Dialog, id: &str, label: &str, response: u16) {
+    let button = ui::button(tr(label), "secondary");
+    button.set_widget_name(id);
+    button.set_height_request(44);
+    super::transfers::wrap_button(&button);
+    button.connect_clicked(
+        glib::clone!(@weak dialog=>move |_|dialog.response(ResponseType::Other(response))),
+    );
+    body.add(&button);
+}
+
+fn compare_button(body: &gtk::Box, review: Review, cancel: &gio::Cancellable) {
+    let button = ui::button(tr("Compare File Contents"), "secondary");
+    button.set_widget_name("lumen-conflict-compare");
+    button.set_height_request(44);
+    super::transfers::wrap_button(&button);
+    let review = Arc::new(review);
+    let result = ui::paragraph("", "muted");
+    result.set_widget_name("lumen-conflict-comparison");
+    result.set_no_show_all(true);
+    if let Some(info) = result.accessible() {
+        info.set_role(gtk::atk::Role::Statusbar);
+    }
+    button.connect_clicked(glib::clone!(@weak result,@strong cancel=>move |button|{
+        button.set_sensitive(false);
+        result.set_text(tr("Comparing files…"));
+        result.show();
+        let review=review.clone();
+        glib::spawn_future_local(glib::clone!(@weak result,@weak button,@strong cancel=>async move{
+            let token=cancel.clone();
+            let compared=gio::spawn_blocking(move||review.compare(&token)).await;
+            if cancel.is_cancelled(){return}
+            button.set_sensitive(true);
+            result.set_text(tr(match compared{
+                Ok(Ok(true))=>"Contents match.",
+                Ok(Ok(false))=>"Contents differ.",
+                _=>"Could not compare the files. They may have changed.",
+            }));
+        }));
+    }));
+    body.add(&button);
+    body.add(&result);
 }
