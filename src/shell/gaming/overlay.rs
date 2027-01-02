@@ -258,7 +258,7 @@ impl Overlay {
                 // A third-party lock client may bypass Aster's stop-capture
                 // action. Release the sensor timer as well as the frame lease.
                 let Ok(reading) = reading else {
-                    shell.hide_performance_overlay();
+                    shell.lock_private_tools();
                     return;
                 };
                 if nested::current_connector().as_ref() == Some(&output) {
