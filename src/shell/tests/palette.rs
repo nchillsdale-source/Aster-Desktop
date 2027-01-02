@@ -86,6 +86,10 @@ fn command_palette() {
     field.set_text("lumen");
     assert_eq!(first(&shell), "Open Lumen");
     assert!(named(&shell, "palette-result-1").is_none());
+    field.set_text("lumen downloads");
+    assert_eq!(first(&shell), "Browser Downloads");
+    field.set_text("lumen queue");
+    assert_eq!(first(&shell), "Open Transfer Manager");
     field.set_text("volumen");
     assert_eq!(first(&shell), "Sound");
     field.set_text("lumen glass");
@@ -117,8 +121,14 @@ fn command_palette() {
     assert!(!marker.exists());
     for (query, target) in [
         ("files", "Open Lumen"),
+        ("audio profiles", "Audio Profiles"),
+        ("display profiles", "Display Profiles"),
+        ("presentation mode", "Presentation Mode"),
+        ("desktop time machine", "Desktop Time Machine"),
         ("folder", "Open Lumen"),
         ("clock", "Calendar"),
+        ("report a bug", "Report a Bug"),
+        ("troubleshoot with assistant", "Troubleshoot with Assistant"),
     ] {
         field.set_text(query);
         assert_eq!(first(&shell), target, "{query}");
