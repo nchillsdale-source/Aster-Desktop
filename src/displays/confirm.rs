@@ -12,11 +12,14 @@ impl Page {
             // Drop ownership before GTK's asynchronous delete event. Its
             // handler must not send Revert after a Keep or a timeout.
             prompt.set_sensitive(false);
+            // End the modal grab and unmap the calibration surface before
+            // another prompt can take over this window group.
+            prompt.hide();
             prompt.close();
         }
     }
 
-    pub(super) fn confirm(self: &Rc<Self>, deadline: i64) {
+    pub(super) fn confirm(self: &Rc<Self>, deadline: i64, previous: Option<&super::Layout>) {
         // If GTK was blocked throughout the trial, the helper is already
         // restoring the layout. Do not briefly show an expired prompt.
         if deadline <= glib::monotonic_time() {
@@ -36,12 +39,19 @@ impl Page {
             return;
         };
         let serial = d.layout.serial;
-        let detail = d
+        let active = d
             .layout
             .outputs
             .get(d.selected)
             .filter(|o| o.current.on)
-            .or_else(|| d.layout.outputs.iter().find(|o| o.current.on))
+            .or_else(|| d.layout.outputs.iter().find(|o| o.current.on));
+        let reference = active.and_then(|o| {
+            o.current
+                .picture
+                .filter(|p| p.hdr)
+                .map(|p| (o.name.clone(), p))
+        });
+        let detail = active
             .map(|o| {
                 let mut text = format!(
                     "{}  ·  {}  ·  {}  ·  {}%",
@@ -52,6 +62,56 @@ impl Page {
                 );
                 if let Some(policy) = o.current.sync.filter(|_| !o.sync_options().is_empty()) {
                     text.push_str(&format!("  ·  VRR {}", policy.label()));
+                }
+                if let Some(p) = o.current.picture.filter(|_| o.picture_caps != 0) {
+                    let old = previous
+                        .and_then(|l| l.outputs.iter().find(|before| before.id == o.id))
+                        .and_then(|before| before.current.picture);
+                    if p.hdr {
+                        text.push_str(&format!(
+                            "\nHDR {} nits  ·  {} {} nits",
+                            p.peak,
+                            tr("SDR white"),
+                            p.paper_white
+                        ));
+                    } else if p.profile != 0 {
+                        text.push_str(&format!("\n{}", super::color::profile_label(p)));
+                    }
+                    if p.brightness != 100 || old.is_some_and(|before| before.brightness != 100) {
+                        text.push_str(&format!("  ·  {} {}%", tr("Brightness"), p.brightness));
+                    }
+                    if let Some(old) = old {
+                        let mut edits = Vec::new();
+                        if old.x11_system != p.x11_system {
+                            edits.push(format!(
+                                "{}  ·  {}",
+                                tr("X11 scaling"),
+                                super::color::x11_label(p.x11_system)
+                            ));
+                        }
+                        for (key, before, now) in [
+                            ("Prefer color accuracy", old.accurate, p.accurate),
+                            ("Fullscreen tearing", old.tearing, p.tearing),
+                        ] {
+                            if before != now {
+                                edits.push(format!(
+                                    "{}  {}",
+                                    tr(key),
+                                    tr(if now { "On" } else { "Off" })
+                                ));
+                            }
+                        }
+                        if old.intensity != p.intensity {
+                            edits.push(format!("{} {}%", tr("sRGB color intensity"), p.intensity));
+                        }
+                        if old.hdr && !p.hdr {
+                            edits.push(format!("HDR {}", tr("Off")));
+                        }
+                        if !edits.is_empty() {
+                            text.push('\n');
+                            text.push_str(&edits.join("  ·  "));
+                        }
+                    }
                 }
                 text
             })
@@ -73,7 +133,7 @@ impl Page {
             .modal(true)
             .resizable(false)
             .skip_taskbar_hint(true)
-            .default_width(416)
+            .default_width(if reference.is_some() { 554 } else { 416 })
             .build();
         dialog.set_widget_name("display-confirm");
         dialog.style_context().add_class("display-confirm");
@@ -85,18 +145,24 @@ impl Page {
             a.set_name(title);
             a.set_description(&detail);
         }
-        let body = ui::vbox(18);
+        let body = ui::vbox(if reference.is_some() { 10 } else { 18 });
         body.style_context().add_class("display-confirm-body");
+        if reference.is_some() {
+            body.style_context().add_class("display-hdr");
+        }
         let heading = ui::hbox(14);
         heading.add(&ui::icon("aster-displays", 38));
         let summary = ui::vbox(5);
         summary.add(&ui::paragraph(title, "display-confirm-title"));
         let mode = ui::paragraph(&detail, "pref-value");
         mode.set_widget_name("display-preview-mode");
-        mode.set_max_width_chars(34);
+        mode.set_max_width_chars(if reference.is_some() { 46 } else { 34 });
         summary.add(&mode);
         heading.pack_start(&summary, true, true, 0);
         body.add(&heading);
+        if let Some((name, picture)) = reference {
+            body.add(&super::calibration::strip(&dialog, &name, picture));
+        }
         let countdown = ui::vbox(8);
         let label = ui::paragraph("", "pref-help");
         label.set_widget_name("display-timer");
