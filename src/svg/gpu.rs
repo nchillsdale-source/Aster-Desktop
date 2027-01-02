@@ -7,6 +7,7 @@
 //! retains its Cairo buffers and timeline throughout, including while an
 //! area is unrealized, so falling back never means reloading the artwork.
 
+pub(crate) mod carousel;
 use super::frames::{Blend, Frame};
 use gtk::prelude::*;
 use libloading::Library;
@@ -287,6 +288,15 @@ struct Renderer {
 
 impl Renderer {
     fn new(context: gdk::GLContext, allow_software: bool) -> Result<Self, String> {
+        Self::build(context, allow_software, VERTEX, FRAGMENT)
+    }
+
+    fn build(
+        context: gdk::GLContext,
+        allow_software: bool,
+        vertex: &'static str,
+        fragment: &'static str,
+    ) -> Result<Self, String> {
         if gdk::GLContext::current().as_ref() != Some(&context) {
             return Err("Cannot activate the wallpaper GL context".into());
         }
@@ -332,11 +342,16 @@ impl Renderer {
             limit,
             description: Some(description),
         };
-        renderer.compile(es)?;
+        renderer.compile(es, vertex, fragment)?;
         Ok(renderer)
     }
 
-    fn compile(&mut self, es: bool) -> Result<(), String> {
+    fn compile(
+        &mut self,
+        es: bool,
+        vertex: &'static str,
+        fragment: &'static str,
+    ) -> Result<(), String> {
         let gl = &self.gl;
         let version = if es {
             "#version 300 es\nprecision highp float;\n"
@@ -350,7 +365,7 @@ impl Renderer {
         } else {
             "gbar"
         };
-        let fragment = FRAGMENT.replace("CHANNELS", channels);
+        let fragment = fragment.replace("CHANNELS", channels);
         // SAFETY: Only static strings are compiled. OpenGL copies the source
         // during ShaderSource. The status outputs are single GL integers.
         unsafe {
@@ -358,7 +373,7 @@ impl Renderer {
             if self.program == 0 {
                 return Err("Could not allocate a wallpaper GL program".into());
             }
-            for (kind, source) in [(GL_VERTEX_SHADER, VERTEX), (GL_FRAGMENT_SHADER, &fragment)] {
+            for (kind, source) in [(GL_VERTEX_SHADER, vertex), (GL_FRAGMENT_SHADER, &fragment)] {
                 let shader = (*gl.CreateShader)(kind);
                 if shader == 0 {
                     return Err("Could not allocate a wallpaper shader".into());
