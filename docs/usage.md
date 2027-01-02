@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md) · [Build from source](development.md#run-and-rebuild) · [Screenshot gallery](preview.md)
 
-Start with **Aster Desktop 1.0 Alpha 5** or jump to [keyboard shortcuts](#shortcuts). If you already use Aster, see [what changes when upgrading from Alpha 4](releases.md#coming-from-alpha-4).
+Start with **Aster Desktop 1.0 Beta 1 RC 1** or jump to [keyboard shortcuts](#shortcuts). If you already use Aster, read the [upgrade notes](releases.md#beta-1-rc-1).
 
 ## Choose a session
 
@@ -53,11 +53,13 @@ Choose **Apply**. If the picture looks right on every screen, select **Keep Chan
 
 ## Capture the desktop
 
-In an Aster login, **Print Screen** opens [Screen Capture](portals.md). Choose a screen, area or window. Select **PiP** to keep a [live region](portals.md#picture-in-picture) visible. Draw on a screenshot before **Copy** or **Save As…**.
+In an Aster login, **Print Screen** opens [Screen Capture](portals.md). Choose a screen, area or window. Select **PiP** to keep a [live region](portals.md#picture-in-picture) visible. Use [Highlight, Redact or Extract Text](studio-images.md) in screenshot review.
 
-To record a silent clip, select **Record Video**. [Set the quality, scale and frame rate](portals.md#record-a-video) before you start. For fine text, try **High detail** and **100%**. Choose defaults under **Connections → Screen Sharing**. Press **Print Screen** again or use the stop button on the panel to save the WebM in **Videos → Screencasts**.
+Select **Record Video**. Sound is off by default. Open [Audio & Replay](studio-recording.md) for a microphone, desktop sound, hardware encoding or instant replay. [Set the quality, scale and frame rate](portals.md#record-a-video) before you start. For fine text, try **High detail** and **100%**. Choose defaults under **Connections → Screen Sharing**. Press **Print Screen** again or use the stop button on the panel to stop. Recordings go to **Videos → Screencasts**. For a replay, choose whether to keep it. [Trim or Export GIF](studio-clips.md) makes a separate copy.
 
 ## Browse files with Lumen
+
+Use **Ctrl+J** to see [all transfers](transfers.md) across Lumen windows. Manage file conflicts, inspect speed and progress, and review unfinished copies in **Files**. Switch to **Browser** for [opt-in download management](downloads.md).
 
 Press **Super+E** or **Ctrl+Alt+E** to open the current project folder or Home. **Ctrl+1** through **Ctrl+5** select **Details**, **Icons**, **Compact**, **Tiles** and **Gallery** in order. Lumen remembers your choice for each folder. Choose [View Options…](lumen.md#choose-a-file-view) in the **F10** menu to change size and spacing for each layout.
 
@@ -102,6 +104,8 @@ A request is one short line. Each approval applies once and Aster checks the wor
 
 ## Project Workspaces
 
+Press **Super+Shift+Space** for [Aster Canvas](canvas.md). Open a desktop, drag a window to another project or focus its row and press **Ctrl+M**. [Alt+Tab](carousel.md) switches among recent windows in the current project and shared windows.
+
 Choose **Projects → Open Folder**, paste a local path or select **Browse…**, then **Open Workspace**. To return, filter by name or path and press **Enter**. **Home** keeps your original desktop and has no project folder.
 
 Each project has its own widgets, notes, wallpaper, Start settings, pins, favorites, terminal tabs, Assistant and agent tasks. **F12** opens a shell in the project folder on demand. Switching hides the drawer and keeps shells and AI work alive. Return and press **F12** to resume. [Project Apps](workspaces.md#project-apps) lets you assign or share windows in managed sessions. Press **Super+Tab**, select a window and press **Ctrl+M** to [move or share it](overview.md#move-a-window-between-projects). Each workspace remembers its [Snap Zones](windows.md#snap-zones) and [saved layouts](windows.md#save-and-restore-a-layout). [Session Handoff](workspaces.md#session-handoff) can show a saved next step when you return. Restarting Aster restores the workspace selection without restarting shells or jobs.
@@ -120,6 +124,9 @@ Use the gear beside a workspace to rename it or change access, then choose **Sav
 | Search installed apps in Quick Launcher | **Ctrl+Space** with Aster focused. Type a name, use the arrows and press **Enter**. |
 | Open the desktop menu | **Menu** or **Shift+F10** on the desktop |
 | Open Lumen | **Super+E** or **Ctrl+Alt+E** |
+| Open [Transfer Manager](transfers.md) | **Super+Shift+J** or **Ctrl+J** in Lumen |
+| Switch between Files and [Browser Downloads](downloads.md) in Transfer Manager | **Ctrl+Tab** or **Ctrl+1** and **Ctrl+2** |
+| Open [Aster Canvas](canvas.md) | **Super+Shift+Space** |
 | Toggle the terminal drawer | **F12** or **Ctrl + backtick** |
 | Attach or detach the drawer | **Ctrl+Shift+D** in the drawer |
 | New tab or terminal settings | **Ctrl+Shift+T** or **Ctrl+Shift+,** in the drawer |
@@ -127,6 +134,7 @@ Use the gear beside a workspace to rename it or change access, then choose **Sav
 | Cycle through open projects and Home | **Ctrl+Alt+Left** or **Ctrl+Alt+Right** |
 | Aster Settings | **Ctrl+Alt+S** |
 | Open Agent Center | **Ctrl+Alt+A** |
+| [Prepare a report for review](bug-report.md) | **Ctrl+Alt+B** |
 | [Paste an error from any app](agents.md#troubleshoot-an-error) into a Debugger draft | **Ctrl+Alt+J**, then paste |
 | [Troubleshoot selected terminal output](terminal.md#troubleshoot-terminal) | **Ctrl+Shift+J** in the drawer |
 | Open Local MCP or review a request | **Ctrl+Alt+M** |
@@ -141,6 +149,10 @@ Use the gear beside a workspace to rename it or change access, then choose **Sav
 | Previous or next window tab | **Super+Alt+Left** or **Super+Alt+Right** |
 | Toggle Always on Top | **Super+Ctrl+T** |
 | Undo a window arrangement | **Super+Ctrl+Z** |
+| Compare or restore [Desktop Time Machine](time-machine.md) checkpoints | **Super+Shift+T** |
+| Start or end [Presentation Mode](presentation-mode.md) | **Ctrl+Alt+H** |
+| Open [Audio Profiles](audio-profiles.md) | **Ctrl+Alt+U** |
+| Open [Display Profiles](display-profiles.md) | **Ctrl+Alt+D** |
 | Toggle [Gaming Mode](gaming.md) or the performance overlay | **Super+Shift+G** or **Super+Shift+O** |
 | Tile an Aster tool left or right, or restore its layout | **Super+Left**, **Super+Right** or **Super+Down** |
 | Minimize, maximize or close an Aster tool | **Alt+F9**, **Alt+F10** or **Alt+F4** |
@@ -184,7 +196,7 @@ Choose **Refresh** for a new reading or enable **Refresh Model Monitor every 10 
 
 [![The Ollama context selector in Workspace and AI with 16K tokens selected](media/workspace-context.png)](media/workspace-context.png)
 
-Start at **8K tokens**. For longer conversations or more code, try **16K tokens** or **32K tokens** if your model and machine can handle them. A larger window can use more memory. Choose **Server Default** to use Ollama’s configuration, for example when you already run a model with a larger window. This setting leaves the service configuration and other clients alone.
+Start at **8K tokens**. This uses the [quick reference](assistant-reference.md) so more space remains for your question. **F1 → AI Instructions** shows which desktop instructions local chat receives. Other sizes include the [full guide](aster-guide.md). For longer conversations or more code, try **16K tokens** or **32K tokens** if your model and machine can handle them. A larger window can use more memory. Choose **Server Default** to use Ollama’s configuration, for example when you already run a model with a larger window. This setting leaves the service configuration and other clients alone.
 
 Aster asks Ollama to reject oversized inputs so the guide or an attachment does not silently disappear. If you see a context error, choose a larger limit or shorten the request. In Assistant, **Agent Task** can start a separate task without the previous chat. If you prefer to clear the chat, copy your draft first. Clearing removes it too. In Agent Center, **Reuse Task** copies the prompt. Reattach the files you need and review them again. Aster never resends a failed request automatically.
 
