@@ -11,7 +11,9 @@ mod layout;
 mod modes;
 #[path = "../compositor/src/picture.rs"]
 mod picture;
+mod profiles;
 mod protocols;
+pub(crate) mod report;
 mod resume;
 pub(crate) use resume::watch_resume;
 #[cfg(test)]
@@ -57,7 +59,7 @@ pub(crate) fn connector(index: i32) -> Option<String> {
         ))
     };
     result
-        .filter(|s| !s.is_empty() && !s.contains(char::is_control))
+        .filter(|s| layout::valid_connector(s))
         .map(Into::into)
 }
 
@@ -194,6 +196,10 @@ fn rotation(value: u32) -> &'static str {
 }
 
 struct Page {
+    profiles_only: bool,
+    profile_name: RefCell<Option<String>>,
+    profile_input: RefCell<Option<profiles::NameDraft>>,
+    open_related: Box<dyn Fn()>,
     root: glib::WeakRef<gtk::Box>,
     stack: glib::WeakRef<gtk::Stack>,
     destination: Cell<Option<Destination>>,
@@ -230,24 +236,39 @@ fn on_selection(combo: &gtk::ComboBoxText, run: impl Fn(&gtk::ComboBoxText) + 's
 /// Keep Apply and Reset anchored in the same location. A draft may add
 /// several change descriptions and a rotation can narrow the viewport.
 /// Neither should move the commit controls below the visible area.
-fn view(nested: bool, scope: Option<Scope>) -> (gtk::Box, Rc<Page>) {
+fn page_view(
+    nested: bool,
+    scope: Option<Scope>,
+    profiles_only: bool,
+    open_related: impl Fn() + 'static,
+) -> (gtk::Box, Rc<Page>) {
     let frame = ui::vbox(0);
     let stack = gtk::Stack::new();
     stack.set_homogeneous(false);
     frame.pack_start(&stack, true, true, 0);
     let form = ui::vbox(10);
     form.style_context().add_class("display-panel");
+    if profiles_only {
+        form.style_context().add_class("display-profiles");
+    }
     stack.add_named(&form, "form");
     let root = ui::vbox(12);
     root.set_margin_end(10);
     let scroll = ui::scroll(&root);
     scroll.set_widget_name("display-content");
+    if profiles_only {
+        Page::profile_scroller(&scroll, "Display Profiles");
+    }
     scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
     form.pack_start(&scroll, true, true, 0);
     let footer = ui::vbox(0);
     footer.set_no_show_all(true);
     form.add(&footer);
     let page = Rc::new(Page {
+        profiles_only,
+        profile_name: RefCell::default(),
+        profile_input: RefCell::default(),
+        open_related: Box::new(open_related),
         root: root.downgrade(),
         stack: stack.downgrade(),
         destination: Cell::default(),
@@ -265,6 +286,10 @@ fn view(nested: bool, scope: Option<Scope>) -> (gtk::Box, Rc<Page>) {
     ui::preferences::on_search(
         &frame,
         clone!(@weak page => move |query| {
+            if page.profiles_only {
+                page.focus_profiles();
+                return;
+            }
             page.destination.set(Destination::search(query));
             if let Some(root) = page.root.upgrade() {
                 root.queue_resize();
@@ -282,8 +307,24 @@ fn view(nested: bool, scope: Option<Scope>) -> (gtk::Box, Rc<Page>) {
     (frame, page)
 }
 
-pub(crate) fn panel(nested: bool) -> gtk::Widget {
-    let (root, page) = view(nested, guard::endpoint(nested).map(|v| v.0));
+#[cfg(test)]
+fn view(nested: bool, scope: Option<Scope>) -> (gtk::Box, Rc<Page>) {
+    page_view(nested, scope, false, || {})
+}
+
+pub(crate) fn panel(nested: bool, open_profiles: impl Fn() + 'static) -> gtk::Widget {
+    settings_page(nested, false, open_profiles)
+}
+
+pub(crate) fn profiles_panel(nested: bool, open_displays: impl Fn() + 'static) -> gtk::Widget {
+    settings_page(nested, true, open_displays)
+}
+
+fn settings_page(nested: bool, profiles_only: bool, related: impl Fn() + 'static) -> gtk::Widget {
+    let scope = guard::endpoint(nested)
+        .map(|v| v.0)
+        .filter(|s| !profiles_only || *s == Scope::Login);
+    let (root, page) = page_view(nested, scope, profiles_only, related);
     // A minimize or switch to another settings page ends a trial, even if
     // the frame survives. Reopen against a fresh serial when mapped again.
     root.connect_unmap(clone!(@weak page=>move |_|page.disconnect()));
@@ -292,6 +333,24 @@ pub(crate) fn panel(nested: bool) -> gtk::Widget {
 }
 
 impl Page {
+    fn related_button(self: &Rc<Self>) -> gtk::Button {
+        let (label, id) = if self.profiles_only {
+            ("Edit Displays", "display-edit-layout")
+        } else {
+            ("Display Profiles", "display-open-profiles")
+        };
+        let button = ui::button(tr(label), "secondary");
+        button.set_widget_name(id);
+        button.set_height_request(44);
+        if !self.profiles_only {
+            button.set_tooltip_text(Some(tr("Open Display Profiles · Ctrl+Alt+D")));
+        }
+        button.connect_clicked(clone!(@weak self as page => move |b| {
+            if b.is_mapped() && b.is_sensitive() { (page.open_related)(); }
+        }));
+        button
+    }
+
     fn disconnect(&self) {
         self.dismiss_prompt();
         self.pending(false);
@@ -349,7 +408,11 @@ impl Page {
         let header = ui::hbox(10);
         let login = self.scope == Some(Scope::Login);
         let draft = self.draft.borrow();
-        if let Some(d) = draft
+        if self.profiles_only {
+            if refresh {
+                header.add(&self.related_button());
+            }
+        } else if let Some(d) = draft
             .as_ref()
             .filter(|d| login && d.layout.editable(Scope::Login).is_ok())
         {
@@ -358,7 +421,11 @@ impl Page {
             let title = if output.model.trim().is_empty() || output.model == output.name {
                 output.name.clone()
             } else {
-                format!("{}  ·  {}", output.name, output.model)
+                format!(
+                    "{}  ·  {}",
+                    output.name,
+                    crate::text::external_label(&output.model, 96)
+                )
             };
             header.pack_start(&ui::short(&title, "pref-title", 35), true, true, 0);
             if d.choices[d.selected].on {
@@ -379,15 +446,26 @@ impl Page {
         }
         if refresh {
             let button = ui::button(tr("Refresh"), "secondary");
-            button.set_tooltip_text(Some(tr("Refresh displays and discard unsaved changes")));
+            button.set_tooltip_text(Some(tr(if self.profiles_only {
+                "Refresh displays and saved profiles"
+            } else {
+                "Refresh displays and discard unsaved changes"
+            })));
             button.set_widget_name("display-refresh");
+            if self.profiles_only {
+                button.set_height_request(44);
+            }
             button.connect_clicked(clone!(@weak self as page=>move |b|{
                 if !b.is_mapped(){return}
                 if page.client.borrow().is_some(){page.request(Request::Refresh);}else{page.connect();}
             }));
             header.add(&button);
         }
-        root.add(&header);
+        if self.profiles_only {
+            root.add(&Self::profiles_header(&header));
+        } else {
+            root.add(&header);
+        }
         Some(root)
     }
 
@@ -395,7 +473,9 @@ impl Page {
         let Some(root) = self.header(true) else {
             return;
         };
-        let hint = if !self.nested {
+        let hint = if self.profiles_only && self.scope != Some(Scope::Login) {
+            "Save and try display profiles in an Aster login. This preview leaves your displays unchanged."
+        } else if !self.nested {
             "The Plasma preview reports the displays visible to Aster. Use KDE System Settings to change the host layout."
         } else if self.scope == Some(Scope::Login) {
             "Aster display controls are unavailable. Check the session and refresh to reconnect."
@@ -405,6 +485,10 @@ impl Page {
         let info = ui::paragraph(tr(hint), "pref-help");
         info.set_widget_name("display-readonly");
         root.add(&info);
+        if self.profiles_only {
+            root.show_all();
+            return;
+        }
         let sync_info = ui::paragraph(
             tr("Variable refresh rate is available on supported displays in an Aster login."),
             "pref-help",
@@ -432,7 +516,10 @@ impl Page {
                             .iter()
                             .any(|key| s.trim().eq_ignore_ascii_case(key))
                 })
-                .map_or_else(|| format!("{} {}", tr("Display"), i + 1), |s| s.to_string());
+                .map_or_else(
+                    || format!("{} {}", tr("Display"), i + 1),
+                    |s| crate::text::external_label(&s, 96),
+                );
             let title = if let Some(port) = connector(i).filter(|p| p != &name) {
                 format!("{name}  ·  {port}")
             } else {
@@ -673,13 +760,17 @@ impl Page {
         };
         let draft = self.draft.borrow();
         let Some(d) = draft.as_ref() else { return };
+        if self.profiles_only {
+            self.show_profiles(&root, d, message);
+            return;
+        }
         if let Err(reason) = d.layout.editable(scope) {
             root.add(&ui::paragraph(tr(reason), "warning"));
             for o in &d.layout.outputs {
                 root.add(&ui::short(
                     &format!(
                         "{}  ·  {}",
-                        o.name,
+                        crate::text::external_label(&o.name, 96),
                         if o.current.on {
                             o.current.mode.resolution()
                         } else {
