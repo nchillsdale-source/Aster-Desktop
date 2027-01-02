@@ -15,35 +15,47 @@ Changes apply immediately across all workspaces in this profile. **Reset Default
 | Starting bar height | 57 px | 65 px |
 | Starting icon size | 19 px | 31 px |
 | Labels | Shown | Hidden |
-| Hover magnification | Off | On |
+| Hover magnification | Off | Single Icon |
 | Opacity | 100% | 92% |
 | Screen gap | Flush | 12 px |
 
-The two layouts remember separate alignment, height, fonts, icon size, spacing, opacity, labels and magnification. Screen edge, visibility, timing and visible items are shared. Choose **Bottom** or **Top**. On a traditional bar, alignment moves the Start and task buttons in the space left by the tray. On a Dock, it moves the entire Dock. The Dock's gap adjusts the distance from the screen edge.
+The two layouts remember separate alignment, height, fonts, icon size, spacing, opacity, labels, magnification and hide animation. Screen edge, visibility, timing and visible items are shared. Choose **Bottom** or **Top**. On a traditional bar, alignment moves the Start and task buttons in the space left by the tray. On a Dock, it moves the entire Dock. The Dock's gap adjusts the distance from the screen edge.
 
 Under **Appearance → Size and Appearance**, set **Bar Height** from 40 to 112 logical pixels. Large icons, magnification and larger text can raise the minimum height to keep everything visible. To make the bar slimmer, you can also reduce **Icon Size** or turn off **Magnify on Hover**.
 
 Under **Appearance → Labels and Clock**, choose an installed [**Font Family**](media/panel-font-picker.png), adjust **Font Size** from 11 to 22 px and choose a **Weight**. The clock follows these settings even when **Show Labels** is off. Accessibility text scaling still applies. Type to filter the font list. Use **↓** to browse, **Enter** to choose and **Escape** to cancel. Select **Aster Default** to return to the built-in font family.
 
-Icons can range from 16 to 40 logical pixels. Spacing ranges from 0 to 12 px, opacity from 35% to 100%, and the Dock gap from 0 to 30 px. Hover magnification reserves its enlarged space so neighboring controls stay under the pointer. The tray uses smaller icons. Compact windows can temporarily suppress labels and magnification and limit icon size or spacing to keep controls reachable. Your full-size preferences remain saved.
+Icons can range from 16 to 40 logical pixels. Spacing ranges from 0 to 12 px, opacity from 35% to 100%, and the Dock gap from 0 to 30 px. The tray uses smaller icons. Compact windows can temporarily suppress labels and magnification and limit icon size or spacing to keep controls reachable. Your full-size preferences remain saved.
 
 **Which opacity control should I use?** Adjust **Taskbar & Dock → Appearance → Opacity** for the panel. Use [Theme Studio → Glass](appearance.md) for the appearance of Aster windows and [Desktop Effects](windows.md#desktop-effects) for temporary transparency while dragging. A hidden panel has an invisible activation edge. Move the pointer to that edge to reveal it.
+
+## Dock magnification
+
+Choose **Appearance → Dock → Magnify on Hover**. **Single Icon** enlarges the icon under the pointer within the Dock. **Wave** lifts that icon and its neighbors beyond the Dock’s edge. The wave follows the pointer across the row and recedes when it leaves. A top Dock lifts icons down toward the desktop. Choose **Off** to keep icons still.
+
+With **Wave** selected, adjust **Wave Size** from 140% to 220% in 5% steps. It starts at 185%. Try a smaller wave to leave more room for windows. Short screens can limit the effect. **Reduce Motion** pauses magnification and keeps your selection.
+
+[Watch Dock Wave (6 seconds)](media/dock-wave.mp4) · [Timed descriptions](media/dock-wave.vtt)
 
 ## Behavior
 
 | Visibility | What happens |
 | --- | --- |
 | **Always Visible** | Aster reserves panel space so maximized windows fit beside it. A fullscreen app can still take the whole screen. |
-| **Auto-Hide** | The panel slides away when your pointer leaves. |
+| **Auto-Hide** | The panel hides when your pointer leaves. |
 | **Hide When Covered** | Any visible app overlapping the panel's expanded rectangle hides it. A window beside a floating Dock does not count. |
 | **Hide for the Active Window** | Only the focused window can trigger hiding by overlap. |
 | **Hide When Maximized** | A maximized or fullscreen app on the active compositor workspace or the full-size Aster terminal hides the panel. |
 
 An open menu, keyboard navigation on the panel or a pointer over the panel keeps it visible. When the panel hides, the screen edge stays clear. Move the pointer to the selected edge to reveal the taskbar. For a Dock, use the part of the edge where the Dock normally sits. **Reveal Edge** adjusts the depth of this invisible target from 2 to 14 px. **Hide Delay** allows 0–2,000 ms. **Reveal Delay** allows 0–600 ms.
 
-For a floating layout that makes room for your editor, select **Dock → Center**, enable **Magnify on Hover** and choose **Hide When Covered**. The default delays are 450 ms to hide and 70 ms to reveal.
+For a floating layout that makes room for your editor, select **Dock → Center**, choose **Magnify on Hover → Wave** and choose **Hide When Covered**. The default delays are 450 ms to hide and 70 ms to reveal.
 
-**Slide Animation** controls the panel itself as it hides and reappears. To slide a window toward the panel when you minimize it, choose **Minimize → Slide** in [Desktop Effects](windows.md#desktop-effects). **Drag Opacity** on that page affects moving windows independently of the panel’s own opacity.
+Under **Behavior → Hide and Reveal**, set **Taskbar Animation** and **Dock Animation** independently. **Slide** moves the panel through the screen edge. **Fade** changes opacity in place. **Slide and Fade** combines both. **Instant** skips motion. Use **Preview** to watch a sample without hiding the editor. **Reduce Motion** uses instant transitions until you turn it off. The hide and reveal delays still apply.
+
+[Compare the hide and reveal animations (10 seconds)](media/hide-and-reveal.mp4) · [Timed descriptions](media/hide-and-reveal.vtt)
+
+To slide a window toward the panel when you minimize it, choose **Minimize → Slide** in [Desktop Effects](windows.md#desktop-effects). **Drag Opacity** on that page affects moving windows independently of the panel’s own opacity.
 
 ## Pins, tasks and tray items
 
@@ -99,15 +111,15 @@ Click the keyboard button to review shortcuts. **Ctrl+Alt+K** requests or releas
 - **Projects** opens the [workspace picker](workspaces.md) with **Ctrl+Alt+W**. With labels visible, the button reads **Projects** on Home or shows the selected project's name. Hover over the folder for the full name. **Ctrl+Alt+Left** and **Ctrl+Alt+Right** cycle through open workspaces.
 - **Agents** opens [Agent Center](agents.md) for the current workspace with **Ctrl+Alt+A**. A green dot marks running or queued tasks across all workspaces. Hover for the count. A pending [Local MCP](mcp-clients.md) request also lights the dot and takes priority in the hover label. Press **Ctrl+Alt+M** to review it.
 
-In **Aster Settings → Projects & AI → Project Apps**, save up to 12 installed apps for this workspace. Enable **Send Folder** only if you want a compatible app to receive the project path. Launch an app individually or choose **Launch All**. Switching projects never starts these apps automatically.
+In **Aster Settings → Projects & AI → Project Apps**, save up to 12 installed apps for this workspace. Enable **Send Folder** only if you want a compatible app to receive the project path. Launch an app individually or choose **Launch All**. You can also [review a list to reopen at sign-in](workspaces.md#reopen-apps-at-sign-in). Switching projects never starts these apps automatically.
 
-In nested Aster, right-click a running task and select the folder below a window title. Choose a workspace or **All Workspaces**. You can also use **Project Apps → Open Windows → Assign Here** or **Show on All**. Each assignment filters one window’s task button for this session. The window remains open and visible, and can still cover the panel.
+In nested Aster or an Aster login, right-click a running application task and select the folder below a window title. Choose a workspace or **All Workspaces**. You can also drag a card in [Overview](overview.md) or use **Project Apps → Open Windows → Assign Here** or **Show on All**. Assignments last for the current session. Switching projects hides assigned windows from other projects while keeping those apps running.
 
-Click **+N** to include windows assigned elsewhere. **All** returns to current and shared windows. **Switch** opens the assigned workspace. Switching projects clears the temporary view. Archiving a project releases its windows back to all workspaces.
+Click **+N** to include tasks assigned elsewhere. **All** returns to current and shared tasks. Selecting a window in another project switches to that project. **Switch** opens the assigned workspace. Switching projects clears the temporary view. Archiving a project releases its windows back to all workspaces. [Project Apps](workspaces.md#assign-open-windows-in-aster) also lets you show all windows without changing the taskbar filter.
 
 ## What the panel can observe
 
-In a nested or login session, the panel checks app and tool windows on its display and active compositor workspace. Minimized windows and other compositor workspaces are excluded from coverage. Switching Aster projects changes pins and terminal tabs while leaving application windows visible. The compositor may withhold geometry during a drag. The bar uses the new bounds once released. The built-in terminal also participates in overlap detection.
+In a nested or login session, the panel checks app and tool windows on its display and active compositor workspace. Minimized windows, project-hidden windows and other compositor workspaces are excluded from coverage. The compositor may withhold geometry during a drag. The bar uses the new bounds once released. The built-in terminal also participates in overlap detection.
 
 The ordinary `./run` preview checks overlap only with its own embedded terminal. It leaves Plasma’s panel and host window list alone. The [launch indicator](#apps-in-the-plasma-preview) uses [GIO launch notifications](https://docs.gtk.org/gio/signal.AppLaunchContext.launched.html), [process descriptors](https://man7.org/linux/man-pages/man2/pidfd_open.2.html) and D-Bus service ownership. Aster never scans the process list to build these shortcuts. No host window titles, process IDs or launch history are saved by this feature.
 
