@@ -19,17 +19,78 @@ use gtk::prelude::*;
 /// share one toplevel. Require both the exact foreground layer and active
 /// GTK window before acting on any decision, including Copy or Cancel.
 fn active_button(shell: &Shell, project: u64, button: &impl IsA<gtk::Button>) -> bool {
-    let button = button.as_ref();
-    button.is_sensitive()
-        && shell.in_front(button)
-        && button
-            .toplevel()
-            .and_then(|host| host.downcast::<gtk::Window>().ok())
-            .is_some_and(|host| host.is_active())
-        && shell.project().id == project
+    shell.sensitive_action(button.as_ref()) && shell.project().id == project
 }
 
 impl Desk {
+    pub(super) fn retire_report(&self) -> bool {
+        if !self.draft.borrow_mut().retire_report() {
+            return false;
+        }
+        self.reviewed.take();
+        self.reset_probe();
+        // Removed editors can survive in asynchronous clipboard callbacks.
+        // Erase their copies too, after retiring the draft marker.
+        for buffer in self.report_buffers.take() {
+            if let Some(buffer) = buffer.upgrade() {
+                buffer.set_text("");
+            }
+        }
+        true
+    }
+
+    pub(super) fn clear_draft(&self) {
+        if !self.retire_report() {
+            let mut draft = self.draft.borrow_mut();
+            draft.prompt.clear();
+            draft.context.clear();
+        }
+    }
+
+    /// Keep the original report editor's clipboard protections throughout
+    /// the handoff, including the two read-only review screens.
+    fn protect_report(self: &Rc<Self>, view: &gtk::TextView, body: &gtk::Box) {
+        if !self.draft.borrow().report_pending() {
+            return;
+        }
+        let buffer = view.buffer().expect("GTK text buffer");
+        {
+            let mut buffers = self.report_buffers.borrow_mut();
+            buffers.retain(|buffer| buffer.upgrade().is_some());
+            buffers.push(buffer.downgrade());
+        }
+        // The entire request, including the Aster guide, has already been
+        // inserted into read-only views. Limit edits only in the task editor.
+        let limit = if view.is_editable() {
+            8192
+        } else {
+            buffer.char_count()
+        };
+        let error = ui::paragraph("", "warning");
+        error.set_no_show_all(true);
+        body.add(&error);
+        let weak = Rc::downgrade(self);
+        crate::support::protect(view, limit, &error, move |item| {
+            weak.upgrade().is_some_and(|desk| {
+                desk.draft.borrow().report_pending()
+                    && desk
+                        .view
+                        .upgrade()
+                        .is_some_and(|root| item.is_ancestor(&root))
+                    && desk
+                        .shell()
+                        .is_some_and(|s| s.sensitive_action(item) && s.project().id == desk.id())
+            })
+        });
+    }
+
+    fn draft_preview(self: &Rc<Self>, body: &gtk::Box, data: &str, name: &str) -> gtk::TextBuffer {
+        let view = plain_view(data, name);
+        self.protect_report(&view, body);
+        body.pack_start(&scroll_preview(&view), true, true, 0);
+        view.buffer().expect("GTK text buffer")
+    }
+
     pub(super) fn panel(self: &Rc<Self>) -> gtk::Widget {
         let root = ui::vbox(12);
         root.style_context().add_class("agent-center");
@@ -315,8 +376,11 @@ fn status_class(status: Status) -> &'static str {
 /// Present the exact UTF-8 attachment or message in a plain, selectable
 /// view. Unlike a rendered answer this never interprets Markdown delimiters.
 fn plain(data: &str, name: &str) -> gtk::ScrolledWindow {
-    let view = plain_view(data, name);
-    let scroller = ui::wrapped_scroll(&view);
+    scroll_preview(&plain_view(data, name))
+}
+
+fn scroll_preview(view: &gtk::TextView) -> gtk::ScrolledWindow {
+    let scroller = ui::wrapped_scroll(view);
     scroller.style_context().add_class("review-text");
     scroller
 }
