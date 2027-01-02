@@ -124,11 +124,34 @@ def changed(a, b, box):
     return sum(diff.histogram()[12:])
 
 
-def dismiss(image):
-    # The Gaming Mode hint can wrap, pushing the first notification down
-    # a line. Locate its light dismiss glyph in the card's right margin.
+def checkbox(image):
+    # The inbox now follows its content height. On the 1600 x 1000 seat
+    # the title bar moves up with additional rows and wrapped status text.
+    # Locate its white close glyph against the dark header.
     pixels = image.load()
-    glyph = [(x, y) for y in range(493, 570) for x in range(1534, 1555)
+    glyph = [y for y in range(674, 800) for x in range(1549, 1558)
+             if min(pixels[x, y]) > 180 and max(pixels[1541, y]) < 100]
+    assert 8 <= len(glyph) <= 120, "no distinct inbox close button"
+    assert max(glyph) - min(glyph) < 15, "ambiguous inbox title bar"
+    y = (max(glyph) + min(glyph) + 1) // 2 + 39
+    return (1064, y - 10, 1084, y + 10)
+
+
+def toggle_dnd(image):
+    x, y, _, _ = checkbox(image)
+    (RUNTIME / "aster-window-point").write_text(f"{x + 10} {y + 10}")
+    click(":")
+
+
+def dnd_difference(a, b):
+    return changed(a.crop(checkbox(a)), b.crop(checkbox(b)), (0, 0, 20, 20))
+
+
+def dismiss(image):
+    # The first row stays near the taskbar in the single-message fixture.
+    # Locate its light dismiss glyph in the card's right margin.
+    pixels = image.load()
+    glyph = [(x, y) for y in range(811, 886) for x in range(1534, 1555)
              if min(pixels[x, y]) > 180]
     assert 8 <= len(glyph) <= 120, "no distinct dismiss button in the first row"
     xs, ys = zip(*glyph)
@@ -177,7 +200,7 @@ def exercise(bus, pid):
     banner = capture("banner")
     top = (1130, 8, 1596, 154)
     bottom = (1130, 778, 1596, 941)
-    popup = (1110, 400, 1560, 912)
+    popup = (1038, 400, 1594, 936)
     assert unread(banner), "no unread badge"
     assert changed(before, banner, bottom) > 12000, "banner missing above bottom taskbar"
     assert changed(before, banner, top) < 60, "banner on wrong panel edge"
@@ -186,12 +209,10 @@ def exercise(bus, pid):
     assert changed(before, inbox, popup) > 95000, "inbox did not open"
     assert not unread(inbox), "opening the inbox did not clear the unread badge"
     assert changed(before, inbox, top) < 60, "unexpected overlay above the inbox"
-    click("~")  # Do Not Disturb
+    toggle_dnd(inbox)
     quiet = capture("dnd")
-    # The dedicated inbox has the checkbox directly below its title.
-    checkbox = (1064, 435, 1084, 455)
-    message = (1062, 493, 1569, 581)
-    assert changed(inbox, quiet, checkbox) > 60, "DND did not toggle"
+    message = (1062, 820, 1569, 912)
+    assert dnd_difference(inbox, quiet) > 60, "DND did not toggle"
     dismiss(quiet)
     until(lambda: (first, 2) in closed, "a user dismissal for the first message")
     empty = capture("dismissed")
@@ -217,9 +238,10 @@ def exercise(bus, pid):
     step("@", 0.5)
     step("@", 0.5)
     step("^", 0.5)
-    assert changed(quiet, capture("kept-dnd"), checkbox) < 10, "Gaming Mode cleared DND"
-    click("~")
-    assert changed(inbox, capture("alerts-on"), checkbox) < 10, "DND stayed on"
+    kept = capture("kept-dnd")
+    assert dnd_difference(quiet, kept) < 10, "Gaming Mode cleared DND"
+    toggle_dnd(kept)
+    assert dnd_difference(inbox, capture("alerts-on")) < 10, "DND stayed on"
     step("^", 0.45)
     step("@", 0.5)
     third = notify("Match started", "Check the inbox after playing.")
@@ -255,6 +277,10 @@ def main():
     profile = Path(os.environ["XDG_CONFIG_HOME"]) / "aster-desktop/nested/aster-desktop"
     profile.mkdir(parents=True, exist_ok=True)
     (profile / "desktop.json").write_text('{"widgets":[]}')
+    # Pin daylight and weather so a dark scene at the lower edge cannot
+    # conceal a compact dark popup in the full-frame difference checks.
+    (profile / "wallpaper.json").write_text(
+        '{"source":"breakwater","daylight":{"light":"day","weather":"fog"}}')
     outer = connect(os.environ["DBUS_SESSION_BUS_ADDRESS"])
     kwin = until(lambda: owner(outer, "org.kde.KWin"), "the private KWin bus name")
     original = owner(outer, SERVICE)
