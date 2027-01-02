@@ -251,9 +251,12 @@ fn keep(wire: &mut Wire, parent: &Channel, trial: &Layout) -> Result<bool> {
             // The UI replies to the original prompt. Keep sends no modeset.
             // A rollback still uses the latest complete compositor serial.
             let request = parent.receive::<Request>()?;
-            return Ok(matches!(request,Request::Keep(id) if id==trial.serial)
+            if matches!(request, Request::Keep(id) if id == trial.serial)
                 && Instant::now() < deadline
-                && current.is_some());
+            {
+                return wire.keep(current.ok_or(CHANGED)?.serial);
+            }
+            return Ok(false);
         }
     }
     Ok(false)
@@ -283,7 +286,7 @@ fn restore(wire: &mut Wire, scope: Scope, old: &Layout, trial: &Layout) -> Resul
         let Some(values) = now.rollback(scope, old, trial) else {
             return Ok("Displays changed. The previous layout could not be restored safely.");
         };
-        let first = now.with_available_sync(&values);
+        let first = now.recovery_choices(&values);
         if now.matches(&first) {
             break;
         }
@@ -296,7 +299,15 @@ fn restore(wire: &mut Wire, scope: Scope, old: &Layout, trial: &Layout) -> Resul
                 && !actual.matches(&values)
             {
                 actual.editable(scope)?;
-                if actual.with_available_sync(&values) != values {
+                if actual.recovery_choices(&values) != values {
+                    if actual
+                        .outputs
+                        .iter()
+                        .zip(&values)
+                        .any(|(o, v)| !o.can_restore_picture(*v))
+                    {
+                        return Err("The previous display mode was restored. Picture settings are unavailable.");
+                    }
                     return Err(
                         "The previous display mode was restored. Adaptive Sync is unavailable.",
                     );
@@ -327,7 +338,7 @@ pub(super) fn confirmation(
                 // A modeset can change capability. Offer Keep only if the
                 // previous policy is still available for rollback.
                 && trial.outputs.iter().zip(&old.outputs).all(|(now, before)| {
-                    now.can_restore_sync(before.current)
+                    now.can_restore_sync(before.current) && now.can_restore_picture(before.current)
                 }) =>
         {
             Ok(Some(trial))
@@ -351,7 +362,7 @@ fn preview(
     if old.matches(values) {
         return Ok("");
     }
-    if let Some(trial) = confirmation(&old, values, wire.apply(serial, values))? {
+    if let Some(trial) = confirmation(&old, values, wire.preview(serial, values))? {
         if keep(wire, parent, &trial).unwrap_or(false) {
             return Ok("Display settings kept.");
         }
