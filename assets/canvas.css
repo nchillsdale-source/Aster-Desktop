@@ -1,0 +1,74 @@
+/* Keep all borders inset. Window placement, keyboard focus, zoom and
+ * drag feedback must never move a card under the pointer. */
+.aster-canvas .canvas-title { font-size: 21px; font-weight: 600; }
+.aster-canvas .canvas-reset {
+    min-width: 52px;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+    background: #282e3a;
+}
+.aster-canvas .canvas-help, .aster-canvas .canvas-empty { color: #c4cee2; }
+.aster-canvas .canvas-page { color: #e3e8f4; font-feature-settings: "tnum"; }
+.aster-canvas .canvas-card {
+    background: #222833;
+    border-radius: 14px;
+    padding: 6px 10px 9px;
+    box-shadow: inset 0 0 0 1px #454e61;
+}
+.aster-canvas .canvas-card.current {
+    background: #302b32;
+    box-shadow: inset 0 0 0 2px #ffb38b;
+}
+.aster-canvas .canvas-head {
+    font-size: 15px;
+    font-weight: 600;
+    padding: 3px 7px;
+}
+.aster-canvas .canvas-head image, .aster-canvas .canvas-row image { color: #cfdbf3; }
+.aster-canvas .current .canvas-head image,
+.aster-canvas .current .canvas-name { color: #ffcaac; }
+.aster-canvas .canvas-count {
+    min-width: 15px;
+    background: #383f4f;
+    color: #e6ebf6;
+    padding: 1px 6px;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 9px;
+    font-feature-settings: "tnum";
+}
+.aster-canvas .canvas-row { padding: 5px 7px; }
+.aster-canvas .canvas-map { padding: 0; border-radius: 10px; }
+.aster-canvas .canvas-map:hover { box-shadow: 0 0 0 2px #ffcaac; }
+.aster-canvas .canvas-marker {
+    padding: 0;
+    background: rgba(23,30,46,.81);
+    color: #e7eeff;
+    border-radius: 9px;
+    box-shadow: inset 0 0 0 1.5px #b2c3df;
+}
+.aster-canvas .canvas-marker.minimized {
+    background: rgba(23,30,46,.68);
+    border: 2px dashed #d0daef;
+    box-shadow: none;
+}
+.aster-canvas .canvas-marker.active {
+    box-shadow: inset 0 0 0 2px #ffb38b;
+}
+.aster-canvas .canvas-marker:hover,
+.aster-canvas .canvas-marker.task-moving,
+.aster-canvas .canvas-row.task-moving {
+    background: #3b465e;
+    box-shadow: inset 0 0 0 2px #ffdabf;
+}
+.aster-canvas .canvas-card.destination {
+    box-shadow: inset 0 0 0 2px #93a8cb;
+}
+.aster-canvas .canvas-card.task-drop {
+    background: #354158;
+    box-shadow: inset 0 0 0 3px #ffcaac;
+}
+.aster-canvas button:focus, .aster-canvas .canvas-head:focus {
+    box-shadow: inset 0 0 0 2px #ffcaac;
+}
+.aster-canvas button:disabled { color: #a9b5cd; }
