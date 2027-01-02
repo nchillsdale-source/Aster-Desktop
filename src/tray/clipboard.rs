@@ -23,11 +23,23 @@ use std::{
 };
 
 const PREVIEW_HEIGHT: i32 = 240;
+const MAX_TARGETS: usize = 256;
 
 /// Only this boolean ever goes to disk, never a clip or search string.
 #[derive(Default, Serialize, Deserialize)]
 struct Preferences {
     paused: bool,
+}
+
+// A fresh profile follows the default. An existing but unreadable choice
+// could be an opt-out. Never start collecting again just because the disk
+// is unavailable, the document is damaged or its permissions changed.
+fn paused_at_start(path: &std::path::Path) -> bool {
+    match config::read_private_limited::<Preferences>(path, 4096) {
+        Ok(prefs) => prefs.paused,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
 }
 
 pub(super) struct Session {
@@ -57,7 +69,7 @@ impl Session {
             board: live.then(|| gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)),
             listener: Cell::default(),
             history: RefCell::default(),
-            paused: Cell::new(live && config::load::<Preferences>("tray").paused),
+            paused: Cell::new(live && paused_at_start(&config::directory().join("tray.json"))),
             save_failed: Cell::default(),
             editors: Observers::default(),
             generation: Cell::new(0),
@@ -103,16 +115,15 @@ impl Session {
             }
             // Inspect *all* offered formats before requesting any payload.
             // Password managers often offer ordinary UTF-8 plus a private hint.
-            let names: Vec<_> = offer
+            let names = offer
                 .targets()
                 .unwrap_or_default()
                 .into_iter()
-                .map(|atom| atom.name().to_string())
-                .collect();
-            let Some(target) = preferred_target(&names) else {
+                .map(|atom| atom.name());
+            let Some(target) = preferred_target(names) else {
                 return;
             };
-            let atom = gdk::Atom::intern(target);
+            let atom = gdk::Atom::intern(&target);
             board.request_contents(&atom, move |_, data| {
                 let Some(session) = weak.upgrade() else {
                     return;
@@ -272,16 +283,8 @@ impl Session {
     }
 }
 
-fn preferred_target(names: &[String]) -> Option<&str> {
-    if names.iter().any(|name| {
-        let lower = name.to_ascii_lowercase();
-        ["password", "keepass", "sensitive", "secret"]
-            .iter()
-            .any(|hint| lower.contains(hint))
-    }) {
-        return None;
-    }
-    [
+fn preferred_target<T: AsRef<str>>(names: impl IntoIterator<Item = T>) -> Option<T> {
+    let formats = [
         "text/uri-list",
         "UTF8_STRING",
         "text/plain;charset=utf-8",
@@ -289,14 +292,38 @@ fn preferred_target(names: &[String]) -> Option<&str> {
         "TEXT",
         "STRING",
         "image/png",
-    ]
-    .into_iter()
-    .find_map(|target| {
-        names
+    ];
+    // Retain one candidate at a time. Reject the entire offer if any
+    // privacy hint may be hidden beyond the work limits.
+    let mut best = None;
+    let mut rank = formats.len();
+    for (index, name) in names.into_iter().enumerate() {
+        if index >= MAX_TARGETS || name.as_ref().len() > 4096 {
+            return None;
+        }
+        let lower = name.as_ref().to_ascii_lowercase();
+        if [
+            "password",
+            "keepass",
+            "sensitive",
+            "secret",
+            "concealedtype",
+            "excludeclipboardcontentfrommonitorprocessing",
+        ]
+        .iter()
+        .any(|hint| lower.contains(hint))
+        {
+            return None;
+        }
+        if let Some(next) = formats[..rank]
             .iter()
-            .find(|n| n.eq_ignore_ascii_case(target))
-            .map(String::as_str)
-    })
+            .position(|format| name.as_ref().eq_ignore_ascii_case(format))
+        {
+            rank = next;
+            best = Some(name);
+        }
+    }
+    best
 }
 
 fn decode(data: &gtk::SelectionData) -> Option<Clip> {
@@ -588,7 +615,27 @@ async fn show_klipper() -> Result<glib::Variant, glib::Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{preferred_target, Session};
+    use super::{paused_at_start, preferred_target, Preferences, Session, MAX_TARGETS};
+
+    #[test]
+    fn unreadable_choice_never_resumes_clipboard_collection() {
+        use std::{fs, os::unix::fs::symlink};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("tray.json");
+        assert!(!paused_at_start(&path));
+        for paused in [true, false] {
+            crate::config::write(&path, &Preferences { paused }).unwrap();
+            assert_eq!(paused_at_start(&path), paused);
+        }
+        let link = root.path().join("alias");
+        symlink(&path, &link).unwrap();
+        assert!(paused_at_start(&link));
+        fs::write(&path, "{").unwrap();
+        assert!(paused_at_start(&path));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+        fs::write(&path, format!(r#"{{"paused":false}}{}"#, " ".repeat(4096))).unwrap();
+        assert!(paused_at_start(&path));
+    }
 
     #[test]
     fn reflecting_a_history_toggle_does_not_cancel_a_later_transfer() {
@@ -608,10 +655,27 @@ mod tests {
 
     #[test]
     fn sensitive_target_beats_even_a_preferred_file_or_text_offer() {
-        let mut names = vec!["UTF8_STRING".to_string(), "text/uri-list".to_string()];
-        assert_eq!(preferred_target(&names), Some("text/uri-list"));
-        names.push("application/x-kde-passwordManagerHint".to_string());
-        assert_eq!(preferred_target(&names), None);
-        assert_eq!(preferred_target(&["application/unknown".into()]), None);
+        let mut names = vec!["UTF8_STRING", "text/uri-list"];
+        assert_eq!(
+            preferred_target(names.iter().copied()),
+            Some("text/uri-list")
+        );
+        names.push("application/x-kde-passwordManagerHint");
+        assert_eq!(preferred_target(names), None);
+        for hint in [
+            "org.nspasteboard.ConcealedType",
+            "ExcludeClipboardContentFromMonitorProcessing",
+        ] {
+            assert_eq!(preferred_target(["text/plain", hint]), None);
+        }
+        let mut many = vec!["text/plain"; MAX_TARGETS];
+        assert_eq!(preferred_target(many.iter().copied()), Some("text/plain"));
+        many.push("application/unknown");
+        assert_eq!(preferred_target(many), None);
+        assert_eq!(
+            preferred_target(["text/plain".to_string(), "x".repeat(4097)]),
+            None
+        );
+        assert_eq!(preferred_target(["application/unknown"]), None);
     }
 }
