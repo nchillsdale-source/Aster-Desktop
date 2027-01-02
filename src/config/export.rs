@@ -47,6 +47,15 @@ pub(crate) fn new_file(folder: &Path, name: &OsStr, bytes: &[u8]) -> io::Result<
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(folder)?;
+    new_in(&directory, name, bytes)?;
+    Ok(directory)
+}
+
+/// Publish relative to an already checked and pinned profile directory.
+pub(super) fn new_in(directory: &File, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
+    if Path::new(name).file_name() != Some(name) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     let pinned = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let destination = pinned.join(name);
     let temp = pinned.join(format!(
@@ -59,14 +68,17 @@ pub(crate) fn new_file(folder: &Path, name: &OsStr, bytes: &[u8]) -> io::Result<
         .create_new(true)
         .mode(0o600)
         .open(&temp)?;
-    let result = file
-        .write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| publish(&temp, &destination));
+    let result = (|| {
+        super::check_stage(&file, &temp, false)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        super::check_stage(&file, &temp, false)?;
+        publish(&temp, &destination)
+    })();
     // The temporary name is the only path owned by this operation. Never
     // remove or truncate a destination somebody else may have created.
-    if result.is_err() {
+    if result.is_err() && super::check_stage(&file, &temp, false).is_ok() {
         let _ = fs::remove_file(&temp);
     }
-    result.map(|()| directory)
+    result
 }
