@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>Aster Desktop 1.0 Alpha 5 · Preview Gallery</title>
+  <title>Aster Desktop 1.0 Beta 1 RC 1 · Preview Gallery</title>
   <link rel="icon" href="assets/aster.svg">
   <style>
     :root {
@@ -120,7 +120,8 @@
       }
     }
     @media (forced-colors: active) {
-      nav a[aria-current] { outline: 1px solid LinkText; }
+      nav a[aria-current]:not(:focus-visible) { outline: 1px solid LinkText; }
+      nav a:focus-visible { outline: 3px solid Highlight; }
     }
   </style>
 </head>
@@ -130,7 +131,7 @@
   <aside>
     <div class="brand">
       <img src="assets/aster.svg" width="40" height="40" alt="">
-      <div><strong>Aster Desktop</strong><small>Alpha 5 · Preview Gallery</small></div>
+      <div><strong>Aster Desktop</strong><small>Beta 1 RC 1 · Preview Gallery</small></div>
       <button type="button" id="toggle" aria-controls="library" aria-expanded="false">Browse</button>
     </div>
     <nav id="library" aria-label="Gallery">
@@ -138,6 +139,18 @@
         <input id="find" type="search" placeholder="Find a preview" aria-label="Find a preview" autocomplete="off">
         <output id="matches" for="find" aria-live="polite"></output>
       </div>
+      <section>
+        <h2>Beta 1 RC 1 · Windows and files</h2>
+        <a href="docs/media/beta1-carousel.png" data-slide="beta1-carousel" data-alt="Eight open windows curve above the Dock, with Lumen at the front." data-keywords="3D Alt-Tab switcher windows" data-caption="Aster’s full-screen carousel turns from Lumen to a weekend itinerary. Six more live windows curve around the desktop, with the Dock visible in front.">3D Alt+Tab</a>
+        <a href="docs/media/beta1-carousel.mp4" data-slide="beta1-live" data-keywords="3D Alt-Tab animation movie" data-caption="Eight live test windows turn over the wallpaper while the Dock stays in front. The six-second clip uses a controlled animation clock.">Watch the windows switch</a>
+        <a href="docs/media/beta1-setup.png" data-slide="beta1-setup" data-alt="Quick Setup shows a bottom taskbar and a 12-hour clock." data-keywords="taskbar quick start" data-caption="Choose a taskbar or Dock, its position, the clock format and whether to reduce motion. Taskbar is selected.">Quick Setup</a>
+        <a href="docs/media/beta1-canvas.png" data-slide="beta1-canvas" data-alt="Six landscape cards show the project names and a check mark on Studio." data-caption="Studio is the current desktop on the first of two pages. Press Super+Shift+Space to open Canvas. Use the arrows to choose a desktop and Enter to switch.">Aster Canvas</a>
+        <a href="docs/media/beta1-files.png" data-slide="beta1-files" data-alt="Lumen’s file list and an image preview appear side by side." data-keywords="file browser file manager" data-caption="Lumen lists the Northlight project files. Select Dusk on the lake.png to preview the image in the right pane.">Lumen File Manager</a>
+        <a href="docs/media/beta1-queue.png" data-slide="beta1-queue" data-alt="A transfer speed graph sits beside the active file. The queue appears below." data-keywords="transfer manager pause copy move" data-caption="Morning film.mov is 19% complete. Two files are queued. Presentation.pdf is next and can be moved down.">File transfers</a>
+        <a href="docs/media/beta1-brave.png" data-slide="beta1-brave" data-alt="Brave shows a running download, a paused download and a completed file in Lumen." data-keywords="browser downloads transfer manager" data-caption="Trail markers.csv is downloading at 43%. Slope samples.csv is paused at 53%. Lake readings.csv is ready to show in its folder.">Brave downloads</a>
+        <a href="docs/media/beta1-restore.png" data-slide="beta1-restore" data-alt="Writing desk shows one restored window and a checked Grid view option." data-keywords="recover undo checkpoint" data-caption="The Writing desk checkpoint restored one window. Grid view is selected for the next sign-in, leaving the accent color unchanged.">Desktop Time Machine</a>
+        <a href="docs/media/beta1-verify.png" data-slide="beta1-verify" data-alt="A successful signature check appears above the package actions." data-keywords="beta key RPM signed update signature signing certificate public key" data-caption="Updates &amp; Recovery shows the verified candidate and the full signing key fingerprint. Copy Preview gives you a command to check dependencies.">Verify a package</a>
+      </section>
       <section>
         <h2>Alpha 5 · Desktop and displays</h2>
         <a href="docs/media/alpha5-desktop.png" data-slide="alpha5-desktop" data-caption="A clock, System Monitor and Quick Note line the left edge. Wave lifts the Aster and Search icons above the Dock.">Jellylight and Dock Wave</a>
@@ -219,7 +232,7 @@
       </section>
       <section>
         <h2>Getting started</h2>
-        <a href="docs/media/quick-setup.png" data-slide="quick-setup" data-caption="Choose a Taskbar or Dock, screen edge, clock, wallpaper and motion preference. Finish or skip setup and return to it later.">Quick Setup</a>
+        <a href="docs/media/quick-setup.png" data-slide="quick-setup" data-caption="Choose a Taskbar or Dock, screen edge, clock, wallpaper and motion preference. Finish or skip setup and return to it later.">Quick Setup (earlier version)</a>
         <a href="docs/media/login-choices.png" data-slide="login-choices" data-caption="The test VM’s SDDM menu offers Aster and Aster (Safe Mode). The session picker looks different in Plasma Login Manager.">Login choices</a>
         <a href="docs/media/safe-mode.png" data-slide="safe-mode" data-caption="Start a recovery session with a still background and temporary settings.">Safe Mode</a>
         <a href="docs/media/desktop-menu.png" data-slide="desktop-menu" data-caption="Right-click empty wallpaper for files, the terminal, projects, widgets, effects, settings or the guide.">Desktop Menu</a>
@@ -321,8 +334,8 @@
   <main id="viewer" tabindex="-1">
     <header>
       <div aria-live="polite" aria-atomic="true">
-        <p class="eyebrow" id="group">Alpha 5 · Desktop and displays</p>
-        <h1 id="title">Jellylight and Dock Wave</h1>
+        <p class="eyebrow" id="group">Beta 1 RC 1 · Windows and files</p>
+        <h1 id="title">3D Alt+Tab</h1>
       </div>
       <div class="arrows" hidden>
         <span id="counter"></span>
@@ -336,6 +349,11 @@
     </header>
     <figure>
       <div class="stage">
+        <video id="beta1-live-film" controls playsinline preload="none" hidden width="1600" poster="docs/media/beta1-carousel.png"
+               aria-label="Silent demonstration of the full-screen window carousel with changing live previews" src="docs/media/beta1-carousel.mp4">
+          <track kind="chapters" src="docs/media/beta1-carousel.vtt" srclang="en" label="Focus changes on the carousel">
+          <a href="docs/media/beta1-carousel.mp4">Open the video</a>
+        </video>
         <video id="dock-wave-film" controls playsinline preload="none" hidden width="1260" poster="docs/media/dock-wave-cover.webp"
                aria-label="Silent demonstration of Wave magnification on the Dock" src="docs/media/dock-wave.mp4">
           <track kind="chapters" src="docs/media/dock-wave.vtt" srclang="en" label="Wave magnification on the Dock">
@@ -370,16 +388,26 @@
           <track kind="chapters" src="docs/media/aster-effects.vtt" srclang="en" label="Window effects">
           <a href="docs/media/aster-effects.mp4">Open the window effects video</a>
         </video>
-        <img id="shot" src="docs/media/alpha5-desktop.png" alt="A clock, System Monitor and Quick Note line the left edge. Wave lifts the Aster and Search icons above the Dock.">
+        <img id="shot" src="docs/media/beta1-carousel.png" alt="Eight open windows curve above the Dock, with Lumen at the front.">
       </div>
       <figcaption>
-        <p id="caption">A clock, System Monitor and Quick Note line the left edge. Wave lifts the Aster and Search icons above the Dock.</p>
+        <p id="caption">Aster’s full-screen carousel turns from Lumen to a weekend itinerary. Six more live windows curve around the desktop, with the Dock visible in front.</p>
         <div class="media-links">
-          <a id="original" href="docs/media/alpha5-desktop.png">Full size</a>
+          <a id="original" href="docs/media/beta1-carousel.png">Full size</a>
           <a id="descriptions" href="docs/media/aster-appearance.vtt" hidden>Timed descriptions</a>
         </div>
       </figcaption>
     </figure>
+    <details id="beta1-live-chapters" open hidden>
+      <summary>Follow the selected window and the Dock</summary>
+      <div class="times">
+        <button type="button" data-time="0"><time datetime="PT0S">0:00</time> Travel photos</button>
+        <button type="button" data-time="2"><time datetime="PT2S">0:02</time> Watch the progress bar</button>
+        <button type="button" data-time="3.333"><time datetime="PT3.333S">0:03</time> Reverse direction</button>
+        <button type="button" data-time="4.667"><time datetime="PT4.667S">0:05</time> Return to Lumen</button>
+      </div>
+      <p>The photo collection advances to 50%, then to 90% as it moves back into focus. The underline changes while the Dock icons stay in place.</p>
+    </details>
     <details id="dock-wave-chapters" open hidden>
       <summary>Follow the pointer across the Dock</summary>
       <div class="times">
@@ -472,7 +500,7 @@
   // scripts disabled. With scripts enabled, load only the selected screenshot.
   const byId = id => document.getElementById(id);
   const links = Array.from(document.querySelectorAll('[data-slide]'));
-  const films = ['dock-wave', 'hide-and-reveal', 'aster-appearance', 'lumen-screen-capture', 'tour', 'scenes', 'effects'];
+  const films = ['beta1-live', 'dock-wave', 'hide-and-reveal', 'aster-appearance', 'lumen-screen-capture', 'tour', 'scenes', 'effects'];
   const compact = window.matchMedia('(max-width: 56rem)');
   const toggle = byId('toggle');
   const field = byId('find');
@@ -502,6 +530,9 @@
   function show(item) {
     const id = item.dataset.slide;
     const isFilm = films.includes(id);
+    // Arrow keys and browser history can replace the focused video or chapter.
+    const focus = document.activeElement;
+    const leavingFilm = item !== current && focus.closest('video, details');
     current.removeAttribute('aria-current');
     item.setAttribute('aria-current', 'page');
     current = item;
@@ -516,7 +547,8 @@
     const shot = byId('shot');
     shot.hidden = isFilm;
     if (!isFilm) {
-      shot.alt = item.dataset.caption;
+      // Older entries supply their full description in the adjacent caption.
+      shot.alt = item.dataset.alt || '';
       shot.src = item.href;
     }
     byId('group').textContent = item.parentElement.querySelector('h2').textContent;
@@ -525,11 +557,14 @@
     const track = isFilm && byId(id + '-film').querySelector('track');
     const descriptions = byId('descriptions');
     descriptions.hidden = !track;
+    if (leavingFilm || (focus === descriptions && !track)) {
+      byId('viewer').focus({ preventScroll: true });
+    }
     if (track) descriptions.href = track.src;
     const openFilm = item.href.endsWith('.webm') ? 'Open WebM' : 'Open MP4';
     byId('original').textContent = isFilm ? openFilm : 'Full size';
     byId('original').href = item.href;
-    document.title = item.textContent + ' · Aster Desktop Alpha 5 Gallery';
+    document.title = item.textContent + ' · Aster Desktop Beta 1 RC 1 Gallery';
     // Keep the selected row visible without scrolling the viewer with it.
     if (!compact.matches && !item.hidden) {
       if (document.activeElement.matches('[data-slide]')) {
@@ -575,7 +610,7 @@
     const q = normalize(field.value.trim());
     visible = links.filter(link => {
       const group = link.parentElement.querySelector('h2').textContent;
-      const text = group + ' ' + link.textContent + ' ' + link.dataset.caption;
+      const text = [group, link.textContent, link.dataset.caption, link.dataset.keywords].join(' ');
       link.hidden = !normalize(text).includes(q);
       return !link.hidden;
     });
