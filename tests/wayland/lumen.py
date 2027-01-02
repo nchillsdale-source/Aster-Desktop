@@ -3,6 +3,7 @@
 All input goes to the private virtual seat. Read only the disposable process
 namespace, synthetic files and private clipboard. No app-only test switches.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -104,6 +105,43 @@ def preference(key, value):
     path = profile / "lumen.json"
     until(lambda: path.exists() and json.loads(path.read_bytes())[key] is value,
           f"{key} = {value}")
+    if key == "grid":
+        mode = "icons" if value else "details"
+        assert json.loads((profile / "lumen-views.json").read_bytes())["mode"] == mode
+        saved = json.loads((profile / "lumen-folder-views.json").read_bytes())
+        assert len(saved) == 1 and saved[0]["view"]["mode"] == "details"
+
+
+def folder_views():
+    """Exercise the default per-folder layouts before the global compatibility checks."""
+    profile = CONFIG / "nested/aster-desktop" if DESKTOP else CONFIG
+    saved = profile / "lumen-folder-views.json"
+    folder = hashlib.sha256(os.fsencode(FOLDER)).hexdigest()
+
+    def selected(mode):
+        if not saved.exists():
+            return False
+        entries = json.loads(saved.read_bytes())
+        return [(entry["folder"], entry["view"]["mode"]) for entry in entries] == [(folder, mode)]
+
+    assert not saved.exists()
+    for key, mode in (("&", "icons"), ("(", "details")):
+        step(key)
+        until(lambda: selected(mode), f"folder view = {mode}")
+        assert not (profile / "lumen-views.json").exists()
+        legacy = profile / "lumen.json"
+        assert not legacy.exists() or not json.loads(legacy.read_bytes()).get("grid", False)
+
+    # Exercise live updates from Settings in this private profile. The same
+    # shortcuts must now persist global choices and leave folder views intact.
+    settings = profile / "lumen-tools.json"
+    options = json.loads(settings.read_bytes()) if settings.exists() else {}
+    assert options.get("remember_views", True)
+    options["remember_views"] = False
+    settings.with_suffix(".tmp").write_text(json.dumps(options))
+    settings.with_suffix(".tmp").replace(settings)
+    time.sleep(0.5)
+    note("Per-folder icon and details views passed")
 
 
 def note(message):
@@ -172,6 +210,7 @@ def standalone():
         location(child)
         step("$")  # Closing the tab restores the previous directory.
         location(FOLDER)
+        folder_views()
         step("&")
         preference("grid", True)
         step("(")
@@ -288,6 +327,7 @@ def nested():
         step(")")
         preference("hidden", True)
         step("<", 0.6)  # Ctrl+Alt+E, with focus on the first Lumen window
+        folder_views()
         step("&")
         preference("grid", True)
         assert sorted(processes().values()) == ["desktop", "files"]
