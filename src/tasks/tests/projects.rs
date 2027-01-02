@@ -158,6 +158,17 @@ fn project_app_windows() {
         )
         .unwrap();
     }
+    if cosmic {
+        let executable = env::current_exe().unwrap();
+        fs::write(
+            apps.join("fixture-view.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Test Viewer\nIcon=accessories-text-editor\nExec=/usr/bin/env ASTER_PROJECT_WINDOW_TEST=1 \"{}\" --exact tasks::tests::projects::project_window_child --ignored --test-threads=1\n",
+                executable.display()
+            ),
+        )
+        .unwrap();
+    }
     gtk::init().unwrap();
     crate::install_styles();
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
@@ -208,6 +219,134 @@ fn project_app_windows() {
     // current page is visible. Neither click may launch a partial batch.
     let editor = apps.join("fixture-studio.desktop");
     let desktop = fs::read_to_string(&editor).unwrap();
+    shell.test_project_login(&Default::default());
+    pump(80);
+    assert!(!received.exists() && !touched.exists(), "off by default");
+    click("project-reopen-action");
+    let summary = control("project-reopen-list")
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap()
+        .text();
+    assert!(summary.contains("fixture-studio.desktop") && summary.contains("Receives this folder"));
+    assert!(control("project-reopen-cancel").unwrap().is_focus());
+    click("project-reopen-cancel");
+    click("project-reopen-action");
+    // Replacing the desktop file between review and confirmation cannot
+    // silently authorize even a launcher with the same display name.
+    fs::write(
+        &editor,
+        desktop.replace("receive %f", "receive --changed %f"),
+    )
+    .unwrap();
+    click("project-reopen-enable");
+    shell.test_project_login(&Default::default());
+    pump(80);
+    assert!(!received.exists() && !touched.exists());
+    fs::write(&editor, &desktop).unwrap();
+    click("project-reopen-action");
+    capture("-review");
+    click("project-reopen-enable");
+    assert!(!received.exists() && !touched.exists());
+    shell.test_project_login(&Default::default());
+    shell.switch_workspace(chart).unwrap();
+    pump(100);
+    shell.switch_workspace(arbor).unwrap();
+    open(&shell);
+    assert!(
+        !received.exists() && !touched.exists(),
+        "a pending request expires on switch"
+    );
+    fs::write(
+        &editor,
+        desktop.replace("receive %f", "receive --changed %f"),
+    )
+    .unwrap();
+    shell.test_project_login(&Default::default());
+    pump(110);
+    assert!(
+        !received.exists() && !touched.exists(),
+        "stale grant pauses the batch"
+    );
+    fs::write(&editor, &desktop).unwrap();
+    // A new checkout at the same canonical path was never reviewed.
+    let original = root.join("original");
+    fs::rename(&project, &original).unwrap();
+    fs::create_dir(&project).unwrap();
+    shell.test_project_login(&Default::default());
+    pump(110);
+    assert!(
+        !received.exists() && !touched.exists(),
+        "replacing a shared folder pauses the whole batch"
+    );
+    fs::remove_dir(&project).unwrap();
+    fs::rename(&original, &project).unwrap();
+    fs::write(project.join("ordinary edit"), "ok").unwrap();
+    shell.test_project_login(&["fixture-lens.desktop".into()].into_iter().collect());
+    until(|| received.is_file());
+    pump(80);
+    assert_eq!(
+        fs::read_to_string(&received).unwrap(),
+        project.to_str().unwrap()
+    );
+    assert!(
+        !touched.exists(),
+        "Startup Manager already owns this request"
+    );
+    fs::remove_file(&received).unwrap();
+    click("project-app-folder-fixture-studio.desktop");
+    shell.test_project_login(&Default::default());
+    pump(80);
+    assert!(
+        !received.exists() && !touched.exists(),
+        "folder edits disarm reopening"
+    );
+    click("project-app-folder-fixture-studio.desktop");
+    if cosmic {
+        add("fixture-view");
+        click("project-app-launch-fixture-view.desktop");
+        let tasks = shell.panel.get().unwrap().tasks();
+        until(|| {
+            tasks
+                .live
+                .borrow()
+                .iter()
+                .any(|w| w.title == "Project launch evidence")
+        });
+        let id = tasks
+            .live
+            .borrow()
+            .iter()
+            .find(|w| w.title == "Project launch evidence")
+            .unwrap()
+            .id;
+        until(|| tasks.matches_window(id, Some(arbor)));
+        click("project-reopen-action");
+        click("project-reopen-enable");
+        shell.test_project_login(
+            &[
+                "fixture-lens.desktop".into(),
+                "fixture-studio.desktop".into(),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        pump(450);
+        assert_eq!(
+            tasks
+                .live
+                .borrow()
+                .iter()
+                .filter(|w| w.title == "Project launch evidence")
+                .count(),
+            1,
+            "an already open app is not requested twice"
+        );
+        tasks.windows.close(id);
+        until(|| !tasks.windows.tracks(id));
+        click("project-reopen-action");
+        click("project-app-remove-fixture-view.desktop");
+    }
     fs::write(&editor, format!("{desktop}NoDisplay=true\n")).unwrap();
     click("project-app-launch-all");
     assert!(control("project-apps-status").is_some());
@@ -353,4 +492,17 @@ fn project_app_windows() {
     assert!(!control("project-app-launch-all").unwrap().is_sensitive());
     shell.close();
     window.close();
+}
+
+#[test]
+#[ignore = "launched only by the private project_app_windows fixture"]
+fn project_window_child() {
+    if env::var_os("ASTER_PROJECT_WINDOW_TEST").is_none() {
+        return;
+    }
+    assert_eq!(env::var("HOME").as_deref(), Ok("/case/fixture/home"));
+    glib::set_prgname(Some("fixture-view"));
+    gtk::init().unwrap();
+    let window = fixture("Project launch evidence");
+    until(|| !window.is_mapped());
 }
