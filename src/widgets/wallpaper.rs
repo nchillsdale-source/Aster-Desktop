@@ -299,14 +299,13 @@ struct Preferences {
 impl Preferences {
     fn normalized(mut self) -> Self {
         self.playback = self.playback.normalized();
-        self.imported = self
-            .imported
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(150)
-            .collect();
+        self.imported = crate::text::external_label(&self.imported, 150);
         self
     }
+}
+
+fn hardware_rendering() -> bool {
+    !config::load_for_limited::<bool>(0, "software-rendering", 64 * 1024)
 }
 
 /// Keep the workspace default at the existing top level. Profiles that
@@ -517,7 +516,7 @@ impl Workspace {
     }
 
     pub(super) fn restore_wallpaper(self: &Rc<Self>) {
-        let document: Document = config::load_for(self.id, "wallpaper");
+        let document: Document = config::load_for_limited(self.id, "wallpaper", 2 * 1024 * 1024);
         let mut shared = document.shared.normalized();
         shared.inherited = false;
         shared.still = None;
@@ -684,14 +683,9 @@ impl Workspace {
                         // watching or dependency on an external mount at login.
                         config::save_wallpaper(board.id, picture.port.as_deref(), xml.as_bytes())
                             .map_err(|e| format!("Could not store this wallpaper. {e}"))?;
-                        picture.prefs.borrow_mut().imported = path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .chars()
-                            .filter(|c| !c.is_control())
-                            .take(150)
-                            .collect();
+                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                        picture.prefs.borrow_mut().imported =
+                            crate::text::external_label(&name, 150);
                     }
                     {
                         let mut prefs = picture.prefs.borrow_mut();
@@ -703,7 +697,7 @@ impl Workspace {
                         let player = Player::new(
                             prepared,
                             board.wall.playback(&picture),
-                            !config::load::<bool>("software-rendering"),
+                            hardware_rendering(),
                             glib::clone!(@weak board => move |message| {
                                 (board.report)(message);
                             }),
@@ -1114,7 +1108,7 @@ impl super::Board {
         let behavior = ui::preferences::group(tr("Wallpaper Rendering"));
         let enable = gtk::CheckButton::with_label(tr("Use Hardware Acceleration When Available"));
         enable.set_widget_name("graphics-acceleration");
-        enable.set_active(!config::load::<bool>("software-rendering"));
+        enable.set_active(hardware_rendering());
         enable.set_sensitive(!svg::forced_cairo());
         enable.style_context().add_class("pref-check");
         behavior.add(&enable);
