@@ -18,6 +18,13 @@ pub(crate) fn announce_virtual_layout(scale: Option<i32>) {
         // compositor. No hardware controls should be offered on winit.
         assert!(before.outputs[0].current.picture.is_some());
         assert_eq!(before.outputs[0].picture_caps, 0);
+        let rows = super::report::readings(
+            &[Some(before.outputs[0].name.clone())],
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].starts_with("Aster #1 · ") && rows[0].ends_with(" · SDR"));
+        assert!(!rows[0].contains("WINIT"));
     }
     let mut choices = before.choices();
     if let Some(scale) = scale {
@@ -48,6 +55,7 @@ pub(super) fn sample(count: u64) -> Layout {
             .map(|index| Output {
                 id: index + 1,
                 name: format!("DP-{}", index + 1),
+                make: "Studio".into(),
                 model: "Same model".into(),
                 modes: vec![
                     mode,
@@ -138,6 +146,25 @@ fn scope_cannot_be_expanded_by_a_configuration_request() {
     assert!(private.editable(Scope::Virtual).is_err());
     // This is independent of any ambient login environment.
     assert!(super::guard::endpoint(false).is_none());
+}
+
+#[test]
+fn ambiguous_or_hidden_display_names_cannot_become_edit_targets() {
+    let mut layout = sample(2);
+    for name in [
+        "",
+        "DP-1",
+        " DP-2",
+        "DP-2\n",
+        "DP-\u{2066}2",
+        "DP-\u{200b}2",
+        &"x".repeat(257),
+    ] {
+        layout.outputs[1].name = name.to_owned();
+        assert_eq!(layout.editable(Scope::Login), Err(super::layout::IDENTIFY));
+    }
+    layout.outputs[1].name = "Virtual-2".into();
+    assert!(layout.editable(Scope::Login).is_ok());
 }
 
 #[test]
