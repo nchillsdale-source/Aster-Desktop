@@ -333,6 +333,10 @@ impl Tasks {
         if let Some(changed) = self.project_changed.borrow().as_ref() {
             changed();
         }
+        // A rename or archive can change the map without a window event.
+        if let Some(shell) = self.shell.get().and_then(Weak::upgrade) {
+            shell.refresh_canvas();
+        }
     }
 
     pub(super) fn retain_assignments(&self) {
@@ -348,7 +352,14 @@ impl Tasks {
         live: &'a [Window],
     ) -> impl Iterator<Item = &'a Window> {
         let state = self.projects.borrow();
-        live.iter().filter(move |w| state.visible(w.id))
+        let private = self.presenting.get();
+        live.iter().filter(move |w| {
+            if private {
+                !state.belongs_elsewhere(w.id)
+            } else {
+                state.visible(w.id)
+            }
+        })
     }
 
     pub(super) fn project_hint(&self, members: &[u32]) -> Option<String> {
