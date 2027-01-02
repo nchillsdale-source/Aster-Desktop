@@ -86,6 +86,7 @@ impl Shell {
                 .mapped()
                 .filter(|w| {
                     !w.is_stack()
+                        && self.aster_project_visible(&w.active_window())
                         && !w.is_fullscreen(true)
                         && !w.is_maximized(true)
                         && !is_dialog(&w.active_window())
