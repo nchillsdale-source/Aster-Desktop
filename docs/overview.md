@@ -16,6 +16,8 @@ Opening the overview leaves the current tool open with its form intact. Select i
 
 Look for the [project workspace](workspaces.md) on the card. A shared window is available in every project. Choosing a window assigned to another project switches projects first. Save your work before switching projects, which can close Aster tools.
 
+Select **Aster Canvas** or press **Super+Shift+Space** to see [a map of the project desktops](canvas.md). You can zoom and move windows between projects there too.
+
 ### Move a window between projects
 
 Drag the top of an application card onto a workspace in the **Move to** row. Choose **All Workspaces** to share it. You can also click the folder on a card, or select the window in search and press **Ctrl+M**. A check mark shows its current assignment. Press **Home** to reach **All Workspaces**, or use the arrow keys to reach other projects.
@@ -26,9 +28,11 @@ Moving a card leaves Overview open in your current workspace. Dialogs, linked wi
 
 ### Switch between windows
 
-In a nested or standalone Aster session, **Alt+Tab** switches to a recent application or tool window in the current project or a shared one. **Alt+Shift+Tab** steps in reverse. Rapid presses keep the same order while the small title indicator is visible. It disappears after 750 milliseconds and the next press starts from the updated focus history. The indicator accepts no input.
+In a nested or standalone Aster session, **Alt+Tab** switches to a recent application or tool window in the current project or a shared one. **Alt+Shift+Tab** steps in reverse. Each press changes focus immediately. Rapid presses keep the same order until you pause for 750 milliseconds. The next press starts from the updated focus history.
 
-Choose **Settings → Desktop → Effects → Switching → Alt+Tab** to animate the indicator with **Zoom**, **Fade** or **Slide**. Aster requests focus immediately, before the animation starts. A brief outline marks the selected window when it’s on the panel display and the compositor reports its bounds. Fullscreen windows skip the outline. **Off** keeps the title and position visible without movement.
+Choose **Settings → Desktop → Effects → Alt+Tab switcher**. On a confirmed hardware renderer, [3D Carousel](carousel.md) fills the display where you started switching. Turn off **Live window previews** to show app icons. The taskbar or Dock stays clickable in front. **Esc** or a click on the scene closes the carousel and keeps the selected window active.
+
+**Classic** shows a compact title and position indicator. It works without 3D acceleration. Use **Switching → Alt+Tab** to animate it with **Zoom**, **Fade** or **Slide**. A brief outline marks the selected window when it’s on the panel display and the compositor reports its bounds. Fullscreen windows skip the outline. **Off** keeps the title and position visible without movement.
 
 The **Duration** slider in **Switching** sets the motion time for Alt+Tab and [project workspace changes](workspaces.md) together. It defaults to 200 ms. **Reduce Motion** and **Gaming Mode** pause both effects and keep your choices.
 
