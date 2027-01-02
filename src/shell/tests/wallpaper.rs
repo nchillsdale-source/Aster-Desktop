@@ -146,6 +146,13 @@ fn maximized_gallery_uses_native_posters() {
             .unwrap();
         (art.allocated_width(), art.allocated_height())
     };
+    // Gallery heights are requested from an idle callback after the
+    // column width is known. Never compare the placeholder allocation
+    // with a fully rendered poster after restoring the window.
+    until("initial poster aspect ratio", || {
+        let (w, h) = art_size("Sunspoke");
+        w > 1 && h > 1 && (h - w * 144 / 344).abs() <= 1
+    });
     let before = art_size("Sunspoke");
     click(&shell, "frame-maximize");
     pump(240);
@@ -168,7 +175,9 @@ fn maximized_gallery_uses_native_posters() {
     assert!(shell.board.animation_state().is_none());
     screenshot(&shell, "maximized-gallery");
     click(&shell, "frame-maximize");
-    pump(240);
+    until("restored gallery allocation", || {
+        art_size("Sunspoke") == before
+    });
     assert_eq!(before, art_size("Sunspoke"));
     shell.window.close();
 }
