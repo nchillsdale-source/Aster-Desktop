@@ -58,6 +58,7 @@ pub(in crate::shell) fn switching() -> bool {
 #[derive(Default, Debug)]
 pub(super) struct Projects {
     owner: Option<Manager>,
+    switcher: Option<(u32, Instant)>,
     generation: u64,
     serial: u64,
     active: u64,
@@ -194,7 +195,30 @@ impl Launch {
 }
 
 pub(super) fn install(dh: &DisplayHandle, expected: fs::Metadata) {
-    dh.create_global::<State, Manager, _>(1, ExpectedShell(expected));
+    dh.create_global::<State, Manager, _>(2, ExpectedShell(expected));
+}
+
+// Keyboard focus stays with the selected application. Only the previously
+// authenticated project manager may arm this single dismissal. An abandoned
+// turn expires even if the shell stops dispatching events.
+impl Shell {
+    pub(crate) fn dismiss_aster_switcher(&mut self) -> bool {
+        let projects = &mut self.aster_tools.projects;
+        let Some((serial, start)) = projects.switcher.take() else {
+            return false;
+        };
+        if self.session_lock.is_none()
+            && start.elapsed() < Duration::from_millis(900)
+            && let Some(owner) = projects
+                .owner
+                .as_ref()
+                .filter(|m| m.version() >= 2 && m.is_alive())
+        {
+            owner.dismiss_switcher(serial);
+            return true;
+        }
+        false
+    }
 }
 
 struct ExpectedShell(fs::Metadata);
@@ -247,6 +271,7 @@ impl Dispatch<Manager, bool> for State {
             return;
         }
         projects.owner = None;
+        projects.switcher = None;
         projects.generation += 1;
         projects.hide_others = false;
         projects.launches.clear();
@@ -280,6 +305,10 @@ impl Dispatch<Manager, bool> for State {
         }
         let mut restore_focus = 0;
         match request {
+            Request::Switcher { serial } => {
+                projects.switcher = (serial != 0).then(|| (serial, Instant::now()));
+                return;
+            }
             Request::Watch { cookie, .. } => {
                 if let Some(surface) = surface {
                     projects.watch(&surface, cookie, dh);
