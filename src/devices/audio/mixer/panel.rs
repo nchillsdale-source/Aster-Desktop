@@ -14,7 +14,7 @@ use std::{
 const INTERVAL: Duration = Duration::from_secs(2);
 // Settings can recreate Sound while a previous page's accepted group
 // change is in flight. Keep all pages' mixer jobs in one ordered queue.
-static WORKER: LazyLock<Option<glib::ThreadPool>> =
+pub(super) static WORKER: LazyLock<Option<glib::ThreadPool>> =
     LazyLock::new(|| glib::ThreadPool::shared(Some(1)).ok());
 
 struct Controls {
