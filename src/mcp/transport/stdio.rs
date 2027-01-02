@@ -56,7 +56,23 @@ struct Session {
     nested: bool,
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Also revoke on broken pipes, poll errors and other early exits.
+        self.disconnect();
+    }
+}
+
 impl Session {
+    fn disconnect(&mut self) -> Option<Invocation> {
+        let pending = self.pending.take()?;
+        // Revoke before writing to stdout. If a duplicate descriptor
+        // briefly exists, dropping this handle alone can delay the EOF
+        // that tells the desktop to remove its approval button.
+        let _ = pending.stream.shutdown(std::net::Shutdown::Both);
+        Some(pending.job)
+    }
+
     fn consume(&mut self, bytes: &[u8], line: &mut Vec<u8>) -> io::Result<()> {
         for piece in bytes.split_inclusive(|b| *b == b'\n') {
             if let Some(end) = piece.strip_suffix(b"\n") {
@@ -122,11 +138,8 @@ impl Session {
     }
 
     fn finish(&mut self, answer: Option<Result<String, String>>) -> io::Result<()> {
-        if let Some(pending) = self.pending.take() {
-            // Closing this single-use stream revokes the desktop's prompt
-            // even if writing the answer to stdout subsequently fails.
-            drop(pending.stream);
-            self.emit(pending.job.finish(answer))?;
+        if let Some(job) = self.disconnect() {
+            self.emit(job.finish(answer))?;
         }
         Ok(())
     }
@@ -306,8 +319,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_full_output_pipe_does_not_hold_an_approval_open() {
+    fn approval() -> (Session, UnixStream) {
         let mut session = fixture();
         let job = session
             .protocol
@@ -322,7 +334,7 @@ mod tests {
             )
             .tool
             .unwrap();
-        let (stream, mut desktop) = UnixStream::pair().unwrap();
+        let (stream, desktop) = UnixStream::pair().unwrap();
         desktop.set_nonblocking(true).unwrap();
         session.pending = Some(Pending {
             stream,
@@ -330,6 +342,35 @@ mod tests {
             frame: Frame::new(),
             deadline: Instant::now() + Duration::from_secs(45),
         });
+        (session, desktop)
+    }
+
+    #[test]
+    fn closing_a_session_revokes_the_pending_prompt_even_with_another_descriptor() {
+        let (session, mut desktop) = approval();
+        // A process starting concurrently can briefly hold a duplicate
+        // before exec. Cancellation should never depend on its lifetime.
+        let _duplicate = session
+            .pending
+            .as_ref()
+            .unwrap()
+            .stream
+            .try_clone()
+            .unwrap();
+        drop(session);
+        assert_eq!(desktop.read(&mut [0; 1]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_full_output_pipe_does_not_hold_an_approval_open() {
+        let (mut session, mut desktop) = approval();
+        let _duplicate = session
+            .pending
+            .as_ref()
+            .unwrap()
+            .stream
+            .try_clone()
+            .unwrap();
         let (mut reader, writer) = io::pipe().unwrap();
         let payload = Value::String("a".repeat(MAX_LINE));
         session.emit(Some(payload.clone())).unwrap();
