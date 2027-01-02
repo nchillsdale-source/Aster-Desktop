@@ -4,7 +4,7 @@
 
 Aster Desktop runs the same Rust and GTK shell in three modes. [`./run`](../run) opens a window on the current Wayland desktop. `./run --nested` starts a private instance of Aster’s `aster-comp` compositor inside that desktop. The [standalone login](../docs/packaging.md) starts `aster-comp` under a session supervisor.
 
-This index covers the [Alpha 4 source](../docs/verification.md#alpha-4). The [page catalog](shell/settings/catalog.rs) lists the pages in all seven Settings groups. The [page builder](shell/settings.rs) opens each page on demand. For an integration failure, look up the [shell tests](#integrated-shell-tests) and the [private Wayland harness](../tests/README.md#graphical-checks).
+This index covers Aster Desktop 1.0 Alpha 5. See [verification results](../docs/verification.md) for tested configurations. The [page catalog](shell/settings/catalog.rs) lists the pages in all seven Settings groups. The [page builder](shell/settings.rs) opens each page on demand. For an integration failure, look up the [shell tests](#integrated-shell-tests) and the [private Wayland harness](../tests/README.md#graphical-checks).
 
 - [Shell and Settings](#shell-and-settings)
 - [Projects and AI](#projects-and-ai)
@@ -45,11 +45,22 @@ This index covers the [Alpha 4 source](../docs/verification.md#alpha-4). The [pa
 | [`shell/frame.rs`](shell/frame.rs) | Moves, resizes, snaps and restores Aster tool windows. |
 | [`shell/frame/animation.rs`](shell/frame/animation.rs) | Paints transient tool-window effects and releases the canvas as soon as motion stops. |
 | [`shell/hints.rs`](shell/hints.rs) | Places panel tooltips above popups and lets clicks pass through. |
-| [`shell/keyboard.rs`](shell/keyboard.rs) | Finds shortcuts by key or action and controls shortcut capture. |
+| [`shell/keyboard.rs`](shell/keyboard.rs) | Finds shortcuts by key or action, selects the Super+A destination and controls shortcut capture. |
 | [`shell/layout.rs`](shell/layout.rs) | Positions panel popups and fits the terminal drawer to the available space. |
 | [`shell/overview.rs`](shell/overview.rs) | Lists running apps and minimized tools for switching windows. |
+| [`shell/overview/projects.rs`](shell/overview/projects.rs) | Handles the move destinations in Overview, keyboard navigation, pointer drags and shared windows. |
 | [`shell/overview/transitions.rs`](shell/overview/transitions.rs) | Animates the Alt+Tab indicator and traces the activated window while leaving pointer events available to the app. |
-| [`shell/palette.rs`](shell/palette.rs) | Searches commands, apps, Settings pages and project workspaces together. |
+| [`shell/palette.rs`](shell/palette.rs) | Searches commands, apps, local files, Settings pages, workspaces and windows. |
+| [`shell/palette/files.rs`](shell/palette/files.rs) | Merges file matches asynchronously, preserves selection and opens or reveals a verified path. |
+| [`file_search.rs`](file_search.rs) | Schedules on-demand file indexing and handles attached drives, private cache replacement and idle release. |
+| [`file_search/filters.rs`](file_search/filters.rs) | Checks dates, size bounds and file types for the palette and Lumen. |
+| [`file_search/form.rs`](file_search/form.rs) | Presents the shared filter form with accessible labels, validation and focus recovery. |
+| [`file_search/location.rs`](file_search/location.rs) | Confirms project and drive identity before exposing results or rerunning a saved search. |
+| [`file_search/index.rs`](file_search/index.rs) | Stores names in parent groups and skips unrelated blocks using a trigram filter. |
+| [`file_search/query.rs`](file_search/query.rs) | Matches names and paths and keeps a bounded set of ranked candidates. |
+| [`file_search/walk.rs`](file_search/walk.rs) | Walks local mounts separately, checks access and refreshes recent names. |
+| [`file_search/settings.rs`](file_search/settings.rs) | Controls file search scope, progress, refresh and removal of the index. |
+| [`file_search/tests.rs`](file_search/tests.rs) | Exercises changes to drives and permissions, cache validation, ranking and filter selectivity. |
 | [`shell/stack.rs`](shell/stack.rs) | Keeps tools open across window switches and restores focus when they come forward. |
 | [`shell/desktop.rs`](shell/desktop.rs) | Anchors the desktop context menu at the pointer and supports keyboard navigation. |
 | [`shell/welcome.rs`](shell/welcome.rs) | Previews Taskbar and Dock choices, tracks untouched preferences and handles Finish and Skip. |
@@ -69,8 +80,16 @@ This index covers the [Alpha 4 source](../docs/verification.md#alpha-4). The [pa
 | [`shell/settings/tools.rs`](shell/settings/tools.rs) | Builds Help & Setup and AI Tools, including shortcuts into the guide and troubleshooting workflows. |
 | [`shell/settings/navigation.rs`](shell/settings/navigation.rs) | Lays out alphabetized groups and pages while preserving history and keyboard focus across resizes. |
 | [`shell/settings/startup_apps.rs`](shell/settings/startup_apps.rs) | Manages the list of applications to open at sign-in. |
+| [`shell/settings/startup_apps/helpers.rs`](shell/settings/startup_apps/helpers.rs) | Identifies Aster’s session helpers and checks status without starting services. |
 | [`shell/settings/startup_apps/model.rs`](shell/settings/startup_apps/model.rs) | Stores startup entries and checks them against installed applications. |
 | [`shell/settings/startup_apps/login.rs`](shell/settings/startup_apps/login.rs) | Starts eligible apps in a normal login and tracks requests. |
+| [`shell/settings/startup_apps/insights.rs`](shell/settings/startup_apps/insights.rs) | Connects Startup Manager, Project Apps and System Monitor to Startup Insights. |
+| [`shell/settings/startup_apps/insights/record.rs`](shell/settings/startup_apps/insights/record.rs) | Schedules three opt-in measurements for a normal sign-in and cancels pending work on opt-out. |
+| [`shell/settings/startup_apps/insights/process.rs`](shell/settings/startup_apps/insights/process.rs) | Reads proportional memory and checks launch evidence and user services. |
+| [`shell/settings/startup_apps/insights/history.rs`](shell/settings/startup_apps/insights/history.rs) | Validates and stores five aggregate sign-in readings. |
+| [`shell/settings/startup_apps/insights/comparisons.rs`](shell/settings/startup_apps/insights/comparisons.rs) | Compares sign-ins and marks incomplete totals. |
+| [`shell/settings/startup_apps/insights/inspect.rs`](shell/settings/startup_apps/insights/inspect.rs) | Filters a temporary process snapshot by app, origin, name or PID. |
+| [`shell/settings/startup_apps/insights/fixture.rs`](shell/settings/startup_apps/insights/fixture.rs) | Supplies process and memory examples for display tests. |
 | [`shell/settings/startup.rs`](shell/settings/startup.rs) | Offers XWayland preferences and a one-time safe start. |
 | [`shell/settings/verify.rs`](shell/settings/verify.rs) | Asks the verification helper to check an RPM against a trusted fingerprint before installation. |
 | [`shell/settings/windows.rs`](shell/settings/windows.rs) | Requests renderer details from the compositor, controls automatic position and size memory, edits per-app placement rules and manages named layouts. |
@@ -130,6 +149,9 @@ This index covers the [Alpha 4 source](../docs/verification.md#alpha-4). The [pa
 | [`locale/launcher.rs`](locale/launcher.rs) | Translates Start views and application groups. |
 | [`locale/settings_forms.rs`](locale/settings_forms.rs) | Translates Settings forms and their actions. |
 | [`locale/startup_apps.rs`](locale/startup_apps.rs) | Translates Startup Manager controls and launch status. |
+| [`locale/startup_insights.rs`](locale/startup_insights.rs) | Translates sign-in history and process evidence. |
+| [`locale/project_windows.rs`](locale/project_windows.rs) | Translates app reopening and project window actions. |
+| [`locale/advanced_search.rs`](locale/advanced_search.rs) | Translates file filters and saved searches. |
 | [`locale/tray.rs`](locale/tray.rs) | Translates tray commands and messages. |
 | [`locale/widgets.rs`](locale/widgets.rs) | Translates the widget gallery and desktop tools. |
 | [`locale/window_tools.rs`](locale/window_tools.rs) | Translates window groups, tabs and arrangement controls. |
@@ -159,6 +181,7 @@ This index covers the [Alpha 4 source](../docs/verification.md#alpha-4). The [pa
 | [`shell/projects.rs`](shell/projects.rs) | Saves pending changes before switching widgets, launcher state, terminals and AI sessions together. |
 | [`shell/projects/transition.rs`](shell/projects/transition.rs) | Transitions between workspace wallpapers and shortens or cancels interrupted animations. |
 | [`shell/projects/apps.rs`](shell/projects/apps.rs) | Stores each project’s app list and the decision to pass the folder to each app. |
+| [`shell/projects/apps/reopen.rs`](shell/projects/apps/reopen.rs) | Reviews a workspace’s launch list and rechecks the approved apps at sign-in. |
 
 ### Assistant and desktop guide
 
@@ -276,20 +299,27 @@ This index covers the [Alpha 4 source](../docs/verification.md#alpha-4). The [pa
 | [`panel/order.rs`](panel/order.rs) | Preserves tray order independently of project shortcuts. |
 | [`panel/preferences.rs`](panel/preferences.rs) | Edits appearance, hiding behavior and the set of visible tray items. |
 | [`panel/preferences/family.rs`](panel/preferences/family.rs) | Presents the panel font family picker. |
+| [`panel/preferences/animation.rs`](panel/preferences/animation.rs) | Previews separate hide and reveal transitions for the Taskbar and Dock. |
+| [`panel/motion.rs`](panel/motion.rs) | Calculates reversible panel motion and opacity. |
+| [`panel/wave.rs`](panel/wave.rs) | Places the Dock wave above windows while preserving clicks and dragging. |
+| [`panel/wave/curve.rs`](panel/wave/curve.rs) | Calculates the position and scale of neighboring icons. |
+| [`panel/wave/icon.rs`](panel/wave/icon.rs) | Draws enlarged icons for Dock magnification. |
+| [`shell/tests/panel/motion.rs`](shell/tests/panel/motion.rs) | Checks hide and reveal choices and the settings preview. |
+| [`shell/tests/panel/wave.rs`](shell/tests/panel/wave.rs) | Checks Dock wave input, layout, motion and accessibility. |
 | [`panel/visibility.rs`](panel/visibility.rs) | Responds to pointer entry, screen edges and window overlap to show or hide the panel. |
 | [`tasks.rs`](tasks.rs) | Fits pins and running window groups into a scrollable strip. |
 | [`tasks/model.rs`](tasks/model.rs) | Matches windows to saved pins and keeps ambiguous matches separate. |
 | [`tasks/button.rs`](tasks/button.rs) | Launches an app or offers actions for its open windows. |
 | [`tasks/order.rs`](tasks/order.rs) | Handles shortcut drags while excluding transient window entries from the saved order. |
 | [`tasks/preview.rs`](tasks/preview.rs) | Follows launch process lifetimes and service ownership in the standalone preview without reading the host window list. |
-| [`tasks/projects.rs`](tasks/projects.rs) | Filters the strip by project without moving the actual windows. |
+| [`tasks/projects.rs`](tasks/projects.rs) | Tracks assignments and per-project focus, filters the task strip and asks the compositor to switch the visible windows. |
 | [`tasks/tests.rs`](tasks/tests.rs) | Exercises pin dragging, context menus and grouped window actions on Wayland. |
 | [`tasks/tests/launches.rs`](tasks/tests/launches.rs) | Exercises app launches, browser handoffs, D-Bus batches and Lumen file handlers on a private bus. |
 | [`tasks/tests/projects.rs`](tasks/tests/projects.rs) | Checks project launch lists and per-window assignments in Settings and task menus. |
 
 ### Wayland windows and protocol definitions
 
-The XML files retain their upstream COSMIC names for compatibility. The [protocol notes](windows/protocols/README.md) explain which workspace interfaces Aster uses at build time and at runtime.
+The [project window extension](../compositor/src/aster-project-windows-v1.xml) is specific to Aster. The other XML files retain their upstream names for compatibility. See the [protocol notes](windows/protocols/README.md) for their origin.
 
 | File | Responsibility |
 | --- | --- |
@@ -419,17 +449,27 @@ The XML files retain their upstream COSMIC names for compatibility. The [protoco
 | File | Responsibility |
 | --- | --- |
 | [`displays.rs`](displays.rs) | Presents display options and asks the user to confirm a trial layout. |
-| [`displays/diagram.rs`](displays/diagram.rs) | Lets the user drag monitor previews into alignment. |
+| [`displays/form.rs`](displays/form.rs) | Links search results to individual controls and keeps the draft summary and actions current. |
+| [`displays/modes.rs`](displays/modes.rs) | Offers compatible resolutions and refresh rates, precise scale and rotation. |
+| [`displays/diagram.rs`](displays/diagram.rs) | Aligns monitors using pointer dragging or arrow keys. |
+| [`displays/color.rs`](displays/color.rs) | Presents per-display brightness, color, HDR and motion settings and shared X11 scaling. |
+| [`displays/color/profiles.rs`](displays/color/profiles.rs) | Loads a bounded local ICC or ICM file and selects a calibrated RGB profile. |
+| [`displays/calibration.rs`](displays/calibration.rs) | Builds an HDR white reference and a clearly labeled SDR fallback for the timed trial. |
+| [`displays/calibration/client.rs`](displays/calibration/client.rs) | Tags the PQ reference on a Wayland subsurface when supported. |
 | [`displays/confirm.rs`](displays/confirm.rs) | Shows the applied display mode and countdown in a compact confirmation dialog. |
 | [`displays/layout.rs`](displays/layout.rs) | Validates rotations and positions and protects newer layouts during rollback. |
 | [`displays/wire.rs`](displays/wire.rs) | Submits changes against the latest Wayland output serial. |
 | [`displays/adaptive_sync.rs`](displays/adaptive_sync.rs) | Manages per-output Adaptive Sync choices and capabilities. |
 | [`displays/tests/adaptive_sync.rs`](displays/tests/adaptive_sync.rs) | Checks availability and saved VRR settings. |
+| [`displays/tests/picture.rs`](displays/tests/picture.rs) | Tests picture capability checks, rollback, search, ICC import and compact Settings layouts. |
 | [`displays/wire/tests.rs`](displays/wire/tests.rs) | Exercises display protocol requests and timing. |
 | [`displays/wire/tests/transcript.rs`](displays/wire/tests/transcript.rs) | Provides protocol transcripts for display tests. |
 | [`displays/guard.rs`](displays/guard.rs) | Runs the confirmation deadline in a separate process so a stalled shell can still revert. |
 | [`displays/resume.rs`](displays/resume.rs) | Recommits the active modes after a QEMU guest with virtio-gpu wakes up. |
-| [`displays/protocols.rs`](displays/protocols.rs) | Generates Rust clients for both output management protocols. |
+| [`displays/protocols.rs`](displays/protocols.rs) | Generates the WLR, COSMIC and Aster output management clients. |
+| [`aster-output-management-v1.xml`](../compositor/src/aster-output-management-v1.xml) | Attaches per-display capabilities, picture state and requests to WLR transactions. |
+| [`picture.rs`](../compositor/src/picture.rs) | Validates and encodes picture settings shared by the compositor and shell. |
+| [`icc.rs`](../compositor/src/icc.rs) | Reads RGB monitor calibration matrices and tone curves. |
 | [`wlr-output-management-unstable-v1.xml`](displays/protocols/wlr-output-management-unstable-v1.xml) | Defines the wlroots requests for applying monitor settings together. |
 | [`cosmic-output-management-unstable-v1.xml`](displays/protocols/cosmic-output-management-unstable-v1.xml) | Extends output management with precise scale and mirroring options. |
 | [`displays/tests.rs`](displays/tests.rs) | Covers rotation, monitor replacement and rollback conflicts. |
@@ -498,6 +538,9 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`lumen/places.rs`](lumen/places.rs) | Builds the sidebar from bookmarks, projects and XDG user folders. |
 | [`lumen/listing.rs`](lumen/listing.rs) | Pages large folders and combines repeated changes to the current listing. |
 | [`lumen/model.rs`](lumen/model.rs) | Performs bounded folder searches and sorts names in natural order. |
+| [`lumen/search.rs`](lumen/search.rs) | Applies filters to the active pane and rechecks the selected location. |
+| [`lumen/search/library.rs`](lumen/search/library.rs) | Provides keyboard controls to run and manage named searches. |
+| [`lumen/search/store.rs`](lumen/search/store.rs) | Locks the private search library across processes and detects stale edits. |
 | [`lumen/mount.rs`](lumen/mount.rs) | Detects bind mounts while walking folders for search or copy. |
 | [`lumen/devices.rs`](lumen/devices.rs) | Mounts and ejects drives and tracks tabs affected by removal. |
 | [`lumen/devices/space.rs`](lumen/devices/space.rs) | Queries drive capacity and available bytes asynchronously, rejecting stale mounts. |
@@ -553,6 +596,7 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`lumen/thumbnails.rs`](lumen/thumbnails.rs) | Queues visible rows, caches results by file identity and fits thumbnails into fixed-size icons. |
 | [`lumen/thumbnails/tests.rs`](lumen/thumbnails/tests.rs) | Checks actual list and grid pixels after scrolling, replacement, cancellation and rapid navigation. |
 | [`lumen/tests.rs`](lumen/tests.rs) | Exercises navigation, selection across pages and compact views. |
+| [`lumen/tests/advanced.rs`](lumen/tests/advanced.rs) | Tests live search results, saving, location changes and compact layouts. |
 | [`lumen/tests/associations.rs`](lumen/tests/associations.rs) | Tests one-time handlers, relocated trash and disconnected drives. |
 | [`lumen/tests/preview_width.rs`](lumen/tests/preview_width.rs) | Checks that selection changes and compact windows preserve the preferred pane width. |
 | [`lumen/tests/drive_startup.rs`](lumen/tests/drive_startup.rs) | Checks that slow drive discovery leaves the browser responsive. |
@@ -609,6 +653,8 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | --- | --- |
 | [`widgets.rs`](widgets.rs) | Manages cards, defers note saves and skips refreshes for hidden widgets. |
 | [`widgets/model.rs`](widgets/model.rs) | Separates a reusable widget recipe from the position of each copy. |
+| [`widgets/grid.rs`](widgets/grid.rs) | Stores workspace grid spacing, draws placement guides and aligns movement. |
+| [`widgets/grid/tests.rs`](widgets/grid/tests.rs) | Checks grid options, persistence, keyboard use and placement. |
 | [`widgets/layout.rs`](widgets/layout.rs) | Fits neighboring cards to the current canvas while preserving saved positions. |
 | [`widgets/views.rs`](widgets/views.rs) | Builds clocks, resource gauges, editable notes and text cards. |
 | [`widgets/calculator.rs`](widgets/calculator.rs) | Coordinates the keypad, editable expression, memory and history. |
@@ -638,6 +684,7 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`widgets/wallpaper/gallery.rs`](widgets/wallpaper/gallery.rs) | Builds compact previews without starting animation players. |
 | [`widgets/wallpaper/tests.rs`](widgets/wallpaper/tests.rs) | Checks failed imports, project changes and hidden widgets. |
 | [`landscape.rs`](landscape.rs) | Caches the built-in high-resolution landscape and combines repeated resize requests. |
+| [`landscape/workers.rs`](landscape/workers.rs) | Coordinates shutdown with active background drawing for landscapes and SVG wallpapers. |
 | [`landscape/daylight.rs`](landscape/daylight.rs) | Resolves time of day and simulated weather locally for dynamic scenes. |
 | [`landscape/daylight/paint.rs`](landscape/daylight/paint.rs) | Draws Daybreak and Breakwater at the target resolution. |
 | [`svg.rs`](svg.rs) | Prepares bundled and imported SVG artwork off the GTK thread. |
@@ -680,6 +727,7 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`shell/tests/appearance.rs`](shell/tests/appearance.rs) | Exercises the editor, file actions, live styling, keyboard access and compact layouts. |
 | [`shell/tests/frames.rs`](shell/tests/frames.rs) | Exercises dragging, tool restoration and terminal settings placement. |
 | [`shell/tests/reopen.rs`](shell/tests/reopen.rs) | Checks saved geometry against the compositor after a window reopens. |
+| [`shell/tests/reopen/projects.rs`](shell/tests/reopen/projects.rs) | Verifies focus, project assignment, manual minimization, dialogs and linked windows in Aster. |
 | [`shell/tests/overview.rs`](shell/tests/overview.rs) | Checks focus transfers and restoration of minimized tools. |
 | [`shell/tests/palette.rs`](shell/tests/palette.rs) | Verifies ranking, keyboard selection and preservation of drafts. |
 | [`shell/tests/panel.rs`](shell/tests/panel.rs) | Tests Dock placement, shortcut dragging and tooltip stacking above the calendar. |
