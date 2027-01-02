@@ -9,6 +9,20 @@ use std::{
     rc::{Rc, Weak},
 };
 
+/// A page can reveal a specific control when the user opens a search
+/// result. Typing still searches only the static Settings catalog.
+pub(crate) fn on_search(page: &impl IsA<gtk::Widget>, reveal: impl Fn(&str) + 'static) {
+    let group = gio::SimpleActionGroup::new();
+    let action = gio::SimpleAction::new("reveal", Some(glib::VariantTy::STRING));
+    action.connect_activate(move |_, value| {
+        if let Some(query) = value.and_then(glib::Variant::str) {
+            reveal(query);
+        }
+    });
+    group.add_action(&action);
+    page.insert_action_group("settings-search", Some(&group));
+}
+
 /// Shared by editors of the same settings. A form owns its callback, so a
 /// long-lived model never keeps closed windows alive. Hidden forms catch
 /// up when mapped, with no polling or background work on their controls.
