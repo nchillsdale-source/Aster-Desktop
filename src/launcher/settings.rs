@@ -19,11 +19,12 @@ const TONES: [Accent; 4] = [Accent::Apricot, Accent::Sky, Accent::Mint, Accent::
 
 /// Monitor just the settings shown on this page. A minimized editor can
 /// outlive a change made through a second editor for the same workspace.
-fn values(p: &Preferences) -> ([bool; 4], View, Accent) {
+fn values(p: &Preferences) -> ([bool; 4], View, Accent, bool) {
     (
         [p.grid, p.compact, p.search_bottom, p.keep_open],
         p.opening_view(),
         p.accent,
+        !p.hide_power,
     )
 }
 
@@ -67,6 +68,7 @@ fn stack_when_tight(row: &gtk::Box, breakpoint: i32) {
 
 pub(super) fn build(
     launcher: &Launcher,
+    frame: &gtk::Box,
     finish: Option<Callback>,
     reload: Callback,
     restore_focus: bool,
@@ -106,7 +108,7 @@ pub(super) fn build(
             &mut p.keep_open
         }),
     ];
-    let (enabled, view, accent) = values(&prefs);
+    let (enabled, view, accent, show_power) = values(&prefs);
     let index = View::VIEWS.iter().position(|&v| v == view).unwrap_or(0);
     let (opening, tabs) = choices(
         "Open To",
@@ -151,6 +153,34 @@ pub(super) fn build(
         } else {
             behavior.add(&row);
         }
+    }
+    let power = gtk::CheckButton::with_label(tr("Show Power Button"));
+    power.set_widget_name("start-show-power");
+    power.style_context().add_class("pref-check");
+    power.set_height_request(44);
+    power.set_active(show_power);
+    power.connect_toggled(glib::clone!(@weak prefs.workspace as _current, @strong launcher, @weak preview, @weak note => move |button| {
+        if button.is_mapped() {
+            launcher.edit(|p| p.hide_power = !button.is_active());
+            save_status(&note, &launcher.prefs.borrow());
+            preview.queue_draw();
+        }
+    }));
+    placement.add(&power);
+    if finish.is_none() {
+        pref::on_search(
+            frame,
+            glib::clone!(@weak power => move |query: &str| {
+                let query = crate::launcher::fold(query);
+                if ["power", "energía", "energia", "encendido"].iter().any(|term| query.contains(term)) {
+                    power.grab_focus();
+                    if let Some(view) = power.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() {
+                        let scroll = view.vadjustment();
+                        scroll.set_value(scroll.lower());
+                    }
+                }
+            }),
+        );
     }
     let current = TONES.iter().position(|&a| a == accent).unwrap_or(0);
     let (accents, _) = choices(
@@ -252,9 +282,17 @@ fn draw_menu(cr: &cairo::Context, w: f64, h: f64, p: &Preferences) {
     let search = if p.search_bottom { h - 22. } else { 12. };
     let top = if p.search_bottom { 12. } else { 27. };
     accent();
-    rounded(cr, x, search, inner, 10., 3.);
+    let field = if p.hide_power { inner } else { inner - 15. };
+    rounded(cr, x, search, field, 10., 3.);
     cr.set_line_width(1.1);
     let _ = cr.stroke();
+    if !p.hide_power {
+        let center = x + inner - 5.;
+        cr.arc(center, search + 5., 3.6, -0.9, 4.04);
+        cr.move_to(center, search + 0.5);
+        cr.line_to(center, search + 5.);
+        let _ = cr.stroke();
+    }
     rounded(cr, x + 3., search + 3., 4., 4., 2.);
     let _ = cr.fill();
     let view = p.opening_view();
