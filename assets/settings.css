@@ -5,9 +5,9 @@
 .pref-value { font-size: 14px; color: #ffc39e; }
 
 /* Keep Lumen's in-window form and its Settings controls identical. */
-.lumen-view-controls combobox button { background-color: #303746; padding: 7px 10px; }
-.lumen-view-controls combobox button:hover { background-color: #3c4556; }
-.lumen-view-controls button:focus { box-shadow: inset 0 0 0 2px #ffbf9e; }
+.lumen-view-controls combobox button, #shortcut-super-a button { background-color: #303746; padding: 7px 10px; }
+.lumen-view-controls combobox button:hover, #shortcut-super-a button:hover { background-color: #3c4556; }
+.lumen-view-controls button:focus, #shortcut-super-a button:focus { box-shadow: inset 0 0 0 2px #ffbf9e; }
 
 .aster-settings .settings-find {
     border-radius: 9px;
@@ -33,22 +33,17 @@
 .aster-settings .short-index .settings-card { padding: 3px 8px; }
 .aster-settings .short-index .index-title { padding: 2px 10px; }
 .aster-settings .short-index .settings-link { padding: 1px 9px 2px; }
-/* Noto Sans has taller line boxes than Inter. Retain both text lines
- * and a minimum target when the index has only a laptop's height. */
-.aster-settings .compact-index .settings-card { padding: 1px 8px; }
+/* Retain both text lines and the full click target on a short display.
+ * Use the five-pixel gap between cards for vertical separation. */
+.aster-settings .compact-index .settings-card { padding: 0 8px; }
 .aster-settings .compact-index .index-title { padding: 0 10px; }
 .aster-settings .compact-index .settings-link { min-height: 33px; padding: 0 9px; }
 .aster-settings .compact-index .settings-caption { font-size: 13px; }
 .aster-settings .compact-index .pref-help { font-size: 12px; }
-.aster-settings #settings-lumen-thumbnails:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
-.aster-settings #lumen-sidebar-width {
-    background: #303746;
-    border-radius: 8px;
-    color: #eef1f8;
-    padding: 0 4px;
-}
-.aster-settings #lumen-sidebar-width button { min-width: 22px; padding: 0 7px; }
-.aster-settings #lumen-sidebar-width:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+.aster-settings #settings-lumen-thumbnails:focus,
+.aster-settings #settings-lumen-folder-sizes:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
+/* Settings has room for full-size targets, including on a touch display. */
+.aster-settings spinbutton > button { min-width: 44px; min-height: 44px; }
 .aster-settings .settings-link:hover { background: #2c3240; }
 .aster-settings .settings-caption { font-size: 14px; font-weight: 500; }
 .aster-settings .settings-results .settings-link { background: #20242e; padding: 11px 14px; }
@@ -97,6 +92,8 @@
 
 /* Startup rows put the entire icon and label inside the checkbox hit
  * target. Keep the check distinct from the app icon at larger text sizes. */
+.aster-settings #startup-list { border: 2px solid transparent; border-radius: 8px; }
+.aster-settings #startup-list:focus { border-color: #ffbd96; }
 .aster-settings #startup-apps checkbutton { padding: 3px 6px; border-radius: 6px; }
 .aster-settings #startup-apps checkbutton check { margin-right: 6px; border-color: #8b97ad; }
 .aster-settings #startup-apps checkbutton:focus,
@@ -155,23 +152,3 @@
 .quick-setup .pref-segments button:checked:focus, .quick-setup button.primary:focus {
     box-shadow: inset 0 0 0 2px #212431, inset 0 0 0 4px #fff0df;
 }
-
-/* Numeric fields use the same dark surface on light GTK hosts. */
-.aster-settings spinbutton.window-number {
-    background: #151a24;
-    border: 1px solid #78869c;
-    border-radius: 8px;
-    min-height: 32px;
-    color: #f0f3fa;
-    padding: 0 4px;
-}
-.aster-settings spinbutton.window-number button {
-    background: transparent;
-    color: #e4ebf6;
-    min-width: 22px;
-    padding: 0 6px;
-}
-.aster-settings spinbutton.window-number button:hover { background: #394357; }
-.aster-settings spinbutton.window-number:focus { box-shadow: inset 0 0 0 2px #ffbd96; }
-.aster-settings spinbutton.window-number:disabled,
-.aster-settings spinbutton.window-number button:disabled { color: #99a5bc; }
