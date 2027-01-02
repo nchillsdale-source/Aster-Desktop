@@ -173,12 +173,21 @@ const SHORTCUTS: [(&str, &str); 5] = [
 ];
 
 pub(super) fn shortcut(name: &str) -> Option<String> {
+    if matches!(name, "transfers" | "downloads") {
+        return Some(format!("aster-lumen://open/{name}"));
+    }
     SHORTCUTS
         .iter()
         .find(|(id, _)| *id == name)
         .map(|_| format!("aster-lumen://open/{name}"))
 }
 pub(super) fn launch(application: &gtk::Application, uri: &str) {
+    for name in ["transfers", "downloads"] {
+        if shortcut(name).as_deref() == Some(uri) {
+            transfers::present(Some(application), name == "downloads");
+            return;
+        }
+    }
     let Some((id, _)) = SHORTCUTS
         .iter()
         .find(|(id, _)| shortcut(id).as_deref() == Some(uri))
@@ -329,6 +338,27 @@ pub(super) fn panel() -> gtk::Box {
     if let Some(info) = error.accessible() {
         info.set_role(gtk::atk::Role::Alert);
     }
+    let transfers = ui::button(tr("Transfer Manager"), "secondary");
+    transfers.set_widget_name("settings-lumen-open-transfers");
+    transfers.set_height_request(44);
+    if let Some(label) = transfers.child().and_downcast::<gtk::Label>() {
+        label.set_line_wrap(true);
+        label.set_line_wrap_mode(pango::WrapMode::WordChar);
+    }
+    let help = tr("Set speed limits, verification, history and browser downloads.");
+    if let Some(info) = transfers.accessible() {
+        info.set_description(help);
+    }
+    transfers.connect_clicked(glib::clone!(@weak error => move |_| {
+        if crate::launch_view("--transfer-settings",Path::new("transfers")).is_err(){
+            error.set_text(tr("Could not open transfer settings."));
+            error.show();
+        } else {
+            error.hide();
+        }
+    }));
+    group.add(&transfers);
+    group.add(&ui::paragraph(help, "pref-help"));
     let mut checks = Vec::new();
     let mut add = |setting, id, title, help| {
         checks.push(check(&group, &error, setting, id, title, help).1);
@@ -431,7 +461,12 @@ mod tests {
         for (id, _) in SHORTCUTS {
             assert!(shortcut(id).is_some());
         }
+        for name in ["transfers", "downloads"] {
+            assert_eq!(shortcut(name), Some(format!("aster-lumen://open/{name}")));
+        }
         for invalid in [
+            "transfers?path=/tmp",
+            "downloads/other",
             "delete",
             "/shelf",
             "server/smb://example",
