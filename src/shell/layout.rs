@@ -21,8 +21,9 @@ impl Shell {
             // the layer window, preserving hidden fields and drawer state.
             self.stage.show_all();
             layers.track_shadow(&self.stage, &self.terminal.widget());
-            let holder = ui::vbox(0);
-            holder.pack_start(&panel.root, true, true, 0);
+            let holder = gtk::Overlay::new();
+            holder.add(&panel.root);
+            panel.attach_wave(&holder);
             layers.panel.add(&holder);
             if crate::session::standalone() {
                 layers.watch_outputs(&self.window, &self.board);
@@ -43,6 +44,7 @@ impl Shell {
             root.add(&self.stage);
             self.stage.add(&self.board.canvas);
             root.add_overlay(&panel.root);
+            panel.attach_wave(&root);
             self.window.add(&root);
         }
         let drawer = self.terminal.widget();
@@ -204,12 +206,15 @@ impl Shell {
             layers.reserve(panel.top(), reserved);
             let w = &panel.root;
             // GTK retains the largest requested window size by default.
-            // Shrink the layer along with the animated edge target.
-            if layers.panel.is_mapped() && layers.panel.allocated_height() != w.allocated_height() {
+            // Shrink with the edge target. Wave's transparent margin gives
+            // the icons room to paint without reserving or claiming input.
+            let layer_height =
+                |w: &gtk::EventBox| w.allocated_height() + w.margin_top() + w.margin_bottom();
+            if layers.panel.is_mapped() && layers.panel.allocated_height() != layer_height(w) {
                 glib::idle_add_local_once(
                     glib::clone!(@weak layers.panel as surface, @weak w => move || {
-                        if surface.is_mapped() && surface.allocated_height() != w.allocated_height() {
-                            surface.resize(surface.allocated_width(),w.allocated_height().max(1));
+                        if surface.is_mapped() && surface.allocated_height() != layer_height(&w) {
+                            surface.resize(surface.allocated_width(),layer_height(&w).max(1));
                         }
                     }),
                 );
@@ -327,7 +332,9 @@ impl Shell {
         let bar = self.taskbar();
         let vertical = if bar.top() { Start } else { End };
         let (x, y) = match page {
-            Page::Quick | Page::Quit | Page::Widgets(_) | Page::Taskbar => (Center, Center),
+            Page::Quick | Page::Power | Page::Quit | Page::Widgets(_) | Page::Taskbar => {
+                (Center, Center)
+            }
             Page::Menu | Page::MenuSettings => (Start, vertical),
             _ => (End, vertical),
         };
