@@ -30,6 +30,21 @@ impl Page {
         let dialog = (840, 630);
         let editor = (700, 610);
         let (key, title, initial, minimum) = match self {
+            Self::Support(crate::support::Mode::Bug) => {
+                ("report-window", "Report a Bug", (740, 690), (410, 360))
+            }
+            Self::Support(crate::support::Mode::Explain) => (
+                "diagnose-window",
+                "Troubleshoot with Assistant",
+                (740, 690),
+                (410, 360),
+            ),
+            Self::Explanation => (
+                "explanation-window",
+                "Assistant · Evidence",
+                (690, 650),
+                (400, 340),
+            ),
             Self::Handoff => ("handoff-window", "Session Handoff", (720, 602), (470, 385)),
             Self::Welcome => ("welcome-window", "Quick Setup", (710, 625), (500, 406)),
             Self::ModelMonitor => (
@@ -137,6 +152,10 @@ impl Placement {
             self.height
         } else if spec.initial.1 == 0 {
             room.h
+        } else if spec.key == "settings-window" {
+            // Leave the complete three-column Settings index in view on
+            // a laptop, including the second row of device controls.
+            spec.initial.1.min(room.h - room.h / 20)
         } else {
             spec.initial.1.min(room.h - room.h / 10)
         };
