@@ -73,6 +73,7 @@ pub enum Page {
     LocalMcp,
     Guide(GuideOrigin),
     Keys,
+    Power,
     Quit,
 }
 
@@ -129,6 +130,8 @@ pub struct Shell {
     // Settings and the tray can each have a mapped shortcuts browser.
     shortcut_search: [glib::WeakRef<gtk::SearchEntry>; 2],
     shortcut_capture: [glib::WeakRef<gtk::Button>; 2],
+    super_a: Cell<keyboard::SuperA>,
+    file_search: std::sync::Arc<crate::file_search::Search>,
     guide_search: glib::WeakRef<gtk::SearchEntry>,
     palette_search: glib::WeakRef<gtk::Entry>,
     overview: overview::Overview,
@@ -191,6 +194,8 @@ impl Shell {
                 settings_search: glib::WeakRef::new(),
                 shortcut_search: Default::default(),
                 shortcut_capture: Default::default(),
+                super_a: Cell::new(crate::config::load("super-a")),
+                file_search: crate::file_search::Search::new(),
                 guide_search: glib::WeakRef::new(),
                 palette_search: glib::WeakRef::new(),
                 overview: overview::Overview::default(),
@@ -217,6 +222,9 @@ impl Shell {
         ));
         shell.launcher.set_open_palette(Rc::new(
             glib::clone!(@weak shell => move || shell.show(Page::Palette)),
+        ));
+        shell.launcher.set_open_power(Rc::new(
+            glib::clone!(@weak shell => move || shell.show(Page::Power)),
         ));
         shell
             .board
@@ -290,8 +298,9 @@ impl Shell {
                 shell.board.flush();
             }));
         self.window.connect_delete_event(glib::clone!(@weak self as shell => @default-return glib::Propagation::Proceed, move |_,_| {
-            if !shell.quitting.get() && (crate::session::standalone() || shell.terminal.has_running_sessions() || shell.agents.count(None)>0) {
-                shell.show(Page::Quit);
+            let login = crate::session::standalone();
+            if !shell.quitting.get() && (login || shell.terminal.has_running_sessions() || shell.agents.count(None)>0) {
+                shell.show(if login { Page::Power } else { Page::Quit });
                 glib::Propagation::Stop
             } else {
                 shell.board.flush();
@@ -411,7 +420,7 @@ impl Shell {
         }
         if ctrl && alt && !shift && !meta {
             match k {
-                key::Delete if crate::session::standalone() => self.toggle(Page::Quit),
+                key::Delete if crate::session::standalone() => self.toggle(Page::Power),
                 key::w => self.toggle(Page::Workspaces),
                 key::e => self.files(),
                 key::a => self.toggle(Page::Agents),
@@ -473,8 +482,11 @@ impl Shell {
             self.fullscreen();
             return true;
         }
-        if !alt && !shift && ((k == key::a && meta && !ctrl) || (k == key::space && ctrl && !meta))
-        {
+        if !alt && !shift && !ctrl && meta && k == key::a {
+            self.toggle_super_a();
+            return true;
+        }
+        if !alt && !shift && !meta && ctrl && k == key::space {
             self.toggle(Page::Quick);
             return true;
         }
@@ -705,6 +717,7 @@ impl Shell {
                 crate::guidance::page(self, origin, &search)
             }
             Page::Keys => self.keyboard_menu(true),
+            Page::Power => self.session_menu(),
             Page::Quit => self.quit_menu(),
         };
         let frame = page.frame();
@@ -716,7 +729,7 @@ impl Shell {
         // the tool or desktop underneath.
         if frame.is_none() {
             let outside = gtk::EventBox::new();
-            if wide || matches!(page, Page::Quick | Page::Quit) {
+            if wide || matches!(page, Page::Quick | Page::Power | Page::Quit) {
                 outside.style_context().add_class("dim");
             }
             outside.connect_button_press_event(move |_, _| {
@@ -754,7 +767,7 @@ impl Shell {
                 if page == Page::Overview {
                     (870, 550)
                 } else {
-                    (628, 454)
+                    (670, 536)
                 },
             );
         } else if frame.is_some() {
