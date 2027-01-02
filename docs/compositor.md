@@ -2,9 +2,11 @@
 
 Aster Desktop has a separate Wayland compositor, `aster-comp`. The shell and compositor are independent processes. The plain `./run` preview uses your current Wayland desktop. The private `./run --nested` desktop and the optional **Aster** login use the Aster compositor. Neither requires a full COSMIC desktop installation.
 
-Aster builds on [System76's cosmic-comp](https://github.com/pop-os/cosmic-comp) and Smithay. This tree tracks [upstream revision 0681eaf](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/winit.rs) using the [Fedora 45 cosmic-comp package](https://packages.fedoraproject.org/pkgs/cosmic-comp/cosmic-comp/fedora-45-updates.html) as its source. The downstream version **1.12.0-aster.1** identifies the compositor separately from the desktop.
+Aster builds on [System76's cosmic-comp](https://github.com/pop-os/cosmic-comp) and Smithay. This tree tracks [upstream revision 0681eaf](https://github.com/pop-os/cosmic-comp/blob/0681eaf68324d2afd8cac175d1e10a22b7d34cdf/src/backend/winit.rs) using the [Fedora 45 cosmic-comp package](https://packages.fedoraproject.org/pkgs/cosmic-comp/cosmic-comp/fedora-45-updates.html) as its source. The downstream version **1.12.0-aster.6** identifies the compositor separately from the desktop.
 
 [Aster 1.0 Alpha 5](verification.md#alpha-5) adds [per-display color and HDR10 output](#display-output-and-recovery) and [project window assignments](#window-placement-and-recovery). Use the shell and compositor from the same RPM or checkout. The first five alphas share the upstream revision and compositor version string. Each carries a different Aster patch. Check the release checksum before comparing builds.
+
+Beta 1 RC 1 releases a closed window and its last frame even when a desktop service keeps the old window handle. A request that arrives after a window closes has no effect. Both explicit removal and cleanup during a desktop refresh use the same rule. Closing an overlay also clears its pending request for focus. When a graphics device disappears, Aster retires its renderer and clears cached images before the graphics context goes away. When unplugging the last display retires the last renderer, the compositor asks [glibc to release unused heap pages](https://man7.org/linux/man-pages/man3/malloc_trim.3.html). This leaves the allocator settings for normal rendering and other applications unchanged.
 
 ## How window effects are rendered
 
@@ -27,7 +29,19 @@ A hidden application can upload a new texture even when the visible desktop stay
 
 An Aster surface requests blur for its translucent region. The renderer clips that request to the visible surface, accounts for shadow insets and display scale, and fades the blur with the window. When a window wobbles, all its bands share one blurred background per surface and output for that frame. The blur follows the curved edges as the window settles. On software-rendered multi-monitor systems, Aster coordinates animated draws across outputs so the next display can safely reuse the surface. A shell or Lumen app ID selects the matching frame style for a client-drawn Wayland window. The compositor checks the sender of control requests separately. Window content stays inside the renderer.
 
-Workspace changes and Alt+Tab use [separate shell animations](windows.md#desktop-effects). A project switch blends or moves only wallpaper frames. Alt+Tab activates the selected client immediately and animates its indicator.
+Workspace changes and Alt+Tab use [separate shell animations](windows.md#desktop-effects). A project switch blends or moves only wallpaper frames. Alt+Tab activates the selected client immediately. The shell then displays the Classic indicator or a [full-screen 3D carousel](carousel.md).
+
+### Alt+Tab and the panel
+
+The `DesktopAcceleration` reply requires the active KMS renderer and its outputs to report hardware rendering. The shell checks the device behind its own EGL context against that renderer before enabling the 3D scene. Software, missing or conflicting device information, a failed GL setup and preview sessions all use Classic. A monitor change dismisses the scene.
+
+Aster draws the carousel on a shell layer for the display where the switch began. It leaves keyboard focus with the selected application. On that output the compositor places the same client’s `aster-panel` and its popups ahead of `aster-carousel` for both drawing and pointer input. This leaves the desktop work area unchanged. The panel returns to its usual hide behavior when the scene closes.
+
+Version 2 of the [project window protocol](../compositor/src/aster-project-windows-v1.xml) lets the authenticated shell arm a short-lived dismissal with a serial number. The compositor returns only that number. It consumes Escape during an eligible turn and lets ordinary typing reach the selected client. Locking takes precedence. This protocol carries neither key data nor window images.
+
+When **Live window previews** is enabled and Aster has capture permission, a separate [window capture path](../src/portals/previews/cards.rs) supplies the visible cards. It pairs each window with its exact Wayland toplevel identifier through `ext_foreign_toplevel_image_capture_source_manager_v1` and `ext_image_copy_capture_manager_v1`. A missing window never falls back to a whole display. The shell checks the window and its identity again before updating a texture.
+
+Two reads can run at once. Each accepts up to 10,485,760 source pixels. Idle capture buffers share a separate budget of the same size. Workers fit previews inside 1024 × 600 pixels and prioritize the front window. Closing the scene discards the images. Locking, revoking permission or starting an Aster capture tool cancels active previews.
 
 ### Checking the accelerated path
 
@@ -49,7 +63,7 @@ On an existing development machine, skip any packages you already have. Review t
 
 ```sh
 sudo dnf install rust cargo gcc binutils pkgconf-pkg-config bubblewrap patch \
-    rpm cpio tar gzip coreutils util-linux-core dnf5 \
+    rpm cpio tar gzip coreutils util-linux-core dnf5 curl \
     libseat libinput libdisplay-info libdrm libxkbcommon pixman systemd-libs \
     libwayland-client libwayland-server libglvnd-egl libglvnd-gles mesa-libgbm
 ```
@@ -64,7 +78,7 @@ dist/aster-comp --version
 Expected output
 
 ```text
-aster-comp 1.12.0-aster.1 (cosmic-comp 0681eaf68324d2afd8cac175d1e10a22b7d34cdf)
+aster-comp 1.12.0-aster.6 (cosmic-comp 0681eaf68324d2afd8cac175d1e10a22b7d34cdf)
 ```
 
 On a machine with limited memory, run `ASTER_COMP_JOBS=2 scripts/build-compositor`. The default is the available CPU count up to six parallel jobs. The helper discards its compiler output directory after every build, leaving the verified input cache and the release binary.
@@ -80,19 +94,19 @@ The outer window is called **Aster Desktop**. Closing it ends the nested session
 
 ## Offline and repeat builds
 
-The cache is a flat directory named `build/compositor-inputs/`. It contains exactly the inputs listed in [inputs.sha256](../compositor/inputs.sha256) for a fresh download. Extra files are ignored. The cache totals about 89 MiB.
+The cache is a flat directory named `build/compositor-inputs/`. The Alpha 8 source build uses 11 signed Fedora packages from [inputs.sha256](../compositor/inputs.sha256) and 17 Rust archives from [crates.sha256](../compositor/crates.sha256). A fresh cache takes about 93 MiB. The builder ignores other files.
 
 1. On a connected Fedora 45 system, run `scripts/build-compositor --fetch-only` in the source tree.
-2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The [Alpha 5 supplement](packaging.md#release-files) `Aster-Compositor-Source-1.0-Alpha-5.zip` includes this cache. Reuse cached inputs only when they match the current manifest. A normal checkout and GitHub's generated repository archives omit the cache.
+2. Keep the entire `compositor/` directory, `scripts/build-compositor` and `build/compositor-inputs/` together. Preserve the script's executable bit. The [Alpha 5 supplement](packaging.md#release-files) `Aster-Compositor-Source-1.0-Alpha-5.zip` includes the Fedora packages. For the Alpha 8 source, run the fetch step once to add the Rust archives and verify both lists before moving the cache offline. A normal checkout and GitHub's generated repository archives omit the cache.
 3. Run `scripts/build-compositor --offline` on a compatible machine with the build prerequisites installed. This rebuilds only the compositor. The Aster shell has its own Cargo dependencies.
 4. Check `dist/aster-comp --version` and record `sha256sum dist/aster-comp` with the toolchain versions when comparing releases.
 
-The [build helper](../scripts/build-compositor) uses [DNF5 download](https://dnf5.readthedocs.io/en/stable/commands/download.8.html) only for absent RPMs. If a Fedora mirror no longer supplies an exact version, restore the matching cache from the separate compositor source bundle. The [Fedora updates archive](https://packages.fedoraproject.org/pkgs/fedora-repos/fedora-repos-archive/) can also help recover a previous development RPM. If a hash or signature fails, recover the package from a trusted source and confirm the Fedora keyring is current. Keep both checks enabled.
+The [build helper](../scripts/build-compositor) uses [DNF5 download](https://dnf5.readthedocs.io/en/stable/commands/download.8.html) only for absent RPMs. It uses curl over HTTPS to retrieve missing Rust archives from the crates.io registry. If a Fedora mirror no longer supplies an exact version, restore the matching cache from the separate compositor source bundle. The [Fedora updates archive](https://packages.fedoraproject.org/pkgs/fedora-repos/fedora-repos-archive/) can also help recover a previous development RPM. If a hash or signature fails, recover the package from a trusted source and confirm the Fedora keyring is current. Keep both checks enabled.
 
 ### What the build verifies
 
 - The [manifest](../compositor/inputs.sha256) pins the SHA-256 of the Fedora source RPM `cosmic-comp-1.12.0-2.fc45.src.rpm` and ten x86-64 development packages. [RPM signature and digest verification](https://rpm.org/docs/6.0.x/man/rpmkeys.8) runs on private copies before extraction. RPM scriptlets never run.
-- The source RPM contains the upstream sources, lockfile, [vendored Rust dependencies](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html) and Cargo configuration. The helper applies [Aster's patch](../compositor/aster-comp.patch) with zero fuzz and adds the Aster modules below.
+- The source RPM contains the upstream sources, lockfile, [vendored Rust dependencies](https://doc.rust-lang.org/cargo/commands/cargo-vendor.html) and Cargo configuration. The helper applies [Aster's patch](../compositor/aster-comp.patch) and the [dependency updates](../compositor/dependencies.patch) with zero fuzz. It verifies private copies of the registry archives against their SHA-256 values before extraction. Frozen Cargo selects the versions in the patched lockfile. The builder copies in the Aster modules below.
 - [Bubblewrap](https://github.com/containers/bubblewrap) gives the compiler a private working tree, a temporary home, read-only system tools and development libraries, and no external network. [Cargo's frozen mode](https://doc.rust-lang.org/cargo/commands/cargo-build.html) prevents dependency updates. The build sets [SOURCE_DATE_EPOCH](https://reproducible-builds.org/docs/source-date-epoch/) to the upstream commit time so [embedded files](https://docs.rs/rust-embed-utils/latest/src/rust_embed_utils/lib.rs.html) use a stable timestamp on each extraction. Compiler, linker and system library versions still matter.
 - A staged executable must report the expected version and revision before an atomic rename replaces an earlier build.
 
@@ -123,6 +137,10 @@ For older X11 apps, install Fedora's optional [xorg-x11-server-Xwayland](https:/
 KDE's [XWayland Video Bridge](https://invent.kde.org/system/xwaylandvideobridge) provides a capture source for X11 screen sharing. In an Aster login the [autostart condition](../packaging/session/50-aster-xwayland.conf) checks the local display published by the supervisor, including socket ownership and a bounded connection check. It uses `xdpyinfo` when installed and otherwise checks the local listener with Aster’s nonblocking helper. A missing display skips this optional service. Other desktops keep their existing startup behavior. The bridge's transparent, noninteractive capture window remains mapped in X11 so recording clients can read it. Aster excludes that window from the workspace to prevent a black tile or a recursive mirror.
 
 ## Display output and recovery
+
+For an existing mirrored setup, the [mirror configuration](../compositor/src/mirroring.rs) matches displays before the desktop creates workspaces. The order in which the graphics devices appear does not decide which display receives updates. The compositor and its rendering workers use the same source for drawing, power changes and locking. If a source disconnects, Aster can use the surviving monitor on its own while loading the settings for that group of displays. [Settings keeps mirrored layouts read-only](displays.md).
+
+When enabling several outputs together, Aster reserves a separate display controller for each new connector. It skips controllers in use by other displays or reserved for non-desktop devices such as headsets. If the driver cannot activate a requested output, Aster rejects the layout before publishing the new mirror assignments and attempts to restore the prior configuration.
 
 [Displays](displays.md) applies a monitor's mode and picture together. The [capability probe](../compositor/src/kms_picture.rs) checks the current connector and renderer. HDR10 depends on PQ and type 1 metadata in the display information, BT.2020 RGB, atomic connector properties, a 10-bit output format and a renderable floating-point scene. Where the connector reports a bit-depth limit, the active limit must allow at least 10 bits per channel. The compositor tests the requested metadata before staging the [connector signal](../compositor/src/atomic_picture.rs) with the converted frame. Safe mode and nested sessions omit these picture controls.
 
