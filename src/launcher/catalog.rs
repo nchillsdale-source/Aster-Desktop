@@ -110,10 +110,26 @@ pub(crate) struct App {
 }
 
 impl App {
+    /// Match the complete desktop ID. No caller can make an absolute
+    /// path, a component separator or hidden formatting part of a lookup.
+    pub(crate) fn valid_id(id: &str) -> bool {
+        id.len() <= 4096
+            && id
+                .strip_suffix(".desktop")
+                .is_some_and(|name| !name.trim().is_empty())
+            && !id.contains('/')
+            && !id
+                .chars()
+                .any(|c| crate::text::invisible(c) || matches!(c, '\u{200b}' | '\u{feff}'))
+    }
+
     /// A saved login app may have been uninstalled, hidden or replaced
     /// since the list was edited. Ask GIO for today's desktop entry,
     /// including the user's launcher overrides, without scanning all apps.
     pub(crate) fn installed(id: &str) -> Option<Self> {
+        if !Self::valid_id(id) {
+            return None;
+        }
         let desktop = gio::DesktopAppInfo::new(id)?;
         if desktop.is_hidden() || !desktop.should_show() || desktop.id().as_deref() != Some(id) {
             return None;
@@ -149,9 +165,13 @@ impl App {
 
     fn new(info: gio::AppInfo) -> Option<Self> {
         let id = info.id()?.to_string();
-        let name = info.display_name().to_string();
+        if !Self::valid_id(&id) {
+            return None;
+        }
+        let name = crate::text::external_label(&info.display_name(), 256);
+        let name = if name.is_empty() { id.clone() } else { name };
         let desktop = info.downcast_ref::<gio::DesktopAppInfo>()?;
-        let detail = desktop.generic_name().unwrap_or_default().to_string();
+        let detail = crate::text::external_label(&desktop.generic_name().unwrap_or_default(), 256);
         // Include the final ID segment (e.g. "vscode") but never the common
         // ".desktop" suffix, which would make "desk" match every application.
         let short_id = id
@@ -242,7 +262,7 @@ impl super::Launcher {
                     observe(
                         super::launch_pid(data),
                         token.as_deref(),
-                        &info.display_name(),
+                        &crate::text::external_label(&info.display_name(), 256),
                     );
                 });
             }
@@ -391,6 +411,29 @@ mod tests {
             "aster settings --run",
         ] {
             assert!(search(&[], query, true, |_| true).is_empty());
+        }
+    }
+
+    #[test]
+    fn desktop_ids_require_a_complete_visible_single_component() {
+        for valid in [
+            "org.example.Editor.desktop",
+            "Música 2.desktop",
+            "app-test.desktop",
+        ] {
+            assert!(App::valid_id(valid));
+        }
+        for bad in [
+            ".desktop",
+            " .desktop",
+            "name",
+            "dir/app.desktop",
+            "prefix\0id.desktop",
+            "a\u{202e}pp.desktop",
+            "a\u{200b}pp.desktop",
+        ] {
+            assert!(!App::valid_id(bad));
+            assert!(App::installed(bad).is_none());
         }
     }
 }
