@@ -4,7 +4,7 @@
 
 Aster Desktop runs the same Rust and GTK shell in three modes. [`./run`](../run) opens a window on the current Wayland desktop. `./run --nested` starts a private instance of Aster’s `aster-comp` compositor inside that desktop. The [standalone login](../docs/packaging.md) starts `aster-comp` under a session supervisor.
 
-This index covers Aster Desktop 1.0 Alpha 5. See [verification results](../docs/verification.md) for tested configurations. The [page catalog](shell/settings/catalog.rs) lists the pages in all seven Settings groups. The [page builder](shell/settings.rs) opens each page on demand. For an integration failure, look up the [shell tests](#integrated-shell-tests) and the [private Wayland harness](../tests/README.md#graphical-checks).
+This index covers Beta 1 RC 1. See [verification results](../docs/verification.md) for tested configurations. The [page catalog](shell/settings/catalog.rs) lists the pages in all seven Settings groups. The [page builder](shell/settings.rs) opens each page on demand. For an integration failure, look up the [shell tests](#integrated-shell-tests) and the [private Wayland harness](../tests/README.md#graphical-checks).
 
 - [Shell and Settings](#shell-and-settings)
 - [Projects and AI](#projects-and-ai)
@@ -32,6 +32,7 @@ This index covers Aster Desktop 1.0 Alpha 5. See [verification results](../docs/
 | [`session/lock_screen.rs`](session/lock_screen.rs) | Prepares a private PNG and the keyboard layout preference for the [lock screen](../docs/lock-screen.md). |
 | [`shell/session/lock_screen.rs`](shell/session/lock_screen.rs) | Builds the lock background preview and explains the sensor prompt. |
 | [`session/power.rs`](session/power.rs) | Checks idle protection and sends power requests to logind on a worker thread. |
+| [`session/power/lock_hint.rs`](session/power/lock_hint.rs) | Watches the shell's own login session for a lock notification so pending private reviews can be cleared. |
 | [`nested.rs`](nested.rs) | Separates wallpaper, panel and overlays into Wayland layers so app windows can stack between them. |
 | [`nested/outputs.rs`](nested/outputs.rs) | Tracks the primary connector across display changes and rebuilds affected surfaces. |
 | [`shortcuts.rs`](shortcuts.rs) | Requests Wayland shortcut capture for the focused surface and releases it on demand. |
@@ -48,6 +49,10 @@ This index covers Aster Desktop 1.0 Alpha 5. See [verification results](../docs/
 | [`shell/keyboard.rs`](shell/keyboard.rs) | Finds shortcuts by key or action, selects the Super+A destination and controls shortcut capture. |
 | [`shell/layout.rs`](shell/layout.rs) | Positions panel popups and fits the terminal drawer to the available space. |
 | [`shell/overview.rs`](shell/overview.rs) | Lists running apps and minimized tools for switching windows. |
+| [Canvas](shell/canvas.rs) · [map](shell/canvas/map.rs) · [input](shell/canvas/input.rs) | Maps project desktops, tracks window placement and handles keyboard and pointer moves. |
+| [Alt+Tab](shell/overview/carousel.rs) · [layout](shell/overview/carousel/geometry.rs) · [GPU](svg/gpu/carousel.rs) · [device check](svg/gpu/carousel/device.rs) | Selects Classic or a hardware-backed, full-screen window ring. |
+| [Live cards](shell/overview/carousel/view/live.rs) · [artwork](shell/overview/carousel/art.rs) · [guest test](shell/tests/carousel_live.rs) | Matches visible cards to window identities, renders changing content or an icon and discards old images on dismissal. |
+| [Transfer summaries](shell/transfers.rs) · [panel](panel/transfers.rs) | Shows counts and progress from verified local peers without filenames. |
 | [`shell/overview/projects.rs`](shell/overview/projects.rs) | Handles the move destinations in Overview, keyboard navigation, pointer drags and shared windows. |
 | [`shell/overview/transitions.rs`](shell/overview/transitions.rs) | Animates the Alt+Tab indicator and traces the activated window while leaving pointer events available to the app. |
 | [`shell/palette.rs`](shell/palette.rs) | Searches commands, apps, local files, Settings pages, workspaces and windows. |
@@ -160,6 +165,8 @@ This index covers Aster Desktop 1.0 Alpha 5. See [verification results](../docs/
 
 | File | Responsibility |
 | --- | --- |
+| [`shell/time_machine.rs`](shell/time_machine.rs) | Connects [checkpoints](backups/timeline.rs), [individual fields](backups/selection.rs), [window review](shell/time_machine/review.rs) and the [optional preference monitor](shell/time_machine/watch.rs) to Settings. |
+| [`shell/presentation.rs`](shell/presentation.rs) | Coordinates Presentation Mode, [covered tools](shell/presentation/guard.rs) and the [Settings switch](shell/presentation/controls.rs). |
 | [`backups.rs`](backups.rs) | Compares groups of settings and schedules a restore or undo. |
 | [`backups/files.rs`](backups/files.rs) | Bounds file sizes and protects existing files during export. |
 | [`backups/picker.rs`](backups/picker.rs) | Keeps backup file selection inside the Settings window. |
@@ -189,6 +196,11 @@ This index covers Aster Desktop 1.0 Alpha 5. See [verification results](../docs/
 | --- | --- |
 | [`assistant.rs`](assistant.rs) | Switches between local chat and desktop command handling. |
 | [`assistant/actions.rs`](assistant/actions.rs) | Presents action suggestions for review and passes task drafts to Agent Center. |
+| [`assistant/explain.rs`](assistant/explain.rs) | Rechecks the selected local model and reviewed text. Displays a plain reply outside conversation history and command handling. |
+| [`shell/reports.rs`](shell/reports.rs) | Routes reports and reviewed evidence to a workspace and retires pending requests at lock or permission changes. |
+| [`support.rs`](support.rs) · [review](support/review.rs) · [field](support/field.rs) | Builds a local draft with an editable review and separate, explicit copy and handoff actions. |
+| [Evidence](support/evidence.rs) · [journal](support/logs.rs) · [privacy filters](support/scrub.rs) | Collects only selected sources and masks common sensitive details before review. |
+| [`support/image.rs`](support/image.rs) | Passes a user-selected screenshot through Studio and accepts the edited pixels. |
 | [`assistant/markdown.rs`](assistant/markdown.rs) | Renders model replies as formatted text, tables and copyable code blocks. |
 | [`assistant/ollama.rs`](assistant/ollama.rs) | Filters remote model aliases and performs local Ollama requests asynchronously. |
 | [`assistant/monitor.rs`](assistant/monitor.rs) | Shows the local Ollama model inventory and pauses optional polling while the monitor is inactive. |
@@ -434,6 +446,7 @@ The [project window extension](../compositor/src/aster-project-windows-v1.xml) i
 | [`devices/model.rs`](devices/model.rs) | Associates each operation with a specific device and timeout. |
 | [`devices/bus.rs`](devices/bus.rs) | Opens short-lived system bus connections for device requests. |
 | [`devices/view.rs`](devices/view.rs) | Cancels scans and outstanding confirmations when the user leaves the page. |
+| [`devices/audio/mixer/profiles.rs`](devices/audio/mixer/profiles.rs) | Matches saved apps and outputs, watches playback changes and coordinates the Audio Profiles editor. |
 | [`devices/audio.rs`](devices/audio.rs) | Rechecks mixer identities before changing speakers or microphones. |
 | [`devices/audio/quick.rs`](devices/audio/quick.rs) | Revalidates the chosen output before applying a tray volume change. |
 | [`devices/audio/mixer.rs`](devices/audio/mixer.rs) | Groups playback streams by application and routes mixer requests. |
@@ -448,7 +461,9 @@ The [project window extension](../compositor/src/aster-project-windows-v1.xml) i
 
 | File | Responsibility |
 | --- | --- |
+| [`displays/profiles.rs`](displays/profiles.rs) | Stores named monitor setups and validates compatibility before handing changes to the display trial. |
 | [`displays.rs`](displays.rs) | Presents display options and asks the user to confirm a trial layout. |
+| [`displays/report.rs`](displays/report.rs) | Reads display scale, output mode, color processing and profile type for a report, omitting serial numbers and profile paths. |
 | [`displays/form.rs`](displays/form.rs) | Links search results to individual controls and keeps the draft summary and actions current. |
 | [`displays/modes.rs`](displays/modes.rs) | Offers compatible resolutions and refresh rates, precise scale and rotation. |
 | [`displays/diagram.rs`](displays/diagram.rs) | Aligns monitors using pointer dragging or arrow keys. |
@@ -495,10 +510,15 @@ The [project window extension](../compositor/src/aster-project-windows-v1.xml) i
 | [`portals/frames/sources.rs`](portals/frames/sources.rs) | Resolves the selected output or window again by compositor identity. |
 | [`portals/frames/buffer.rs`](portals/frames/buffer.rs) | Validates shared memory layouts and maps output rotations and reflections. |
 | [`portals/live.rs`](portals/live.rs) | Delivers cropped live frames with one outstanding frame per view. |
-| [`portals/previews.rs`](portals/previews.rs) | Supplies live window thumbnails for task buttons. |
+| [`portals/previews.rs`](portals/previews.rs) | Coordinates capture permission and revocation for task buttons and 3D Alt+Tab. |
+| [Carousel streams](portals/previews/cards.rs) · [tests](portals/previews/cards/tests.rs) | Schedules short-lived window reads, bounds the buffer pool and cancels work when a card disappears. |
 | [`portals/recording.rs`](portals/recording.rs) | Schedules frames in real time and stops safely when the selected source disappears. |
-| [`portals/recording/encoder.rs`](portals/recording/encoder.rs) | Scales the selected pixels and encodes silent VP8 video with the chosen quality and a bounded input queue. |
-| [`portals/recording/output.rs`](portals/recording/output.rs) | Stages private WebM clips and publishes completed files without replacing existing entries. |
+| [`portals/capture/studio.rs`](portals/capture/studio.rs) | Shares audio, encoder and replay controls across Settings and Print Screen. Keeps unsaved replay available for retry. |
+| [Encoder](portals/recording/encoder.rs) · [backend](portals/recording/backend.rs) | Probes optional hardware before recording, scales frames and bounds the input queue. |
+| [`portals/recording/audio.rs`](portals/recording/audio.rs) | Checks PipeWire sources, streams only selected audio and reports disconnection to the recorder. |
+| [`portals/recording/replay.rs`](portals/recording/replay.rs) | Limits replay in memory and reconstructs a playable clip starting at a keyframe. |
+| [`portals/recording/output.rs`](portals/recording/output.rs) | Stages private WebM and MKV clips and publishes completed files without replacing existing entries. |
+| [Clip editor](clip_editor.rs) · [layout](clip_editor/layout.rs) · [media](clip_editor/media.rs) | Previews a local file, sets trim bounds, runs restricted media helpers and verifies a WebM or GIF copy before saving. |
 | [`portals/capture/tests.rs`](portals/capture/tests.rs) | Checks review, lock, cancellation, recording controls and compact layouts. |
 | [`portals/frames/tests.rs`](portals/frames/tests.rs) | Measures pixels, pointer visibility and orientation against real compositor output in a test session. |
 | [`portals/recording/tests.rs`](portals/recording/tests.rs) | Compares decoded detail and file size across presets. Checks crop boundaries, timing, stop requests, output failures and source loss. |
@@ -613,6 +633,9 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | --- | --- |
 | [`lumen/transfer.rs`](lumen/transfer.rs) | Limits external drops to copies and asks for review before moving between Lumen views. |
 | [`lumen/operations.rs`](lumen/operations.rs) | Runs cancellable batches and reports partially completed transfers. |
+| [Transfer Manager](lumen/operations/transfers.rs) · [queue](lumen/operations/transfers/flow.rs) · [recovery](lumen/operations/transfers/journal.rs) | Schedules file jobs, handles conflict decisions, verification and review of interrupted copies. |
+| [Browser downloads](downloads.rs) · [setup](downloads/setup.rs) · [host](downloads/host.rs) · [protocol](downloads/protocol.rs) | Registers opt-in connectors and exchanges bounded download status and browser commands. |
+| [Browser tab](downloads/view.rs) · [peer checks](session/peers.rs) | Lists active sources on the user bus and directs actions back to the initiating profile. |
 | [`lumen/operations/clipboard.rs`](lumen/operations/clipboard.rs) | Handles KDE and GNOME offers and associates each cut request with its own files. |
 | [`lumen/operations/dialogs.rs`](lumen/operations/dialogs.rs) | Presents confirmation and name conflict choices. |
 | [`lumen/operations/engine.rs`](lumen/operations/engine.rs) | Runs operations on captured paths and file identities independently of the active view. |
@@ -634,6 +657,7 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`lumen/preview/stage.rs`](lumen/preview/stage.rs) | Fits pictures, waveforms and text inside the width set by the user. |
 | [`lumen/preview/detail.rs`](lumen/preview/detail.rs) | Requests a larger image or PDF preview for zooming and panning. |
 | [`lumen/preview/detail/editor.rs`](lumen/preview/detail/editor.rs) | Shares crop, transforms, drawing, undo and preview gestures between Lumen and Screen Capture. |
+| [Screenshot review](lumen/preview/detail/studio.rs) · [OCR](lumen/preview/detail/studio/ocr.rs) · [recognizer](lumen/preview/detail/studio/recognize.py) | Shares highlight and redaction tools with report attachments. Runs recognition on selected pixels with installed language data. |
 | [`lumen/preview/detail/editor/toolbar.rs`](lumen/preview/detail/editor/toolbar.rs) | Adapts editing controls and keyboard shortcuts to the active tool. |
 | [`lumen/preview/detail/editor/color.rs`](lumen/preview/detail/editor/color.rs) | Connects preset swatches, hex input and RGB sliders to a single brush color. |
 | [`lumen/preview/detail/editor/export.rs`](lumen/preview/detail/editor/export.rs) | Offers copy, save and save-as actions and handles errors in the editor. |
@@ -746,6 +770,8 @@ Use the [private Wayland harness](../tests/README.md#graphical-checks) for graph
 | [`shell/tests/welcome.rs`](shell/tests/welcome.rs) | Covers Quick Setup, compact displays, keyboard access and synchronization across open editors. |
 | [`shell/tests/accessibility.rs`](shell/tests/accessibility.rs) | Checks scaled text, high contrast and reduced motion in GTK. |
 | [`shell/tests/locale.rs`](shell/tests/locale.rs) | Verifies language changes in search, clocks and calendar controls. |
+| [`shell/tests/time_machine.rs`](shell/tests/time_machine.rs) | Exercises the four new shortcuts, field restore, undo, write failure, automatic capture and reflow. |
+| [`shell/tests/presenting.rs`](shell/tests/presenting.rs) | Covers presentation privacy, notification delivery, window titles and the keyboard exit. |
 | [`shell/tests/backups.rs`](shell/tests/backups.rs) | Exercises file selection, export and restore review from Settings. |
 | [`shell/tests/default_apps.rs`](shell/tests/default_apps.rs) | Tests handler selection when an app changes or disappears. |
 | [`shell/tests/devices.rs`](shell/tests/devices.rs) | Covers device approval, focus during prompts and recovery from failure. |
