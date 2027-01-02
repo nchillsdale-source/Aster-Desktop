@@ -75,6 +75,16 @@ pub(super) struct Options {
     profiles: [Profile; Mode::ALL.len()],
 }
 
+pub(crate) fn default_view_profiles() -> serde_json::Value {
+    serde_json::json!(Options::default().profiles)
+}
+
+/// The saved size is a step within one layout, not a pixel count. Keep
+/// comparisons in sync with the sizes offered by the Lumen view picker.
+pub(crate) fn view_icon_pixels(layout: usize, step: usize) -> Option<i32> {
+    Mode::ALL.get(layout)?.sizes().get(step).map(|v| *v as i32)
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
