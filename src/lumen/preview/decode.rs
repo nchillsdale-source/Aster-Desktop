@@ -23,7 +23,7 @@ const DETAIL: i32 = 2048;
 const ICON: i32 = 96;
 const IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
-pub(in crate::lumen) struct Pixels {
+pub(crate) struct Pixels {
     pub width: i32,
     pub height: i32,
     pub channels: i32,
@@ -209,8 +209,12 @@ pub(super) fn probe(file: &File, cancel: &Cancel) -> Result<Probe> {
     serde_json::from_slice(&json).map_err(|_| PROBE)
 }
 
+pub(crate) fn clip_frame(file: &File, offset: f64, cancel: &Cancel) -> Result<Pixels> {
+    still(file, false, offset, POSTER, Some("0:V:0"), true, cancel)
+}
+
 pub(super) fn frame(file: &File, pdf: bool, offset: f64, cancel: &Cancel) -> Result<Pixels> {
-    still(file, pdf, offset, POSTER, None, cancel)
+    still(file, pdf, offset, POSTER, None, false, cancel)
 }
 
 /// Use a single decoder, without ffprobe or playback. Lowercase v includes
@@ -222,7 +226,7 @@ pub(super) fn icon(file: &File, kind: &str, cancel: &Cancel) -> Result<Pixels> {
         "Video" => Some("0:V:0"),
         _ => None,
     };
-    still(file, kind == "Document", 0., ICON, stream, cancel)
+    still(file, kind == "Document", 0., ICON, stream, false, cancel)
 }
 
 /// Only a user-opened viewer can request the larger raster. The source
@@ -232,7 +236,7 @@ pub(super) fn detail(file: &File, pdf: bool, cancel: &Cancel) -> Result<Pixels> 
     if cancel.stopped() || !file.metadata().is_ok_and(|m| m.len() <= IMAGE_BYTES) {
         return Err(BAD_FRAME);
     }
-    still(file, pdf, 0., DETAIL, None, cancel)
+    still(file, pdf, 0., DETAIL, None, false, cancel)
 }
 
 pub(super) struct Original {
@@ -286,6 +290,7 @@ fn still(
     offset: f64,
     limit: i32,
     stream: Option<&str>,
+    hold: bool,
     cancel: &Cancel,
 ) -> Result<Pixels> {
     if cancel.stopped() {
@@ -310,12 +315,20 @@ fn still(
         )?
     } else {
         let seek = format!("{offset:.3}");
-        let mut args = decoder(&seek);
+        let mut args = decoder_at(&seek, hold);
         if let Some(stream) = stream {
             args.extend(["-map", stream]);
         }
+        // For Studio, seek to the preceding keyframe and take the frame
+        // covering time zero. A paused desktop may have no new packet for
+        // minutes. Rounding up keeps a future screen change out of view.
+        let sample = if hold {
+            "tpad=stop_mode=clone:stop_duration=0.15,fps=30:start_time=0:round=up,"
+        } else {
+            ""
+        };
         let filter = format!(
-            r"scale=min({limit}\,iw):min({limit}\,ih):force_original_aspect_ratio=decrease"
+            r"{sample}scale=min({limit}\,iw):min({limit}\,ih):force_original_aspect_ratio=decrease"
         );
         args.extend([
             "-an",
@@ -343,6 +356,10 @@ fn still(
 }
 
 fn decoder(seek: &str) -> Vec<&str> {
+    decoder_at(seek, false)
+}
+
+fn decoder_at(seek: &str, hold: bool) -> Vec<&str> {
     let mut args = INPUT.to_vec();
     args.extend([
         "-nostdin",
@@ -351,6 +368,9 @@ fn decoder(seek: &str) -> Vec<&str> {
         "-max_pixels",
         "24000000",
     ]);
+    if hold {
+        args.push("-noaccurate_seek");
+    }
     if seek != "0.000" && !seek.is_empty() {
         args.extend(["-ss", seek]);
     }
