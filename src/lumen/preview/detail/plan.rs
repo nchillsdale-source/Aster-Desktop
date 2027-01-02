@@ -53,11 +53,11 @@ impl Image {
     }
 
     pub fn transparent(&self) -> bool {
-        self.bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| pixel[3] != 255)
+        self.pixels().iter().any(|pixel| pixel[3] != 255)
+    }
+
+    pub fn pixels(&self) -> &[[u8; 4]] {
+        self.bytes.as_chunks::<4>().0
     }
 }
 
@@ -70,6 +70,13 @@ pub(super) struct Rect {
 }
 
 impl Rect {
+    fn intersects(self, other: Self) -> bool {
+        self.x < other.x + other.width
+            && other.x < self.x + self.width
+            && self.y < other.y + other.height
+            && other.y < self.y + self.height
+    }
+
     pub fn between(start: Point, end: Point) -> Self {
         let x = start.0.min(end.0).floor() as i32;
         let y = start.1.min(end.1).floor() as i32;
@@ -78,6 +85,26 @@ impl Rect {
             y,
             width: ((start.0.max(end.0).ceil() as i32) - x).max(1),
             height: ((start.1.max(end.1).ceil() as i32) - y).max(1),
+        }
+    }
+
+    /// Arrow keys move the selection. Shift changes its bottom/right edge.
+    /// A keyboard edit can never leave the current image or empty the area.
+    pub fn nudge(self, size: (i32, i32), delta: (i32, i32), resize: bool) -> Self {
+        let (w, h) = size;
+        let (dx, dy) = delta;
+        if resize {
+            Self {
+                width: (self.width + dx).clamp(1, w - self.x),
+                height: (self.height + dy).clamp(1, h - self.y),
+                ..self
+            }
+        } else {
+            Self {
+                x: (self.x + dx).clamp(0, w - self.width),
+                y: (self.y + dy).clamp(0, h - self.height),
+                ..self
+            }
         }
     }
 }
@@ -115,6 +142,14 @@ impl Region {
         (
             self.origin.0 as f64 + x * self.right.0 as f64 + y * self.down.0 as f64,
             self.origin.1 as f64 + x * self.right.1 as f64 + y * self.down.1 as f64,
+        )
+    }
+
+    /// Opposite pixel edges in the source, even when the view is flipped.
+    fn bounds(self) -> Rect {
+        Rect::between(
+            self.source((0., 0.)),
+            self.source((self.width.into(), self.height.into())),
         )
     }
 
@@ -246,10 +281,40 @@ impl Stroke {
     }
 }
 
+/// A highlight shows the content underneath. A redaction is always solid,
+/// regardless of brush width, color, earlier edits or the source alpha.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Mark {
+    Highlight([f64; 3]),
+    Redact,
+}
+
+impl Mark {
+    pub fn paint(self, cr: &cairo::Context, rect: Rect) -> Result<()> {
+        cr.save().map_err(|_| FAILED)?;
+        // Rectangles are specified on integer pixel edges, including after
+        // a rotate/flip. No translucent outline belongs in a saved copy.
+        cr.set_antialias(cairo::Antialias::None);
+        match self {
+            Self::Highlight([r, g, b]) => cr.set_source_rgba(r, g, b, 0.30),
+            Self::Redact => cr.set_source_rgb(0., 0., 0.),
+        }
+        cr.rectangle(
+            rect.x.into(),
+            rect.y.into(),
+            rect.width.into(),
+            rect.height.into(),
+        );
+        cr.fill().map_err(|_| FAILED)?;
+        cr.restore().map_err(|_| FAILED)
+    }
+}
+
 #[derive(Clone)]
 enum Step {
     Geometry(Region),
     Draw(Stroke),
+    Mark(Mark, Rect),
     Reset(Region),
 }
 
@@ -293,6 +358,21 @@ impl Plan {
         }
     }
 
+    pub fn mark(&mut self, mark: Mark, rect: Rect) {
+        if let Some(area) = self.region.crop(rect) {
+            // Store the exact source rectangle, as with ink. A later crop,
+            // flip or turn must move the redaction with the hidden content.
+            self.steps.push(Step::Mark(mark, area.bounds()));
+        }
+    }
+
+    pub fn redacted(&self) -> bool {
+        let visible = self.region.bounds();
+        self.visible_steps()
+            .iter()
+            .any(|s| matches!(s, Step::Mark(Mark::Redact, rect) if rect.intersects(visible)))
+    }
+
     pub fn undo(&mut self) {
         if let Some(Step::Geometry(previous) | Step::Reset(previous)) = self.steps.pop() {
             self.region = previous;
@@ -309,9 +389,19 @@ impl Plan {
     }
 
     pub fn draw(&self, cr: &cairo::Context) -> Result<()> {
-        for step in self.visible_steps() {
-            if let Step::Draw(stroke) = step {
-                stroke.draw(cr)?;
+        let steps = self.visible_steps();
+        for step in steps {
+            match step {
+                Step::Draw(stroke) => stroke.draw(cr)?,
+                Step::Mark(mark @ Mark::Highlight(_), rect) => mark.paint(cr, *rect)?,
+                _ => (),
+            }
+        }
+        // Keep all applied masks on top, even if the user later draws over
+        // one. Export, attachment review and OCR all use this same path.
+        for step in steps {
+            if let Step::Mark(Mark::Redact, rect) = step {
+                Mark::Redact.paint(cr, *rect)?;
             }
         }
         Ok(())
@@ -324,6 +414,14 @@ impl Plan {
         let dy = (region.right.1 + region.down.1).min(0);
         let mut data = Vec::with_capacity((region.width * region.height * 4) as usize);
         for y in 0..region.height {
+            // A typical capture or selected OCR block consists of intact
+            // source rows. Copy only their selected span, even after a crop.
+            if region.right == (1, 0) {
+                let (sx, sy) = region.at(0, y);
+                let start = ((sy + dy) * source.width + sx) as usize * 4;
+                data.extend_from_slice(&source.bytes[start..start + region.width as usize * 4]);
+                continue;
+            }
             for x in 0..region.width {
                 let (sx, sy) = region.at(x, y);
                 let i = ((sy + dy) * source.width + sx + dx) as usize * 4;
@@ -334,7 +432,7 @@ impl Plan {
         if self
             .visible_steps()
             .iter()
-            .any(|step| matches!(step, Step::Draw(_)))
+            .any(|step| matches!(step, Step::Draw(_) | Step::Mark(..)))
         {
             let mut ink =
                 cairo::ImageSurface::create(cairo::Format::ARgb32, region.width, region.height)
@@ -388,6 +486,158 @@ mod tests {
                 .flat_map(|n| [n, 0, 0, if n == 1 { 0 } else { 170 }])
                 .collect(),
         })
+    }
+
+    #[test]
+    fn highlight_and_redaction_follow_the_source_through_crop_flip_turn_and_undo() {
+        let source = example();
+        let mut plan = Plan::new(&source);
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 1,
+        };
+        let yellow = Mark::Highlight([1., 1., 0.]);
+        plan.mark(yellow, bounds);
+        let highlighted = plan.render(&source).unwrap();
+        assert!(highlighted.pixels()[1][1] > 0 && highlighted.pixels()[1][3] < 255);
+        assert_eq!(&highlighted.pixels()[2..], &source.pixels()[2..]);
+        assert!(!plan.redacted());
+        plan.mark(Mark::Redact, bounds);
+        plan.mark(yellow, bounds);
+        assert!(plan.redacted());
+        let black = [0, 0, 0, 255];
+        assert_eq!(&plan.render(&source).unwrap().pixels()[..2], &[black; 2]);
+        plan.set(plan.region.rotate(true).flip(true));
+        let turned = plan.render(&source).unwrap();
+        assert_eq!(
+            turned.pixels(),
+            &[
+                black,
+                [4, 0, 0, 170],
+                black,
+                [5, 0, 0, 170],
+                [3, 0, 0, 170],
+                [6, 0, 0, 170],
+            ]
+        );
+        plan.set(
+            plan.region
+                .crop(Rect {
+                    x: 0,
+                    y: 1,
+                    width: 1,
+                    height: 2,
+                })
+                .unwrap(),
+        );
+        assert_eq!(
+            plan.render(&source).unwrap().pixels(),
+            &[black, [3, 0, 0, 170]]
+        );
+        assert!(plan.redacted());
+        plan.set(
+            plan.region
+                .crop(Rect {
+                    x: 0,
+                    y: 1,
+                    width: 1,
+                    height: 1,
+                })
+                .unwrap(),
+        );
+        assert!(!plan.redacted());
+        plan.undo();
+        plan.reset(&source);
+        assert_eq!(plan.render(&source).unwrap().bytes, source.bytes);
+        assert!(!plan.redacted());
+        for _ in 0..5 {
+            plan.undo();
+        }
+        assert_eq!(plan.render(&source).unwrap().bytes, highlighted.bytes);
+        plan.undo();
+        assert_eq!(plan.render(&source).unwrap().bytes, source.bytes);
+    }
+
+    #[test]
+    fn masking_before_export_leaves_no_recoverable_pixels_in_the_png() {
+        use super::super::file::capture_png;
+        let mut alternate = example().bytes.to_vec();
+        alternate[4..8].copy_from_slice(&[203, 134, 211, 9]);
+        let modified = Image::new(Pixels {
+            width: 3,
+            height: 2,
+            channels: 4,
+            data: alternate,
+        });
+        let source = example();
+        for horiz in [false, true] {
+            for turns in 0..4 {
+                let mut plan = Plan::new(&source);
+                for _ in 0..turns {
+                    plan.set(plan.region.rotate(true));
+                }
+                if horiz {
+                    plan.set(plan.region.flip(true));
+                }
+                let area = plan.region;
+                // Locate source pixel (1,0) in this orientation.
+                let selected = (0..area.width)
+                    .flat_map(|x| (0..area.height).map(move |y| (x, y)))
+                    .find(|(x, y)| area.source((*x as f64 + 0.5, *y as f64 + 0.5)) == (1.5, 0.5))
+                    .unwrap();
+                assert_ne!(
+                    capture_png(&source, &plan).unwrap(),
+                    capture_png(&modified, &plan).unwrap()
+                );
+                plan.mark(
+                    Mark::Redact,
+                    Rect {
+                        x: selected.0,
+                        y: selected.1,
+                        width: 1,
+                        height: 1,
+                    },
+                );
+                assert_eq!(
+                    capture_png(&source, &plan).unwrap(),
+                    capture_png(&modified, &plan).unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn keyboard_selection_stays_inside_the_visible_image() {
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: 6,
+            height: 3,
+        };
+        let size = (6, 3);
+        assert_eq!(whole.nudge(size, (10, 10), false), whole);
+        let point = whole.nudge(size, (-10, -10), true);
+        assert_eq!(
+            point,
+            Rect {
+                width: 1,
+                height: 1,
+                ..whole
+            }
+        );
+        let corner = point.nudge(size, (10, 10), false);
+        assert_eq!(
+            corner,
+            Rect {
+                x: 5,
+                y: 2,
+                ..point
+            }
+        );
+        assert_eq!(corner.nudge(size, (1, 1), true), corner);
+        assert_eq!(corner.nudge(size, (-10, -10), false), point);
     }
 
     #[test]
