@@ -8,6 +8,7 @@
 
 use super::{
     protocols::{
+        aster_project_manager_v1::{self as project, AsterProjectManagerV1 as ProjectManager},
         zcosmic_toplevel_handle_v1::{self as detail, ZcosmicToplevelHandleV1 as Detail},
         zcosmic_toplevel_info_v1::{self as info, ZcosmicToplevelInfoV1 as Info},
         zcosmic_toplevel_manager_v1::{
@@ -77,6 +78,7 @@ impl Output {
 pub(super) struct Model {
     info: Info,
     manager: Manager,
+    pub(super) projects: Option<ProjectManager>,
     seat: WlSeat,
     active: Vec<Workspace>,
     windows: Vec<Window>,
@@ -91,7 +93,7 @@ pub(super) struct Model {
 }
 
 impl Model {
-    pub(super) fn connect() -> Option<(EventQueue<Self>, Self)> {
+    pub(super) fn connect(manage_projects: bool) -> Option<(EventQueue<Self>, Self)> {
         let conn = Connection::connect_to_env().ok()?;
         let (globals, mut queue) = registry_queue_init::<Self>(&conn).ok()?;
         let qh = queue.handle();
@@ -100,6 +102,11 @@ impl Model {
         // only mention wl_output objects already owned by this connection.
         let info = globals.bind(&qh, 3..=3, ()).ok()?;
         let manager = globals.bind(&qh, 1..=4, ()).ok()?;
+        let projects = if manage_projects {
+            globals.bind(&qh, 1..=1, ()).ok()
+        } else {
+            None
+        };
         let seat = globals.bind(&qh, 1..=7, ()).ok()?;
         let outputs = globals.contents().with_list(|available| {
             available
@@ -114,6 +121,7 @@ impl Model {
         let mut model = Self {
             info,
             manager,
+            projects,
             seat,
             windows: Vec::new(),
             outputs,
@@ -135,6 +143,21 @@ impl Model {
 
     pub(super) fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
+    }
+
+    pub(super) fn assign_project(&mut self, id: u32, target: Option<u64>) {
+        if let Some(manager) = &self.projects {
+            if let Some(window) = self.windows.iter_mut().find(|w| w.task.id == id) {
+                manager.assign(
+                    &window.handle,
+                    target.map(|v| v.to_string()).unwrap_or_default(),
+                );
+                // Keep the issuing menu and the panel in sync immediately.
+                // The server also reports every affected dialog or peer.
+                window.task.project = target;
+                self.changed = true;
+            }
+        }
     }
 
     fn is_visible(&self, window: &Window) -> bool {
@@ -250,6 +273,36 @@ impl Dispatch<Manager, ()> for Model {
     }
 }
 
+impl Dispatch<ProjectManager, ()> for Model {
+    fn event(
+        state: &mut Self,
+        manager: &ProjectManager,
+        event: project::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            project::Event::Available { trusted: 0 } => {
+                state.projects = None;
+                manager.destroy();
+            }
+            project::Event::Changed {
+                cookie,
+                project,
+                hidden,
+            } => {
+                if let Some(window) = state.windows.iter_mut().find(|w| w.task.id == cookie) {
+                    window.task.project = project.parse().ok();
+                    window.task.project_hidden = hidden == 1;
+                    state.changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<List, ()> for Model {
     fn event(
         state: &mut Self,
@@ -264,6 +317,9 @@ impl Dispatch<List, ()> for Model {
                 // Wayland may reuse an object ID immediately after close.
                 // Never let a stale context menu target a replacement window.
                 state.last_id = state.last_id.wrapping_add(1);
+                if let Some(projects) = &state.projects {
+                    projects.watch(&toplevel, state.last_id);
+                }
                 state.windows.push(Window {
                     detail: state.info.get_cosmic_toplevel(&toplevel, qh, ()),
                     handle: toplevel,
