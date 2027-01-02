@@ -17,7 +17,7 @@ pub(super) struct Page {
     state: gtk::Label,
     stop: gtk::Button,
     tools: gtk::Box,
-    capture: gtk::Box,
+    live_actions: Vec<gtk::Button>,
     shot: gtk::Button,
     cast: gtk::Button,
     shot_info: gtk::Label,
@@ -59,7 +59,7 @@ pub(super) fn page(hub: Rc<Hub>, launch: Option<Box<dyn Fn(super::Mode)>>) -> gt
         card.set_widget_name("portal-preview");
         card.add(&ui::paragraph(tr("Use your current desktop’s screenshot and sharing controls. This preview never asks to see your host screen."), "pref-help"));
         body.add(&card);
-        body.add(&super::capture::settings(None));
+        body.add(&super::capture::settings(None).0);
         let login = ui::preferences::group(tr("Available after signing in to Aster"));
         for (icon, title, help) in [
             (
@@ -126,7 +126,7 @@ pub(super) fn page(hub: Rc<Hub>, launch: Option<Box<dyn Fn(super::Mode)>>) -> gt
     body.add(&banner);
 
     let tools = ui::vbox(14);
-    let capture = super::capture::settings(launch);
+    let (capture, live_actions) = super::capture::settings(launch);
     tools.add(&capture);
     let (shot, shot_info) = tools_row(&tools, tr("System Screenshot Picker"), "aster-capture",
         tr("Open Picker"), "portal-shot",
@@ -146,7 +146,7 @@ pub(super) fn page(hub: Rc<Hub>, launch: Option<Box<dyn Fn(super::Mode)>>) -> gt
         state,
         stop,
         tools,
-        capture,
+        live_actions,
         shot,
         cast,
         shot_info,
@@ -159,7 +159,7 @@ pub(super) fn page(hub: Rc<Hub>, launch: Option<Box<dyn Fn(super::Mode)>>) -> gt
         if !button.is_mapped() { return; }
         page.hub.allowed.set(button.is_active());
         if !button.is_active() {
-            page.hub.stop();
+            page.hub.revoke();
         }
         page.hub.notice.set(None);
         page.update();
@@ -180,7 +180,12 @@ pub(super) fn page(hub: Rc<Hub>, launch: Option<Box<dyn Fn(super::Mode)>>) -> gt
     }
     page.stop
         .connect_clicked(clone!(@weak page => move |button| {
-            if button.is_mapped() { page.hub.stop(); }
+            if button.is_mapped() && button.is_sensitive() {
+                // Explicit Stop opens a replay decision. Revoking capture
+                // via the permission switch always discards a replay.
+                let tool=page.hub.tool.borrow().clone();
+                if let Some(tool)=tool {tool.stop();}else{page.hub.stop();}
+            }
         }));
     page.refresh
         .connect_clicked(clone!(@weak page => move |button| {
@@ -272,14 +277,17 @@ impl Page {
             self.refresh.grab_focus();
         }
         let css = self.banner.style_context();
-        self.capture.set_sensitive(allow);
+        for button in &self.live_actions {
+            button.set_sensitive(allow);
+        }
         self.stop.set_sensitive(true);
         if let Some(tool) = tool {
             css.add_class("portal-busy");
             let (message, action) = tool.status();
             self.state.set_text(tr(message));
             self.stop.set_label(tr(action));
-            self.stop.set_sensitive(action != "Saving…");
+            self.stop
+                .set_sensitive(!matches!(action, "Saving…" | "Canceling…"));
             return;
         }
         if let Some(job) = job.as_ref() {
