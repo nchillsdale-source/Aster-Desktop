@@ -90,6 +90,11 @@ impl Panel {
         presses.set_propagation_phase(gtk::PropagationPhase::Capture);
         presses.connect_pressed(
             glib::clone!(@weak self as panel, @weak window => move |_, _, _, _| {
+                // A panel action wins over transient switching feedback.
+                // Let the press reach its real button without a second click.
+                if let Some(shell) = panel.shell.upgrade() {
+                    shell.dismiss_carousel();
+                }
                 if panel.navigating.get() {
                     window.set_focus_visible(false);
                 }
@@ -206,6 +211,7 @@ impl Panel {
         };
         let menu = shell.menu_open()
             || shell.editing_taskbar()
+            || shell.carousel_on_panel()
             || self.tasks.menu_open()
             || self.navigating.get()
             || crate::indicators::menu_open(&self.indicators);
