@@ -20,6 +20,14 @@ fn portable_preferences() {
     config::save("terminal", &json!({"height":65})).unwrap();
     config::save("mouse", &json!({"speed":-20,"smoothing":21})).unwrap();
     config::save("taskbar", &json!({"dock":true})).unwrap();
+    config::save("alt-tab", &json!({"carousel":false,"live_previews":true})).unwrap();
+    config::save("canvas", &json!({"zoom":80,"titles":false})).unwrap();
+    config::save(
+        "lumen-transfers",
+        &json!({"limit_mib":8,"history":true,"recovery":true}),
+    )
+    .unwrap();
+    config::save("browser-downloads", &json!({"enabled":false})).unwrap();
     let path = Path::new("/case/fixture/home/portable-preferences.json");
     let entry = || {
         named(&shell, "backup-path")
@@ -62,6 +70,8 @@ fn portable_preferences() {
         "appearance",
         "mouse",
         "lumen-views",
+        "canvas",
+        "lumen-transfers",
         "lock-screen",
         "language",
         "accessibility",
@@ -69,7 +79,16 @@ fn portable_preferences() {
         choice(id).set_active(false);
     }
     assert!(!button(&shell, "backup-save").is_sensitive());
-    for id in ["launcher", "terminal", "taskbar", "agents-window", "mouse"] {
+    for id in [
+        "launcher",
+        "terminal",
+        "taskbar",
+        "agents-window",
+        "mouse",
+        "canvas",
+        "lumen-transfers",
+        "switching-effects",
+    ] {
         choice(id).set_active(true);
     }
     assert!(button(&shell, "backup-save").is_sensitive());
@@ -86,6 +105,14 @@ fn portable_preferences() {
     let data = std::fs::read_to_string(path).unwrap();
     assert!(!data.contains("fixture-private"));
     assert!(!data.contains("wallpaper"));
+    let settings = &serde_json::from_str::<Value>(&data).unwrap()["settings"];
+    assert_eq!(settings["canvas"]["zoom"], 80);
+    assert_eq!(settings["alt-tab"]["carousel"], false);
+    assert!(settings["alt-tab"].get("live_previews").is_none());
+    assert_eq!(settings["lumen-transfers"]["limit_mib"], 8);
+    assert!(settings["lumen-transfers"].get("history").is_none());
+    assert!(settings["lumen-transfers"].get("recovery").is_none());
+    assert!(settings.get("browser-downloads").is_none());
     click(&shell, "backup-save");
     until("existing file refusal", || {
         status().contains("already exists")
@@ -99,6 +126,10 @@ fn portable_preferences() {
     .unwrap();
     config::save("terminal", &json!({"height":51})).unwrap();
     config::save("mouse", &json!({"speed":15,"smoothing":21})).unwrap();
+    config::save("canvas", &json!({"zoom":140,"titles":false})).unwrap();
+    config::save("alt-tab", &json!({"carousel":true,"live_previews":false})).unwrap();
+    let local = json!({"limit_mib":0,"history":false,"recovery":false});
+    config::save("lumen-transfers", &local).unwrap();
     review();
     assert!(named(&shell, "backup-check-wallpaper").is_none());
     let diff = |id: &str| {
@@ -112,6 +143,9 @@ fn portable_preferences() {
     assert_eq!(diff("terminal"), "1 change");
     assert_eq!(diff("mouse"), "1 change");
     assert_eq!(diff("taskbar"), "Matches");
+    for id in ["canvas", "lumen-transfers", "switching-effects"] {
+        assert_eq!(diff(id), "1 change", "{id}");
+    }
     screenshot(&shell, "backup-review");
     click(&shell, "backup-confirm");
     assert!(named(&shell, "backup-pending").is_some());
@@ -128,6 +162,13 @@ fn portable_preferences() {
     assert_eq!(config::load::<Value>("mouse")["speed"], -20);
     assert_eq!(menu()["pins"], json!(["fixture-private"]));
     assert_eq!(config::load::<Value>("terminal")["height"], 51);
+    assert_eq!(config::load::<Value>("canvas")["zoom"], 80);
+    assert_eq!(config::load::<Value>("alt-tab")["carousel"], false);
+    assert_eq!(config::load::<Value>("alt-tab")["live_previews"], false);
+    let mut changed = local.clone();
+    changed["limit_mib"] = json!(8);
+    assert_eq!(config::load::<Value>("lumen-transfers"), changed);
+    assert_eq!(config::load::<Value>("browser-downloads")["enabled"], false);
     assert!(crate::backups::startup().is_none());
 
     // The compact view must also expose the undo action, and selecting
@@ -151,6 +192,10 @@ fn portable_preferences() {
     assert!(crate::backups::startup().unwrap().contains("restored"));
     assert_eq!(menu()["accent"], "sky");
     assert_eq!(config::load::<Value>("mouse")["speed"], 15);
+    assert_eq!(config::load::<Value>("canvas")["zoom"], 140);
+    assert_eq!(config::load::<Value>("alt-tab")["carousel"], true);
+    assert_eq!(config::load::<Value>("alt-tab")["live_previews"], false);
+    assert_eq!(config::load::<Value>("lumen-transfers"), local);
     shell.show_setting("backups");
     pump(130);
     click(&shell, "backup-restore");
@@ -158,6 +203,66 @@ fn portable_preferences() {
     assert!(shell.picker_actions().is_some());
     super::settings::visit(&shell, "start");
     assert!(shell.picker_actions().is_none());
+    assert!(crate::backups::startup().is_none());
+    shell.close();
+
+    // The comparison is read on a worker, but the display language
+    // belongs to the main thread. Check the three grouped controls at
+    // larger text, including the meaning of a zero transfer limit.
+    config::save("language", &json!({"language":"spanish"})).unwrap();
+    crate::locale::initialize();
+    config::save("settings-window", &json!({"width":700,"height":450})).unwrap();
+    shell.show_setting("accessibility");
+    pump(160);
+    click(&shell, "access-size-125");
+    click(&shell, "access-contrast");
+    shell.show_setting("backups");
+    pump(150);
+    review();
+    let canvas = choice("canvas");
+    canvas.grab_focus();
+    pump(150);
+    let frame = shell.popup.borrow().as_ref().unwrap().surface.clone();
+    assert_eq!(
+        (frame.allocated_width(), frame.allocated_height()),
+        (700, 450)
+    );
+    assert!(canvas.is_focus());
+    assert_eq!(
+        canvas.accessible().unwrap().description().as_deref(),
+        Some("Zoom, títulos de ventanas y animación")
+    );
+    let view = canvas
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap()
+        .downcast::<gtk::ScrolledWindow>()
+        .unwrap();
+    assert!(!view.hscrollbar().unwrap().is_mapped());
+    screenshot(&shell, "backup-review-compact-es");
+    let details = all_widgets(&shell)
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Expander>().ok())
+        .find(|w| w.label().as_deref() == Some("Comparar con los ajustes guardados"))
+        .unwrap();
+    details.set_expanded(true);
+    let text = tree(&details)
+        .into_iter()
+        .find_map(|w| w.downcast::<gtk::TextView>().ok())
+        .unwrap();
+    let buffer = text.buffer().unwrap();
+    let rows = buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), false)
+        .unwrap();
+    for choice in [
+        "Zoom inicial",
+        "Carrusel 3D",
+        "Clásico",
+        "Sin límite de velocidad",
+        "8 MiB/s",
+    ] {
+        assert!(rows.contains(choice), "{choice} missing in {rows}");
+    }
+    assert!(!rows.contains("fixture-private"));
     assert!(crate::backups::startup().is_none());
     shell.close();
 }
