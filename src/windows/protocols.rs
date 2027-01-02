@@ -41,3 +41,10 @@ wayland_scanner::generate_client_code!(
 wayland_scanner::generate_client_code!(
     "src/windows/protocols/cosmic-0.2.0/cosmic-toplevel-management-unstable-v1.xml"
 );
+
+mod project_interfaces {
+    use wayland_protocols::ext::foreign_toplevel_list::v1::client::__interfaces::*;
+    wayland_scanner::generate_interfaces!("compositor/src/aster-project-windows-v1.xml");
+}
+use project_interfaces::*;
+wayland_scanner::generate_client_code!("compositor/src/aster-project-windows-v1.xml");
