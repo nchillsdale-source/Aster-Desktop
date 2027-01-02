@@ -62,6 +62,13 @@ pub struct Attachment {
     pub source: Source,
 }
 
+/// A report chooses a destination and role for one draft only. Keep this
+/// marker separate from its editable text, including during replacements.
+pub(super) struct ReportDefaults {
+    client: Option<Client>,
+    role: Role,
+}
+
 #[derive(Default)]
 pub struct Draft {
     pub role: Role,
@@ -74,9 +81,58 @@ pub struct Draft {
     pub model: String,
     pub prompt: String,
     pub context: Vec<Attachment>,
+    pub(super) report_defaults: Option<ReportDefaults>,
 }
 
 impl Draft {
+    pub(super) fn occupied(&self) -> bool {
+        !self.prompt.is_empty() || !self.context.is_empty() || self.report_pending()
+    }
+
+    pub(super) fn report_pending(&self) -> bool {
+        self.report_defaults.is_some()
+    }
+
+    pub(super) fn begin_report(&mut self, text: &str) -> bool {
+        if self.occupied() || self.proposal.is_some() {
+            return false;
+        }
+        self.report_defaults = Some(ReportDefaults {
+            client: self.client,
+            role: self.role,
+        });
+        self.client = Some(Client::Codex);
+        self.role = Role::Debugger;
+        self.prompt = text.into();
+        true
+    }
+
+    /// Explicit choices remain in effect when this draft is retired.
+    pub(super) fn select_client(&mut self, client: Option<Client>) {
+        self.client = client;
+        if let Some(defaults) = &mut self.report_defaults {
+            defaults.client = client;
+        }
+    }
+
+    pub(super) fn select_role(&mut self, role: Role) {
+        self.role = role;
+        if let Some(defaults) = &mut self.report_defaults {
+            defaults.role = role;
+        }
+    }
+
+    pub(super) fn retire_report(&mut self) -> bool {
+        let Some(defaults) = self.report_defaults.take() else {
+            return false;
+        };
+        self.client = defaults.client;
+        self.role = defaults.role;
+        self.prompt.clear();
+        self.context.clear();
+        true
+    }
+
     /// Don't turn a shortcut press into a request about an empty template.
     /// Replacing the entire template with a question is also a valid edit.
     pub(super) fn has_task(&self) -> bool {
@@ -122,6 +178,12 @@ impl Draft {
         }
         if task.len() > 8192 {
             return Err(crate::locale::tr("Shorten the task to 8 KiB or less.").into());
+        }
+        if !crate::support::reviewable(task) {
+            return Err(crate::locale::tr(
+                "This text contains hidden control characters. Paste plain text instead.",
+            )
+            .into());
         }
         if self.client.is_some() && !self.context.is_empty() {
             return Err("Remove all attachments before sending text to a client.".into());
@@ -202,6 +264,16 @@ pub struct Job {
 }
 
 impl Job {
+    /// Saved history can contain an ID near the numeric limit. Keep IDs
+    /// unique across completed and pending rows even after wraparound.
+    /// Zero and MAX are reserved. The queue and history have fixed bounds.
+    pub(super) fn available_id(mut candidate: u64, rows: &VecDeque<Self>) -> u64 {
+        while matches!(candidate, 0 | u64::MAX) || rows.iter().any(|j| j.id == candidate) {
+            candidate = candidate.wrapping_add(1);
+        }
+        candidate
+    }
+
     pub fn new(id: u64, draft: &Draft) -> Self {
         let now = glib::DateTime::now_local()
             .and_then(|d| d.format("%b %-d, %H:%M"))
@@ -288,6 +360,85 @@ mod tests {
     }
 
     #[test]
+    fn report_is_one_task_even_after_editing_and_submitting() {
+        let mut d = Draft {
+            model: "local".into(),
+            ..Draft::default()
+        };
+        assert!(d.begin_report("initial evidence"));
+        d.prompt.clear();
+        assert!(d.occupied());
+        assert!(!d.begin_report("second report"));
+        d.prompt.push_str("edited evidence");
+        let job = Job::new(4, &d);
+        assert!(d.retire_report());
+        assert!(!d.occupied());
+        assert_eq!((d.client, d.role), (None, Role::Planner));
+        assert_eq!(d.model, "local");
+        assert_eq!(job.prompt, "edited evidence");
+        assert_eq!(
+            (job.client, job.role),
+            (Some(Client::Codex), Role::Debugger)
+        );
+    }
+
+    #[test]
+    fn report_retirement_honors_explicit_choices_independently() {
+        let mut d = Draft {
+            client: Some(Client::Claude),
+            role: Role::Reviewer,
+            ..Draft::default()
+        };
+        assert!(d.begin_report("one"));
+        assert!(d.retire_report());
+        assert_eq!((d.client, d.role), (Some(Client::Claude), Role::Reviewer));
+        assert!(d.begin_report("two"));
+        d.select_role(Role::Planner);
+        assert!(d.retire_report());
+        assert_eq!((d.client, d.role), (Some(Client::Claude), Role::Planner));
+        assert!(d.begin_report("three"));
+        d.select_client(None);
+        d.attach(Attachment {
+            name: "file".into(),
+            text: "private".into(),
+            source: Source::File,
+        })
+        .unwrap();
+        assert!(d.retire_report());
+        assert_eq!((d.client, d.role), (None, Role::Planner));
+        assert!(!d.occupied());
+    }
+
+    #[test]
+    fn report_operations_never_replace_or_clear_unrelated_drafts() {
+        let mut d = draft();
+        assert!(!d.begin_report("report"));
+        assert!(!d.retire_report());
+        assert_eq!(d.prompt, "Review this");
+        d.prompt.clear();
+        d.attach(Attachment {
+            name: "file".into(),
+            text: "ordinary".into(),
+            source: Source::File,
+        })
+        .unwrap();
+        assert!(!d.begin_report("report"));
+        assert!(!d.retire_report());
+        assert_eq!(d.context[0].text, "ordinary");
+        d.context.clear();
+        d.proposal = Some(super::super::actions::Kind::Edit);
+        assert!(!d.begin_report("report"));
+        assert!(!d.retire_report());
+        assert!(d.proposal.is_some());
+        d.proposal = None;
+        assert!(d.begin_report("report"));
+        assert!(d.retire_report());
+        d.prompt.push_str("next task");
+        assert!(!d.retire_report());
+        assert_eq!(d.prompt, "next task");
+    }
+
+    #[test]
     fn approved_text_is_a_snapshot_and_attachments_do_not_enter_history() {
         let mut d = draft();
         let add = |data: &str| Attachment {
@@ -304,6 +455,20 @@ mod tests {
         assert!(!request.contains("first version") && !request.contains("third version"));
         let serialized = serde_json::to_string(&Job::new(1, &d)).unwrap();
         assert!(!serialized.contains("module.rs") && !serialized.contains("version"));
+    }
+
+    #[test]
+    fn reviewed_tasks_keep_plain_text_and_refuse_hidden_directions() {
+        let mut d = draft();
+        for client in [None, Some(Client::Codex)] {
+            d.client = client;
+            for task in ["one\rtwo", "abc\u{202e}def", "a\u{200b}b"] {
+                d.prompt = task.into();
+                assert!(d.review().is_err(), "{task:?}");
+            }
+            d.prompt = "عائلة 👩\u{200d}💻\r\n\té".into();
+            assert!(d.review().unwrap().contains(&d.prompt));
+        }
     }
 
     #[test]
@@ -355,6 +520,22 @@ mod tests {
         let text = serde_json::to_string(&Job::new(1, &draft())).unwrap();
         assert!(!text.contains("\"client\""));
         assert!(serde_json::from_str::<Job>(&text).unwrap().client.is_none());
+    }
+
+    #[test]
+    fn restored_ids_cannot_alias_a_queued_job_after_wraparound() {
+        let mut rows = VecDeque::new();
+        for id in [u64::MAX - 1, 1, 2] {
+            let mut job = Job::new(id, &draft());
+            job.status = Status::Completed;
+            assert!(job.restorable());
+            rows.push_back(job);
+        }
+        let id = Job::available_id(u64::MAX, &rows);
+        assert_eq!(id, 3);
+        rows.push_front(Job::new(id, &draft()));
+        assert_eq!(Job::available_id(0, &rows), 4);
+        assert_eq!(Job::available_id(8, &rows), 8);
     }
 
     #[test]
