@@ -193,6 +193,11 @@ login_checks() {
     # or chosen a different agent. These checks are always advisory.
     group note trusted_program 'Optional Wi-Fi password helper (network-manager-applet)' /usr/bin/nm-applet
     group note trusted_program 'Optional Bluetooth pairing helper (blueman)' /usr/bin/blueman-applet
+    # The verifier pins the primary fingerprint and checks signatures.
+    # Here we check only the availability and ownership of optional inputs.
+    group note trusted_file 'Aster beta public key file' "$app/assets/aster-prerelease.asc"
+    group note trusted_program 'Local package checks' /usr/bin/{rpm,rpmkeys,od,tr,dd}
+    group note trusted_program 'Optional Lumen browser connector' "$app/scripts/lumen-browser-host"
     group note trusted_file 'Aster application and portal registrations' \
         "$units/aster-authentication.service" /usr/share/xdg-desktop-portal/aster-portals.conf \
         /usr/share/applications/{io.asterdesktop.Shell.desktop,io.asterdesktop.Lumen.desktop,aster-mimeapps.list}
@@ -369,6 +374,22 @@ doctor() {
         graphics_checks
         sandbox_checks
         group note executable 'Lumen PDF, video and audio helpers' /usr/bin/{pdftoppm,ffprobe,ffmpeg,paplay}
+        group note executable 'Aster Studio clip editor' /usr/bin/{bwrap,ffmpeg,ffprobe}
+        group note executable 'Aster Studio recording audio' /usr/bin/{pw-record,wpctl}
+        group note executable 'Aster Studio offline text reader' /usr/bin/{bwrap,python3}
+        if library libtesseract.so.5.5 || library libtesseract.so.5; then
+            ok 'Aster Studio Tesseract 5 library'
+        else
+            note 'Offline text recognition uses tesseract-libs'
+        fi
+        local language
+        for language in eng spa; do
+            if [[ -r $host/usr/share/tesseract/tessdata/$language.traineddata ]]; then
+                ok "Offline text recognition data ($language)"
+            else
+                note "Optional offline text recognition data missing (tesseract-langpack-$language)"
+            fi
+        done
         group note executable 'Project checks (wc, jq, rustfmt and Python)' /usr/bin/{wc,jq,rustfmt,python3}
         library libseccomp.so.2 || note 'Python tests require libseccomp.so.2'
         group note executable 'Local Ollama HTTP helper' /usr/bin/curl
