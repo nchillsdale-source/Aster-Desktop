@@ -334,9 +334,28 @@ fn wallpaper_display_profiles_preserve_old_workspaces() {
     let restored: Document = serde_json::from_value(json).unwrap();
     assert!(restored.shared == profiles.shared);
     assert!(restored.displays == profiles.displays);
-    for bad in ["", "HDMI\n1", &"a".repeat(129)] {
+    for bad in [
+        "",
+        "HDMI\n1",
+        " DP-1",
+        "DP-\u{202e}1",
+        "DP-\u{200b}1",
+        &"a".repeat(129),
+    ] {
         assert!(!outputs::valid(bad));
     }
+}
+
+#[test]
+fn imported_wallpaper_labels_are_bounded_and_single_line() {
+    let prefs = Preferences {
+        imported: format!("壁紙\n\u{202e}{}.svg", "a".repeat(200)),
+        ..Default::default()
+    }
+    .normalized();
+    assert!(prefs.imported.starts_with("壁紙��"));
+    assert_eq!(prefs.imported.chars().count(), 150);
+    assert_eq!(prefs.clone().normalized().imported, prefs.imported);
 }
 
 fn isolate(spanish: bool) -> tempfile::TempDir {
@@ -448,7 +467,11 @@ fn wallpaper_displays_switch_independently() {
     wait("two dynamic renders", || {
         !board.wallpaper_pending(&extra) && !board.wallpaper_pending(&board.canvas)
     });
-    assert!(control::<gtk::Button>(&settings, "Daybreak").is_focus());
+    // The render workers and GTK's idle callback for the replacement
+    // tile complete independently. Wait for both, including on a busy seat.
+    wait("focus on the selected Daybreak tile", || {
+        control::<gtk::Button>(&settings, "Daybreak").is_focus()
+    });
     let shared_view = board.canvas.child().unwrap();
     assert_eq!(shared_view.widget_name(), "daylight-wallpaper");
     combo(&settings, "wallpaper-lighting").set_active(Some(3));
