@@ -41,7 +41,11 @@ fn legacy_output(job: &Job) -> Result<Node> {
     let (level, muted) = levels(&volume, &mute).ok_or(FAILED)?;
     Ok(Node {
         kind: Kind::Output,
-        target: Target::Pulse(index),
+        target: Target::Pulse {
+            id: index,
+            serial: None,
+            port: None,
+        },
         name: name.into(),
         label: String::new(),
         level,
@@ -104,7 +108,7 @@ pub(crate) fn request(
     let job = Job::new(cancel, session);
     let node = if let Some(previous) = previous {
         let tool = match previous.target {
-            Target::Pulse(_) => Tool::Pulse,
+            Target::Pulse { .. } => Tool::Pulse,
             Target::Wire { .. } => Tool::Wire,
         };
         let current = selected(&job, tool)?;
