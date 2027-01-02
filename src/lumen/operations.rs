@@ -80,7 +80,7 @@ pub(super) fn in_bin(path: &Path, files: &Path) -> bool {
 /// an entry. Match that address as well as KIO's configured Trash address.
 /// Only workers may construct this snapshot. Resolve the XDG directory
 /// once per request, never a selected file or the target of a deleted link.
-pub(super) struct TrashPaths {
+pub(crate) struct TrashPaths {
     pub configured: PathBuf,
     pub physical: PathBuf,
 }
