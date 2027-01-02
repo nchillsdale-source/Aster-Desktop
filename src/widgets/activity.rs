@@ -42,16 +42,22 @@ impl Agents {
     }
 
     pub(super) fn project(&self, name: &str) {
-        self.project.replace(name.to_owned());
+        self.project.replace(crate::text::clean(name));
         self.refresh();
     }
 
-    pub(super) fn detach(&self) {
+    fn clear_labels(&self) {
         for target in [&self.running, &self.waiting, &self.name] {
             if let Some(label) = target.upgrade() {
                 label.set_text("");
                 label.set_tooltip_text(None);
             }
+        }
+    }
+
+    pub(super) fn detach(&self) {
+        self.clear_labels();
+        for target in [&self.running, &self.waiting, &self.name] {
             target.set(None);
         }
         if let Some(button) = self.button.upgrade() {
@@ -61,6 +67,9 @@ impl Agents {
     }
 
     fn refresh(&self) {
+        let Some(button) = self.button.upgrade().filter(|b| b.is_mapped()) else {
+            return;
+        };
         let (running, queued) = self.counts.get();
         if let Some(label) = self.running.upgrade() {
             label.set_text(&running.to_string());
@@ -74,9 +83,7 @@ impl Agents {
             label.set_text(name);
             label.set_tooltip_text(Some(name));
         }
-        if let Some(button) = self.button.upgrade() {
-            button.set_sensitive(self.open.borrow().is_some());
-        }
+        button.set_sensitive(self.open.borrow().is_some());
     }
 }
 
@@ -112,8 +119,18 @@ impl Workspace {
         let button = ui::button("Agent Center", "widget-link");
         button.set_widget_name("agent-queue-open");
         button.set_tooltip_text(Some("Open Agent Center for this workspace"));
+        button.connect_map(glib::clone!(@weak self as board => move |button| {
+            if board.agents.button.upgrade().as_ref() == Some(button) {
+                board.agents.refresh();
+            }
+        }));
+        button.connect_unmap(glib::clone!(@weak self as board => move |button| {
+            if board.agents.button.upgrade().as_ref() == Some(button) {
+                board.agents.clear_labels();
+            }
+        }));
         button.connect_clicked(glib::clone!(@weak self as board => move |button| {
-            if button.is_mapped() && board.agents.button.upgrade().as_ref() == Some(button) {
+            if button.is_mapped() && button.is_sensitive() && board.agents.button.upgrade().as_ref() == Some(button) {
                 let open = board.agents.open.borrow().clone();
                 if let Some(open) = open { open(); }
             }
