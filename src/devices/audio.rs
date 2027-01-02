@@ -11,8 +11,12 @@ use std::{
     io::{ErrorKind, Read},
     os::{
         fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
-        unix::fs::FileTypeExt,
+        unix::{
+            fs::{FileTypeExt, MetadataExt},
+            process::CommandExt,
+        },
     },
+    path::Path,
     process::{Child, Command as Process, Stdio},
     time::{Duration, Instant},
 };
@@ -46,11 +50,21 @@ struct Node {
     selected: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Target {
-    Pulse(u32),
+    // Some Pulse servers report a stable name and index even when the
+    // physical jack changes. Include every available generation marker
+    // when checking a pending action such as a microphone unmute.
+    Pulse {
+        id: u32,
+        serial: Option<u64>,
+        port: Option<String>,
+    },
     // PipeWire reuses numeric IDs. The serial changes on recreation.
-    Wire { id: u32, serial: u64 },
+    Wire {
+        id: u32,
+        serial: u64,
+    },
 }
 
 #[derive(Clone)]
@@ -145,22 +159,49 @@ fn run(job: &Job, tool: Tool, args: &[&str]) -> Result<String> {
             .unwrap()
             .audio(tool == Tool::Pulse, args);
     }
-    if std::env::var_os("ASTER_TEST_MODE").is_some() {
+    let child = command(tool)?.args(args).spawn().map_err(|_| MISSING)?;
+    collect(job, Running(child))
+}
+
+// audio_runtime has already checked the private runtime directory. The
+// Pulse endpoint has one extra component which must not redirect outside it.
+fn local_socket(root: &Path, tool: Tool) -> bool {
+    // SAFETY: geteuid has no arguments and only returns our effective UID.
+    let uid = unsafe { libc::geteuid() };
+    let socket = match tool {
+        Tool::Pulse => {
+            let dir = root.join("pulse");
+            if !dir
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o022 == 0)
+            {
+                return false;
+            }
+            dir.join("native")
+        }
+        Tool::Wire => root.join("pipewire-0"),
+    };
+    socket
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_socket() && m.uid() == uid)
+}
+
+// The optional subscription and all one-shot audio requests use exactly
+// the same private local socket, clean environment and absolute executable.
+fn command(tool: Tool) -> Result<Process> {
+    if cfg!(test) || std::env::var_os("ASTER_TEST_MODE").is_some() {
         return Err(MISSING);
     }
     let root = crate::tray::system::audio_runtime().ok_or(MISSING)?;
-    let (binary, socket) = match tool {
-        Tool::Pulse => ("/usr/bin/pactl", "pulse/native"),
-        Tool::Wire => ("/usr/bin/wpctl", "pipewire-0"),
+    let binary = match tool {
+        Tool::Pulse => "/usr/bin/pactl",
+        Tool::Wire => "/usr/bin/wpctl",
     };
-    if !root
-        .join(socket)
-        .symlink_metadata()
-        .is_ok_and(|s| s.file_type().is_socket())
-    {
+    if !local_socket(&root, tool) {
         return Err(MISSING);
     }
-    let child = Process::new(binary)
+    let mut child = Process::new(binary);
+    child
         .current_dir("/")
         .env_clear()
         .env("LC_ALL", "C.UTF-8")
@@ -172,13 +213,23 @@ fn run(job: &Job, tool: Tool, args: &[&str]) -> Result<String> {
             "PULSE_SERVER",
             format!("unix:{}", root.join("pulse/native").display()),
         )
-        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|_| MISSING)?;
-    collect(job, Running(child))
+        .stdout(Stdio::piped());
+    let owner = std::process::id();
+    // SAFETY: only Linux process calls before exec, with no allocations or
+    // locks. An unexpected shell exit must not leave even a pending helper.
+    unsafe {
+        child.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0
+                || libc::getppid() as u32 != owner
+            {
+                return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
+            }
+            Ok(())
+        });
+    }
+    Ok(child)
 }
 
 fn levels(info: &Value) -> Option<Vec<u16>> {
@@ -219,10 +270,27 @@ fn pulse_node(kind: Kind, default: &str, info: &Value) -> Option<Node> {
     let sum = channels.iter().copied().map(u32::from).sum::<u32>();
     let level = (sum / channels.len() as u32) as u16;
     let index = u32::try_from(info["index"].as_u64()?).ok()?;
+    if index == u32::MAX {
+        return None;
+    }
+    let serial = match &info["properties"]["object.serial"] {
+        Value::Null => None,
+        Value::String(value) => Some(value.parse().ok()?),
+        value => Some(value.as_u64()?),
+    };
+    let port = match &info["active_port"] {
+        Value::Null => None,
+        Value::String(name) if name.len() <= 512 => Some(name.clone()),
+        _ => return None,
+    };
     let label = clean(info["description"].as_str().unwrap_or(""));
     Some(Node {
         kind,
-        target: Target::Pulse(index),
+        target: Target::Pulse {
+            id: index,
+            serial,
+            port,
+        },
         name: name.into(),
         selected: name == default,
         label: if label.is_empty() {
@@ -244,6 +312,17 @@ fn pulse(job: &Job, kind: Kind) -> Result<Vec<Node>> {
     let data: Value = serde_json::from_str(&text).map_err(|_| FAILED)?;
     let list = data.as_array().ok_or(FAILED)?;
     let default = run(job, Tool::Pulse, &[read])?;
+    let mut ids = std::collections::HashSet::new();
+    let mut names = std::collections::HashSet::new();
+    if list.iter().any(|info| {
+        info["index"].as_u64().is_some_and(|id| !ids.insert(id))
+            || info["name"]
+                .as_str()
+                .is_some_and(|name| !names.insert(name))
+    }) {
+        // A numeric command must resolve to one endpoint exclusively.
+        return Err(UNVERIFIED);
+    }
     let mut nodes = list
         .iter()
         .take(64)
@@ -374,7 +453,7 @@ fn endpoints(job: &Job, kind: Kind) -> Card {
                 Kind::Mic => "Default Input",
                 Kind::Output => "Default Output",
             }),
-            Target::Pulse(_) => &node.label,
+            Target::Pulse { .. } => &node.label,
         };
         let mut row =
             Row::new(label, format!("{status} · {}%{muted}", node.level)).active(node.selected);
@@ -416,7 +495,7 @@ pub(super) fn apply(job: &Job, Command(node, change): Command) -> Result<&'stati
     // Recheck identity, current default, volume and mute. Never pass a
     // dynamic default alias to a write, even on the WirePlumber fallback.
     let unchanged = match node.target {
-        Target::Pulse(_) => pulse(job, node.kind)?.contains(&node),
+        Target::Pulse { .. } => pulse(job, node.kind)?.contains(&node),
         Target::Wire { .. } => wire(job, node.kind)? == node,
     };
     if !unchanged {
@@ -428,7 +507,7 @@ pub(super) fn apply(job: &Job, Command(node, change): Command) -> Result<&'stati
 
 fn write(job: &Job, node: &Node, change: Change) -> Result<()> {
     let (tool, target, select, set, mute) = match node.target {
-        Target::Pulse(id) => {
+        Target::Pulse { id, .. } => {
             let verbs = match node.kind {
                 Kind::Output => ("set-default-sink", "set-sink-volume", "set-sink-mute"),
                 Kind::Mic => ("set-default-source", "set-source-volume", "set-source-mute"),
@@ -456,6 +535,67 @@ fn write(job: &Job, node: &Node, change: Change) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_helpers_require_owned_sockets_in_the_checked_runtime() {
+        use std::{
+            fs,
+            os::unix::{
+                fs::{symlink, PermissionsExt},
+                net::UnixListener,
+            },
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let pulse = root.join("pulse");
+        fs::create_dir(&pulse).unwrap();
+        fs::set_permissions(&pulse, fs::Permissions::from_mode(0o700)).unwrap();
+        let _pulse = UnixListener::bind(pulse.join("native")).unwrap();
+        let _wire = UnixListener::bind(root.join("pipewire-0")).unwrap();
+        assert!(local_socket(root, Tool::Pulse) && local_socket(root, Tool::Wire));
+        fs::set_permissions(&pulse, fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(!local_socket(root, Tool::Pulse));
+        fs::set_permissions(&pulse, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::rename(&pulse, root.join("other")).unwrap();
+        symlink("other", &pulse).unwrap();
+        assert!(!local_socket(root, Tool::Pulse));
+        fs::remove_file(root.join("pipewire-0")).unwrap();
+        symlink("other/native", root.join("pipewire-0")).unwrap();
+        assert!(!local_socket(root, Tool::Wire));
+    }
+
+    #[test]
+    fn unmute_requires_the_reviewed_microphone_port_and_serial() {
+        let job = Job::new(gio::Cancellable::new(), Default::default());
+        let mic = serde_json::json!({
+            "index": 12, "name":"mic", "mute": true, "active_port":"headset",
+            "properties": {"object.serial":"520"},
+            "volume":{"mono":{"value_percent":"35%"}}
+        });
+        let action = Command(
+            pulse_node(Kind::Mic, "mic", &mic).unwrap(),
+            Change::Mute(false),
+        );
+        for (key, value) in [
+            ("/active_port", "built-in"),
+            ("/properties/object.serial", "521"),
+            ("/properties/object.serial", "unknown"),
+        ] {
+            let mut new = mic.clone();
+            *new.pointer_mut(key).unwrap() = value.into();
+            job.session.fixture.lock().unwrap().sources = Some(vec![new]);
+            assert_eq!(apply(&job, action.clone()), Err(STALE));
+        }
+        job.session.fixture.lock().unwrap().sources = Some(vec![mic.clone(), mic.clone()]);
+        assert_eq!(apply(&job, action.clone()), Err(UNVERIFIED));
+        assert!(job.session.fixture.lock().unwrap().writes.is_empty());
+        job.session.fixture.lock().unwrap().sources = Some(vec![mic]);
+        assert!(apply(&job, action).is_ok());
+        assert_eq!(
+            job.session.fixture.lock().unwrap().writes,
+            ["set-source-mute"]
+        );
+    }
 
     #[test]
     fn stalled_helpers_stop_on_cancellation_or_job_deadline() {
