@@ -1,6 +1,7 @@
 //! Exercise the real compositor, including xdg_toplevel destruction. A
 //! window's reported origin is invisible to a regular Wayland client, so
 //! read the same authenticated inventory as the Window Management page.
+mod projects;
 use super::*;
 use crate::shell::settings::windows::test_peer::*;
 use std::{fs, os::unix::fs::MetadataExt};
