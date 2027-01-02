@@ -164,6 +164,7 @@ pub(super) fn panel() -> gtk::Box {
     width.set_widget_name("lumen-sidebar-width");
     width.set_numeric(true);
     width.set_width_chars(5);
+    width.set_alignment(0.5);
     width.set_height_request(44);
     ui::accessible_name(&width, tr("Places Sidebar Width in Pixels"));
     if let Some(info) = width.accessible() {
