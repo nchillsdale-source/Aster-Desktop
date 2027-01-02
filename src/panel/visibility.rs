@@ -102,6 +102,9 @@ impl Panel {
             let active = window.is_active() && window.gets_focus_visible()
                 && focus.is_some_and(|widget| widget.is_ancestor(&panel.root));
             if panel.navigating.replace(active) != active {
+                if active {
+                    panel.wave.stop();
+                }
                 // GTK 3's :focus also matches the button restored after a
                 // mouse-opened popup closes. Only show a persistent ring
                 // while the keyboard is actually navigating this panel.
@@ -235,14 +238,14 @@ impl Panel {
             0
         };
         if delay == 0 {
-            self.revealer.set_reveal_child(show);
+            self.reveal(&self.revealer, show);
             return;
         }
         let timer = glib::timeout_add_local_once(
             Duration::from_millis(delay as u64),
             glib::clone!(@weak self as panel => move || {
                 panel.pending.take();
-                panel.revealer.set_reveal_child(show);
+                panel.reveal(&panel.revealer, show);
             }),
         );
         self.pending.replace(Some((show, timer)));
