@@ -37,8 +37,12 @@ pub(crate) struct Calendar {
 }
 
 fn load() -> io::Result<Agenda> {
+    load_at(&config::directory().join("calendar.json"))
+}
+
+fn load_at(path: &std::path::Path) -> io::Result<Agenda> {
     const LIMIT: u64 = 20 * 1024 * 1024;
-    let data: Agenda = config::read_limited(&config::directory().join("calendar.json"), LIMIT)?;
+    let data: Agenda = config::read_private_limited(path, LIMIT)?;
     data.check().map_err(io::Error::other)?;
     Ok(data)
 }
