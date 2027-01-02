@@ -189,3 +189,160 @@ fn combined_change_and_rollback_use_one_extension_and_preserve_untouched_outputs
     drop(wire);
     peer.join().unwrap();
 }
+
+impl Peer {
+    fn emit_picture(&mut self, head: u32, p: Picture) {
+        use crate::displays::tests::picture::ALL;
+        let mut bytes = p.encode();
+        let mut payload = vec![ALL, 900, bytes.len() as u32];
+        bytes.resize(bytes.len().next_multiple_of(4), 0);
+        payload.extend(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_ne_bytes),
+        );
+        self.send(head, picture_head::EVT_STATE_OPCODE, &payload);
+    }
+
+    /// This transcript deliberately interleaves a picture-only commit
+    /// with an unrelated second head. An extra request on that head,
+    /// missing rollback payload or separate Apply fails immediately.
+    fn simulate_pictures(mut self, icc: Picture, hdr: Picture) {
+        use crate::displays::protocols::aster_output_manager_v1 as aster;
+        let registry = self.request(1, wl_display::REQ_GET_REGISTRY_OPCODE)[0];
+        self.global(registry, 1, Manager::interface().name, 4);
+        self.global(registry, 2, Cosmic::interface().name, 3);
+        self.global(registry, 3, Aster::interface().name, 2);
+        self.sync();
+        let [manager, cosmic, aster] = std::array::from_fn(|_| {
+            *self
+                .request(registry, wl_registry::REQ_BIND_OPCODE)
+                .last()
+                .unwrap()
+        });
+        let heads = [0xff00_0000, 0xff00_0002];
+        for (head, x) in heads.into_iter().zip([0, 1920]) {
+            self.send(manager, manager::EVT_HEAD_OPCODE, &[head]);
+            self.send(head, head::EVT_MODE_OPCODE, &[head + 1]);
+            self.send(head + 1, mode::EVT_SIZE_OPCODE, &[1920, 1080]);
+            self.send(head + 1, mode::EVT_REFRESH_OPCODE, &[60_000]);
+            self.send(head, head::EVT_CURRENT_MODE_OPCODE, &[head + 1]);
+            self.send(head, head::EVT_ENABLED_OPCODE, &[1]);
+            self.send(head, head::EVT_POSITION_OPCODE, &[x, 0]);
+        }
+        self.send(manager, manager::EVT_DONE_OPCODE, &[20]);
+        self.sync();
+        let native = Picture::default();
+        let extensions = heads.map(|head| {
+            let args = self.request(cosmic, cosmic::REQ_GET_HEAD_OPCODE);
+            assert_eq!(args[1], head);
+            self.send(args[0], ext::EVT_SCALE_1000_OPCODE, &[1000]);
+            let args = self.request(aster, aster::REQ_GET_HEAD_OPCODE);
+            assert_eq!(args[1], head);
+            self.emit_picture(args[0], if head == heads[0] { native } else { icc });
+            args[0]
+        });
+        self.send(manager, manager::EVT_DONE_OPCODE, &[21]);
+        self.sync();
+        let system = |p: Picture| Picture {
+            x11_system: true,
+            ..p
+        };
+        for (serial, expected) in [
+            (21, [None, Some(hdr)]),
+            (22, [None, Some(icc)]),
+            (23, [Some(system(native)), Some(system(icc))]),
+        ] {
+            let config = self.request(manager, manager::REQ_CREATE_CONFIGURATION_OPCODE);
+            assert_eq!(config[1], serial);
+            for (head, p) in heads.into_iter().zip(expected) {
+                let enable = self.request(config[0], reply::REQ_ENABLE_HEAD_OPCODE);
+                assert_eq!(enable[1], head);
+                if let Some(p) = p {
+                    let data = self.request(aster, aster::REQ_SET_PICTURE_OPCODE);
+                    assert_eq!(data[0], enable[0]);
+                    let bytes = data[2..]
+                        .iter()
+                        .flat_map(|word| word.to_ne_bytes())
+                        .collect::<Vec<_>>();
+                    assert_eq!(data[1] as usize, p.encode().len());
+                    assert_eq!(Picture::decode(&bytes[..data[1] as usize]), Some(p));
+                }
+            }
+            // Only a new trial needs a preview request. Serial 22 restores
+            // the original profile and must not start a second preview.
+            if serial != 22 {
+                assert_eq!(self.request(aster, aster::REQ_PREVIEW_OPCODE), [config[0]]);
+            }
+            self.request(config[0], reply::REQ_APPLY_OPCODE);
+            for (head, p) in extensions.into_iter().zip(expected) {
+                if let Some(p) = p {
+                    self.emit_picture(head, p);
+                }
+            }
+            self.send(manager, manager::EVT_DONE_OPCODE, &[serial + 1]);
+            self.send(config[0], reply::EVT_SUCCEEDED_OPCODE, &[]);
+            self.request(config[0], reply::REQ_DESTROY_OPCODE);
+            if serial != 22 {
+                assert_eq!(self.request(aster, aster::REQ_KEEP_OPCODE), [serial + 1]);
+                self.send(aster, aster::EVT_KEPT_OPCODE, &[u32::from(serial == 23)]);
+            }
+        }
+        let _ = self.0.read(&mut [0; 8]);
+    }
+}
+
+#[test]
+fn picture_only_trial_restores_icc_and_only_global_x11_writes_both_heads() {
+    use crate::displays::{picture::Icc, tests::picture::profile_bytes};
+    let icc = Picture {
+        profile: 2,
+        icc: Icc::parse(&profile_bytes()),
+        ..Picture::default()
+    };
+    let hdr = Picture {
+        hdr: true,
+        hdr_calibrated: true,
+        brightness: 85,
+        paper_white: 205,
+        peak: 900,
+        ..Picture::default()
+    };
+    let (client, server) = UnixStream::pair().unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let peer = std::thread::spawn(move || Peer(server).simulate_pictures(icc, hdr));
+    let mut wire = Wire::open(client).unwrap();
+    let old = wire.snapshot().unwrap();
+    assert_eq!(old.outputs[1].current.picture, Some(icc));
+    assert_eq!(old.outputs[1].recommended_peak, 900);
+    let mut next = old.choices();
+    next[1].picture = Some(hdr);
+    old.validate(Scope::Login, &next).unwrap();
+    let trial = confirmation(&old, &next, wire.preview(old.serial, &next))
+        .unwrap()
+        .unwrap();
+    assert!(!wire.keep(trial.serial).unwrap());
+    let previous = trial.rollback(Scope::Login, &old, &trial).unwrap();
+    assert_eq!(previous, old.choices());
+    let restored = confirmation(&trial, &previous, wire.apply(trial.serial, &previous))
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.outputs, old.outputs);
+    let mut all = restored.choices();
+    all[0].picture.as_mut().unwrap().x11_system = true;
+    assert!(wire.apply(restored.serial, &all).is_err());
+    Layout::set_x11_policy(&mut all, true);
+    let shared = confirmation(&restored, &all, wire.preview(restored.serial, &all))
+        .unwrap()
+        .unwrap();
+    assert_eq!(shared.x11_policy(), Some(true));
+    assert!(wire.keep(shared.serial).unwrap());
+    wire.queue.flush().unwrap();
+    drop(wire);
+    peer.join().unwrap();
+}
