@@ -2,6 +2,7 @@
 //! There is no process, frame, GPU or audio polling at shell startup.
 mod audio;
 mod diagnostics;
+pub(crate) use diagnostics::evidence::{hardware_readings, performance_report};
 mod hardware;
 mod history;
 pub(crate) use history::{Readout, SensorReader};
@@ -147,7 +148,7 @@ pub(crate) fn monitor(
                 let body = match page {
                     "tasks" => tasks::panel(&shell),
                     "history" => history::panel(),
-                    "diagnostics" => diagnostics::panel(),
+                    "diagnostics" => diagnostics::panel(Some(&shell)),
                     _ => return,
                 };
                 stack.add_named(&body, page);
