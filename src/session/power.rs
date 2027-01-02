@@ -1,6 +1,7 @@
 //! Session services run on a short-lived worker. There is no password
 //! input or privileged helper in the shell. logind and the configured
 //! authentication agent retain the final decision on each operation.
+pub(crate) mod lock_hint;
 use super::{idle_minutes, standalone, IDLE_MINUTES};
 use gio::{DBusCallFlags, DBusConnection, DBusConnectionFlags};
 use glib::{variant::ObjectPath, ToVariant, Variant, VariantDict};
