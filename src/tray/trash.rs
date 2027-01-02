@@ -27,6 +27,10 @@ use std::{
 
 type Indicator = Box<dyn Fn(bool)>;
 
+// Both the tray and Lumen restore through Fedora's KIO utility. Keep the
+// executable stable even when application launchers customize PATH.
+const KTRASH: &str = "/usr/bin/ktrash6";
+
 // A large bin can take longer than the event debounce interval to scan.
 // Keep at most one worker, even across closing and reopening the popup.
 #[derive(Default)]
@@ -181,7 +185,7 @@ impl Bin {
             refresh,
             checking: RefCell::default(),
             reviewing: Cell::new(false),
-            can_restore: self.root.is_some() && glib::find_program_in_path("ktrash6").is_some(),
+            can_restore: self.root.is_some() && glib::find_program_in_path(KTRASH).is_some(),
         });
         self.view.replace(Rc::downgrade(&view));
         view.refresh
@@ -609,11 +613,7 @@ impl BinLock {
         // Pass the validated URL as one argument, keeping filenames out of
         // shell commands and diagnostic output.
         use gio::SubprocessFlags as Flags;
-        let argv = [
-            OsStr::new("ktrash6"),
-            OsStr::new("--restore"),
-            OsStr::new(url),
-        ];
+        let argv = [OsStr::new(KTRASH), OsStr::new("--restore"), OsStr::new(url)];
         let process = gio::Subprocess::newv(&argv, Flags::STDOUT_SILENCE | Flags::STDERR_SILENCE)?;
         process.wait_check_future().await
     }
