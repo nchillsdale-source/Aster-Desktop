@@ -1,0 +1,6 @@
+#!/usr/bin/bash
+# Native messaging is byte-framed. Only the host may write to stdout.
+set -euo pipefail
+unset CODEX_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY
+base=$(cd -P -- "${BASH_SOURCE[0]%/*}/.." && pwd -P)
+exec "$base/dist/aster-desktop" --lumen-browser-host "$@"
