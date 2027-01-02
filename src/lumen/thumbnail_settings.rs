@@ -35,7 +35,7 @@ pub(crate) fn watch(on_change: impl Fn(bool) + 'static) -> Option<gio::FileMonit
     observe(KEY, move || on_change(enabled()))
 }
 
-pub(super) fn observe(
+pub(crate) fn observe(
     key: &'static str,
     on_change: impl Fn() + 'static,
 ) -> Option<gio::FileMonitor> {
