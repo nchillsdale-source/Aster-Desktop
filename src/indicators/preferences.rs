@@ -27,6 +27,7 @@ impl Key {
 #[derive(Default)]
 pub(super) struct Visibility {
     disabled: Cell<bool>,
+    presenting: Cell<bool>,
     hidden: RefCell<BTreeSet<String>>,
     pub(super) editors: ui::preferences::Observers,
 }
@@ -44,7 +45,7 @@ impl Visibility {
     }
 
     pub(super) fn enabled(&self) -> bool {
-        !self.disabled.get()
+        !self.disabled.get() && !self.presenting.get()
     }
 
     pub(super) fn shown(&self, item: &Item) -> bool {
@@ -90,6 +91,11 @@ impl Visibility {
 
     fn choices(&self, strip: &Strip) -> BTreeMap<Key, (String, bool)> {
         let mut apps = BTreeMap::new();
+        // A status notifier title can itself be a document or chat name.
+        // Keep it out of open tray editors as well as the actual panel.
+        if self.presenting.get() {
+            return apps;
+        }
         for item in strip.imp().items.borrow().iter() {
             if let Some(info) = item.info.borrow().as_ref() {
                 let title = if info.id.is_some() {
@@ -108,11 +114,19 @@ impl Visibility {
     }
 }
 
-pub(crate) fn set_enabled(widget: &gtk::Widget, enabled: bool) {
+pub(crate) fn set_enabled(widget: &gtk::Widget, enabled: bool, presenting: bool) {
     if let Some(strip) = widget.downcast_ref::<Strip>() {
         let prefs = &strip.imp().preferences;
-        if prefs.enabled() != enabled {
-            prefs.disabled.set(!enabled);
+        let preference_changed = prefs.disabled.replace(!enabled) == enabled;
+        let mode_changed = prefs.presenting.replace(presenting) != presenting;
+        if mode_changed || preference_changed {
+            if presenting {
+                // Skip the closing animation of an open app menu.
+                let menu = strip.imp().popup.borrow().clone();
+                if let Some(menu) = menu {
+                    menu.window.hide();
+                }
+            }
             strip.render();
         }
     }
@@ -136,7 +150,9 @@ pub(crate) fn preferences(widget: &gtk::Widget) -> gtk::Widget {
     let update = glib::clone!(@weak strip, @weak list, @weak hint, @weak error => move || {
         let prefs = &strip.imp().preferences;
         let apps = prefs.choices(&strip);
-        let help = tr(if apps.is_empty() {
+        let help = tr(if prefs.presenting.get() {
+            "Hidden during presentation"
+        } else if apps.is_empty() {
             "Individual icons appear here when apps add them to the tray."
         } else if !prefs.enabled() {
             "Turn on application icons to show your selection in the tray."
