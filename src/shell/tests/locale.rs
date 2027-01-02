@@ -40,6 +40,16 @@ fn language_and_time() {
     .unwrap();
     shell.show_setting("language");
     pump(210);
+    // Changing language must relabel the live desktop without replacing a
+    // note's text buffer or changing the user's selection.
+    let note = all_widgets(&shell)
+        .into_iter()
+        .filter(|w| w.is_mapped() && w.style_context().has_class("note-text"))
+        .find_map(|w| w.downcast::<gtk::TextView>().ok())
+        .unwrap();
+    let buffer = note.buffer().unwrap();
+    buffer.set_text("Project notes");
+    buffer.select_range(&buffer.start_iter(), &buffer.iter_at_offset(7));
     // Hide before the translated form's idle callback, then restore it.
     button(&shell, "Español").clicked();
     shell.minimize();
@@ -55,6 +65,18 @@ fn language_and_time() {
         button(&shell, "panel-clock").tooltip_text().as_deref(),
         Some("Calendario")
     );
+    assert!(note.is_mapped());
+    assert_eq!(
+        note.accessible().unwrap().name().as_deref(),
+        Some("Nota rápida")
+    );
+    let (a, b) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&a, &b, false).unwrap(), "Project");
+    assert!(contains(&shell, "Nota rápida") && contains(&shell, "Monitor del sistema"));
+    assert!(contains(&shell, "Disco"));
+    buffer.set_text("");
+    pump(70);
+    assert!(contains(&shell, "Escribe una nota…"));
     let now = glib::DateTime::now_local().unwrap();
     assert!(contains(&shell, &crate::locale::date(&now, "%A, %B %-d")));
     assert_eq!(crate::locale::week_offset(), 1);
@@ -198,11 +220,13 @@ fn language_and_time() {
     std::fs::create_dir(&blocker).unwrap();
     click(&shell, "English");
     assert!(named(&shell, "regional-save-error").is_some());
+    assert!(contains(&shell, "Nota rápida") && contains(&shell, "Disco"));
     assert_eq!(crate::locale::tr("Calendar"), "Calendario");
     assert_eq!(std::fs::read(&path).unwrap(), saved);
     std::fs::remove_dir(&blocker).unwrap();
     click(&shell, "English");
     assert!(named(&shell, "regional-save-error").is_none());
+    assert!(contains(&shell, "Quick Note") && contains(&shell, "Disk"));
     assert_eq!(crate::locale::tr("Calendar"), "Calendar");
     assert_eq!(crate::locale::week_offset(), 1, "explicit preference");
     assert!(shell.taskbar().hours24());
