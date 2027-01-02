@@ -41,6 +41,56 @@ Aster Desktop keeps most Rust assertions beside the code they exercise. This dir
 | Packaged shell and launchers | `scripts/test-wayland release` or `scripts/test-wayland --nested release` |
 | Packaged MCP adapter without a display | `scripts/build && python3 tests/wayland/mcp.py` |
 
+## Alpha 8 workflows
+
+Build the paired shell and compositor first. For each filter below, run `scripts/test-wayland --nested FILTER` on a disposable seat. The test harness supplies its own home, private bus and sample windows.
+
+| Area | Filters |
+| --- | --- |
+| [Transfer Manager](../docs/transfers.md) | `managed_transfers`, `transfer_controls`, `transfer_panel` |
+| [Browser tab](../docs/downloads.md) | `browser_download_controls` |
+| [Aster Canvas](../docs/canvas.md) | `canvas_project_navigation`, `canvas_live_window_moves`, `canvas_settings_and_privacy`, `canvas_scaled_spanish` |
+| [Alt+Tab](../docs/carousel.md) | `carousel_settings`, `carousel_focus_and_rendering`, `carousel_cold_two_and_many`, `carousel_output_shapes`, `carousel_panel_and_dock`, `carousel_desktop_input` |
+
+Run `carousel_live_content` only on the isolated Aster capture seat used for `live_task_previews`. It creates two windows with identical titles, changes their contents and checks the selected card’s pixels in the GL framebuffer. It also exercises reverse cycling, resizing, minimization, panel hover, the preview preference, capture revocation and cleanup. Keep this test off your personal desktop.
+
+Run `node --test tests/downloads.js` for the browser extension logic. It uses Node’s built-in test runner. The regular Rust suite covers the native host, peer checks, recovery records, conflict handling and device selection.
+
+For an end-to-end browser check, use a separate test login and a fresh profile. Connect one browser using the [setup guide](../docs/downloads.md). Download a known file slowly from a local server. Check taskbar progress, pause and resume, verify the completed bytes, then try **Show in Folder**. Confirm that dismissing a result preserves the file. Cancel a second download. Verify that a private download never appears and revoking access disconnects the profile. Repeat for each browser you want to ship.
+
+On an accelerated Aster login, try forward and reverse cycling with several applications, a fullscreen window, duplicate apps, auto-hide and a second display. Check Start and the Dock while the visualization is visible. Verify that **Esc** closes it, the next **Esc** reaches the app and typing reaches the new window. Repeat on software rendering, in Safe Mode, with Reduce Motion and with the Classic preference. Each should use the compact switcher. The test-only 3D scene exercises layout and input without changing the production device check.
+
+## Alpha 7 workflows
+
+Use an isolated Wayland seat. Each command runs a matching set of tests. These checks supply a disposable home and simulated devices. They leave physical monitors and audio hardware unchanged.
+
+| Area | Command |
+| --- | --- |
+| Central Settings, keyboard routes and search | `scripts/test-wayland --nested alpha_seven_routes` |
+| Checkpoints, selective restore, window positions, storage failures and Spanish | `scripts/test-wayland --nested time_machine` |
+| Privacy, live tool covers, window titles, focus, alerts and previews | `scripts/test-wayland --nested presenting::` |
+| Playback, reconnects, profile changes, paused restore and compact layouts | `scripts/test-wayland --nested audio_profiles_` |
+| Named monitor setups, changes, trial cancellation and large text | `scripts/test-wayland --nested display_controls_profiles` |
+
+For ordinary Rust checks, run `./dev cargo test --locked --all-targets` once normally and once with `-- --test-threads=1`. The graphical tests are separate. Check the [feature limits](../docs/verification.md#alpha-7-development-checks) before testing physical hardware.
+
+In an isolated Aster login, save a monitor profile, change the scale, review the difference and try it. **Revert** should have focus. Test Escape and let the timer expire on a second attempt. Verify **Keep Changes** separately. Check that Presentation Mode covers Settings on entry, cancels an unconfirmed trial, survives a shell restart in that login and ends on sign-out. Check audio restore with a virtual output and silent playback.
+
+## Alpha 6 workflows
+
+Run the graphical checks in a disposable seat with the optional dependencies listed in the [Studio guides](../docs/README.md#aster-studio-and-troubleshooting). Use a single filter per invocation. The examples below use synthetic data and a private test home.
+
+| What to check | Command |
+| --- | --- |
+| Highlight, redaction, offline OCR, private selection and attachments | `scripts/test-wayland lumen_studio_` |
+| Recording controls, replay recovery and lock handling | `scripts/test-wayland --nested portals::capture::tests::studio_` |
+| Trim limits, sparse video and audio boundaries | `./dev cargo test --locked --bin aster-desktop clip_editor::media::` |
+| File selection, export, cancellation and compact layout | `scripts/test-wayland studio_clip_` |
+| Local report preparation, privacy and screenshot review | `scripts/test-wayland support::tests::` |
+| Settings, report shortcut, Assistant and unsent Codex drafts | `scripts/test-wayland --nested shell::tests::reports::` |
+
+The Assistant workflow uses a loopback responder in the isolated test session. The tests never need an account, a real issue submission or a running model. The software fixtures do not replace checks with physical microphones, speakers or specific graphics drivers.
+
 ## Build, packaging and recovery
 
 | File | What it checks |
@@ -98,6 +148,12 @@ Use a disposable Aster session to check the compositor and shell together. The s
 2. Open Lumen and Settings together. Apply a glass preset, change the button side, then switch windows. Check shadows, borders and blurred edges at fractional scale. High Contrast should keep the controls readable. A rejected theme file must leave the active design intact.
 3. Assign different scenes to two displays. Switch workspaces during an animation, then unplug and reconnect a display. Check that each display returns to its own scene. Try an invalid replacement for a saved SVG during a reconnect and verify that the previous image returns.
 4. Try Alt+Tab, Alt+Shift+Tab and the workspace shortcuts with each switching style. Check immediate focus, rapid reversals, Reduce Motion and Gaming Mode. A paused effect should resume with the same saved choices. Set Slide to 500 ms, choose different scenes in two workspaces and alternate Ctrl+Alt+Right and Ctrl+Alt+Left rapidly. Look for repeated strips on either display. After an even number of steps, both displays should return to the original artwork. Try Alt+Tab immediately after a switch with automatic Session Handoff enabled and check that the chosen client keeps focus.
+
+### Repeated overlay and display changes
+
+In a disposable Wayland session, run `scripts/test-wayland --nested performance`. The final line of memory samples covers eight rounds of opening and dismissing Settings and Canvas. Look for a sustained increase per pair after the first few rounds. Compare at the same output size and render mode. A software copy of one 3440 × 1440 four-byte image takes about 19 MiB. Allocator and driver caching can affect individual samples.
+
+For a full login check, use an isolated test machine with a way to restore its last display independently. Record the compositor process ID, its `Pss` and `Private_Dirty` from `/proc/PID/smaps_rollup` and the number of open DMA buffers. Disconnect and reconnect the last display repeatedly. Check that the same desktop accepts input again and the buffer count settles after each reconnect. Repeat with a locked session and confirm it stays locked until you authenticate. Also disconnect just one of two displays and check that the other stays usable.
 
 ### Disconnect a display with project windows
 
