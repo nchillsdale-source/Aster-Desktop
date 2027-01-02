@@ -104,6 +104,7 @@ impl Tile {
         let name = app
             .map(|app| app.name.clone())
             .or_else(|| lumen.then(|| "Lumen".into()))
+            .or_else(|| strip.presenting.get().then(|| tr("Application").into()))
             .or_else(|| item.desktop_id.clone())
             .or_else(|| {
                 item.windows
@@ -252,8 +253,13 @@ impl Tile {
     /// name and is active whenever any of its member windows has focus.
     pub fn refresh(&self, live: &[Window]) {
         let name = &self.target.name;
+        let private = self
+            .target
+            .strip
+            .upgrade()
+            .is_some_and(|strip| strip.presenting.get());
         let title = match self.target.windows.as_slice() {
-            [id] => live
+            [id] if !private => live
                 .iter()
                 .find(|w| w.id == *id && !w.title.is_empty())
                 .map_or(name, |w| &w.title),
@@ -276,6 +282,7 @@ impl Tile {
             .target
             .strip
             .upgrade()
+            .filter(|_| !private)
             .and_then(|tasks| tasks.project_hint(&self.target.windows))
         {
             Some(project) => format!("{hint} · {project}"),
@@ -367,6 +374,9 @@ impl Target {
         let Some(strip) = self.strip.upgrade() else {
             return;
         };
+        if strip.presenting.get() {
+            return;
+        }
         let menu = actions::popup(&strip.root, button);
         let stack = gtk::Stack::new();
         stack.set_homogeneous(false);
