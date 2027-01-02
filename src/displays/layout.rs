@@ -5,6 +5,15 @@
 use super::picture::{self, Picture};
 use serde::{Deserialize, Serialize};
 
+pub(super) const IDENTIFY: &str =
+    "Aster could not identify each display. Reconnect them and refresh.";
+
+/// The connector doubles as an exact key and a visible label. Never
+/// normalize two different hardware names into one editable target.
+pub(super) fn valid_connector(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 256 && crate::text::external_label(name, 256) == name
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Scope {
     Virtual,
@@ -116,6 +125,7 @@ pub(super) struct Output {
     /// change just because the new monitor is also called DP-1.
     pub id: u64,
     pub name: String,
+    pub make: String,
     pub model: String,
     pub modes: Vec<Mode>,
     pub preferred: Option<Mode>,
@@ -291,6 +301,14 @@ impl Layout {
         if scope == Scope::Login && self.outputs.iter().any(|o| o.name.starts_with("WINIT-")) {
             return Err("A virtual window cannot act as a login display.");
         }
+        let mut ports = std::collections::HashSet::new();
+        if self
+            .outputs
+            .iter()
+            .any(|o| !valid_connector(&o.name) || !ports.insert(&o.name))
+        {
+            return Err(IDENTIFY);
+        }
         if self.outputs.iter().any(|o| o.current.on && o.mirrored) {
             return Err(
                 "Mirroring is active. Switch to extended displays before editing this layout.",
@@ -348,10 +366,10 @@ impl Layout {
         Self::check_geometry(values)
     }
 
-    /// Shared by new drafts and partial restores. A monitor can have a
+    /// Shared by drafts, saved profiles and partial restores. A monitor can have a
     /// valid mode and position in isolation but strand its neighbour once
     /// combined with the new dimensions of another display.
-    fn check_geometry(values: &[Choice]) -> Check {
+    pub(super) fn check_geometry(values: &[Choice]) -> Check {
         let rectangles: Vec<_> = values
             .iter()
             .filter(|value| value.on)
