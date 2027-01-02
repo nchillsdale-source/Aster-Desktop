@@ -1,11 +1,12 @@
 .display-panel combobox button {
     background-color: #303442;
-    border: 1px solid rgba(236,240,254,.1);
+    border: 1px solid #828da5;
+    min-height: 30px;
     padding: 6px 10px;
 }
 .display-panel combobox button:hover { background-color: #3a4050; }
 .display-panel combobox:disabled button { color: #c7cbd5; }
-.display-panel .secondary { padding: 8px 12px; }
+.display-panel .secondary { min-height: 28px; padding: 8px 12px; }
 .display-panel button:focus, .display-confirm button:focus {
     box-shadow: inset 0 0 0 2px #ffbd96;
 }
@@ -19,6 +20,7 @@ window.display-confirm { background-color: #1d212b; border-radius: 14px; }
     border-radius: 14px;
 }
 .display-confirm-title { font-size: 19px; font-weight: 700; }
+.display-confirm-body.display-hdr { padding: 14px 16px; }
 .display-confirm button { min-height: 28px; padding: 8px 12px; border-radius: 9px; }
 .display-confirm button.secondary { background-color: #333b4c; }
 .display-confirm button.secondary:hover { background-color: #434e65; }
@@ -29,9 +31,41 @@ window.display-confirm { background-color: #1d212b; border-radius: 14px; }
     background: #404858;
 }
 .display-confirm progressbar progress { background: #ffb38b; }
-.display-panel checkbutton { min-height: 32px; }
 .display-panel checkbutton check:checked {
     color: #30201c;
     background: #ffb38b;
     border-color: #ffb38b;
+}
+
+/* Section links jump within the draft. Keep the active display name in
+ * the same row and leave commit controls outside the scrolling content. */
+.display-panel .display-link {
+    min-height: 32px;
+    padding: 6px 10px;
+    background: #302c31;
+    color: #ffc39e;
+    font-weight: 600;
+}
+.display-panel .display-link:hover { background: #453739; }
+.display-panel .display-section { font-weight: 700; font-size: 16px; }
+.display-panel .display-calibration {
+    border-left: 2px solid #8390a6;
+    padding-left: 14px;
+    margin-left: 10px;
+}
+.display-panel .primary { min-height: 26px; }
+.display-panel checkbutton { min-height: 40px; padding: 2px 5px; border-radius: 7px; }
+.display-panel checkbutton check { border-color: #8998af; margin-right: 7px; }
+.display-panel scale.pref-adjustment { padding: 14px 11px; border-radius: 7px; }
+.display-panel scale.pref-adjustment trough { background: #737f96; }
+.display-panel scale.pref-adjustment highlight { background: #ffc39e; }
+.display-panel scale.pref-adjustment slider {
+    background: #fff1e7;
+    border: 2px solid #352e35;
+    margin: -7px;
+}
+.display-panel label.display-explanation { padding: 4px 6px; border-radius: 5px; }
+.display-panel .display-explanation:focus,
+.display-panel checkbutton:focus, .display-panel scale:focus {
+    box-shadow: inset 0 0 0 2px #ffbd96;
 }
