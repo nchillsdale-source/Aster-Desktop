@@ -12,6 +12,7 @@ mod default_apps;
 mod devices;
 mod displays;
 mod effects;
+mod file_search;
 mod guidance;
 mod indicators;
 mod landscape;
@@ -291,6 +292,7 @@ fn main() -> glib::ExitCode {
     if std::env::var_os("ASTER_NESTED").is_some() {
         for name in [
             "launcher",
+            "super-a",
             "palette",
             "gaming-mode",
             "performance-overlay",
@@ -333,6 +335,7 @@ fn main() -> glib::ExitCode {
                 if let Some(shell) = owner.borrow().as_ref() {
                     match name {
                         "launcher" => shell.toggle(Page::Quick),
+                        "super-a" => shell.toggle_super_a(),
                         "palette" => shell.toggle(Page::Palette),
                         "gaming-mode" => shell.toggle_gaming_mode(),
                         "performance-overlay" => shell.toggle_performance_overlay(),
@@ -353,7 +356,7 @@ fn main() -> glib::ExitCode {
                         }
                         "session-menu" => {
                             if session::standalone() {
-                                shell.toggle(Page::Quit);
+                                shell.toggle(Page::Power);
                             }
                         }
                         "files" => shell.files(),
@@ -431,7 +434,9 @@ fn main() -> glib::ExitCode {
         crate::displays::shutdown();
         desktop.take();
     });
-    app.run_with_args(&arguments)
+    let exit = app.run_with_args(&arguments);
+    landscape::workers::shutdown();
+    exit
 }
 
 /// Called after recovery but before the shell creates profile defaults.
