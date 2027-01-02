@@ -172,10 +172,10 @@ impl Shell {
         bubble.set_halign(gtk::Align::Start);
         if bar.top() {
             bubble.set_valign(gtk::Align::Start);
-            bubble.set_margin_top(bar.height() + 7);
+            bubble.set_margin_top(bar.hint_inset() + 7);
         } else {
             bubble.set_valign(gtk::Align::End);
-            bubble.set_margin_bottom(bar.height() + 7);
+            bubble.set_margin_bottom(bar.hint_inset() + 7);
         }
         self.stage.add_overlay(&bubble);
         self.stage.set_overlay_pass_through(&bubble, true);
