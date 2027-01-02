@@ -13,6 +13,7 @@ mod git;
 mod grid;
 mod layout;
 mod model;
+mod templates;
 mod views;
 pub(crate) mod wallpaper;
 mod watch;
@@ -68,6 +69,7 @@ struct Workspace {
     drag: Cell<Option<Drag>>,
     reflow_queued: Cell<bool>,
     views: RefCell<Vec<views::View>>,
+    language: crate::ui::preferences::Observers,
     metrics: RefCell<Readings>,
     sampling: RefCell<Option<Rc<data::Sampler>>>,
     open: Rc<dyn Fn(Option<usize>)>,
@@ -158,6 +160,23 @@ impl Binding {
 }
 
 impl Board {
+    /// Cover the whole card plane, including cards created by a delayed
+    /// rebuild. Keep the wallpaper, drafts, positions and timers intact.
+    pub(crate) fn set_presenting(&self, enabled: bool) {
+        let active = self.active.borrow().clone();
+        active.drag.set(None);
+        self.layout.set_no_show_all(enabled);
+        self.layout.set_visible(!enabled);
+        if enabled {
+            // A one-time read can still be in flight after the live watch
+            // stops. Invalidate it and clear retained labels and tooltips.
+            active.git.reset();
+            active.stop_sampling();
+        } else {
+            active.refresh();
+        }
+    }
+
     /// Listen to the layout's own bin window only. A menu inside a note
     /// or a right-click on a widget title belongs to that widget.
     pub(crate) fn on_wallpaper(&self, open: impl Fn(i32, i32) + 'static) {
@@ -239,8 +258,12 @@ impl Board {
     /// A regional preference changes only presentation. Reuse the current
     /// readings so refreshing clock faces and custom date fields does not
     /// sample sensors, refresh Git metadata or interrupt an in-progress note.
-    pub(crate) fn refresh_clock(&self) {
-        self.active.borrow().refresh_clock();
+    pub(crate) fn refresh_language(&self, changed: bool) {
+        let active = self.active.borrow().clone();
+        if changed {
+            active.language.notify();
+        }
+        active.refresh_clock();
     }
 
     /// Clock faces and template fields only show minutes. Use the panel's
@@ -336,6 +359,7 @@ impl Workspace {
             drag: Cell::new(None),
             reflow_queued: Cell::new(false),
             views: RefCell::new(Vec::new()),
+            language: crate::ui::preferences::Observers::default(),
             metrics: RefCell::new(Readings::default()),
             sampling: RefCell::default(),
             open,
@@ -351,6 +375,26 @@ impl Workspace {
             self.layout.allocated_width(),
             self.layout.allocated_height(),
         )
+    }
+
+    /// Refresh only translated labels on live cards. Rebuilding a card
+    /// would discard the selection and undo history of a note in progress.
+    fn observe_title(
+        self: &Rc<Self>,
+        owner: &impl IsA<gtk::Widget>,
+        index: usize,
+        update: impl Fn(&str) + 'static,
+    ) {
+        self.language.observe(
+            owner,
+            glib::clone!(@weak self as board => move || {
+                let title = board.desktop.borrow().widgets.get(index)
+                    .map(|card| card.recipe.display_title().to_owned());
+                if let Some(title) = title {
+                    update(&title);
+                }
+            }),
+        );
     }
 
     fn rebuild(self: &Rc<Self>) {
@@ -550,7 +594,7 @@ impl Workspace {
     }
 
     fn refresh(self: &Rc<Self>) {
-        if self.wall.background_paused.get() {
+        if self.wall.background_paused.get() || self.layout.is_no_show_all() {
             return;
         }
         if self.canvas.is_mapped() {
@@ -645,7 +689,6 @@ impl Workspace {
 fn drag_handle(
     board: &Rc<Workspace>,
     index: usize,
-    title: &str,
     content: &impl IsA<gtk::Widget>,
 ) -> gtk::EventBox {
     let handle = gtk::EventBox::new();
@@ -658,14 +701,20 @@ fn drag_handle(
     );
     handle.set_can_focus(true);
     handle.set_widget_name("widget-move-handle");
-    let hint = crate::locale::tr(
-        "Drag or use the arrow keys to move · Right-click or press Enter to edit",
+    board.observe_title(
+        &handle,
+        index,
+        glib::clone!(@weak handle => move |title| {
+            let hint = crate::locale::tr(
+                "Drag or use the arrow keys to move · Right-click or press Enter to edit",
+            );
+            handle.set_tooltip_text(Some(hint));
+            if let Some(info) = handle.accessible() {
+                info.set_name(title);
+                info.set_description(hint);
+            }
+        }),
     );
-    handle.set_tooltip_text(Some(hint));
-    if let Some(info) = handle.accessible() {
-        info.set_name(title);
-        info.set_description(hint);
-    }
     handle.connect_draw(|handle, cr| {
         if handle.has_visible_focus() {
             // Draw after the child so an opaque high-contrast clock face
