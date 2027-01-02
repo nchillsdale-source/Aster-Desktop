@@ -13,6 +13,28 @@ const KEY: &str = "desktop-effects";
 // These two effects run in the shell, independent of compositor rendering.
 // Keep the compositor's strict wire format and old preference file unchanged.
 const SWITCH_KEY: &str = "switching-effects";
+// Keep the switcher choice separate. Older Aster builds strictly reject
+// unknown switching-effects fields, including during a rollback.
+const ALT_TAB_KEY: &str = "alt-tab";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Switcher {
+    /// The preferred view. The shell still has to confirm acceleration.
+    pub carousel: bool,
+    /// Local preference only. Never authorizes capture and never changes
+    /// the independent taskbar hover preference.
+    pub live_previews: bool,
+}
+
+impl Default for Switcher {
+    fn default() -> Self {
+        Self {
+            carousel: true,
+            live_previews: true,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,10 +84,19 @@ impl Switching {
 thread_local! {
     static SAVED: Cell<Effects> = Cell::new(Effects::default());
     static SWITCHING: Cell<Switching> = Cell::new(Switching::default());
+    static SWITCHER: Cell<Switcher> = Cell::new(Switcher::default());
     static SYNCED: Cell<bool> = const { Cell::new(true) };
 }
 
 pub(crate) fn install() {
+    // An absent file uses the defaults. A damaged or shared file might
+    // contain an opt-out, so never infer permission to show live contents.
+    SWITCHER.set(
+        config::private_profile(0, ALT_TAB_KEY, 4096).unwrap_or(Switcher {
+            carousel: false,
+            live_previews: false,
+        }),
+    );
     let saved: Effects = config::load(KEY);
     SAVED.set(if saved.valid() {
         saved
@@ -91,6 +122,10 @@ pub(crate) fn current() -> Effects {
 
 pub(crate) fn switching() -> Switching {
     SWITCHING.get()
+}
+
+pub(crate) fn switcher() -> Switcher {
+    SWITCHER.get()
 }
 
 pub(crate) fn effective_switching(gaming: bool) -> Switching {
@@ -121,22 +156,51 @@ pub(crate) fn save(value: Effects) -> bool {
     true
 }
 
-/// A Reset or a style choice while dragging a slider can change both
+/// A Reset or a style choice while dragging a slider can change several
 /// documents at once. Stage those together before touching the live values.
 pub(crate) fn save_choices(value: Effects, next: Switching) -> bool {
+    save_all(value, next, switcher())
+}
+
+// Time Machine distinguishes a missing preference (Default) from an
+// explicit 3D Carousel choice. A local preview edit must preserve both.
+fn switcher_document(look: Switcher) -> serde_json::Value {
+    if look.carousel
+        && switcher().carousel
+        && config::private_profile::<serde_json::Value>(0, ALT_TAB_KEY, 4096)
+            .is_ok_and(|doc| doc.get("carousel").is_none())
+    {
+        serde_json::json!({"live_previews": look.live_previews})
+    } else {
+        serde_json::json!(look)
+    }
+}
+
+pub(crate) fn save_all(value: Effects, next: Switching, look: Switcher) -> bool {
     if !next.valid() || !value.valid() {
         return false;
     }
-    if next == switching() {
+    if next == switching() && look == switcher() {
         return value == preferences() || save(value);
     }
-    if value == preferences() {
+    let update_windows = value != preferences();
+    if !update_windows && look == switcher() {
         if config::save(SWITCH_KEY, &next).is_err() {
+            return false;
+        }
+    } else if !update_windows && next == switching() {
+        if config::save(ALT_TAB_KEY, &switcher_document(look)).is_err() {
             return false;
         }
     } else {
         let mut batch = config::setup::Setup::default();
-        if batch.stage(0, KEY, &value).is_err() || batch.stage(0, SWITCH_KEY, &next).is_err() {
+        if (update_windows && batch.stage(0, KEY, &value).is_err())
+            || (next != switching() && batch.stage(0, SWITCH_KEY, &next).is_err())
+            || (look != switcher()
+                && batch
+                    .stage(0, ALT_TAB_KEY, &switcher_document(look))
+                    .is_err())
+        {
             return false;
         }
         if let Err(failure) = batch.commit() {
@@ -147,10 +211,13 @@ pub(crate) fn save_choices(value: Effects, next: Switching) -> bool {
             }
             return false;
         }
-        SAVED.set(value);
-        sync();
+        if update_windows {
+            SAVED.set(value);
+            sync();
+        }
     }
     SWITCHING.set(next);
+    SWITCHER.set(look);
     true
 }
 
@@ -158,6 +225,28 @@ pub(crate) fn save_choices(value: Effects, next: Switching) -> bool {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn carousel_preference_is_compatible_with_previous_switching_documents() {
+        let defaults = Switcher::default();
+        assert!(defaults.carousel && defaults.live_previews);
+        assert_eq!(serde_json::from_str::<Switcher>("{}").unwrap(), defaults);
+        let classic: Switcher = serde_json::from_str(r#"{"carousel":false}"#).unwrap();
+        assert!(!classic.carousel && classic.live_previews);
+        let icons: Switcher = serde_json::from_str(r#"{"live_previews":false}"#).unwrap();
+        assert!(icons.carousel && !icons.live_previews);
+        assert_eq!(
+            serde_json::to_value(icons).unwrap(),
+            serde_json::json!({"carousel":true,"live_previews":false})
+        );
+        assert!(serde_json::from_str::<Switcher>(r#"{"live_previews":"off"}"#).is_err());
+        assert!(serde_json::from_str::<Switcher>(r#"{"live_previews":null}"#).is_err());
+        assert!(serde_json::from_str::<Switcher>(r#"{"carousel":1}"#).is_err());
+        assert!(serde_json::from_str::<Switcher>(r#"{"force":true}"#).is_err());
+        let legacy = serde_json::to_value(Switching::default()).unwrap();
+        assert_eq!(legacy.as_object().unwrap().len(), 3);
+        assert!(legacy.get("carousel").is_none());
+    }
 
     #[test]
     fn switching_policy_preserves_choices_and_bounds() {
