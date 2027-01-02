@@ -3,9 +3,11 @@
 //! a narrow edge target, and a floating dock only owns its actual width.
 mod icons;
 mod model;
+mod motion;
 mod order;
 mod preferences;
 mod visibility;
+pub(crate) mod wave;
 
 use crate::{
     launcher::Launcher,
@@ -55,6 +57,7 @@ pub struct Panel {
     tint: gtk::CssProvider,
     windows: Rc<Windows>,
     tasks: Rc<Tasks>,
+    wave: wave::Wave,
     settings: RefCell<Settings>,
     preference_observers: ui::preferences::Observers,
     width: Cell<i32>,
@@ -133,7 +136,7 @@ pub(crate) fn menu_frame(
 impl Panel {
     pub fn new(shell: &Rc<Shell>, launcher: &Launcher) -> Rc<Self> {
         let settings = Settings::load();
-        let windows = Windows::new(shell.nested);
+        let windows = Windows::for_panel(shell.nested);
         let tasks = Tasks::new(launcher, windows.clone());
         tasks.set_shell(Rc::downgrade(shell));
         let root = gtk::EventBox::new();
@@ -189,7 +192,7 @@ impl Panel {
         let search = Tool::new(
             Glyph::Search,
             "Search Apps",
-            "Quick Launcher · Super+A or Ctrl+Space",
+            "Quick Launcher · Ctrl+Space",
             open(Page::Quick),
         );
         search.button.style_context().add_class("app-search");
@@ -332,7 +335,7 @@ impl Panel {
                 Glyph::Power,
                 "",
                 "Session & Power · Ctrl+Alt+Delete",
-                glib::clone!(@weak shell => move || shell.toggle(Page::Quit)),
+                glib::clone!(@weak shell => move || shell.toggle(Page::Power)),
             )
         } else if shell.nested {
             Tool::new(
@@ -369,6 +372,7 @@ impl Panel {
             tint,
             windows,
             tasks,
+            wave: wave::Wave::new(),
             settings: RefCell::new(settings),
             preference_observers: Default::default(),
             width: Cell::new(1280),
@@ -388,6 +392,7 @@ impl Panel {
         panel.setup_tray_order();
         panel.root.show_all();
         panel.revealer.set_reveal_child(true);
+        panel.bind_motion(&panel.revealer);
         panel.connect(shell);
         crate::locale::bind_clock(&panel);
         panel.tick();
@@ -472,15 +477,17 @@ impl Panel {
         // Collapse labels and padding first. Reserve room for at least one
         // running app even at the minimum supported window width.
         let narrow = width < 1000;
-        let motion = !crate::accessibility::reduce_motion();
-        let zoom = look.zoom && width >= 840 && motion;
+        let motion = motion::enabled(&self.root);
         let size = look.size.min(if narrow { 25 } else { 40 });
+        let wave = settings.wave() && motion;
+        let zoom = !wave && look.zoom && width >= 840 && motion;
         let required = 1230
             + (size - 19).max(0) * 10
             + (look.spacing - 3).max(0) * 13
             + if zoom { 100 } else { 0 };
         let labels =
             look.labels && !narrow && crate::accessibility::reading_width(width) >= required;
+        self.configure_wave(wave, &settings, size, labels);
         let spacing = look.spacing.min(if narrow { 4 } else { 12 });
         // The revealer must still collapse down to the separate edge
         // target. Give only the visible panel a requested minimum height.
@@ -510,13 +517,9 @@ impl Panel {
             .set_margin_bottom(if settings.top { 0 } else { gap });
         self.root.set_margin_start(gap);
         self.root.set_margin_end(gap);
-        self.revealer.set_transition_type(if settings.top {
-            gtk::RevealerTransitionType::SlideDown
-        } else {
-            gtk::RevealerTransitionType::SlideUp
-        });
-        self.revealer
-            .set_transition_duration(if settings.animate && motion { 135 } else { 0 });
+        if !motion {
+            motion::finish(&self.revealer);
+        }
         flag(&self.row, "at-top", settings.top);
         let changed = self.row.style_context().has_class("dock") != settings.dock
             || self.row.style_context().has_class("opaque-panel") != (look.opacity == 100);
