@@ -2,10 +2,10 @@
 //! share its isolated decoders, with separate cancellation and size limits.
 mod decode;
 mod detail;
-pub(crate) use detail::review_screenshot;
+pub(crate) use detail::{review_attachment, review_screenshot, screenshot_preferences};
 mod inspect;
 mod player;
-pub(super) mod process;
+pub(crate) mod process;
 mod stage;
 #[cfg(test)]
 mod tests;
@@ -42,13 +42,17 @@ type Result<T> = std::result::Result<T, &'static str>;
 /// can finish after cancellation, but its result can never replace a newer
 /// selection (even if the user has selected that same path again).
 #[derive(Clone, Default)]
-pub(super) struct Cancel(Arc<AtomicBool>);
+pub(crate) struct Cancel(Arc<AtomicBool>);
 
 impl Cancel {
-    pub(super) fn stop(&self) {
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
+
+    pub(crate) fn stop(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
-    pub(super) fn stopped(&self) -> bool {
+    pub(crate) fn stopped(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 }
@@ -145,7 +149,7 @@ impl Preview {
         }
     }
 
-    pub(super) fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.selected.take();
         self.clear();
     }
