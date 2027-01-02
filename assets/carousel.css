@@ -1,0 +1,41 @@
+/* One continuous desktop backdrop. No window frame, inset or opaque
+ * caption box. The shader shades the lower part of bright wallpapers. */
+#carousel-output, #overview-carousel {
+    background: #0c1020;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+#carousel-scene {
+    color: #ffffff;
+    background: transparent;
+}
+#overview-carousel .carousel-caption {
+    text-shadow: 0 2px 5px rgba(2, 5, 13, 0.8);
+}
+#overview-carousel .carousel-window {
+    color: #ffffff;
+    font-size: 34px;
+    font-weight: 600;
+}
+#overview-carousel .carousel-count {
+    color: #ffdbc7;
+    font-size: 20px;
+    font-weight: 600;
+}
+#overview-carousel .carousel-caption separator {
+    background: rgba(255, 205, 178, 0.60);
+    min-height: 1px;
+}
+#overview-carousel .compact .carousel-window { font-size: 23px; }
+#overview-carousel .compact .carousel-count { font-size: 16px; }
+#overview-carousel .large .carousel-window { font-size: 44px; }
+#overview-carousel .large .carousel-count { font-size: 24px; }
+#effects-carousel:disabled {
+    color: #b7c1d3;
+    opacity: 1;
+}
+#overview-canvas:focus {
+    box-shadow: inset 0 0 0 2px #ffbd96;
+}
