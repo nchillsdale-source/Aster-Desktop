@@ -110,7 +110,7 @@ fn layout_choices(
         button.set_widget_name(id);
         button.style_context().add_class("setup-layout");
         ui::accessible_name(button, label);
-        let content = ui::vbox(7);
+        let content = ui::vbox(4);
         let preview = pref::preview(
             if is_dock {
                 "setup-dock-preview"
@@ -142,7 +142,9 @@ fn layout_choices(
         let check = ui::icon("object-select-symbolic", 16);
         check.set_opacity(if button.is_active() { 1. } else { 0. });
         caption.add(&check);
-        caption.add(&ui::label(label, "pref-title"));
+        let title = ui::paragraph(label, "pref-title");
+        title.set_justify(gtk::Justification::Center);
+        caption.add(&title);
         content.add(&caption);
         button.add(&content);
         button.connect_toggled(glib::clone!(@weak check, @strong draft => move |button| {
@@ -193,16 +195,6 @@ fn pair(
     [first, last]
 }
 
-fn check(id: &str, name: &str, selected: bool) -> gtk::CheckButton {
-    let button = gtk::CheckButton::new();
-    button.set_widget_name(id);
-    button.style_context().add_class("pref-check");
-    button.add(&ui::paragraph(name, "pref-caption"));
-    button.set_active(selected);
-    ui::accessible_name(&button, name);
-    button
-}
-
 impl Shell {
     /// Called by the explicit Skip, Escape and close actions. Never mark a
     /// profile as seen on unmap (minimize, locking or a temporary overlay).
@@ -221,9 +213,9 @@ impl Shell {
         let header = ui::window::header(tr("Quick Setup"), "aster-logo", tr("Close Quick Setup"));
         let body = ui::vbox(12);
         body.style_context().add_class("quick-setup");
-        let content = ui::vbox(12);
-        let intro = ui::vbox(4);
-        intro.add(&ui::label(tr("Welcome to Aster"), "setup-title"));
+        let content = ui::vbox(10);
+        let intro = ui::vbox(2);
+        intro.add(&ui::paragraph(tr("Welcome to Aster"), "setup-title"));
         intro.add(&ui::paragraph(
             tr("Choose your layout. Changes apply only when you finish."),
             "pref-help",
@@ -235,7 +227,7 @@ impl Shell {
         let options = pref::group("");
         let grid = gtk::Grid::new();
         grid.set_column_spacing(16);
-        grid.set_row_spacing(7);
+        grid.set_row_spacing(5);
         let edge = pair(
             &grid,
             0,
@@ -298,11 +290,7 @@ impl Shell {
         grid.attach(&label, 0, 2, 1, 1);
         grid.attach(&wallpaper, 1, 2, 1, 1);
         options.add(&grid);
-        let motion = check(
-            "welcome-motion",
-            tr("Reduce Motion"),
-            accessibility::reduce_motion(),
-        );
+        let motion = accessibility::motion_choice("welcome-motion");
         motion.connect_toggled(glib::clone!(@strong draft => move |button| {
             draft.select(&draft.reduce_motion, button.is_active());
         }));
@@ -327,16 +315,7 @@ impl Shell {
                 cards.queue_draw();
             }),
         );
-        let explanation = tr("Pause animated wallpapers, disable Dock magnification and reduce transitions. Your workspace preferences are preserved.");
-        if let Some(info) = motion.accessible() {
-            info.set_description(explanation);
-        }
-        let help = ui::paragraph(explanation, "pref-help");
-        help.set_margin_start(32);
-        let motion_row = ui::vbox(1);
-        motion_row.add(&motion);
-        motion_row.add(&help);
-        options.add(&motion_row);
+        options.add(&motion);
         content.add(&options);
         let scroll = ui::scroll(&content);
         body.pack_start(&scroll, true, true, 0);
@@ -347,22 +326,22 @@ impl Shell {
         if let Some(info) = status.accessible() {
             info.set_role(gtk::atk::Role::Alert);
         }
+        status.connect_label_notify(|label| ui::accessible_name(label, &label.text()));
         body.add(&status);
         let footer = ui::hbox(8);
-        let guide = check(
-            "welcome-guide",
-            tr("Open Aster User Guide after setup"),
-            false,
-        );
+        let guide = pref::form::check("welcome-guide", "Open User Guide", false);
+        let guide_hint = tr("Open Aster User Guide after setup");
+        guide.set_tooltip_text(Some(guide_hint));
+        if let Some(info) = guide.accessible() {
+            info.set_description(guide_hint);
+        }
         footer.pack_start(&guide, true, true, 0);
-        let skip = ui::button(tr("Skip"), "secondary");
-        skip.set_widget_name("welcome-skip");
+        let skip = pref::form::action("welcome-skip", "Skip", false);
         skip.connect_clicked(glib::clone!(@weak self as shell => move |button| {
             if shell.in_front(button) { shell.skip_welcome(); }
         }));
         footer.add(&skip);
-        let finish = ui::button(tr("Finish"), "primary");
-        finish.set_widget_name("welcome-finish");
+        let finish = pref::form::action("welcome-finish", "Finish", true);
         finish.connect_clicked(
             glib::clone!(@weak self as shell, @weak status, @weak guide => move |button| {
                 if !shell.in_front(button) { return; }
