@@ -2,8 +2,9 @@
 //! time of the gesture. Navigating elsewhere cannot retarget a pending
 //! confirmation, an asynchronous paste or an in-flight copy.
 //!
-//! A window runs one batch at a time. Only a small counter crosses from a
-//! worker to the progress strip. There is no polling while the window is idle.
+//! Transfers share one scheduler across all windows. A separate operation
+//! context keeps each batch's review, cancellation and clipboard ownership
+//! independent. Destructive and non-transfer actions still run exclusively.
 
 mod clipboard;
 mod copy_tree;
@@ -12,8 +13,10 @@ mod engine;
 #[cfg(test)]
 mod integration;
 mod manifest;
+mod ports;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transfers;
 
 use super::model::{clean, display};
 use crate::{locale::tr, tray::trash::BinLock, ui};
@@ -32,6 +35,7 @@ use std::{
     },
     time::Duration,
 };
+use transfers::{conflict::Resolution, Job};
 
 /// The owner decides whether to refresh and select outputs. Outputs are
 /// absolute paths so a different open tab will never select a namesake.
@@ -125,6 +129,13 @@ type Completion = Box<dyn Fn(Report)>;
 
 pub struct Operations {
     parent: glib::WeakRef<gtk::Window>,
+    host: RefCell<Weak<Operations>>,
+    siblings: RefCell<Vec<Rc<Operations>>>,
+    pending_transfer: Cell<bool>,
+    managed: RefCell<Weak<Job>>,
+    reports: RefCell<Vec<String>>,
+    subject: RefCell<Option<String>>,
+    manager: gtk::Button,
     row: gtk::Box,
     spinner: gtk::Spinner,
     status: gtk::Label,
@@ -149,6 +160,10 @@ pub struct Operations {
 
 impl Operations {
     pub fn new(parent: &impl IsA<gtk::Window>) -> Rc<Self> {
+        Self::new_context(parent, true)
+    }
+
+    fn new_context(parent: &impl IsA<gtk::Window>, root: bool) -> Rc<Self> {
         let row = ui::hbox(8);
         row.set_widget_name("lumen-operations");
         let spinner = gtk::Spinner::new();
@@ -159,12 +174,15 @@ impl Operations {
         let volume = ui::label("", "caption");
         let stop = ui::button(tr("Cancel"), "secondary");
         stop.set_widget_name("lumen-operation-cancel");
+        let manager = ui::icon_button("folder-download-symbolic", tr("Transfer Manager"));
+        manager.set_widget_name("lumen-operations-transfers");
         let more = ui::button("Details", "secondary");
         more.set_widget_name("lumen-operation-details");
         let dismiss = ui::icon_button("window-close-symbolic", "Dismiss Report");
         row.add(&spinner);
         row.pack_start(&status, true, true, 0);
         row.add(&volume);
+        row.add(&manager);
         row.add(&more);
         row.add(&stop);
         row.add(&dismiss);
@@ -173,6 +191,13 @@ impl Operations {
         row.hide();
         let actions = Rc::new(Self {
             parent: parent.as_ref().downgrade(),
+            host: RefCell::default(),
+            siblings: RefCell::default(),
+            pending_transfer: Cell::default(),
+            managed: RefCell::default(),
+            reports: RefCell::default(),
+            subject: RefCell::default(),
+            manager,
             row,
             spinner,
             status,
@@ -190,6 +215,9 @@ impl Operations {
             completed: RefCell::default(),
         });
         actions
+            .manager
+            .connect_clicked(glib::clone!(@weak actions=>move |_|actions.show_transfers()));
+        actions
             .stop
             .connect_clicked(glib::clone!(@weak actions => move |_| actions.cancel()));
         actions
@@ -200,9 +228,11 @@ impl Operations {
             .connect_clicked(glib::clone!(@weak actions => move |_| {
                 glib::spawn_future_local(async move { actions.report_dialog().await });
             }));
-        parent
-            .as_ref()
-            .connect_destroy(glib::clone!(@weak actions => move |_| actions.cancel()));
+        if root {
+            parent
+                .as_ref()
+                .connect_destroy(glib::clone!(@weak actions => move |_| actions.cancel()));
+        }
         actions
     }
 
@@ -215,7 +245,9 @@ impl Operations {
     }
 
     pub(super) fn report(&self, report: Report) {
-        if let Some(callback) = self.completed.borrow().as_ref() {
+        if let Some(host) = self.host.borrow().upgrade() {
+            host.report(report);
+        } else if let Some(callback) = self.completed.borrow().as_ref() {
             callback(report);
         }
     }
@@ -228,16 +260,27 @@ impl Operations {
     }
 
     pub fn busy(&self) -> bool {
-        self.active.borrow().is_some()
+        self.active.borrow().is_some() || !self.siblings.borrow().is_empty()
     }
 
     pub fn cancel(&self) {
+        let siblings = self.siblings.borrow().clone();
+        for other in siblings {
+            other.cancel_current();
+        }
+        self.cancel_current();
+    }
+
+    fn cancel_current(&self) {
         if let Some(token) = self.active.borrow().as_ref() {
             token.cancel();
         }
+        if self.managed.borrow().upgrade().is_some() {
+            transfers::cancelled();
+        }
         if self.reading.replace(false) {
             self.finish("Transfer cancelled", String::new());
-        } else if self.busy() {
+        } else if self.active.borrow().is_some() {
             self.stop.set_sensitive(false);
             self.status.set_text("Stopping…");
             if let Some(prompt) = self.prompt.borrow().as_ref() {
@@ -251,6 +294,14 @@ impl Operations {
     pub fn can_close(self: &Rc<Self>) -> bool {
         if !self.busy() {
             return true;
+        }
+        if !self.siblings.borrow().is_empty() {
+            if let Some(dialog) = self.current_dialog() {
+                dialog.present();
+            } else {
+                self.show_transfers();
+            }
+            return false;
         }
         if let Some(prompt) = self.prompt.borrow().as_ref() {
             prompt.present();
@@ -271,12 +322,19 @@ impl Operations {
 
     pub(super) fn device_gone(&self, root: &Path) {
         self.clipboard.device_gone(root);
-        if !self.busy() {
+        let siblings = self.siblings.borrow().clone();
+        for other in siblings {
+            other.device_gone(root);
+        }
+        if self.active.borrow().is_none() {
             return;
         }
         let affected = self.affected.borrow().iter().any(|p| p.starts_with(root));
         if affected {
-            self.cancel();
+            if let Some(job) = self.managed.borrow().upgrade() {
+                job.flow.disconnected.store(true, Ordering::Relaxed);
+            }
+            self.cancel_current();
         } else {
             self.departed.borrow_mut().push(root.to_owned());
         }
@@ -290,8 +348,10 @@ impl Operations {
         self.active.replace(Some(token.clone()));
         self.status.set_text(status);
         self.volume.set_text("");
+        self.volume.show();
         self.stop.set_sensitive(true);
         self.stop.show();
+        self.manager.hide();
         self.more.hide();
         self.dismiss.hide();
         self.spinner.show();
@@ -302,6 +362,8 @@ impl Operations {
 
     pub(super) fn finish(&self, text: &str, details: String) {
         self.active.take();
+        self.pending_transfer.set(false);
+        self.managed.take();
         self.affected.take();
         self.departed.take();
         // The last item may complete while a close confirmation is open.
@@ -311,8 +373,53 @@ impl Operations {
                 prompt.response(gtk::ResponseType::Cancel);
             }
         }
+        let subject = self.subject.take();
+        if let Some(host) = self.host.borrow().upgrade() {
+            host.siblings
+                .borrow_mut()
+                .retain(|other| !std::ptr::eq(other.as_ref(), self));
+            host.show_result(subject, text, details);
+        } else {
+            self.show_result(subject, text, details);
+        }
+    }
+
+    fn show_result(&self, subject: Option<String>, text: &str, details: String) {
+        let (text, details) = if self.busy() || !self.reports.borrow().is_empty() {
+            // Keep each batch's summary, including preflight failures that
+            // have no details of their own. A later success must not mask it.
+            if self.reports.borrow().len() < 32 {
+                let mut parts = Vec::new();
+                if let Some(subject) = subject {
+                    parts.push(subject);
+                }
+                parts.push(
+                    if text.is_empty() {
+                        tr("Cancelled")
+                    } else {
+                        text
+                    }
+                    .to_owned(),
+                );
+                if !details.is_empty() {
+                    parts.push(details);
+                }
+                self.reports.borrow_mut().push(parts.join("\n"));
+            }
+            if self.busy() {
+                self.multiple();
+                return;
+            }
+            (
+                tr("Review transfer results"),
+                self.reports.take().join("\n\n"),
+            )
+        } else {
+            (text, details)
+        };
         self.spinner.stop();
         self.spinner.hide();
+        self.manager.hide();
         self.stop.hide();
         self.dismiss.show();
         self.more.set_visible(!details.is_empty());
@@ -331,7 +438,7 @@ impl Operations {
     }
 
     fn offer(&self, paths: Vec<PathBuf>, snapshot: Option<Cut>) {
-        if self.busy() {
+        if !self.accepts_transfer() {
             return;
         }
         let cut = snapshot.is_some();
@@ -345,13 +452,18 @@ impl Operations {
             }
             Err(message) => message.to_owned(),
         };
-        self.finish(&text, String::new());
+        if self.busy() {
+            self.status.set_text(&text);
+        } else {
+            self.finish(&text, String::new());
+        }
     }
 
     /// Register the target before asking GTK for any bytes. Removal, close
     /// and the timeout can then cancel a pending drag just like a paste.
     pub(super) fn begin_read(self: &Rc<Self>, dir: &Path) -> Option<gio::Cancellable> {
         let token = self.begin("Reading file selection…")?;
+        self.pending_transfer.set(true);
         self.reading.set(true);
         self.affected.replace(vec![dir.to_owned()]);
         // GTK selection owners can disappear without replying. Both a
@@ -368,11 +480,12 @@ impl Operations {
     }
 
     pub fn paste(self: &Rc<Self>, dir: PathBuf, folder_stamp: Stamp) {
-        let Some(token) = self.begin_read(&dir) else {
+        let Some(actions) = self.port() else { return };
+        let Some(token) = actions.begin_read(&dir) else {
             return;
         };
-        self.clipboard
-            .read(glib::clone!(@weak self as actions => move |selection| {
+        actions.clipboard
+            .read(glib::clone!(@weak actions => move |selection| {
                 if !actions.current(&token) || !actions.reading.replace(false) { return; }
                 match selection {
                     Ok(selection) => {
@@ -453,19 +566,22 @@ impl Operations {
         if paths.is_empty() || paths.iter().any(|p| !items.contains_key(p)) {
             return false;
         }
-        let Some(token) = self.begin(tr("Preparing…")) else {
+        let Some(ops) = self.port() else { return false };
+        let Some(token) = ops.begin(tr("Preparing…")) else {
             return false;
         };
-        self.track_sources(&paths);
-        self.affected.borrow_mut().push(dir.clone());
+        ops.pending_transfer.set(true);
+        ops.track_sources(&paths);
+        ops.affected.borrow_mut().push(dir.clone());
         let captured = Captured {
             sources: Some(items),
             destination: Some((dir.clone(), folder_stamp)),
         };
         let action = if moving { Action::Move } else { Action::Copy };
-        glib::spawn_future_local(glib::clone!(@strong self as ops => async move {
-            ops.run(token, action, paths, Some(dir), None, captured).await;
-        }));
+        glib::spawn_future_local(async move {
+            ops.run(token, action, paths, Some(dir), None, captured)
+                .await;
+        });
         true
     }
 
@@ -569,7 +685,7 @@ impl Operations {
     }
 
     async fn run(
-        &self,
+        self: &Rc<Self>,
         token: gio::Cancellable,
         action: Action,
         paths: Vec<PathBuf>,
@@ -580,6 +696,10 @@ impl Operations {
         if token.is_cancelled() {
             self.finish("Cancelled", String::new());
             return;
+        }
+        if matches!(action, Action::Copy | Action::Move) {
+            self.subject
+                .replace(paths.first().map(|p| super::model::basename(p)));
         }
         if action.creating() || action == Action::Rename {
             if action == Action::Rename && paths[0].file_name().and_then(|s| s.to_str()).is_none() {
@@ -738,17 +858,43 @@ impl Operations {
         };
         let total = plans.len();
         let bytes = Arc::new(AtomicU64::new(0));
-        let timer = glib::timeout_add_local(
-            Duration::from_millis(125),
-            glib::clone!(@strong bytes, @strong self.volume as label => move || {
-                let transferred = bytes.load(Ordering::Relaxed);
-                if transferred > 0 { label.set_text(&glib::format_size(transferred)); }
-                glib::ControlFlow::Continue
-            }),
-        );
+        let managed = match Job::schedule(self, &token, &plans, bytes.clone()) {
+            Ok(job) => job,
+            Err(Error::Failed(message)) => {
+                self.finish(tr(&message), String::new());
+                return;
+            }
+            Err(_) => {
+                self.finish(tr("Could not start the transfer worker."), String::new());
+                return;
+            }
+        };
+        if let Some(job) = &managed {
+            self.managed.replace(Rc::downgrade(job));
+            self.manager.show();
+        }
+        // Only the main operation owns a visible strip. The manager
+        // already samples every job, including jobs in the same window.
+        let timer = (managed.is_some() && self.host.borrow().upgrade().is_none()).then(|| {
+            let mut previous = 0;
+            glib::timeout_add_local(
+                Duration::from_millis(260),
+                glib::clone!(@strong bytes, @strong self.volume as label => move || {
+                    let transferred = bytes.load(Ordering::Relaxed);
+                    if transferred!=previous && label.is_mapped() {
+                        label.set_text(&glib::format_size(transferred));
+                        previous=transferred;
+                    }
+                    glib::ControlFlow::Continue
+                }),
+            )
+        });
         let mut batch = Batch::default();
         let mut decision = None;
         for (index, plan) in plans.into_iter().enumerate() {
+            if let Some(job) = &managed {
+                job.item(index + 1);
+            }
             let name = plan.input.file_name().unwrap_or_default().to_string_lossy();
             self.status.set_text(&format!(
                 "{}  ·  {} of {total}  ·  {}",
@@ -792,9 +938,17 @@ impl Operations {
             batch.record(plan.input, result);
         }
         drop(bin_lock);
-        timer.remove();
+        if let Some(timer) = timer {
+            timer.remove();
+        }
         if let Some(owner) = cut_owner {
             self.clipboard.consume(&owner, &batch.remaining);
+        }
+        if let Some(job) = managed {
+            if job.flow.cleanup_pending.load(Ordering::Relaxed) {
+                batch.details.push(tr("Lumen could not safely remove every temporary file. Check hidden .lumen- folders at the destination.").to_owned());
+            }
+            job.finish(&batch);
         }
         let status = batch.status(action);
         self.finish(&status, batch.details.join("\n\n"));
@@ -810,14 +964,25 @@ impl Operations {
         remaining: usize,
         bin_lock: Option<&BinLock>,
     ) -> Result<Output> {
-        let mut keep = matches!(decision, Some(Choice::KeepBoth));
+        let managed = self.managed.borrow().upgrade();
+        let mut resolution = if matches!(decision, Some(Choice::KeepBoth)) {
+            Resolution::KeepBoth
+        } else {
+            Resolution::Ask
+        };
         loop {
             let job = item.clone();
-            let cancel = token.clone();
-            let bytes = bytes.clone();
-            let result = gio::spawn_blocking(move || job.perform(keep, &cancel, &bytes))
-                .await
-                .map_err(|_| engine::failed("The file worker stopped."))?;
+            let policy = resolution.clone();
+            let result = transfers::execute(managed.as_deref(), token, bytes, move |progress| {
+                job.perform_transfer(&policy, progress)
+            })
+            .await;
+            if result.is_ok() {
+                if let (Resolution::Replace(review), Some(path)) = (&resolution, &item.target) {
+                    super::tags::relocate(&[(path.clone(), review.backup.clone())]);
+                    super::shelf::retire(std::iter::once(path));
+                }
+            }
             match result {
                 Ok(Output::Restore(url, path)) => {
                     engine::checkpoint(token)?;
@@ -829,16 +994,28 @@ impl Operations {
                     })?;
                     return Ok(Output::Created(path));
                 }
-                Err(Error::Conflict) if !keep => {
+                Err(Error::Conflict) if !matches!(resolution, Resolution::KeepBoth) => {
                     if matches!(decision, Some(Choice::Skip)) {
                         return Err(Error::Skip);
                     }
+                    engine::checkpoint(token)?;
+                    if let Some(job) = &managed {
+                        // A pause can cross the worker's conflict reply.
+                        // Resume explicitly before asking for a decision.
+                        job.ready().await?;
+                        job.review(true);
+                    }
                     let (choice, apply) = self.conflict(&item, remaining).await;
-                    if apply {
-                        *decision = Some(choice);
+                    if let Some(job) = &managed {
+                        job.review(false);
+                    }
+                    if apply && matches!(choice, Choice::KeepBoth | Choice::Skip) {
+                        *decision = Some(choice.clone());
                     }
                     match choice {
-                        Choice::KeepBoth => keep = true,
+                        Choice::KeepBoth => resolution = Resolution::KeepBoth,
+                        Choice::Rename(name) => resolution = Resolution::Rename(name),
+                        Choice::Replace(approval) => resolution = Resolution::Replace(approval),
                         Choice::Skip => return Err(Error::Skip),
                         Choice::Cancel => {
                             token.cancel();
