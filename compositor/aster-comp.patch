@@ -100,7 +100,15 @@
  /// cosmic-randr style output configurations
 --- a/src/backend/kms/device.rs
 +++ b/src/backend/kms/device.rs
-@@ -22,7 +22,7 @@
+@@ -8,7 +8,6 @@
+     config::{CompTransformDef, EdidProduct, ScreenFilter},
+     shell::Shell,
+     utils::{env::dev_list_var, prelude::*},
+-    wayland::handlers::image_copy_capture::PendingImageCopyData,
+ };
+ 
+ use anyhow::{Context, Result};
+@@ -22,7 +21,7 @@
          },
          drm::{
              CreateDrmNodeError, DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmNode, NodeType,
@@ -109,7 +117,81 @@
              exporter::gbm::GbmFramebufferExporter,
              output::{DrmOutputManager, LockedDrmOutputManager},
          },
-@@ -924,7 +924,20 @@
+@@ -33,7 +32,6 @@
+             libseat::{Error as LibSeatError, LibSeatSession},
+         },
+     },
+-    desktop::utils::OutputPresentationFeedback,
+     output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel},
+     reexports::{
+         calloop::{LoopHandle, RegistrationToken},
+@@ -58,8 +56,7 @@
+     fmt,
+     os::fd::OwnedFd,
+     path::Path,
+-    sync::{Arc, RwLock, atomic::AtomicBool, mpsc::Receiver},
+-    time::Duration,
++    sync::{Arc, RwLock, atomic::AtomicBool},
+ };
+ 
+ use super::{drm_helpers, surface::Surface};
+@@ -75,22 +72,14 @@
+     'a,
+     GbmAllocator<DrmDeviceFd>,
+     GbmFramebufferExporter<DrmDeviceFd>,
+-    Option<(
+-        OutputPresentationFeedback,
+-        Receiver<PendingImageCopyData>,
+-        Duration,
+-    )>,
++    Option<super::surface::FrameFeedback>,
+     DrmDeviceFd,
+ >;
+ 
+ pub type GbmDrmOutputManager = DrmOutputManager<
+     GbmAllocator<DrmDeviceFd>,
+     GbmFramebufferExporter<DrmDeviceFd>,
+-    Option<(
+-        OutputPresentationFeedback,
+-        Receiver<PendingImageCopyData>,
+-        Duration,
+-    )>,
++    Option<super::surface::FrameFeedback>,
+     DrmDeviceFd,
+ >;
+ 
+@@ -354,11 +343,29 @@
+             .output_configuration_state
+             .add_heads(outputs_added.iter());
+ 
++        #[cfg(all(target_os = "linux", target_env = "gnu"))]
++        let unplugged = !outputs_removed.is_empty() && outputs_added.is_empty();
+         for output in outputs_removed {
+             self.common.remove_output(&output);
+         }
+ 
+-        self.backend.kms().refresh_used_devices()?;
++        let kms = self.backend.kms();
++        #[cfg(all(target_os = "linux", target_env = "gnu"))]
++        let had_renderer = kms.api.as_ref().current_devices().next().is_some();
++        kms.refresh_used_devices()?;
++
++        // A software renderer can leave hundreds of MiB in free worker
++        // arenas. Give unused pages back only when an unplug retired the
++        // last renderer, after the surface threads have stopped.
++        #[cfg(all(target_os = "linux", target_env = "gnu"))]
++        if unplugged && had_renderer && kms.api.as_ref().current_devices().next().is_none() {
++            unsafe extern "C" {
++                fn malloc_trim(pad: usize) -> std::ffi::c_int;
++            }
++            // SAFETY: glibc's malloc_trim is thread-safe. It takes a byte
++            // count and releases only free pages. Reclamation is optional.
++            unsafe { malloc_trim(0) };
++        }
+         Ok(outputs_added)
+     }
+ 
+@@ -924,7 +931,20 @@
                  };
  
                  let mut compositor = compositor.lock().unwrap();
@@ -131,7 +213,7 @@
                  if let Err(err) = compositor.commit_frame()
                      && !matches!(err, FrameError::EmptyFrame)
                  {
-@@ -1245,6 +1258,8 @@
+@@ -1245,6 +1265,8 @@
      position: (u32, u32),
  ) -> Result<()> {
      let conn_info = drm.get_connector(conn, false)?;
@@ -142,6 +224,15 @@
          .modes()
 --- a/src/backend/kms/mod.rs
 +++ b/src/backend/kms/mod.rs
+@@ -34,7 +34,7 @@
+             Device as _,
+             control::{
+                 Device as _,
+-                connector::{Interface, State as ConnectorState},
++                connector::{self, Interface, State as ConnectorState},
+                 crtc,
+             },
+         },
 @@ -59,8 +59,10 @@
      time::Duration,
  };
@@ -179,10 +270,79 @@
          let dh = state.common.display_handle.clone();
          match match event {
              UdevEvent::Added {
-@@ -885,6 +894,32 @@
+@@ -817,7 +826,6 @@
+     }
+ 
+     fn clear_used_devices(&mut self) -> Result<()> {
+-        let primary_node = self.primary_node.read().unwrap();
+         let empty_devices = HashSet::new();
+ 
+         for device in self.drm_devices.values_mut() {
+@@ -827,10 +835,9 @@
+             }
+         }
+ 
+-        // trigger re-evaluation... urgh
+-        if let Some(primary_node) = primary_node.as_ref() {
+-            let _ = self.api.single_renderer(primary_node);
+-        }
++        // Retire removed renderers even on a system with no primary GPU.
++        // A reconnect can reuse the same device number with a new EGL context.
++        let _ = self.api.devices()?;
+ 
+         Ok(())
+     }
+@@ -848,10 +855,9 @@
+             }
+         }
+ 
+-        // trigger re-evaluation... urgh
+-        if let Some(primary_node) = primary_node.as_ref() {
+-            let _ = self.api.single_renderer(primary_node);
+-        }
++        // Retire removed renderers even on a system with no primary GPU.
++        // A reconnect can reuse the same device number with a new EGL context.
++        let _ = self.api.devices()?;
+ 
+         // I hate this. I want partial borrows of hashmap values
+         let all_devices = self
+@@ -885,6 +891,65 @@
      }
  }
  
++// Some controllers have no desktop surface because they are reserved
++// for a non-desktop connector. Reserve each eligible controller once
++// across the entire request, including during a test-only modeset.
++fn reserve_desktop_crtc(
++    free: &mut HashSet<crtc::Handle>,
++    leased: &[(connector::Handle, crtc::Handle)],
++    candidates: impl IntoIterator<Item = crtc::Handle>,
++) -> Option<crtc::Handle> {
++    candidates.into_iter().find(|candidate| {
++        !leased.iter().any(|(_, reserved)| reserved == candidate) && free.remove(candidate)
++    })
++}
++
++#[test]
++fn desktop_controller_reservations_are_exclusive() {
++    use smithay::reexports::drm::control::from_u32;
++
++    let [in_use, headset, first, second] = [1, 2, 3, 4].map(|id| from_u32(id).unwrap());
++    let mut free = HashSet::from([headset, first, second]);
++    let leased = [(from_u32(5).unwrap(), headset)];
++    let options = [in_use, headset, first, second];
++    assert_eq!(
++        reserve_desktop_crtc(&mut free, &leased, options),
++        Some(first)
++    );
++    assert_eq!(
++        reserve_desktop_crtc(&mut free, &leased, options),
++        Some(second)
++    );
++    assert_eq!(reserve_desktop_crtc(&mut free, &leased, options), None);
++    assert_eq!(free, HashSet::from([headset]));
++}
++
 +fn supports_policy(support: Option<VrrSupport>, policy: AdaptiveSync) -> bool {
 +    matches!(
 +        (support, policy),
@@ -212,7 +372,91 @@
  impl KmsGuard<'_> {
      pub fn schedule_render(&mut self, output: &Output) {
          for surface in self
-@@ -1213,16 +1248,13 @@
+@@ -910,10 +975,9 @@
+             }
+         }
+ 
+-        // trigger re-evaluation... urgh
+-        if let Some(primary_node) = primary_node.as_ref() {
+-            let _ = self.api.single_renderer(primary_node);
+-        }
++        // Retire removed renderers even on a system with no primary GPU.
++        // A reconnect can reuse the same device number with a new EGL context.
++        let _ = self.api.devices()?;
+ 
+         // I hate this. I want partial borrows of hashmap values
+         let all_devices = self
+@@ -953,9 +1017,10 @@
+             .collect()
+     }
+ 
+-    pub fn apply_config_for_outputs(
++    pub(crate) fn apply_config_for_outputs(
+         &mut self,
+         test_only: bool,
++        mirrors: &crate::config::mirroring::MirrorPlan,
+         loop_handle: &LoopHandle<'static, State>,
+         screen_filter: &ScreenFilter,
+         shell: Arc<parking_lot::RwLock<Shell>>,
+@@ -990,7 +1055,7 @@
+             //  even if another configuration could potentially enable more outputs
+ 
+             let res_handles = device.drm.device().resource_handles()?;
+-            let free_crtcs = res_handles
++            let mut free_crtcs = res_handles
+                 .crtcs()
+                 .iter()
+                 .filter(|crtc| {
+@@ -1030,11 +1095,13 @@
+                     .iter()
+                     .flat_map(|encoder_handle| device.drm.device().get_encoder(*encoder_handle))
+                 {
+-                    for crtc in res_handles.filter_crtcs(encoder_info.possible_crtcs()) {
+-                        if free_crtcs.contains(&crtc) {
+-                            new_pairings.insert(conn, crtc);
+-                            break 'outer;
+-                        }
++                    if let Some(crtc) = reserve_desktop_crtc(
++                        &mut free_crtcs,
++                        &device.inner.leased_connectors,
++                        res_handles.filter_crtcs(encoder_info.possible_crtcs()),
++                    ) {
++                        new_pairings.insert(conn, crtc);
++                        break 'outer;
+                     }
+                 }
+ 
+@@ -1070,7 +1137,7 @@
+             let mut w = shell.read().global_space().size.w as u32;
+             if !test_only {
+                 for (conn, crtc) in new_pairings {
+-                    let (output, _) = device.inner.connector_added(
++                    let (output, desktop) = device.inner.connector_added(
+                         device.drm.device_mut(),
+                         self.primary_node.clone(),
+                         conn,
+@@ -1081,7 +1148,19 @@
+                         shell.clone(),
+                         startup_done.clone(),
+                     )?;
+-                    if output.mirroring().is_none() {
++                    // connector_added can disable an output if its worker fails.
++                    // Reject this layout before publishing its mirror plan.
++                    anyhow::ensure!(
++                        desktop
++                            && output.is_enabled()
++                            && device
++                                .inner
++                                .surfaces
++                                .get(&crtc)
++                                .is_some_and(|s| s.output == output),
++                        "Unable to activate the requested display"
++                    );
++                    if output.config().enabled == OutputState::Enabled {
+                         w += output.geometry().size.w as u32;
+                     }
+                 }
+@@ -1213,16 +1292,13 @@
                          let vrr = output_config.0.vrr;
                          std::mem::drop(output_config);
  
@@ -236,7 +480,7 @@
  
                          let primary_formats = compositor_ref.surface().plane_info().formats.clone();
                          let overlay_formats = planes
-@@ -1237,38 +1269,68 @@
+@@ -1237,38 +1313,68 @@
                          );
  
                          surface.output.set_adaptive_sync_support(vrr_support);
@@ -329,7 +573,7 @@
                          }
  
                          let mut renderer = self
-@@ -1295,12 +1357,52 @@
+@@ -1295,12 +1401,52 @@
  
                          drm.use_mode(&surface.crtc, *mode, &mut renderer, &elements)
                              .context("Failed to apply new mode")?;
@@ -383,6 +627,69 @@
                  let mut renderer = self
                      .api
                      .single_renderer(&device.inner.render_node)
+@@ -1312,7 +1458,7 @@
+                             .inner
+                             .surfaces
+                             .values()
+-                            .filter(|s| s.output.is_enabled() && s.output.mirroring().is_none())
++                            .filter(|s| s.output.config().enabled == OutputState::Enabled)
+                             .count()
+                             <= 1,
+                         &mut renderer,
+@@ -1347,25 +1493,12 @@
+             }
+         }
+ 
+-        // we need to handle mirroring, after all outputs have been enabled
+-        let all_outputs = self.all_outputs();
+-        for device in self.drm_devices.values_mut() {
+-            for surface in device.inner.surfaces.values_mut() {
+-                let mirrored_output =
+-                    if let OutputState::Mirroring(conn) = &surface.output.config().enabled {
+-                        Some(
+-                            all_outputs
+-                                .iter()
+-                                .find(|output| output.name() == *conn)
+-                                .cloned()
+-                                .ok_or(anyhow::anyhow!("Unable to find mirroring output"))?,
+-                        )
+-                    } else {
+-                        None
+-                    };
+-
+-                if !test_only && mirrored_output != surface.output.mirroring() {
+-                    surface.set_mirroring(mirrored_output.clone());
++        // A new worker can inherit an Output with an existing weak link,
++        // but it still needs the source. Send the same plan the shell uses.
++        if !test_only {
++            for device in self.drm_devices.values_mut() {
++                for surface in device.inner.surfaces.values_mut() {
++                    surface.set_mirroring(mirrors.source_for(&surface.output));
+                 }
+             }
+         }
+--- a/src/backend/kms/render/gles.rs
++++ b/src/backend/kms/render/gles.rs
+@@ -178,6 +178,19 @@
+     allocator: Box<dyn Allocator<Buffer = Dmabuf, Error = AnyError>>,
+ }
+ 
++impl Drop for GbmGlowDevice {
++    fn drop(&mut self) {
++        use smithay::backend::renderer::Renderer;
++
++        // Drop cached scanout imports and drain deferred EGL image releases
++        // while this device still has a usable context. This can be the last
++        // renderer in a share group when an output is disconnected.
++        if let Err(err) = self.renderer.invalidate_caches() {
++            tracing::warn!(?err, "Failed to clear renderer caches at device teardown");
++        }
++    }
++}
++
+ impl fmt::Debug for GbmGlowDevice {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         f.debug_struct("GbmGlesDevice")
 --- a/src/backend/kms/surface/mod.rs
 +++ b/src/backend/kms/surface/mod.rs
 @@ -2,18 +2,26 @@
@@ -429,9 +736,12 @@
                  texture::TextureRenderElement,
                  utils::{
                      ConstrainAlign, ConstrainScaleBehavior, Relocate, RelocateRenderElement,
-@@ -74,7 +82,7 @@
+@@ -72,9 +80,9 @@
+             linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1,
+             presentation_time::server::wp_presentation_feedback,
          },
-         wayland_server::protocol::wl_surface::WlSurface,
+-        wayland_server::protocol::wl_surface::WlSurface,
++        wayland_server::{Resource, backend::ObjectId, protocol::wl_surface::WlSurface},
      },
 -    utils::{Clock, Monotonic, Physical, Point, Rectangle, Transform},
 +    utils::{Clock, IsAlive, Monotonic, Physical, Point, Rectangle, Transform},
@@ -448,7 +758,15 @@
  
  #[cfg(feature = "debug")]
  use smithay_egui::EguiState;
-@@ -135,6 +144,7 @@
+@@ -126,6 +135,7 @@
+     thread: Option<JoinHandle<()>>,
+ 
+     dpms: bool,
++    pub(crate) presented_lock: Option<ObjectId>,
+ }
+ 
+ pub struct SurfaceThreadState {
+@@ -135,6 +145,7 @@
      target_node: DrmNode,
      active: Arc<AtomicBool>,
      vrr_mode: AdaptiveSync,
@@ -456,7 +774,7 @@
      frame_flags: FrameFlags,
      compositor: Option<GbmDrmOutput>,
  
-@@ -146,6 +156,9 @@
+@@ -146,6 +157,9 @@
      output: Output,
      mirroring: Option<Output>,
      screen_filter: ScreenFilter,
@@ -466,7 +784,42 @@
      postprocess_textures: HashMap<DrmNode, PostprocessState>,
  
      shell: Arc<parking_lot::RwLock<Shell>>,
-@@ -214,10 +227,12 @@
+@@ -168,14 +182,30 @@
+     sequence_delta_plot_name: tracy_client::PlotName,
+ }
+ 
+-pub type GbmDrmOutput = DrmOutput<
+-    GbmAllocator<DrmDeviceFd>,
+-    GbmFramebufferExporter<DrmDeviceFd>,
+-    Option<(
++// Tag the actual KMS submission. Mirrored displays have no client
++// presentation feedback, but their lock frames still need confirmation.
++#[derive(Debug)]
++pub struct FrameFeedback {
++    clients: Option<(
+         OutputPresentationFeedback,
+         Receiver<PendingImageCopyData>,
+         Duration,
+     )>,
++    lock: Option<ObjectId>,
++}
++
++fn pending_lock(shell: &Shell) -> Option<ObjectId> {
++    shell
++        .session_lock
++        .as_ref()
++        .filter(|lock| lock.confirmation.is_some())
++        .map(|lock| lock.ext_session_lock.id())
++}
++
++pub type GbmDrmOutput = DrmOutput<
++    GbmAllocator<DrmDeviceFd>,
++    GbmFramebufferExporter<DrmDeviceFd>,
++    Option<FrameFeedback>,
+     DrmDeviceFd,
+ >;
+ 
+@@ -214,10 +244,12 @@
      },
      UpdateMirroring(Option<Output>),
      UpdateScreenFilter(ScreenFilter),
@@ -479,7 +832,15 @@
      AllowFrameFlags(bool, FrameFlags),
      End,
      DpmsOff,
-@@ -233,8 +248,17 @@
+@@ -225,6 +257,7 @@
+ 
+ #[derive(Debug)]
+ pub enum SurfaceCommand {
++    LockPresented(ObjectId),
+     SendFrames(usize),
+     RenderStates(RenderElementStates),
+ }
+@@ -233,8 +266,17 @@
  struct PrePostprocessData {
      states: Option<RenderElementStates>,
      texture: Option<GlesTexture>,
@@ -499,7 +860,50 @@
  }
  
  impl Surface {
-@@ -404,6 +428,12 @@
+@@ -279,6 +321,18 @@
+         let output_clone = output.clone();
+         let thread_token = evlh
+             .insert_source(rx2, move |command, _, state| match command {
++                Event::Msg(SurfaceCommand::LockPresented(id)) => {
++                    if let Some(surface) = state
++                        .backend
++                        .kms()
++                        .drm_devices
++                        .get_mut(&dev_node)
++                        .and_then(|device| device.inner.surfaces.get_mut(&crtc))
++                        .filter(|surface| surface.output == output_clone)
++                    {
++                        surface.presented_lock = Some(id);
++                    }
++                }
+                 Event::Msg(SurfaceCommand::SendFrames(sequence)) => {
+                     if output_clone.mirroring().is_some() {
+                         return;
+@@ -347,6 +401,7 @@
+             thread_token,
+             thread: Some(thread),
+             dpms: true,
++            presented_lock: None,
+         })
+     }
+ 
+@@ -386,6 +441,15 @@
+         let _ = self.thread_command.send(ThreadCommand::VBlank(metadata));
+     }
+ 
++    pub(crate) fn request_locked_frame(&self) {
++        if self.dpms {
++            self.schedule_render();
++        } else {
++            // Reconfirm blanking without waking a powered-off monitor.
++            let _ = self.thread_command.send(ThreadCommand::DpmsOff);
++        }
++    }
++
+     pub fn schedule_render(&self) {
+         if self.dpms {
+             let _ = self.thread_command.send(ThreadCommand::ScheduleRender);
+@@ -404,6 +468,12 @@
              .send(ThreadCommand::UpdateScreenFilter(config));
      }
  
@@ -512,7 +916,7 @@
      pub fn adaptive_sync_support(&self) -> Result<VrrSupport> {
          let (tx, rx) = std::sync::mpsc::sync_channel(1);
          let _ = self
-@@ -412,10 +442,18 @@
+@@ -412,10 +482,18 @@
          rx.recv().context("Surface thread died")?
      }
  
@@ -535,7 +939,15 @@
      }
  
      pub fn allow_frame_flags(&mut self, flag: bool, flags: FrameFlags) {
-@@ -536,6 +574,7 @@
+@@ -440,6 +518,7 @@
+         self.overlay_plane_formats = overlay_plane_formats;
+         self.feedback.clear();
+         self.active.store(true, Ordering::SeqCst);
++        self.presented_lock = None;
+         self.dpms = true;
+ 
+         let _ = self
+@@ -536,6 +615,7 @@
          compositor: None,
          frame_flags: FrameFlags::DEFAULT,
          vrr_mode: AdaptiveSync::Disabled,
@@ -543,7 +955,7 @@
  
          state: QueueState::Idle,
          timings: Timings::new(None, None, false, target_node),
-@@ -545,6 +584,9 @@
+@@ -545,6 +625,9 @@
          output,
          mirroring: None,
          screen_filter,
@@ -553,7 +965,7 @@
          postprocess_textures: HashMap::new(),
  
          shell,
-@@ -597,6 +639,12 @@
+@@ -597,6 +680,12 @@
              Event::Msg(ThreadCommand::UpdateMirroring(mirroring_output)) => {
                  state.update_mirroring(mirroring_output);
              }
@@ -566,7 +978,7 @@
              Event::Msg(ThreadCommand::UpdateScreenFilter(filter_config)) => {
                  state.update_screen_filter(filter_config);
              }
-@@ -615,6 +663,10 @@
+@@ -615,11 +704,18 @@
              }
              Event::Msg(ThreadCommand::UseAdaptiveSync(vrr)) => {
                  state.vrr_mode = vrr;
@@ -577,7 +989,15 @@
              }
              Event::Msg(ThreadCommand::DpmsOff) => {
                  if let Some(compositor) = state.compositor.as_mut() {
-@@ -688,30 +740,28 @@
+                     if let Err(err) = compositor.with_compositor(|c| c.clear()) {
+                         error!("Failed to set DPMS off: {:?}", err);
++                    } else if let Some(id) = pending_lock(&state.shell.read()) {
++                        // Smithay cleared the planes and pending scanout.
++                        let _ = state.thread_sender.send(SurfaceCommand::LockPresented(id));
+                     }
+                     match std::mem::replace(&mut state.state, QueueState::Idle) {
+                         QueueState::Idle => {}
+@@ -688,30 +784,28 @@
          let _ = tx.send(());
      }
  
@@ -627,7 +1047,7 @@
  
          if crate::utils::env::bool_var("COSMIC_DISABLE_DIRECT_SCANOUT").unwrap_or(false) {
              self.frame_flags.remove(FrameFlags::ALLOW_SCANOUT);
-@@ -719,6 +769,7 @@
+@@ -719,6 +813,7 @@
              self.frame_flags
                  .remove(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT);
          }
@@ -635,7 +1055,22 @@
          self.compositor = Some(compositor);
      }
  
-@@ -859,9 +910,12 @@
+@@ -783,8 +878,12 @@
+         let _ = self.vblank_frame.take();
+ 
+         // mark last frame completed
+-        if let Ok(Some(Some((mut feedback, frames, estimated_presentation_time)))) =
+-            compositor.frame_submitted()
++        let submitted = compositor.frame_submitted().ok().flatten().flatten();
++        if let Some(id) = submitted.as_ref().and_then(|frame| frame.lock.clone()) {
++            let _ = self.thread_sender.send(SurfaceCommand::LockPresented(id));
++        }
++        if let Some((mut feedback, frames, estimated_presentation_time)) =
++            submitted.and_then(|frame| frame.clients)
+             && self.mirroring.is_none()
+         {
+             let name = self.output.name();
+@@ -859,9 +958,12 @@
              }
              self.last_sequence = Some(sequence);
  
@@ -649,7 +1084,7 @@
  
              while let Ok(pending_image_copy_data) = frames.recv() {
                  pending_image_copy_data.send_success_when_ready(
-@@ -941,7 +995,7 @@
+@@ -941,7 +1043,7 @@
          let estimated_presentation = self.timings.next_presentation_time(&self.clock);
          let render_start = self.timings.next_render_time(&self.clock);
  
@@ -658,7 +1093,7 @@
              trace!("Running late for frame.");
              // TODO triple buffering
              Timer::immediate()
-@@ -995,16 +1049,31 @@
+@@ -995,16 +1097,31 @@
              return Ok(());
          };
  
@@ -700,15 +1135,21 @@
  
          // Acquiring a renderer can fail transiently when the underlying DRM
          // device is lost (e.g. after a GPU reset).
-@@ -1023,6 +1092,7 @@
+@@ -1023,14 +1140,26 @@
          let mut additional_frame_flags = FrameFlags::empty();
          let mut remove_frame_flags = FrameFlags::empty();
  
 +        let mut async_requested = false;
++        let lock;
          let (has_active_fullscreen, fullscreen_drives_refresh_rate, animations_going) = {
              let shell = self.shell.read();
++            lock = pending_lock(&shell);
++            if shell.managed_lock().is_some() {
++                remove_frame_flags |= FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
++                    | FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT;
++            }
              let animations_going = shell.animations_going();
-@@ -1030,7 +1100,12 @@
+             let output = self.mirroring.as_ref().unwrap_or(&self.output);
              if let Some((_, workspace)) = shell.workspaces.active(output) {
                  let seat = shell.seats.last_active();
                  if let Some(fullscreen_surface) = workspace.get_fullscreen(seat) {
@@ -722,7 +1163,7 @@
                      (
                          true,
                          fullscreen_surface
-@@ -1038,7 +1113,7 @@
+@@ -1038,7 +1167,7 @@
                              .wl_surface()
                              .is_some_and(|surface| {
                                  recursive_frame_time_estimation(&self.clock, &surface)
@@ -731,7 +1172,7 @@
                              }),
                          animations_going,
                      )
-@@ -1055,54 +1130,89 @@
+@@ -1055,54 +1184,102 @@
              remove_frame_flags |= FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT;
          }
  
@@ -739,14 +1180,13 @@
 -
 -        if self.vrr_mode == AdaptiveSync::Enabled {
 -            vrr = has_active_fullscreen;
--        }
-+        // Snapshot requests before building the scene. A request arriving
-+        // after unlock must never be paired with a pre-unlock lock frame.
-+        let pending = if self.mirroring.is_none() {
-+            self.output.take_pending_frames()
-+        } else {
-+            Vec::new()
-+        };
++        if lock.is_some() {
++            // Always produce a fresh, opaque clearing frame, including
++            // when replacing a locker that previously left a blank screen.
++            compositor.with_compositor(|c| c.reset_buffer_ages());
++            self.postprocess_textures.clear();
++            remove_frame_flags |= FrameFlags::ALLOW_SCANOUT | FrameFlags::SKIP_CURSOR_ONLY_UPDATES;
+         }
  
 -        let mut elements = output_elements(
 -            Some(&render_node),
@@ -762,6 +1202,14 @@
 -            Some(self.target_node),
 -        )
 -        .map_err(|err| {
++        // Snapshot requests before building the scene. A request arriving
++        // after unlock must never be paired with a pre-unlock lock frame.
++        let pending = if self.mirroring.is_none() {
++            self.output.take_pending_frames()
++        } else {
++            Vec::new()
++        };
++
 +        // With software rendering, two KMS workers can rasterize the
 +        // same changing surface on both outputs. Protect scene imports
 +        // through completion of the draw, before taking feedback locks.
@@ -773,6 +1221,11 @@
 +        let animation = serialize.then(|| SOFTWARE_ANIMATION.lock());
 +
 +        let (scene, inputs) = frame_reads::collect(|| {
++            // The lock client may wait for locked before committing its
++            // first buffer. Never wait on that client to obscure the desktop.
++            if lock.is_some() {
++                return Ok(Vec::new());
++            }
 +            crate::backend::render::input_color::for_output(transform, || {
 +                output_elements(
 +                    Some(&render_node),
@@ -847,7 +1300,7 @@
              });
  
          let mut pre_postprocess_data = PrePostprocessData::default();
-@@ -1117,7 +1227,7 @@
+@@ -1117,7 +1294,7 @@
                      if postprocess_state.output_config != offscreen_output_config {
                          *postprocess_state = PostprocessState::new_with_renderer(
                              &mut renderer,
@@ -856,7 +1309,7 @@
                              offscreen_output_config,
                          )?
                      }
-@@ -1126,30 +1236,17 @@
+@@ -1126,30 +1303,17 @@
                  hash_map::Entry::Vacant(vacant) => {
                      vacant.insert(PostprocessState::new_with_renderer(
                          &mut renderer,
@@ -891,7 +1344,7 @@
  
                  if let Some(geometry) = geometry {
                      let cursor_elements = cursor_elements
-@@ -1177,8 +1274,7 @@
+@@ -1177,8 +1341,7 @@
                          .render()
                          .draw::<_, <GlMultiRenderer as RendererSuper>::Error>(|tex| {
                              if self.mirroring.is_none() {
@@ -901,7 +1354,7 @@
                              }
  
                              let mut fb = renderer.bind(tex)?;
-@@ -1202,6 +1298,7 @@
+@@ -1202,6 +1365,7 @@
                                  pre_postprocess_data.states = Some(res.states);
                              }
  
@@ -909,7 +1362,7 @@
                              renderer.wait(&res.sync)?;
                              std::mem::drop(fb);
  
-@@ -1220,9 +1317,8 @@
+@@ -1220,9 +1384,8 @@
                          })
                          .context("Failed to draw to offscreen render target")?;
                  }
@@ -920,7 +1373,7 @@
  
              postprocess_state
                  .texture
-@@ -1253,6 +1349,7 @@
+@@ -1253,6 +1416,7 @@
                          }
                      }
  
@@ -928,7 +1381,7 @@
                      renderer.wait(&res.sync)?;
                      std::mem::drop(fb);
  
-@@ -1282,11 +1379,9 @@
+@@ -1282,11 +1446,9 @@
                  &pre_postprocess_data,
                  postprocess_state,
                  &self.screen_filter,
@@ -942,7 +1395,7 @@
              compositor.render_frame(
                  &mut renderer,
                  &elements,
-@@ -1296,9 +1391,6 @@
+@@ -1296,9 +1458,6 @@
                      .difference(remove_frame_flags),
              )
          } else {
@@ -952,7 +1405,7 @@
              compositor.render_frame(
                  &mut renderer,
                  &elements,
-@@ -1310,6 +1402,16 @@
+@@ -1310,6 +1469,16 @@
          };
          self.timings.draw_done(&self.clock);
  
@@ -969,7 +1422,7 @@
          match res {
              Ok(frame_result) => {
                  let (tx, rx) = std::sync::mpsc::channel();
-@@ -1326,12 +1428,20 @@
+@@ -1326,13 +1495,25 @@
                      None
                  };
  
@@ -988,11 +1441,17 @@
 +                    }
                  }
  
+-                match compositor.queue_frame(feedback) {
 +                compositor.with_compositor(|c| c.surface().request_async_flip(self.async_flip));
-                 match compositor.queue_frame(feedback) {
++                let feedback = FrameFeedback {
++                    clients: feedback,
++                    lock,
++                };
++                match compositor.queue_frame(Some(feedback)) {
                      x @ Ok(()) | x @ Err(FrameError::EmptyFrame) => {
                          self.timings.submitted_for_presentation(&self.clock);
-@@ -1364,7 +1474,9 @@
+ 
+@@ -1364,7 +1545,9 @@
                                  &tx,
                                  &frame_result,
                                  &elements,
@@ -1002,7 +1461,20 @@
                                  now.into(),
                              ) {
                                  tracing::warn!(?err, "Failed to screencopy");
-@@ -1591,6 +1703,7 @@
+@@ -1453,8 +1636,10 @@
+     }
+ 
+     fn update_mirroring(&mut self, mirroring_output: Option<Output>) {
+-        self.mirroring = mirroring_output;
+-        self.postprocess_textures.clear();
++        if self.mirroring != mirroring_output {
++            self.mirroring = mirroring_output;
++            self.postprocess_textures.clear();
++        }
+     }
+ 
+     fn update_screen_filter(&mut self, filter_config: ScreenFilter) {
+@@ -1591,6 +1776,7 @@
  
  fn take_screencopy_frames(
      output: &Output,
@@ -1010,7 +1482,7 @@
      elements: &[CosmicElement<GlMultiRenderer>],
      has_cursor_mode_none: &mut bool,
  ) -> Vec<(
-@@ -1598,9 +1711,11 @@
+@@ -1598,9 +1784,11 @@
      ScreencopyFrame,
      Result<(Option<Vec<Rectangle<i32, Physical>>>, RenderElementStates), OutputNoMode>,
  )> {
@@ -1024,7 +1496,7 @@
          .map(|(session, frame)| {
              let additional_damage = frame.damage();
              let session_data = session.user_data().get::<SessionData>().unwrap();
-@@ -1655,6 +1770,115 @@
+@@ -1655,6 +1843,115 @@
          .collect()
  }
  
@@ -1140,7 +1612,7 @@
  fn send_screencopy_result<'a>(
      renderer: &mut GlMultiRenderer<'a>,
      output: &Output,
-@@ -1662,14 +1886,26 @@
+@@ -1662,14 +1959,26 @@
      tx: &std::sync::mpsc::Sender<PendingImageCopyData>,
      frame_result: &RenderFrameResult<GbmBuffer, GbmFramebuffer, CosmicElement<GlMultiRenderer<'a>>>,
      elements: &[CosmicElement<GlMultiRenderer<'a>>],
@@ -1167,7 +1639,7 @@
  
      let mut sync = SyncPoint::default();
      let mut dmabuf_clone;
-@@ -1698,7 +1934,7 @@
+@@ -1698,7 +2007,7 @@
              .texture
              .as_ref()
              .is_some_and(|tex| tex.format() == Some(format))
@@ -1176,7 +1648,7 @@
          {
              None
          } else {
-@@ -1714,106 +1950,84 @@
+@@ -1714,106 +2023,84 @@
      };
  
      if let Some(ref damage) = damage {
@@ -1350,7 +1822,7 @@
                      output_scale,
                      renderer,
                      fb.as_mut().unwrap(),
-@@ -1833,21 +2047,17 @@
+@@ -1833,21 +2120,17 @@
          };
      }
  
@@ -1375,7 +1847,7 @@
          } else {
              let _ = tx.send(data);
          }
-@@ -1862,16 +2072,39 @@
+@@ -1862,16 +2145,39 @@
      pre_postprocess_data: &PrePostprocessData,
      postprocess_state: &PostprocessState,
      screen_filter: &ScreenFilter,
@@ -1422,7 +1894,7 @@
          let texture_elem = TextureRenderElement::from_texture_render_buffer(
              cursor_geometry.loc.to_f64(),
              cursor_texture,
-@@ -1892,17 +2125,8 @@
+@@ -1892,17 +2198,8 @@
  
          elements[0] = Some(TextureShaderElement::new(
              texture_elem,
@@ -1442,7 +1914,7 @@
          ));
      }
  
-@@ -1926,20 +2150,11 @@
+@@ -1926,20 +2223,11 @@
      );
      elements[1] = Some(TextureShaderElement::new(
          texture_elem,
@@ -1466,7 +1938,7 @@
          elements.into_iter().flatten(),
          (0, 0),
          Rectangle::from_size(
-@@ -1955,5 +2170,238 @@
+@@ -1955,5 +2243,238 @@
          postprocess_state.output_config.fractional_scale,
      )
      .map(CosmicElement::<GlMultiRenderer>::Postprocess)
@@ -1768,11 +2240,62 @@
  
      let egl_context = renderer.egl_context();
      egl_context
-@@ -763,6 +774,11 @@
-     );
+@@ -668,6 +679,12 @@
+     };
+ 
+     let shell_guard = shell.read();
++    // A surviving mirror may be waiting for its own workspace after
++    // unplug. active() can still return the backup set of a removed
++    // display. Keep this frame clear until a workspace is assigned.
++    if !shell_guard.workspaces.sets.contains_key(output) {
++        return Ok(Vec::new());
++    }
+     let Some((previous_workspace, workspace)) = shell_guard.workspaces.active(output) else {
+         #[cfg(not(feature = "debug"))]
+         return Ok(Vec::new());
+@@ -746,23 +763,36 @@
+     let scale = output.current_scale().fractional_scale();
+     // we don't want to hold a shell lock across `cursor_elements`,
+     // that is prone to deadlock with the main-thread on some grabs.
++    let managed_lock = shell_ref.managed_lock().is_some();
+     std::mem::drop(shell_ref);
+ 
+-    cursor_elements(
+-        renderer,
+-        seats.iter(),
+-        zoom_level,
+-        &theme,
+-        blur_strength,
+-        now,
+-        output,
+-        cursor_mode,
+-        element_filter == ElementFilter::ExcludeWorkspaceOverview,
+-        scanout_node,
+-        &mut |elem| elements.push(elem),
+-    );
++    // Both Aster lockers hide the pointer. A pre-lock cursor may itself
++    // be an application surface. Do not import it or a pending grab.
++    if !managed_lock {
++        cursor_elements(
++            renderer,
++            seats.iter(),
++            zoom_level,
++            &theme,
++            blur_strength,
++            now,
++            output,
++            cursor_mode,
++            element_filter == ElementFilter::ExcludeWorkspaceOverview,
++            scanout_node,
++            &mut |elem| elements.push(elem),
++        );
++    }
  
      let shell = shell.read();
-+    if shell.session_lock.is_some() {
++    if shell.managed_lock().is_some() {
++        // Recheck because cursor collection releases the shell lock.
++        elements.clear();
++    } else if shell.session_lock.is_some() {
 +        // cursor_elements also draws grabs, menus and dragged windows.
 +        // Discard those before both the lock frame and any capture pass.
 +        elements.retain(|elem| matches!(elem, CosmicElement::Cursor(_)));
@@ -2559,7 +3082,15 @@
  
 --- a/src/config/mod.rs
 +++ b/src/config/mod.rs
-@@ -62,6 +62,8 @@
+@@ -44,6 +44,7 @@
+ 
+ mod input_config;
+ pub mod key_bindings;
++pub(crate) mod mirroring;
+ mod types;
+ 
+ use cosmic::config::CosmicTk;
+@@ -62,6 +63,8 @@
  
  #[derive(Debug)]
  pub struct Config {
@@ -2568,7 +3099,7 @@
      pub dynamic_conf: DynamicConfig,
      pub cosmic_helper: cosmic_config::Config,
      /// cosmic-config comp configuration for `com.system76.CosmicComp`
-@@ -174,12 +176,21 @@
+@@ -174,12 +177,21 @@
  impl Config {
      pub fn load(loop_handle: &LoopHandle<'_, State>, kiosk_mode: bool) -> Config {
          let config = cosmic_config::Config::new("com.system76.CosmicComp", 1).unwrap();
@@ -2596,7 +3127,7 @@
          let xdg = xdg::BaseDirectories::new();
  
          let mut cosmic_comp_config =
-@@ -343,6 +354,8 @@
+@@ -343,6 +355,8 @@
          });
  
          Config {
@@ -2605,7 +3136,7 @@
              dynamic_conf: Self::load_dynamic(&xdg),
              cosmic_conf: cosmic_comp_config,
              cosmic_helper: config,
-@@ -428,6 +441,26 @@
+@@ -428,6 +442,29 @@
          clock: &Clock<Monotonic>,
      ) -> anyhow::Result<()> {
          let outputs = output_state.outputs().collect::<Vec<_>>();
@@ -2618,6 +3149,9 @@
 +                }
 +            }
 +        }
++        // A retained mirror may have lost its source. Repair the
++        // fallback before taking a rollback snapshot for this topology.
++        mirroring::recover_orphans(&outputs);
 +        // A newly plugged screen has no Xwayland policy of its own.
 +        // All screens share the single X server, even disabled ones.
 +        let x11_available = outputs.iter().all(|o| {
@@ -2632,7 +3166,7 @@
          let mut infos = outputs
              .iter()
              .cloned()
-@@ -472,8 +505,17 @@
+@@ -472,8 +509,17 @@
                  .collect::<Vec<_>>();
  
              let mut found_outputs = Vec::new();
@@ -2651,7 +3185,39 @@
                  let enabled = output_config.enabled.clone();
                  *output
                      .user_data()
-@@ -609,6 +651,9 @@
+@@ -548,20 +594,21 @@
+                 }
+             }
+ 
+-            // we don't have a config, so lets generate somewhat sane positions
+-            let mut w = 0;
+-            if !outputs.iter().any(|o| o.config().xwayland_primary) {
+-                // if we don't have a primary output for xwayland from a previous config, pick one
+-                if let Some(primary) = outputs.iter().find(|o| o.mirroring().is_none()) {
+-                    primary.config_mut().xwayland_primary = true;
+-                }
+-            }
+-            // sort by connector name for a deterministic layout independent of hotplug order
++            // Use the recovered configuration, not the previous weak
++            // mirror links. Those are updated only when the apply succeeds.
+             let mut sorted_outputs = outputs
+                 .iter()
+-                .filter(|o| o.mirroring().is_none())
++                .filter(|o| o.config().enabled == OutputState::Enabled)
+                 .collect::<Vec<_>>();
+             sorted_outputs.sort_by_key(|o| o.name());
++            if !sorted_outputs.iter().any(|o| o.config().xwayland_primary)
++                && let Some(primary) = sorted_outputs.first()
++            {
++                for output in &outputs {
++                    output.config_mut().xwayland_primary = output == *primary;
++                }
++            }
++            let mut w = 0;
+             for output in sorted_outputs {
+                 {
+                     let mut config = output.config_mut();
+@@ -609,6 +656,9 @@
          &mut self,
          outputs: impl Iterator<Item = impl std::borrow::Borrow<Output>>,
      ) {
@@ -2661,7 +3227,7 @@
          let mut infos = outputs
              .map(|o| {
                  let o = o.borrow();
-@@ -634,12 +679,16 @@
+@@ -634,12 +684,16 @@
          self.cosmic_conf.xkb_config.clone()
      }
  
@@ -2719,7 +3285,39 @@
                          ui.label(format!(": {hash}"));
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -459,13 +459,22 @@
+@@ -130,6 +130,31 @@
+ #[derive(Default, Debug)]
+ pub struct ModifiersShortcutQueue(RefCell<HashMap<InputBackendId, shortcuts::Binding>>);
+ 
++// Shared seat keycodes that were held on the other side of a lock.
++// Keep XKB's modifier state intact across the focus change.
++#[derive(Default)]
++struct LockHandoff(RefCell<HashSet<Keycode>>);
++
++impl LockHandoff {
++    fn consume_release(&self, code: Keycode, state: KeyState) -> bool {
++        // A fresh press after a keyboard disconnect must never be lost.
++        self.0.borrow_mut().remove(&code) && state == KeyState::Released
++    }
++}
++
++#[test]
++fn aster_lock_handoff_swallows_only_one_matching_release() {
++    let keys = LockHandoff::default();
++    let code = Keycode::new(36);
++    keys.0.borrow_mut().insert(code);
++    assert!(!keys.consume_release(Keycode::new(37), KeyState::Released));
++    assert!(keys.consume_release(code, KeyState::Released));
++    assert!(!keys.consume_release(code, KeyState::Released));
++    keys.0.borrow_mut().insert(code);
++    assert!(!keys.consume_release(code, KeyState::Pressed));
++    assert!(!keys.consume_release(code, KeyState::Released));
++}
++
+ impl SupressedKeys {
+     fn add(
+         &self,
+@@ -459,13 +484,22 @@
                          },
                      );
  
@@ -2743,6 +3341,196 @@
                      let shell = self.common.shell.read();
                      let output = shell
                          .outputs()
+@@ -2118,6 +2152,9 @@
+         };
+         let mods = {
+             let shell = self.common.shell.read();
++            if shell.managed_lock().is_some() {
++                return;
++            }
+             shell
+                 .seats
+                 .last_active()
+@@ -2129,6 +2166,38 @@
+         }
+     }
+ 
++    pub(crate) fn reset_lock_keyboard(&mut self, seat: &Seat<State>) {
++        let Some(keyboard) = seat.get_keyboard() else {
++            return;
++        };
++        if keyboard.is_grabbed() {
++            keyboard.unset_grab(self);
++        }
++        seat.modifiers_shortcut_queue().0.borrow_mut().clear();
++        Shell::set_focus(self, None, seat, None, false);
++        // Smithay includes forwarded, still-held keys in the next enter.
++        // Clear that list with no recipient. input_forward leaves physical
++        // keys, latched modifiers, lock LEDs and the current layout intact.
++        let held = keyboard.with_pressed_keysyms(|keys| {
++            keys.iter()
++                .filter(|key| !key.modified_sym().is_modifier_key())
++                .map(|key| key.raw_code())
++                .collect::<HashSet<_>>()
++        });
++        for key in keyboard.pressed_keys() {
++            keyboard.input_forward(
++                self,
++                key,
++                KeyState::Released,
++                SERIAL_COUNTER.next_serial(),
++                InputTime::now(),
++                false,
++            );
++        }
++        let handoff = seat.user_data().get_or_insert(LockHandoff::default);
++        *handoff.0.borrow_mut() = held;
++    }
++
+     pub(crate) fn process_keyboard_filter(
+         &mut self,
+         backend_id: &InputBackendId,
+@@ -2141,12 +2210,39 @@
+         key_state: KeyState,
+         previous_modifiers: ModifiersState,
+     ) -> FilterResult<Option<(Action, shortcuts::Binding)>> {
++        let keyboard = seat.get_keyboard().unwrap();
++        if let Some(handoff) = seat.user_data().get::<LockHandoff>()
++            && handoff.consume_release(keycode, key_state)
++            && previous_modifiers == *modifiers
++        {
++            if let Some(tokens) = seat.supressed_keys().filter(backend_id, &handle) {
++                for token in tokens {
++                    self.common.event_loop_handle.remove(token);
++                }
++            }
++            return FilterResult::Intercept(None);
++        }
++        let current_focus = keyboard.current_focus();
++        let locker_input = self.common.shell.read().managed_lock().map(|lock| {
++            let focused_owner = matches!(
++                &current_focus,
++                Some(KeyboardFocusTarget::LockSurface(surface))
++                    if surface.ext_session_lock() == &lock.ext_session_lock
++                        && lock.ext_session_lock.is_alive()
++            );
++            crate::wayland::handlers::session_lock::allow_locker_input(
++                lock.confirmation.is_none(),
++                focused_owner,
++                keyboard.is_grabbed(),
++            )
++        });
+         if previous_modifiers != *modifiers {
+             seat.set_last_modifier_change(backend_id, serial);
+-            self.broadcast_ei_keyboard_modifiers(&seat.get_keyboard().unwrap());
++            if locker_input.is_none() {
++                self.broadcast_ei_keyboard_modifiers(&keyboard);
++            }
+         }
+ 
+-        let current_focus = seat.get_keyboard().unwrap().current_focus();
+         let shortcuts_inhibited = current_focus.as_ref().is_some_and(|f| {
+             f.wl_surface().is_some_and(|surface| {
+                 seat.keyboard_shortcuts_inhibitor_for_surface(&surface)
+@@ -2160,6 +2256,16 @@
+             backend_id, seat, modifiers, handle, serial, keycode, key_state, time,
+         );
+ 
++        // The filter still handles VT switches and permitted hardware
++        // and layout shortcuts even before the locker has focus.
++        if locker_input == Some(false)
++            && !matches!(&result,
++                FilterResult::Intercept(Some((_, binding))) if binding.key.is_some()
++            )
++        {
++            return FilterResult::Intercept(None);
++        }
++
+         // A modifier-only binding fires on the modifier's release, but its press was already
+         // forwarded. Forward the release too.
+         if key_state == KeyState::Released
+@@ -2175,6 +2281,11 @@
+             );
+         }
+ 
++        // Never copy key events, including releases, to XWayland.
++        if locker_input.is_some() {
++            return result;
++        }
++
+         if (matches!(result, FilterResult::Forward)
+             && !seat.get_keyboard().unwrap().is_grabbed()
+             && !shortcuts_inhibited
+@@ -2392,7 +2503,13 @@
+             })
+         });
+ 
+-        if let Some(a11y_keyboard_monitor) = self.common.dbus_state.a11y_keyboard_monitor() {
++        // Pause the desktop key monitor and its grabs only while the
++        // Aster authentication surface owns input. Physical modifier,
++        // keyboard layout and VT handling continue through this filter.
++        let private_input = shell.managed_lock().is_some();
++        if !private_input
++            && let Some(a11y_keyboard_monitor) = self.common.dbus_state.a11y_keyboard_monitor()
++        {
+             a11y_keyboard_monitor.key_event(modifiers, &handle, key_state);
+         }
+ 
+@@ -2534,6 +2651,23 @@
+             }
+         }
+ 
++        // Aster's fullscreen switcher is visual only. Keep focus with the
++        // selected client. On the first non-switching press, hide the
++        // visual. Only Escape is consumed and only during a live turn.
++        if !private_input
++            && key_state == KeyState::Pressed
++            && !handle.modified_sym().is_modifier_key()
++            && !(modifiers.alt && matches!(handle.modified_sym(), Keysym::Tab | Keysym::ISO_Left_Tab))
++            && shell.dismiss_aster_switcher()
++            && handle.modified_sym() == Keysym::Escape
++            && !shortcuts_inhibited
++            && !is_grabbed
++            && !keyboard.is_grabbed()
++        {
++            seat.supressed_keys().add(backend_id, &handle, None);
++            return FilterResult::Intercept(None);
++        }
++
+         std::mem::drop(shell);
+ 
+         // cancel grabs
+@@ -2557,7 +2691,9 @@
+             )));
+         }
+ 
+-        if let Some(mut a11y_keyboard_monitor) = self.common.dbus_state.a11y_keyboard_monitor() {
++        if !private_input
++            && let Some(mut a11y_keyboard_monitor) = self.common.dbus_state.a11y_keyboard_monitor()
++        {
+             if key_state == KeyState::Released {
+                 let removed =
+                     a11y_keyboard_monitor.remove_active_virtual_mod(handle.modified_sym());
+@@ -2569,6 +2705,9 @@
+                     let seat = seat.clone();
+                     let key_code = keycode;
+                     self.common.event_loop_handle.insert_idle(move |state| {
++                        if state.common.shell.read().managed_lock().is_some() {
++                            return;
++                        }
+                         if let Some(keyboard) = seat.get_keyboard() {
+                             let serial = SERIAL_COUNTER.next_serial();
+                             let time = InputTime::now();
+@@ -2631,7 +2770,8 @@
+             return FilterResult::Intercept(None);
+         }
+ 
+-        if let Some(a11y_keyboard_monitor) = self.common.dbus_state.a11y_keyboard_monitor()
++        if !private_input
++            && let Some(a11y_keyboard_monitor) = self.common.dbus_state.a11y_keyboard_monitor()
+             && key_state == KeyState::Pressed
+             && (a11y_keyboard_monitor.has_keyboard_grab()
+                 || a11y_keyboard_monitor.has_key_grab(modifiers, handle.modified_sym()))
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -18,7 +18,6 @@
@@ -2767,7 +3555,7 @@
  
 +// Aster Desktop, 2026-12-26. Identify this downstream build separately
 +// from the upstream library API version and preserve its exact source ID.
-+pub const ASTER_VERSION: &str = "1.12.0-aster.1";
++pub const ASTER_VERSION: &str = "1.12.0-aster.6";
 +
  pub fn run(hooks: crate::hooks::Hooks) -> Result<(), Box<dyn Error>> {
      let raw_args = RawArgs::from_args();
@@ -2800,7 +3588,26 @@
      // Set up the libei sender side before the backend spawns Xwayland.
      let ei_sender = libei::setup_ei(&event_loop.handle());
      state.common.dbus_state.set_ei_sender(ei_sender);
-@@ -286,17 +291,15 @@
+@@ -206,7 +211,17 @@
+         }
+ 
+         // trigger routines
+-        let clients = state.common.shell.write().update_animations();
++        let clients = {
++            let mut shell = state.common.shell.write();
++            // Check the current physical outputs here too. Removal of a
++            // pending connector may complete a lock without another flip.
++            if let Some(lock) = &mut shell.session_lock
++                && lock.confirmation.is_some()
++            {
++                wayland::handlers::session_lock::confirm_if_ready(&state.backend, lock);
++            }
++            shell.update_animations()
++        };
+         {
+             let dh = state.common.display_handle.clone();
+             for client in clients.values() {
+@@ -286,17 +301,15 @@
  
  fn print_help(version: &str, git_rev: &str) {
      println!(
@@ -5770,6 +6577,47 @@
              {
                  return;
              }
+--- a/src/shell/focus/order.rs
++++ b/src/shell/focus/order.rs
+@@ -518,11 +518,33 @@
+     // we want to avoid deadlocks on the layer-map in callbacks, so we need to clone the layer surfaces
+     let layers = {
+         let layer_map = layer_map_for_output(output);
+-        layer_map
+-            .layers_on(layer)
+-            .rev()
+-            .map(|s| (s.clone(), layer_map.layer_geometry(s).unwrap()))
+-            .collect::<Vec<_>>()
++        use smithay::reexports::wayland_server::Resource;
++        let place = |s: &LayerSurface| (s.clone(), layer_map.layer_geometry(s).unwrap());
++        let mut layers = layer_map.layers_on(layer).rev().map(place).collect::<Vec<_>>();
++
++        // Drawing and pointer hit testing share this front-to-back order.
++        // Aster's desktop carousel covers fullscreen clients but sits under
++        // the taskbar or Dock. Promote only its own panel on this output.
++        // Never reconfigure the exclusive zone or change lock visibility.
++        if matches!(layer, Layer::Overlay | Layer::Top)
++            && let Some((carousel, panel)) = layer_map.layers_on(Layer::Overlay)
++                .filter(|s| s.namespace() == "aster-carousel")
++                .find_map(|scene| layer_map.layers_on(Layer::Top)
++                    .find(|s| s.namespace() == "aster-panel"
++                        && scene.wl_surface().id().same_client_as(&s.wl_surface().id()))
++                    .map(|bar| (scene, bar)))
++        {
++            if layer == Layer::Overlay {
++                if let Some(index) = layers.iter().position(|(s, _)| s == carousel) {
++                    let scene = layers.remove(index);
++                    layers.push(place(panel));
++                    layers.push(scene);
++                }
++            } else {
++                layers.retain(|(s, _)| s != panel);
++            }
++        }
++        layers
+     };
+ 
+     layers
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
 @@ -97,6 +97,8 @@
@@ -5792,7 +6640,16 @@
      pending_focus_overrides: Vec<PendingFocusOverride>,
  
      #[cfg(feature = "debug")]
-@@ -1421,6 +1427,16 @@
+@@ -321,6 +327,8 @@
+ #[derive(Debug)]
+ pub struct SessionLock {
+     pub ext_session_lock: ExtSessionLockV1,
++    pub(crate) managed: bool,
++    pub(crate) confirmation: Option<smithay::wayland::session_lock::SessionLocker>,
+     pub surfaces: HashMap<Output, LockSurface>,
+ }
+ 
+@@ -1421,6 +1429,16 @@
          self.spaces().find(|w| &w.handle == handle)
      }
  
@@ -5809,7 +6666,7 @@
      pub fn space_for_handle_mut(&mut self, handle: &WorkspaceHandle) -> Option<&mut Workspace> {
          self.spaces_mut().find(|w| &w.handle == handle)
      }
-@@ -1578,12 +1594,16 @@
+@@ -1578,12 +1596,16 @@
      pub fn remove_output(&mut self, output: &Output) {
          let mut shell = self.shell.write();
          let shell_ref = &mut *shell;
@@ -5832,7 +6689,7 @@
  
          std::mem::drop(shell);
          self.refresh(); // cleans up excess of workspaces and empty workspaces
-@@ -1628,6 +1648,9 @@
+@@ -1628,6 +1650,9 @@
              &mut self.workspace_state.update(),
          );
          self.popups.cleanup();
@@ -5842,7 +6699,7 @@
          self.toplevel_info_state.refresh(&self.workspace_state);
          self.refresh_idle_inhibit();
          if let Some(mut a11y_keyboard_monitor) = self.dbus_state.a11y_keyboard_monitor() {
-@@ -1756,6 +1779,15 @@
+@@ -1756,6 +1781,15 @@
              appearance_conf: config.cosmic_conf.appearance_settings,
              zoom_state: None,
              tiling_exceptions,
@@ -5858,7 +6715,7 @@
              pending_focus_overrides: Vec::new(),
  
              #[cfg(feature = "debug")]
-@@ -2422,6 +2454,9 @@
+@@ -2422,6 +2456,9 @@
      }
  
      pub fn animations_going(&self) -> bool {
@@ -5868,7 +6725,7 @@
          self.workspaces.sets.values().any(|set| {
              set.previously_active
                  .as_ref()
-@@ -2452,6 +2487,16 @@
+@@ -2452,6 +2489,16 @@
      }
  
      pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {
@@ -5885,7 +6742,7 @@
          let mut clients = HashMap::new();
          for set in self.workspaces.sets.values_mut() {
              set.sticky_layer.update_animation_state();
-@@ -2804,8 +2849,24 @@
+@@ -2804,8 +2851,24 @@
      ) -> CosmicMapped {
          if let Some(FullscreenRestoreState::Stack { state: stack_state }) = &state {
              if let Some(mapped) = self.mapped().find(|m| **m == stack_state.stack)
@@ -5910,7 +6767,7 @@
                  let idx = stack_state.idx.min(stack.len());
                  stack.add_window(surface, Some(idx), None);
                  return mapped.clone();
-@@ -2830,6 +2891,7 @@
+@@ -2830,6 +2893,7 @@
              ))
          };
  
@@ -5918,7 +6775,7 @@
          if let Some(FullscreenRestoreState::Sticky { output, state, .. }) = &state {
              let output = output
                  .upgrade()
-@@ -2922,7 +2984,7 @@
+@@ -2922,7 +2986,7 @@
                          true,
                      );
                  } else if let Some(corners) = was_snapped {
@@ -5927,7 +6784,7 @@
                  }
              }
              Some(FullscreenRestoreState::Tiling {
-@@ -2998,6 +3060,7 @@
+@@ -2998,6 +3062,7 @@
          workspace_state: &mut WorkspaceState<State>,
          loop_handle: &LoopHandle<'static, State>,
      ) -> Option<KeyboardFocusTarget> {
@@ -5935,7 +6792,7 @@
          let pos = self
              .pending_windows
              .iter()
-@@ -3024,6 +3087,15 @@
+@@ -3024,6 +3089,15 @@
                  .any(|set| set.sticky_layer.mapped().any(|m| m == elem));
          };
  
@@ -5951,7 +6808,7 @@
          let pending_activation = self.pending_activations.remove(&(&window).into());
          let should_be_fullscreen = output.is_some();
          let parent_placement = (!should_be_fullscreen)
-@@ -3053,6 +3125,14 @@
+@@ -3053,6 +3127,14 @@
              }
          };
  
@@ -5966,7 +6823,7 @@
          // this is beyond stupid, just to make the borrow checker happy
          let workspace = if let Some(handle) = workspace_handle.filter(|handle| {
              self.workspaces
-@@ -3108,13 +3188,17 @@
+@@ -3108,13 +3190,17 @@
                  .then_some(KeyboardFocusTarget::Fullscreen(window));
          }
  
@@ -5985,7 +6842,7 @@
          {
              stack.add_window(window, None, None);
              if was_activated {
-@@ -3136,11 +3220,24 @@
+@@ -3136,11 +3222,24 @@
          }
  
          let workspace_empty = workspace.mapped().next().is_none();
@@ -6010,7 +6867,7 @@
              } else {
                  workspace.floating_layer.map(mapped.clone(), None);
              }
-@@ -3166,6 +3263,13 @@
+@@ -3166,6 +3265,13 @@
  
          if should_be_maximized {
              self.maximize_request(&mapped, &seat, false, loop_handle, ModalBehavior::Ignore);
@@ -6024,7 +6881,7 @@
          }
  
          if should_be_minimized {
-@@ -3247,6 +3351,7 @@
+@@ -3247,6 +3353,7 @@
          CosmicSurface: PartialEq<S>,
      {
          // the focus stack may hold an unrelated window above the parent of a closing modal dialog
@@ -6032,7 +6889,7 @@
          let seats = self.seats.iter().cloned().collect::<Vec<_>>();
          for seat in seats {
              if let Some(parent) = self.modal_parent_to_refocus(surface, &seat) {
-@@ -3298,17 +3403,22 @@
+@@ -3298,17 +3405,22 @@
                              .active_window(),
                      )
                  }
@@ -6057,7 +6914,7 @@
                  toplevel_info.remove_toplevel(&surface);
                  return Some(PendingWindow {
                      surface,
-@@ -3745,7 +3855,7 @@
+@@ -3745,7 +3857,7 @@
                      .floating_layer
                      .map_maximized(mapped.clone(), geometry, false);
              } else if let Some(corners) = was_snapped {
@@ -6066,7 +6923,7 @@
              }
          } else {
              for mapped in to_workspace
-@@ -3960,7 +4070,12 @@
+@@ -3960,7 +4072,12 @@
  
          let mut start_data =
              check_grab_preconditions(seat, serial, client_initiated.then_some(surface))?;
@@ -6080,7 +6937,7 @@
              return None;
          }
  
-@@ -3996,9 +4111,12 @@
+@@ -3996,9 +4113,12 @@
          };
  
          let old_mapped = self.element_for_surface(surface).cloned()?;
@@ -6094,7 +6951,7 @@
  
          let (window, _) = old_mapped
              .windows()
-@@ -4165,8 +4283,12 @@
+@@ -4165,8 +4285,12 @@
                  )
              };
  
@@ -6109,7 +6966,7 @@
  
          if move_out_of_stack {
              old_mapped.stack_ref().unwrap().remove_window(&window);
-@@ -4388,6 +4510,7 @@
+@@ -4388,6 +4512,7 @@
                  MoveResult::MoveFurther(KeyboardFocusTarget::Fullscreen(surface))
              }
              Some(FocusTarget::Window(mapped)) => {
@@ -6117,7 +6974,7 @@
                  if let Some(set) = self
                      .workspaces
                      .sets
-@@ -4446,6 +4569,7 @@
+@@ -4446,6 +4571,7 @@
              return None;
          }
  
@@ -6125,7 +6982,7 @@
          let (floating_layer, geometry) = if let Some(set) = self
              .workspaces
              .sets
-@@ -4547,6 +4671,23 @@
+@@ -4547,6 +4673,23 @@
          if self.block_by_modal_child(surface, modal) {
              return;
          }
@@ -6149,7 +7006,7 @@
          if let Some((set, mapped)) = self.workspaces.sets.values_mut().find_map(|set| {
              let mapped = set
                  .sticky_layer
-@@ -4556,14 +4697,16 @@
+@@ -4556,14 +4699,16 @@
              mapped.map(|m| (set, m))
          }) {
              let to = minimize_rectangle(&set.output, &mapped.active_window());
@@ -6167,7 +7024,7 @@
                  },
              });
          } else if let Some((workspace, window)) =
-@@ -4593,6 +4736,24 @@
+@@ -4593,6 +4738,24 @@
      ) where
          CosmicSurface: PartialEq<S>,
      {
@@ -6192,7 +7049,7 @@
          if let Some((set, window)) = self.workspaces.sets.values_mut().find_map(|set| {
              set.minimized_windows
                  .iter()
-@@ -4605,13 +4766,14 @@
+@@ -4605,13 +4768,14 @@
              };
  
              let from = minimize_rectangle(&set.output, &window.active_window());
@@ -6208,7 +7065,7 @@
          } else {
              let Some((workspace, window)) = self.workspaces.spaces_mut().find_map(|w| {
                  w.minimized_windows
-@@ -4647,6 +4809,9 @@
+@@ -4647,6 +4811,9 @@
              return;
          }
          self.unminimize_request(&mapped.active_window(), seat, loop_handle);
@@ -6218,7 +7075,7 @@
  
          let (original_layer, floating_layer, original_geometry) = if let Some(set) = self
              .workspaces
-@@ -4706,17 +4871,11 @@
+@@ -4706,17 +4873,11 @@
                  {
                      minimized.unmaximize(state.original_geometry, state.original_snapped);
                  } else {
@@ -6240,7 +7097,7 @@
                  }
                  Some(state.original_geometry.size.as_logical())
              } else {
-@@ -4766,6 +4925,7 @@
+@@ -4766,6 +4927,7 @@
              return None;
          }
  
@@ -6248,7 +7105,7 @@
          let floating_layer = if let Some(set) = self
              .workspaces
              .sets
-@@ -4815,6 +4975,11 @@
+@@ -4815,6 +4977,11 @@
          let Some(focused) = seat.get_keyboard().unwrap().current_focus() else {
              return;
          };
@@ -6260,7 +7117,7 @@
          let amount = (self
              .resize_state
              .take()
-@@ -4859,7 +5024,7 @@
+@@ -4859,7 +5026,7 @@
                  })
                  .cloned()
                  .or_else(|| {
@@ -6269,7 +7126,7 @@
                      workspace
                          .mapped()
                          .find(|m| m.has_surface(&toplevel, WindowSurfaceType::TOPLEVEL))
-@@ -4883,7 +5048,10 @@
+@@ -4883,7 +5050,10 @@
          seat: &Seat<State>,
          window: &CosmicMapped,
      ) -> Option<KeyboardFocusTarget> {
@@ -6281,7 +7138,7 @@
              .workspaces
              .sets
              .values_mut()
-@@ -4906,7 +5074,13 @@
+@@ -4906,7 +5076,13 @@
              }
          } else {
              None
@@ -6295,7 +7152,7 @@
      }
  
      #[must_use]
-@@ -5094,6 +5268,9 @@
+@@ -5094,6 +5270,9 @@
              return None;
          }
          let mapped = self.element_for_surface(surface).cloned()?;
@@ -6305,7 +7162,7 @@
          let seat = self.seats.last_active().clone();
          let window;
  
-@@ -5172,7 +5349,13 @@
+@@ -5172,7 +5351,13 @@
              // Must be set before `unmap_surface()`.
              // `Workspace::unmap_surface` may call intermediate `configure()` internally, which would send
              // a configure event without the fullscreen state, causing clients like Chromium to cancel the transition.
@@ -6719,19 +7576,45 @@
                  zone,
 --- a/src/state.rs
 +++ b/src/state.rs
-@@ -525,8 +525,9 @@
+@@ -423,9 +423,9 @@
+ 
+     /// Get an offscreen renderer for screen capture / screenshot rendering
+     ///
+-    /// `kms_node_cb` callback use used to determine nodes to render with when using kms backend.
+-    /// If this returns `None`, it will attempt to use llvmpipe, then panic if no renderer is
+-    /// found.
++    /// On KMS, `kms_node_cb` selects the nodes used for rendering.
++    /// If the callback returns `None`, try the software renderer. Device removal can
++    /// leave both unavailable, in which case capture cannot proceed.
+     pub fn offscreen_renderer<N: Into<KmsNodes>, F: FnOnce(&mut KmsState) -> Option<N>>(
+         &mut self,
+         kms_node_cb: F,
+@@ -443,7 +443,7 @@
+                     Ok(RendererRef::Glow(
+                         kms.software_renderer
+                             .as_mut()
+-                            .expect("No Software Rendering"),
++                            .ok_or(GlMultiError::DeviceMissing)?,
+                     ))
+                 }
+             }
+@@ -525,8 +525,13 @@
      ) -> Result<(), anyhow::Error> {
          let all_outputs = self.all_outputs();
  
 -        // update outputs, so that `OutputModeSource`s are correct
 -        for output in &all_outputs {
++        // Resolve before mutating anything. Workspace registration is
++        // incremental and can visit the mirror before its source.
++        let mirrors = crate::config::mirroring::MirrorPlan::resolve(&all_outputs)?;
++
 +        // WLR test requests must not publish a trial mode or rearrange the desktop.
 +        // Only the backend reads the temporary configuration while testing.
 +        for output in all_outputs.iter().filter(|_| !test_only) {
              // apply to Output
              let final_config = CompOutputConfig(
                  output
-@@ -551,7 +552,11 @@
+@@ -551,12 +556,17 @@
              .filter(|x| *x != output.current_location());
              output.change_current_state(mode, transform, scale.map(Scale::Fractional), location);
  
@@ -6744,7 +7627,13 @@
          }
  
          match self {
-@@ -566,10 +571,14 @@
+             LockedBackend::Kms(state) => state.apply_config_for_outputs(
+                 test_only,
++                &mirrors,
+                 loop_handle,
+                 screen_filter,
+                 shell.clone(),
+@@ -566,23 +576,21 @@
              LockedBackend::Winit(state) => state.apply_config_for_outputs(test_only),
              LockedBackend::X11(state) => state.apply_config_for_outputs(test_only),
          }?;
@@ -6759,7 +7648,21 @@
              let final_config = output
                  .user_data()
                  .get::<RefCell<OutputConfig>>()
-@@ -681,8 +690,11 @@
+                 .unwrap()
+                 .borrow();
+ 
+-            output.set_mirroring(match &final_config.enabled {
+-                OutputState::Mirroring(conn) => shell_ref
+-                    .outputs()
+-                    .find(|output| &output.name() == conn)
+-                    .cloned(),
+-                _ => None,
+-            });
++            output.set_mirroring(mirrors.source_for(output));
+ 
+             match final_config.enabled {
+                 OutputState::Enabled => {
+@@ -681,8 +689,11 @@
          let fractional_scale_state = FractionalScaleManagerState::new::<State>(dh);
          let keyboard_shortcuts_inhibit_state = KeyboardShortcutsInhibitState::new::<Self>(dh);
          let output_state = OutputManagerState::new_with_xdg_output::<Self>(dh);
@@ -6772,7 +7675,22 @@
          let output_power_state = OutputPowerState::new::<Self, _>(dh, client_not_sandboxed);
          let overlap_notify_state =
              OverlapNotifyState::new::<Self, _>(dh, client_has_no_security_context);
-@@ -996,6 +1008,7 @@
+@@ -772,8 +783,12 @@
+ 
+         let dbus_state = DBusState::init(&handle);
+ 
+-        let session_lock_layer_state =
+-            SessionLockLayerState::new::<State, _>(dh, client_not_sandboxed);
++        // Both Aster lockers use ext-session-lock surfaces exclusively.
++        // Other clients must never draw or receive focus over that lock.
++        let managed_login = crate::wayland::handlers::session_lock::managed_login();
++        let session_lock_layer_state = SessionLockLayerState::new::<State, _>(dh, move |client| {
++            !managed_login && client_not_sandboxed(client)
++        });
+ 
+         State {
+             common: Common {
+@@ -996,6 +1011,7 @@
                      primary_scanout_output_compare,
                  );
                  if let Some(output) = primary_scanout_output {
@@ -6780,6 +7698,26 @@
                      with_fractional_scale(states, |fraction_scale| {
                          // The 1.0 clamp is a workaround for Chromium
                          // TODO: remove if Chromium ever gets fixed
+--- a/src/wayland/handlers/compositor.rs
++++ b/src/wayland/handlers/compositor.rs
+@@ -171,6 +171,17 @@
+ 
+     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+         client_compositor_state(client)
++    }
++
++    fn destroyed(&mut self, surface: &WlSurface) {
++        // Activation can arrive before we know the role. Only a mapped
++        // toplevel consumes its pending activation. A layer or a window
++        // closed before mapping must not keep its surface and textures alive.
++        self.common
++            .shell
++            .write()
++            .pending_activations
++            .remove(&crate::shell::ActivationKey::Wayland(surface.clone()));
+     }
+ 
+     fn new_surface(&mut self, surface: &WlSurface) {
 --- a/src/wayland/handlers/image_copy_capture/mod.rs
 +++ b/src/wayland/handlers/image_copy_capture/mod.rs
 @@ -47,6 +47,39 @@
@@ -6864,6 +7802,24 @@
          if !session.has_cursor() {
              frame.success(Transform::Normal, Vec::new(), self.common.clock.now());
              return;
+@@ -403,7 +450,7 @@
+             kms.target_node_for_output(output)
+                 .or(*kms.primary_node.read().unwrap())
+         })
+-        .unwrap();
++        .ok()?;
+     Some(constraints_for_renderer(mode, renderer.as_mut()))
+ }
+ 
+@@ -425,7 +472,7 @@
+ 
+             dma_node.or(*kms.primary_node.read().unwrap())
+         })
+-        .unwrap();
++        .ok()?;
+ 
+     Some(constraints_for_renderer(size, renderer.as_mut()))
+ }
 --- a/src/wayland/handlers/image_copy_capture/render.rs
 +++ b/src/wayland/handlers/image_copy_capture/render.rs
 @@ -22,8 +22,8 @@
@@ -7399,28 +8355,286 @@
          for output in conf
 --- a/src/wayland/handlers/session_lock.rs
 +++ b/src/wayland/handlers/session_lock.rs
-@@ -31,6 +31,13 @@
+@@ -1,22 +1,148 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
+-use crate::{shell::SessionLock, state::State, utils::prelude::*};
++use crate::{
++    shell::SessionLock,
++    state::{BackendData, State},
++    utils::prelude::*,
++};
+ use smithay::{
++    backend::input::InputTime,
+     output::Output,
+     reexports::wayland_server::{Resource, protocol::wl_output::WlOutput},
+-    utils::Size,
++    utils::{SERIAL_COUNTER, Size},
+     wayland::session_lock::{
+         LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
+     },
+ };
+ use std::collections::HashMap;
+ 
++// The login supervisor sets these for both normal and Safe Mode logins.
++// A nested test compositor is a winit client and has no lock service.
++pub(crate) fn managed_login() -> bool {
++    std::env::var("COSMIC_BACKEND").as_deref() == Ok("kms")
++        && std::env::var_os("ASTER_SESSION_DIR").is_some()
++}
++
++fn lock_service(uid: u32, cgroup: &str) -> bool {
++    let expected = format!(
++        "0::/user.slice/user-{uid}.slice/user@{uid}.service/session.slice/aster-lock.service\n"
++    );
++    cgroup == expected
++}
++
++fn managed_locker(state: &State, locker: &SessionLocker) -> bool {
++    let Some(client) = locker.ext_session_lock().client() else {
++        return false;
++    };
++    let Some(data) = client.get_data::<crate::state::ClientState>() else {
++        return false;
++    };
++    // Both helpers run under the same systemd user unit. Check its full
++    // cgroup v2 membership on every request, including recovery. Reading
++    // /proc/PID/exe would require weakening the locker's dump protection.
++    data.security_context.is_none()
++        && client
++            .get_credentials(&state.common.display_handle)
++            .is_ok_and(|cred| {
++                cred.uid == rustix::process::geteuid().as_raw()
++                    && cred.pid > 1
++                    && std::fs::read_to_string(format!("/proc/{}/cgroup", cred.pid))
++                        .is_ok_and(|path| lock_service(cred.uid, &path))
++            })
++}
++
++// A queued frame, a timer and another locker's presentation are not
++// evidence for this lock. Empty means there are no active KMS outputs.
++fn all_protected<'a, T: Eq + 'a>(
++    current: &T,
++    mut presented: impl Iterator<Item = Option<&'a T>>,
++) -> bool {
++    presented.all(|id| id == Some(current))
++}
++
++pub(crate) fn confirm_if_ready(backend: &BackendData, lock: &mut SessionLock) {
++    let BackendData::Kms(kms) = backend else {
++        return;
++    };
++    if !lock.ext_session_lock.is_alive() {
++        // The service can replace the disconnected owner. Keep the
++        // compositor locked and never acknowledge on the old connection.
++        lock.confirmation = None;
++        return;
++    }
++    let active = || {
++        kms.drm_devices
++            .values()
++            .flat_map(|device| device.inner.surfaces.values())
++            .filter(|surface| surface.is_active())
++    };
++    if all_protected(
++        &lock.ext_session_lock.id(),
++        active().map(|surface| surface.presented_lock.as_ref()),
++    ) && let Some(locker) = lock.confirmation.take()
++    {
++        locker.lock();
++        // Surface commits can arrive before locked. Redraw them now even
++        // if no further input or commit follows the protected frame.
++        for surface in active() {
++            surface.schedule_render();
++        }
++    }
++}
++
++impl Shell {
++    pub(crate) fn managed_lock(&self) -> Option<&SessionLock> {
++        self.session_lock.as_ref().filter(|lock| lock.managed)
++    }
++}
++
++// The lock may not have a surface yet. Never let an application which
++// previously had focus or a keyboard grab receive authentication input.
++pub(crate) fn allow_locker_input(confirmed: bool, focused_owner: bool, grabbed: bool) -> bool {
++    confirmed && focused_owner && !grabbed
++}
++
++fn lock_focus(state: &mut State) {
++    // Release application grabs before switching focus. Do not reset the
++    // physical keyboard's modifier state, layout or accessibility settings.
++    let seats = state
++        .common
++        .shell
++        .read()
++        .seats
++        .iter()
++        .cloned()
++        .collect::<Vec<_>>();
++    for seat in seats {
++        if let Some(pointer) = seat.get_pointer()
++            && pointer.is_grabbed()
++        {
++            pointer.unset_grab(state, SERIAL_COUNTER.next_serial(), InputTime::now());
++        }
++        state.reset_lock_keyboard(&seat);
++    }
++    // A virtual modifier held by the desktop monitor must not remain
++    // latched if its release happens while the monitor is paused.
++    if let Some(mut monitor) = state.common.dbus_state.a11y_keyboard_monitor() {
++        for key in monitor.active_virtual_mods().clone() {
++            monitor.remove_active_virtual_mod(key);
++        }
++    }
++    Common::refresh_focus(state);
++}
++
+ impl SessionLockHandler for State {
+     fn lock_state(&mut self) -> &mut SessionLockManagerState {
+         &mut self.common.session_lock_manager_state
+     }
+ 
+     fn lock(&mut self, locker: SessionLocker) {
++        // Dropping an unconfirmed locker sends the protocol's finished
++        // event. Leave a previous, disconnected owner's lock in place.
++        let managed = managed_login();
++        if managed && !managed_locker(self, &locker) {
++            return;
++        }
+         let mut shell = self.common.shell.write();
+ 
+         // Reject lock if sesion lock exists and is still valid
+@@ -31,20 +157,46 @@
          }
  
          let ext_session_lock = locker.ext_session_lock().clone();
-+        // End the HUD lease before acknowledging the lock. A delayed
-+        // shell or a quick unlock must not expose lock-screen timings.
-+        let _ = crate::shell::aster::performance::sample_display(None);
+-        locker.lock();
++        // End both timing subscriptions before rendering any lock frame.
++        crate::shell::aster::performance::revoke_for_lock();
 +        super::image_copy_capture::revoke_for_lock(
 +            &mut shell,
 +            &self.common.image_copy_capture_state,
 +        );
-         locker.lock();
++        let confirmation = if managed {
++            Some(locker)
++        } else {
++            locker.lock();
++            None
++        };
          shell.session_lock = Some(SessionLock {
              ext_session_lock,
-@@ -45,6 +52,7 @@
++            managed,
++            confirmation,
+             surfaces: HashMap::new(),
+         });
+ 
+-        for output in shell.outputs() {
+-            self.backend.schedule_render(output);
++        if managed && let BackendData::Kms(kms) = &self.backend {
++            // Include physical mirrors, which have no separate workspace.
++            for device in kms.drm_devices.values() {
++                for surface in device.inner.surfaces.values().filter(|s| s.is_active()) {
++                    surface.request_locked_frame();
++                }
++            }
++            drop(shell);
++            lock_focus(self);
++        } else {
++            for output in shell.outputs() {
++                self.backend.schedule_render(output);
++            }
+         }
+     }
+ 
      fn unlock(&mut self) {
          let mut shell = self.common.shell.write();
++        let managed = shell.managed_lock().is_some();
          shell.session_lock = None;
 +        crate::shell::aster::effects::resume_appearance();
  
          let seats = shell.seats.iter().cloned().collect::<Vec<_>>();
          for seat in &seats {
+@@ -54,11 +206,21 @@
+         for output in shell.outputs() {
+             self.backend.schedule_render(output);
+         }
++        if managed {
++            drop(shell);
++            lock_focus(self);
++            for seat in &seats {
++                if let Some(keyboard) = seat.get_keyboard() {
++                    self.broadcast_ei_keyboard_modifiers(&keyboard);
++                }
++            }
++        }
+     }
+ 
+     fn new_surface(&mut self, lock_surface: LockSurface, wl_output: WlOutput) {
+         let mut shell = self.common.shell.write();
+         if let Some(session_lock) = &mut shell.session_lock
++            && lock_surface.ext_session_lock() == &session_lock.ext_session_lock
+             && let Some(output) = Output::from_resource(&wl_output)
+         {
+             lock_surface.with_pending_state(|states| {
+@@ -69,6 +231,56 @@
+             session_lock
+                 .surfaces
+                 .insert(output.clone(), lock_surface.clone());
++            if session_lock.managed {
++                drop(shell);
++                Common::refresh_focus(self);
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{all_protected, allow_locker_input, lock_service};
++
++    #[test]
++    fn aster_lock_input_requires_the_confirmed_owner_and_no_other_grab() {
++        assert!(!allow_locker_input(false, true, false));
++        assert!(!allow_locker_input(true, false, false));
++        assert!(!allow_locker_input(true, true, true));
++        assert!(allow_locker_input(true, true, false));
++    }
++
++    #[test]
++    fn aster_lock_needs_its_own_presentation_on_each_active_output() {
++        let lock = 8;
++        let waiting = [Some(&lock), None];
++        let recovering = [Some(&lock), Some(&7)];
++        assert!(!all_protected(&lock, waiting.into_iter()));
++        assert!(!all_protected(&lock, recovering.into_iter()));
++        assert!(all_protected(&lock, [Some(&lock), Some(&lock)].into_iter()));
++        // A removed output cannot hold the user service indefinitely.
++        assert!(all_protected(&lock, waiting.into_iter().take(1)));
++        assert!(all_protected(&lock, std::iter::empty()));
++    }
++
++    #[test]
++    fn aster_lock_service_must_belong_to_the_login_user() {
++        let unit =
++            "0::/user.slice/user-1000.slice/user@1000.service/session.slice/aster-lock.service\n";
++        assert!(lock_service(1000, unit));
++        assert!(!lock_service(1001, unit));
++        for invalid in [
++            String::new(),
++            unit.replace("user@1000", "user@1001"),
++            unit.replace("session.slice", "app.slice"),
++            unit.replace("aster-lock.service", "aster-idle.service"),
++            unit.replace("aster-lock.service", "aster-lock.service/child"),
++            unit.replace("0::", "1:name=systemd:"),
++            format!("0::/\n{unit}"),
++            format!("{unit}0::/\n"),
++        ] {
++            assert!(!lock_service(1000, &invalid));
+         }
+     }
+ }
 --- a/src/wayland/handlers/toplevel_management.rs
 +++ b/src/wayland/handlers/toplevel_management.rs
 @@ -296,13 +296,28 @@
@@ -8001,3 +9215,314 @@
              }
  
              let Some((element_output, element_workspace)) = shell
+--- a/src/wayland/protocols/toplevel_info.rs
++++ b/src/wayland/protocols/toplevel_info.rs
+@@ -92,9 +92,34 @@
+     pub fn in_workspace(&self, handle: &WorkspaceHandle) -> bool {
+         self.workspaces.contains(handle)
+     }
+-}
+-
+-pub struct ToplevelHandleStateInner<W: Window> {
++
++    // A watcher can legally keep its protocol object after the window
++    // closes. Detach it at unmap, including stopped and v2+ subscriptions,
++    // so an inert handle owns neither the window nor its last frame.
++    fn retire<W: Window + 'static>(
++        &mut self,
++        active: &[ZcosmicToplevelInfoV1],
++        foreign: &mut ForeignToplevelListState,
++    ) {
++        for (owner, handle) in self.instances.drain(..) {
++            if let Some(data) = handle.data::<ToplevelHandleState<W>>() {
++                data.lock().unwrap().detach();
++            }
++            // Version 2 and newer use the foreign handle's closed event.
++            if handle.version() < zcosmic_toplevel_info_v1::REQ_GET_COSMIC_TOPLEVEL_SINCE
++                && active.iter().any(|info| &owner == info)
++            {
++                handle.closed();
++            }
++        }
++        if let Some(handle) = self.foreign_handle.take() {
++            foreign.remove_toplevel(&handle);
++        }
++        *self = Self::default();
++    }
++}
++
++pub struct ToplevelHandleStateInner<W> {
+     outputs: Vec<Output>,
+     geometry: Option<Rectangle<i32, Global>>,
+     wl_outputs: HashSet<WlOutput>,
+@@ -102,13 +127,13 @@
+     title: String,
+     app_id: String,
+     states: Option<Vec<States>>,
+-    pub(super) window: Option<W>,
++    window: Option<W>,
+ }
+ pub type ToplevelHandleState<W> = Mutex<ToplevelHandleStateInner<W>>;
+ 
+-impl<W: Window> ToplevelHandleStateInner<W> {
+-    fn from_window(window: &W) -> ToplevelHandleState<W> {
+-        ToplevelHandleState::new(ToplevelHandleStateInner {
++impl<W> ToplevelHandleStateInner<W> {
++    fn new(window: Option<W>) -> Self {
++        Self {
+             outputs: Vec::new(),
+             geometry: None,
+             wl_outputs: HashSet::new(),
+@@ -116,22 +141,41 @@
+             title: String::new(),
+             app_id: String::new(),
+             states: None,
+-            window: Some(window.clone()),
+-        })
+-    }
+-
+-    fn empty() -> ToplevelHandleState<W> {
+-        ToplevelHandleState::new(ToplevelHandleStateInner {
+-            outputs: Vec::new(),
+-            geometry: None,
+-            wl_outputs: HashSet::new(),
+-            workspaces: Vec::new(),
+-            title: String::new(),
+-            app_id: String::new(),
+-            states: None,
+-            window: None,
+-        })
+-    }
++            window,
++        }
++    }
++
++    fn from_window(window: &W) -> ToplevelHandleState<W>
++    where
++        W: Clone,
++    {
++        Mutex::new(Self::new(Some(window.clone())))
++    }
++
++    fn detach(&mut self) {
++        *self = Self::new(None);
++    }
++}
++
++#[test]
++fn retained_handles_release_closed_window_and_metadata() {
++    use std::sync::Arc;
++    let window = Arc::new(());
++    let saved = Arc::downgrade(&window);
++    let a = ToplevelHandleStateInner::from_window(&window);
++    let b = ToplevelHandleStateInner::from_window(&window);
++    drop(window);
++    let mut a = a.lock().unwrap();
++    a.title = String::from("Settings");
++    a.app_id = String::from("aster");
++    a.detach();
++    assert!(a.window.is_none() && a.title.is_empty() && a.app_id.is_empty());
++    assert!(saved.upgrade().is_some());
++    let mut b = b.lock().unwrap();
++    b.detach();
++    assert!(saved.upgrade().is_none());
++    b.detach();
++    assert!(b.window.is_none());
+ }
+ 
+ impl<D, W> GlobalDispatch<ZcosmicToplevelInfoV1, ToplevelInfoGlobalData, D>
+@@ -187,18 +231,9 @@
+                 cosmic_toplevel,
+                 foreign_toplevel,
+             } => {
+-                let toplevel_state = state.toplevel_info_state();
+-                if let Some(window) = toplevel_state.toplevels.iter().find(|w| {
+-                    w.user_data().get::<ToplevelState>().and_then(|inner| {
+-                        inner
+-                            .lock()
+-                            .unwrap()
+-                            .foreign_handle
+-                            .as_ref()
+-                            .map(|handle| handle.identifier())
+-                    }) == ForeignToplevelHandle::from_resource(&foreign_toplevel)
+-                        .map(|handle| handle.identifier())
+-                }) {
++                if let Some(foreign) = ForeignToplevelHandle::from_resource(&foreign_toplevel)
++                    && let Some(window) = window_from_ext::<W, D>(state, foreign)
++                {
+                     let instance = data_init.init(
+                         cosmic_toplevel,
+                         ToplevelHandleStateInner::from_window(window),
+@@ -212,7 +247,10 @@
+                         .instances
+                         .push((obj.downgrade(), instance));
+                 } else {
+-                    let _ = data_init.init(cosmic_toplevel, ToplevelHandleStateInner::empty());
++                    let _ = data_init.init(
++                        cosmic_toplevel,
++                        Mutex::new(ToplevelHandleStateInner::new(None)),
++                    );
+                     error!(
+                         ?foreign_toplevel,
+                         "Toplevel for foreign-toplevel-list not registered for cosmic-toplevel-info."
+@@ -360,22 +398,10 @@
+ 
+     pub fn remove_toplevel(&mut self, toplevel: &W) {
+         if let Some(state) = toplevel.user_data().get::<ToplevelState>() {
+-            let mut state_inner = state.lock().unwrap();
+-            for (_info, handle) in &state_inner.instances {
+-                // don't send events to stopped instances
+-                if handle.version() < zcosmic_toplevel_info_v1::REQ_GET_COSMIC_TOPLEVEL_SINCE
+-                    && self
+-                        .instances
+-                        .iter()
+-                        .any(|i| i.id().same_client_as(&handle.id()))
+-                {
+-                    handle.closed();
+-                }
+-            }
+-            if let Some(handle) = state_inner.foreign_handle.take() {
+-                self.foreign_toplevel_list.remove_toplevel(&handle);
+-            }
+-            *state_inner = Default::default();
++            state
++                .lock()
++                .unwrap()
++                .retire::<W>(&self.instances, &mut self.foreign_toplevel_list);
+             self.dirty = true;
+         }
+         self.toplevels.retain(|w| w != toplevel);
+@@ -407,23 +433,7 @@
+                 }
+                 true
+             } else {
+-                for (_info, handle) in &state.instances {
+-                    // don't send events to stopped instances
+-                    if handle.version() < zcosmic_toplevel_info_v1::REQ_GET_COSMIC_TOPLEVEL_SINCE
+-                        && self
+-                            .instances
+-                            .iter()
+-                            .any(|i| i.id().same_client_as(&handle.id()))
+-                    {
+-                        handle.closed();
+-                    }
+-                }
+-                // Remove the foreign handle too, so new subscribers cannot
+-                // discover a toplevel whose window has already been destroyed.
+-                if let Some(handle) = state.foreign_handle.take() {
+-                    self.foreign_toplevel_list.remove_toplevel(&handle);
+-                }
+-                *state = Default::default();
++                state.retire::<W>(&self.instances, &mut self.foreign_toplevel_list);
+                 dirty = true;
+                 false
+             }
+@@ -677,6 +687,7 @@
+     handle
+         .data::<ToplevelHandleState<W>>()
+         .and_then(|state| state.lock().unwrap().window.clone())
++        .filter(|w| w.alive())
+ }
+ 
+ pub fn window_from_ext<W: Window + 'static, D>(
+--- a/src/wayland/protocols/toplevel_management.rs
++++ b/src/wayland/protocols/toplevel_management.rs
+@@ -186,43 +186,63 @@
+     ) {
+         match request {
+             zcosmic_toplevel_manager_v1::Request::Activate { toplevel, seat } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.activate(dh, &window, Seat::from_resource(&seat));
+             }
+             zcosmic_toplevel_manager_v1::Request::Close { toplevel } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.close(dh, &window);
+             }
+             zcosmic_toplevel_manager_v1::Request::SetFullscreen { toplevel, output } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.fullscreen(dh, &window, output.as_ref().and_then(Output::from_resource))
+             }
+             zcosmic_toplevel_manager_v1::Request::UnsetFullscreen { toplevel } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.unfullscreen(dh, &window);
+             }
+             zcosmic_toplevel_manager_v1::Request::SetMaximized { toplevel } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.maximize(dh, &window);
+             }
+             zcosmic_toplevel_manager_v1::Request::UnsetMaximized { toplevel } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.unmaximize(dh, &window);
+             }
+             zcosmic_toplevel_manager_v1::Request::SetMinimized { toplevel } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.minimize(dh, &window);
+             }
+             zcosmic_toplevel_manager_v1::Request::UnsetMinimized { toplevel } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.unminimize(dh, &window);
+             }
+             zcosmic_toplevel_manager_v1::Request::SetSticky { toplevel } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.set_sticky(dh, &window);
+             }
+             zcosmic_toplevel_manager_v1::Request::UnsetSticky { toplevel } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 state.unset_sticky(dh, &window);
+             }
+             zcosmic_toplevel_manager_v1::Request::SetRectangle {
+@@ -233,8 +253,11 @@
+                 width,
+                 height,
+             } => {
+-                let window =
+-                    window_from_handle::<<D as ToplevelInfoHandler>::Window>(toplevel).unwrap();
++                let Some(window) =
++                    window_from_handle::<<D as ToplevelInfoHandler>::Window>(toplevel)
++                else {
++                    return;
++                };
+                 if let Some(toplevel_state) = window.user_data().get::<ToplevelState>() {
+                     let mut toplevel_state = toplevel_state.lock().unwrap();
+                     toplevel_state
+@@ -254,7 +277,9 @@
+                 workspace,
+                 output,
+             } => {
+-                let window = window_from_handle(toplevel).unwrap();
++                let Some(window) = window_from_handle(toplevel) else {
++                    return;
++                };
+                 if let Some(workspace_handle) =
+                     state.workspace_state().get_ext_workspace_handle(&workspace)
+                     && let Some(output) = Output::from_resource(&output)
