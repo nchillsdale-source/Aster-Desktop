@@ -535,6 +535,7 @@ fn picture_panel(compact: bool) {
 
     show(&layout);
     capture("picture");
+    assert!(button("display-open-profiles").is_sensitive());
     assert!(!button("display-apply").is_sensitive());
     assert!(!exists("display-peak"));
     assert!(!exists("display-intensity"));
@@ -560,6 +561,7 @@ fn picture_panel(compact: bool) {
     );
     assert_eq!(page.draft.borrow().as_ref().unwrap().choices[0].scale, 1287);
     assert!(button("display-apply").is_sensitive());
+    assert!(!button("display-open-profiles").is_sensitive());
     scale.set_value(100.);
     pump(90);
     assert_eq!(
@@ -567,6 +569,7 @@ fn picture_panel(compact: bool) {
         Some("100%")
     );
     assert!(!button("display-apply").is_sensitive());
+    assert!(button("display-open-profiles").is_sensitive());
     reveal("HDR", "display-hdr");
     reveal("ICC", "display-choose-icc");
     reveal("X11 scaling", "display-x11");
@@ -591,6 +594,7 @@ fn picture_panel(compact: bool) {
     assert!(slider.is_mapped());
     assert!(button("display-apply").is_sensitive());
     assert!(!combo("display-primary").is_sensitive());
+    assert!(!button("display-open-profiles").is_sensitive());
     combo("display-profile").set_active(Some(1));
     pump(100);
     assert_eq!(picture().profile, 1);
