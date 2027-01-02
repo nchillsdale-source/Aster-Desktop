@@ -55,6 +55,55 @@ entry, .field {
 entry.aster-search { background-color: #10141b; border-color: #69748a; }
 entry:focus, .field:focus { border-color: rgba(255,179,139,.8); }
 entry selection, textview selection { color: white; background: #775543; }
+/* GTK 3 gives the entry and both stepper buttons the spin button's focus
+ * state. Draw a single frame on the parent, reserving the inner pixel for
+ * its focus ring so a hovered button never paints over it. */
+spinbutton {
+    background: #303746;
+    color: #eef1f8;
+    border: 1px solid #78869c;
+    border-radius: 8px;
+    min-height: 36px;
+    padding: 1px;
+    outline: 0;
+    box-shadow: none;
+}
+spinbutton:focus {
+    border-color: #ffbd96;
+    box-shadow: inset 0 0 0 1px #ffbd96;
+}
+spinbutton > entry, spinbutton > button {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    margin: 0;
+    outline: 0;
+    color: inherit;
+}
+spinbutton > entry { padding: 0 10px; font-feature-settings: "tnum"; }
+spinbutton:focus > entry selection { background-color: #ffb38b; color: #241b19; }
+/* Some host icon themes give + and − different weights. Use matching
+ * strokes and a short divider, keeping the whole button clickable. */
+spinbutton > button {
+    min-width: 36px;
+    -gtk-icon-transform: scale(0);
+    background-image: linear-gradient(currentColor, currentColor),
+                      linear-gradient(currentColor, currentColor),
+                      linear-gradient(rgba(235,240,255,.24), rgba(235,240,255,.24));
+    background-repeat: no-repeat;
+    background-position: center, center, left center;
+    background-size: 12px 2px, 0 0, 1px 20px;
+}
+spinbutton > button.up { background-size: 12px 2px, 2px 12px, 1px 20px; }
+spinbutton > button:dir(rtl) { background-position: center, center, right center; }
+spinbutton > button.up:dir(ltr) { border-radius: 0 6px 6px 0; }
+spinbutton > button.up:dir(rtl) { border-radius: 6px 0 0 6px; }
+spinbutton:focus > button:focus { box-shadow: none; }
+spinbutton > button:hover { background-color: #3c4556; color: #ffbd96; }
+spinbutton > button:active { background-color: #493934; color: #ffbd96; }
+spinbutton:disabled, spinbutton > button:disabled { color: #99a5bc; }
+spinbutton > button:disabled { background-color: transparent; }
 separator { background: rgba(235,240,255,.12); min-width: 1px; min-height: 1px; }
 /* A four-pixel thumb inside a twelve-pixel hit target. GTK includes the
  * transparent border when dragging. Keeping its total width constant also
