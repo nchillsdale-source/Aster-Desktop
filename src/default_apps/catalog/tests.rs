@@ -71,6 +71,8 @@ fn review_rejects_hidden_unsupported_duplicate_and_current_indices() {
 
 #[test]
 fn profile_guard_protects_existing_preferences() {
+    use std::os::unix::fs::PermissionsExt;
+
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("mimeapps.list");
     assert!(matches!(profile(&file), Ok(None)));
@@ -83,6 +85,16 @@ fn profile_guard_protects_existing_preferences() {
     let link = dir.path().join("linked");
     std::os::unix::fs::symlink(&file, &link).unwrap();
     assert!(profile(&link).is_err());
+    let duplicate = dir.path().join("duplicate");
+    fs::hard_link(&file, &duplicate).unwrap();
+    assert!(profile(&file).is_err());
+    fs::remove_file(&duplicate).unwrap();
+    for mode in [0o444, 0o464, 0o666] {
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        assert!(profile(&file).is_err());
+    }
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o664)).unwrap();
+    assert!(profile(&file).is_ok());
     assert!(profile(dir.path()).is_err());
     for invalid in [
         "[Unrelated]\nx=y",
