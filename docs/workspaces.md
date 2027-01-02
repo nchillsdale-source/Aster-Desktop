@@ -40,15 +40,34 @@ Press **Ctrl+Alt+S** and select **Projects & AI → Project Apps**, or search fo
 
 If an app becomes available, disappears or changes its launch command while this page is open, Aster refreshes the affected list before opening any of the selected apps. Review **Send Folder** for each recipient and click the launch button again.
 
+### Reopen apps at sign-in
+
+Under **Project Apps → Reopen at Sign-In**, choose [**Review Apps…**](media/project-reopen.png). Check each app name and desktop ID. If you use **Send Folder**, check the path and the recipients marked **Receives this folder**. Choose **Enable Reopening** to approve this list. Use **Disable Reopening** to cancel it.
+
+Reopening starts off. It runs once at a normal Aster sign-in, only for the workspace you sign in to. Aster skips matching open apps and apps enabled in [Startup Manager](startup.md). It skips the entire list if the folder, an app or a launch command no longer matches your review. Replacing a shared folder at the same path also pauses reopening. You can still edit files inside the folder. Editing the list or changing **Send Folder** turns reopening off. Review again to enable it.
+
+Safe Mode, recovery, shell restarts, nested desktops and the Plasma preview skip this automatic launch. Aster saves your choices and a fingerprint of the reviewed launch details in the workspace’s `project-apps.json`. Apps decide whether to restore documents. Aster keeps no list of the windows you had open at sign-out.
+
 ### Assign open windows in Aster
 
-In the dedicated login or nested Aster desktop, right-click a task and choose the folder row beneath a window title. Pick a workspace or **All Workspaces**. Two windows of the same app can belong to different projects. New windows start shared, including windows opened from the launch list.
+In the dedicated login or nested Aster desktop, right-click a task and choose the folder row beneath a window title. Pick a workspace or **All Workspaces**. Two independent windows of the same app can belong to different projects. Dialogs, tabs in one frame and linked windows follow one another.
+
+Most new windows start shared. For a launch from **Project Apps**, Aster assigns the first new native Wayland window it can match to the newly started process within ten seconds. An app that reuses a process or opens through another launcher can still need manual assignment. Existing windows keep their assignments.
 
 - Under **Project Apps → Open Windows**, choose **Assign Here**, **Show on All** or **Switch**.
+- In [Window Overview](overview.md), drag a card to a workspace or press **Ctrl+M** to move the selected window with the keyboard.
 - The taskbar shows shared windows and those assigned to the current workspace. Click **+N** to include the others and **All** to return to the filtered view. Switching workspaces resets this filter.
 - In the command palette, choose **Windows** and select a title to switch to its assigned workspace and focus it.
 
-Assignments filter taskbar buttons for this session. They never move or hide the windows themselves. Closing a window ends its assignment. The Plasma preview supports launch lists and leaves window management to KDE.
+On a project switch, assigned windows leave the desktop and return with their placement when you switch back. Shared windows stay available. Aster restores the previous focus when the window is still available. Windows you minimized yourself stay minimized. Applications keep running and retain their usual access.
+
+Compare the same session in [Field Notes](media/project-field.png) and [Travel Plans](media/project-travel.png). The shared reference window stays visible as the assigned windows change.
+
+**Project Apps → Open Windows** has two settings for all workspaces. Turn off **Hide windows from other projects** to keep all windows on screen while retaining the taskbar filter. Turn off **Return to the last focused window** to let the compositor choose focus. To clear all live assignments and recover hidden windows, choose **Share All Windows**. Closing a window ends its assignment. Archiving a project shares its windows. A shell disconnect also releases the assignments and returns hidden windows.
+
+If you [disconnect a display](displays.md#change-the-layout) in an Aster login, the windows you were using move to a remaining screen. Other projects stay hidden until you switch back. **Super+Tab** opens Overview so you can find a window behind another app.
+
+The Plasma preview supports launch lists and leaves host window management to KDE. A compositor without Aster’s project protocol supports taskbar filtering only.
 
 ## Access and history
 
@@ -94,7 +113,9 @@ The Plasma window and the dedicated Aster login use `~/.config/aster-desktop/`. 
 
 Aster uses an advisory lock so only one desktop writes each profile. Commands on the same session bus reuse that shell. Each `./run --nested` starts a separate session bus. If the nested profile is already open, close its desktop before retrying. The lock releases on exit. Standalone Lumen and the [MCP helper](mcp-clients.md) skip this lock.
 
-`workspaces.json` holds folder paths, names and access settings. Home stores preferences directly in the profile. Other projects use `projects/<id>/`, including `project-apps.json` for launch lists. Renaming a workspace leaves its folder unchanged. If a drive is unavailable at startup, Aster opens Home. Reconnect the drive at its original path before switching back.
+`workspaces.json` holds folder paths, names and access settings. Home stores preferences directly in the profile. Other projects use `projects/<id>/`, including `project-apps.json` for launch lists. The profile’s `project-windows.json` stores the two window visibility and focus preferences. Window assignments and focus history stay in memory.
+
+Renaming a workspace leaves its folder unchanged. If a drive is unavailable at startup, Aster opens Home. Reconnect the drive at its original path before switching back.
 
 Aster checks the saved index before switching, archiving or changing permissions. If another program changed the index, restart Aster to load the new settings. Aster leaves an unreadable index or one with unsupported fields untouched. Keep a copy before attempting recovery.
 
