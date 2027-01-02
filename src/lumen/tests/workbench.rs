@@ -428,7 +428,7 @@ fn lumen_tool_preferences() {
             saved_searches: true
         }
     );
-    for tool in ["tools", "server", "tags", "shelf", "searches"] {
+    for tool in ["tools", "server", "tags", "shelf", "searches", "transfers"] {
         assert!(button(&settings, &format!("settings-lumen-open-{tool}")).is_mapped());
     }
     assert!(
