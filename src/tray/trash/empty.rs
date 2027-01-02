@@ -25,7 +25,7 @@ use std::{
 /// Pin the two storage directories for the duration of one worker operation.
 /// The XDG data directory itself may be relocated. Below it, reject symlinks
 /// and mount transitions, even bind mounts to another part of the same disk.
-struct Storage {
+pub(super) struct Storage {
     data: File,
     files: File,
     info: Option<File>,
@@ -36,7 +36,16 @@ struct Storage {
 /// moving a folder. Other file managers need not honor an advisory lock,
 /// so all of the identity checks below are still required.
 pub(crate) struct BinLock {
-    _directory: File,
+    directory: File,
+}
+
+impl Drop for BinLock {
+    fn drop(&mut self) {
+        // A concurrent launch can temporarily share our open file
+        // description between fork and exec. Release the advisory lock
+        // at the end of the operation even if that child is still starting.
+        let _ = self.directory.unlock();
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -127,8 +136,21 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
+pub(super) fn trusted(meta: &fs::Metadata) -> bool {
+    // SAFETY: geteuid reads the process's effective UID without arguments.
+    meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0
+}
+
 impl Storage {
     fn open(data: &Path) -> io::Result<Option<Self>> {
+        Self::for_preview(&data.join("Trash"))
+    }
+
+    /// The tray, Lumen and a restore review use the same checked folders
+    /// as Empty. The selected XDG data directory itself may be relocated.
+    pub(super) fn for_preview(root: &Path) -> io::Result<Option<Self>> {
+        let data = root.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let name = root.file_name().ok_or(io::ErrorKind::InvalidInput)?;
         let Some(data) = optional(
             File::options()
                 .read(true)
@@ -138,14 +160,27 @@ impl Storage {
         else {
             return Ok(None);
         };
-        let Some(root) = optional(directory(&data, "Trash".as_ref()))? else {
+        let Some(root) = optional(directory(&data, name))? else {
             return Ok(None);
         };
         let Some(files) = optional(directory(&root, "files".as_ref()))? else {
             return Ok(None);
         };
         let info = optional(directory(&root, "info".as_ref()))?;
+        for folder in [&root, &files].into_iter().chain(info.iter()) {
+            if !trusted(&folder.metadata()?) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
         Ok(Some(Self { data, files, info }))
+    }
+
+    pub(super) fn files_path(&self) -> PathBuf {
+        anchored(&self.files)
+    }
+
+    pub(super) fn info_path(&self, id: &OsStr) -> Option<PathBuf> {
+        Some(anchored(self.info.as_ref()?).join(info_name(id)))
     }
 
     fn try_lock(&self) -> io::Result<BinLock> {
@@ -158,7 +193,7 @@ impl Storage {
             .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
             .open(anchored(&self.files))?;
         dir.try_lock()?;
-        Ok(BinLock { _directory: dir })
+        Ok(BinLock { directory: dir })
     }
 
     fn version(&self) -> io::Result<Version> {
