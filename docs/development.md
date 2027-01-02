@@ -130,6 +130,10 @@ For a focused check use `scripts/test-wayland project_workspaces` or `scripts/te
 | `assistant_resize`, `calendar_follows_clock`, `panel_hints_above_calendar` | Sidebar size and panel popup placement |
 | `svg_wallpaper`, `wallpaper_pacing`, `vector_interpolation` | SVG rendering, timing, smoothing and finite animation |
 
+### Transfer Manager, Canvas and the window switcher
+
+See [Alpha 8 workflows](../tests/README.md#alpha-8-workflows) for keyboard, file safety, browser and compositor checks. Use a matching Aster shell and compositor when testing the panel over Alt+Tab. A nested session should stay on Classic. Only the isolated test binary supplies a software fixture for checking the 3D layout. The desktop verifies a real graphics device independently.
+
 ### File and folder browsers
 
 The [shared picker](../src/ui/picker.rs) embeds GTK's file list in the current popup. A separate Wayland window can fall behind the controls layer in nested Aster. Its [scoped styles](../assets/picker.css) also keep the file list readable with a light host theme.
