@@ -1,7 +1,12 @@
 //! Give a decoder a single, already selected file on stdin. The helper
 //! cannot see the user's home, other files in this folder, the network,
 //! Wayland, the audio server or GPU devices. No path goes through a shell.
-use super::{Cancel, Result};
+use super::Result;
+pub(crate) use super::{
+    decode::{clip_frame, Pixels},
+    stage::pixbuf,
+    Cancel,
+};
 use std::{
     fs::File,
     io::{self, BufReader, Read},
@@ -17,9 +22,11 @@ const UNREADABLE: &str = "This format or codec could not be previewed.";
 #[derive(Clone, Copy)]
 pub(super) enum Tool {
     Ffmpeg,
+    Export,
     Probe,
     Pdf,
     Archive,
+    Ocr,
 }
 
 /// Kill and reap on every return path, including malformed data, an early
@@ -43,21 +50,26 @@ pub(in crate::lumen) fn reader(file: &File) -> Result<File> {
 }
 
 pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> Result<Guard> {
+    start(file, tool, args, playing, Stdio::piped())
+}
+
+fn start(file: &File, tool: Tool, args: &[&str], playing: bool, output: Stdio) -> Result<Guard> {
     let executable = match tool {
-        Tool::Ffmpeg => "/usr/bin/ffmpeg",
+        Tool::Ffmpeg | Tool::Export => "/usr/bin/ffmpeg",
         Tool::Probe => "/usr/bin/ffprobe",
         Tool::Pdf => "/usr/bin/pdftoppm",
-        Tool::Archive => "/usr/bin/python3",
+        Tool::Archive | Tool::Ocr => "/usr/bin/python3",
     };
     if !std::path::Path::new(executable).is_file() {
         return Err(match tool {
             Tool::Pdf => "Install Poppler utilities to preview PDF pages.",
             Tool::Archive => "Install Python 3 to browse archives.",
+            Tool::Ocr => "Install Python 3 for offline text recognition.",
             _ => "Install FFmpeg with ffprobe to preview this format.",
         });
     }
     // Python finds its standard library relative to its executable.
-    let inside = if matches!(tool, Tool::Archive) {
+    let inside = if matches!(tool, Tool::Archive | Tool::Ocr) {
         executable
     } else {
         "/decoder"
@@ -74,7 +86,7 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
         // Limit only the isolated helper, leaving Aster and apps alone.
         .env("MALLOC_ARENA_MAX", "2")
         .stdin(reader(file)?)
-        .stdout(Stdio::piped())
+        .stdout(output)
         .stderr(Stdio::null())
         .args([
             "--unshare-all",
@@ -127,6 +139,14 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
             command.args(["--ro-bind-try", path, path]);
         }
     }
+    if matches!(tool, Tool::Ocr) {
+        // The OCR worker receives only the flattened selection on stdin.
+        // Fixed system models keep user profiles and downloads out of scope.
+        let models = "/usr/share/tesseract/tessdata";
+        command
+            .env("OMP_THREAD_LIMIT", "2")
+            .args(["--ro-bind", models, models]);
+    }
     command.args(["--", inside]).args(args);
     // SAFETY: Only async-signal-safe setrlimit and errno access between
     // fork and exec. Also bound virtual memory for input parsers which
@@ -135,8 +155,20 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
         command.pre_exec(move || {
             let (mib, seconds) = match tool {
                 Tool::Archive => (384, 45),
+                Tool::Ocr => (768, 28),
+                Tool::Export => (1536, 3600),
                 _ => (768, if playing { 240 } else { 5 }),
             };
+            if matches!(tool, Tool::Export) {
+                let cap = 2u64 << 30;
+                let limit = libc::rlimit {
+                    rlim_cur: cap,
+                    rlim_max: cap,
+                };
+                if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
             for (resource, limit) in [
                 (libc::RLIMIT_AS, mib << 20),
                 (libc::RLIMIT_CPU, seconds),
@@ -154,6 +186,84 @@ pub(super) fn launch(file: &File, tool: Tool, args: &[&str], playing: bool) -> R
         });
     }
     command.spawn().map(Guard).map_err(|_| ISOLATION)
+}
+
+/// Pin the identity before inspecting a regular file. Reject intermediate
+/// links and special files, without first opening a FIFO, terminal or device.
+pub(crate) fn pin_media(path: &std::path::Path) -> Result<File> {
+    let file = super::pin(path)?;
+    if !file
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    {
+        return Err(UNREADABLE);
+    }
+    Ok(file)
+}
+
+pub(crate) fn attachment_pixels(path: &std::path::Path, cancel: &Cancel) -> Result<Pixels> {
+    let file = pin_media(path)?;
+    if cancel.stopped() || !file.metadata().is_ok_and(|m| m.len() <= 64 * 1024 * 1024) {
+        return Err(UNREADABLE);
+    }
+    let mut head = [0; 8];
+    reader(&file)?
+        .read_exact(&mut head)
+        .map_err(|_| UNREADABLE)?;
+    if &head != b"\x89PNG\r\n\x1a\n" {
+        return Err(UNREADABLE);
+    }
+    super::decode::original(&file, cancel).map(|r| r.pixels)
+}
+
+/// Studio reuses the same decoder boundary as Lumen. The editor requests
+/// only display metadata and a single frame at a time. A seekable, unpublished
+/// output descriptor lets FFmpeg finish WebM cues without access to a folder.
+pub(crate) fn clip_probe(file: &File, args: &[&str], cancel: &Cancel) -> Result<Vec<u8>> {
+    capture(file, Tool::Probe, args, cancel)
+}
+
+pub(crate) fn encode_clip(file: &File, output: File, args: &[&str], cancel: &Cancel) -> Result<()> {
+    const ERROR: &str =
+        "Could not export the clip. Check FFmpeg codecs, disk space and the selected time range.";
+    if cancel.stopped() {
+        return Err(ERROR);
+    }
+    let mut child = start(file, Tool::Export, args, false, Stdio::from(output))?;
+    let deadline = Instant::now() + Duration::from_secs(1800);
+    while !cancel.stopped() && Instant::now() < deadline {
+        if let Some(status) = child.0.try_wait().map_err(|_| ERROR)? {
+            return if status.success() { Ok(()) } else { Err(ERROR) };
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    Err("The export stopped before completion. Try a shorter clip.")
+}
+
+/// Recognition emits its first byte only after examining the whole region.
+/// Keep a fixed deadline, a tight output bound and the same revocation checks
+/// as the image decoder, including while the child is silent.
+pub(super) fn ocr(file: &File, args: &[&str], cancel: &Cancel) -> Result<Vec<u8>> {
+    const LIMIT: u64 = 128 * 1024;
+    const SMALLER: &str = "Text recognition exceeded its limit. Try a smaller area.";
+    const FAILED: &str = "Could not read the text. Try a clearer area or another language.";
+    let mut child = launch(file, Tool::Ocr, args, false).map_err(|error| match error {
+        ISOLATION => "Offline text recognition needs Bubblewrap with user namespaces enabled.",
+        _ => error,
+    })?;
+    let timeout = Duration::from_secs(24);
+    let mut stream = output(&mut child, cancel, timeout).map_err(|_| FAILED)?;
+    stream.get_mut().idle = timeout;
+    let mut bytes = Vec::new();
+    stream
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| SMALLER)?;
+    if bytes.len() > LIMIT as usize {
+        return Err(SMALLER);
+    }
+    finish(&mut child, cancel).map_err(|_| FAILED)?;
+    Ok(bytes)
 }
 
 /// Keep archive parsing in the same read-only sandbox as image decoders.
@@ -265,23 +375,32 @@ pub(super) fn capture(file: &File, tool: Tool, args: &[&str], cancel: &Cancel) -
     Ok(bytes)
 }
 
+fn playback_socket(runtime: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    // The runtime root is checked by audio_runtime. Keep the remaining
+    // two components on this account's local audio service.
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    let pulse = runtime.join("pulse");
+    let dir = pulse.symlink_metadata().ok()?;
+    if !dir.is_dir() || dir.uid() != uid || dir.mode() & 0o002 != 0 {
+        return None;
+    }
+    let socket = pulse.join("native");
+    let endpoint = socket.symlink_metadata().ok()?;
+    (endpoint.file_type().is_socket() && endpoint.uid() == uid).then_some(socket)
+}
+
 /// The only process with a connection to the local sound server is the
-/// fixed-format PCM consumer. Tests never open even a local audio socket.
+/// fixed-format PCM consumer. Tests never connect to a sound server.
 pub(super) fn listen(source: &mut Guard) -> Result<Guard> {
     if cfg!(test) {
         return Err(UNREADABLE);
     }
     let input = source.0.stdout.take().ok_or(UNREADABLE)?;
     let socket = crate::tray::system::audio_runtime()
-        .ok_or(UNREADABLE)?
-        .join("pulse/native");
-    use std::os::unix::fs::FileTypeExt;
-    if !socket
-        .symlink_metadata()
-        .is_ok_and(|meta| meta.file_type().is_socket())
-    {
-        return Err(UNREADABLE);
-    }
+        .and_then(|runtime| playback_socket(&runtime))
+        .ok_or(UNREADABLE)?;
     Command::new("/usr/bin/paplay")
         .env_clear()
         .env("HOME", "/nonexistent")
@@ -302,4 +421,33 @@ pub(super) fn listen(source: &mut Guard) -> Result<Guard> {
         .spawn()
         .map(Guard)
         .map_err(|_| UNREADABLE)
+}
+
+#[test]
+fn playback_checks_the_local_service_directory_and_socket() {
+    use std::{
+        fs,
+        os::unix::{
+            fs::{symlink, PermissionsExt},
+            net::UnixListener,
+        },
+    };
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("pulse");
+    let moved = root.path().join("elsewhere");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = dir.join("native");
+    let _service = UnixListener::bind(&socket).unwrap();
+    assert_eq!(playback_socket(root.path()), Some(socket.clone()));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(playback_socket(root.path()).is_none());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(&dir, &moved).unwrap();
+    symlink(&moved, &dir).unwrap();
+    assert!(playback_socket(root.path()).is_none());
+    fs::remove_file(&dir).unwrap();
+    fs::create_dir(&dir).unwrap();
+    symlink(moved.join("native"), &socket).unwrap();
+    assert!(playback_socket(root.path()).is_none());
 }
