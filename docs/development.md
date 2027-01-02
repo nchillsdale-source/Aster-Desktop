@@ -66,6 +66,9 @@ The nested session supervises the compositor and shell separately. The composito
 ### Workspace and AI state
 
 - `workspaces.json` tracks project IDs, paths, permissions and selection. ID 0 uses the [profile root](usage.md#files-and-limitations) for Home. Use `config::load_for` and `save_for` for project data under `projects/<id>/`. Panel and terminal appearance remain shared. Switching flushes desktop and launcher edits, saves the next registry, then mounts the selected state. It leaves the process working directory unchanged.
+- Inside the current session, [project windows](../src/tasks/projects.rs) use a private [Wayland extension](../compositor/src/aster-project-windows-v1.xml). The Settings pages keep Home’s existing layouts and save project overrides in `projects/<id>/window-layouts.json` and `projects/<id>/snap-zones.json`. Launch approval is separate from live assignments.
+- [Startup Insights](startup.md#startup-insights) uses the same once-per-session check as Startup Manager. Inspect processes and test automatic sign-in sampling only on a disposable login with fixture launchers.
+- Both file search surfaces use the [same filter rules](../src/file_search/filters.rs). Lumen keeps the [saved search library](../src/lumen/search/store.rs) under its own lock so that it works while the shell holds the profile lock.
 - Agent Center keeps one queue across projects and keys jobs by project and task ID. Workers scan metadata or preview a selected file on request. Review freezes the task and attachments. A permission change discards pending review and context. The shared Ollama client sends the guide with each chat or reviewed task. History is opt-in per workspace. [Limits and retention](usage.md#local-ai)
 - `./run --local-mcp` opens settings. The client launches `./aster-mcp` or `./aster-mcp --nested`, which enters the same executable's stdio path before GTK initialization. The guide resource works offline. Desktop access requires opt-in for this session. Both ends verify the peer UID on `$XDG_RUNTIME_DIR/aster-desktop/desktop.sock` or `nested.sock` in the host runtime. A workspace switch cancels a pending approval.
 
@@ -115,6 +118,10 @@ For a focused check use `scripts/test-wayland project_workspaces` or `scripts/te
 | `lumen_keyboard_cursor`, `thumbnail_cache_reuse` | File targets after layout changes and reuse of a full preview cache |
 | `developer_tools::workflow`, `project_search::workflow`, `model_monitor::workflow`, `session_handoff` | Reviewed troubleshooting, permitted excerpts, paused polling and per-project notes |
 | `project_workspaces` | Folder picker, permissions, clearing saved history, live terminals, switching and archiving |
+| `project_window_overview`, `project_windows_compact`, `project_app_windows` | Moving a window between projects, sharing, reviewing a launch list and keyboard focus in compact Settings |
+| `project_window_visibility`, `project_window_families`, `project_layouts_and_zones` | Project visibility, window families, focus, saved layouts and Snap Zones |
+| `startup_insights` | Process origin labels, comparison coverage, opt-in and deletion |
+| `palette_advanced`, `lumen_advanced` | Advanced filtering, saved searches, unavailable locations and large Spanish text |
 | `workspace_round_trip`, `launcher_on_wayland`, `live_tabs` | Project widgets and wallpaper, launcher state and terminal sessions |
 | `agent_center::workflow` | Offline inventory, reviewed file snapshots, queued tasks, cancellation, guide, suggested buttons and saved history |
 | `mouse_preferences`, `startup_and_window_preferences` | Keyboard access, high contrast, profile changes, failure recovery and window placement preferences |
