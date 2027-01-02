@@ -253,6 +253,25 @@ impl Browser {
             self.history.borrow_mut().visit(previous);
             self.display(target);
         }
+        // Do this after the normal focus transfer from the result. The
+        // page may keep an unsaved draft, so reveal controls in place.
+        if let Some(content) = self.content.upgrade() {
+            if let (Some(group), Some(search)) = (
+                content.action_group("settings-search"),
+                self.search.upgrade(),
+            ) {
+                let query = search.text();
+                if !query.trim().is_empty() {
+                    glib::idle_add_local_once(
+                        glib::clone!(@weak content, @weak search => move || {
+                            if content.is_mapped() && search.text().is_empty() {
+                                group.activate_action("reveal", Some(&query.as_str().to_variant()));
+                            }
+                        }),
+                    );
+                }
+            }
+        }
         // Replacing the hidden page first avoids restarting its observers
         // for a single map/unmap cycle when opening a search result.
         self.clear_query();
