@@ -132,6 +132,14 @@ impl Chat {
             "Your current draft is safe. Clear it to insert an example, or go back to edit it."
         };
         content.add(&wrapped(tr(subtitle), "muted"));
+        let diagnose = ui::button(tr("Troubleshoot with Assistant"), "secondary");
+        diagnose.set_widget_name("assistant-evidence");
+        diagnose.connect_clicked(glib::clone!(@weak self as chat=>move |b| {
+            if let Some(shell)=chat.shell.upgrade().filter(|s|s.in_front(b)){
+                shell.show(crate::shell::Page::Support(crate::support::Mode::Explain));
+            }
+        }));
+        content.add(&diagnose);
         for (section, phrase) in phrases {
             let button = gtk::Button::new();
             button.set_sensitive(empty);
@@ -202,7 +210,7 @@ impl Chat {
         let approve = ui::button(tr(plan.accept), "primary");
         approve.set_widget_name("assistant-action-approve");
         approve.connect_clicked(glib::clone!(@weak self as chat => move |button| {
-            if !button.is_mapped() || !button.is_sensitive() { return; }
+            if !chat.active(button) { return; }
             let Some(shell) = chat.shell.upgrade() else { return };
             button.set_sensitive(false);
             // The action can itself switch projects. Charge the approval
