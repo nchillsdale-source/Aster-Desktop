@@ -1,21 +1,43 @@
-//! Projects filter Aster's task strip. They never move or close a Wayland
-//! surface. Store the compositor connection's per-window IDs in memory only.
+//! Projects filter Aster's task strip and manage the matching native windows
+//! when the compositor offers its private project interface. Store window
+//! IDs, assignments and focus history only for the current connection.
 //! Two windows of the same application can belong to different projects.
 
 use super::{model::Window, Tasks};
-use crate::{launcher::actions, shell::Shell, ui, workspaces::Registry};
+use crate::{config, launcher::actions, locale::tr, shell::Shell, ui, workspaces::Registry};
 use glib::clone;
 use gtk::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     rc::{Rc, Weak},
 };
+
+const FILE: &str = "project-windows";
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default)]
+struct Options {
+    hide: bool,
+    focus: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            hide: true,
+            focus: true,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Projects {
     active: u64,
     names: Vec<(u64, String)>,
     assigned: HashMap<u32, u64>,
+    focus: HashMap<u64, u32>,
+    options: Options,
     all: bool,
 }
 
@@ -49,6 +71,8 @@ impl Projects {
         // continue running and are immediately reachable from Home.
         self.assigned
             .retain(|_, project| self.names.iter().any(|(id, _)| id == project));
+        self.focus
+            .retain(|project, _| self.names.iter().any(|(id, _)| id == project));
     }
 
     fn belongs_elsewhere(&self, window: u32) -> bool {
@@ -74,6 +98,7 @@ pub(crate) struct ProjectWindow {
     pub app_id: String,
     pub active: bool,
     pub minimized: bool,
+    pub hidden: bool,
     pub title: String,
     pub project: Option<u64>,
     pub label: String,
@@ -85,22 +110,121 @@ impl Tasks {
     }
 
     pub(crate) fn sync_projects(&self, registry: &Registry) {
-        self.projects.borrow_mut().sync(registry);
+        let mut state = self.projects.borrow_mut();
+        if state.names.is_empty() {
+            state.options = config::load(FILE);
+        }
+        let changed = state.active != registry.active().id;
+        let archived: Vec<_> = state
+            .names
+            .iter()
+            .filter(|(id, _)| registry.find(*id).is_none_or(|p| p.archived))
+            .map(|(id, _)| *id)
+            .collect();
+        state.sync(registry);
+        let active = state.active;
+        let options = state.options;
+        let focus = state.focus.get(&active).copied().filter(|id| {
+            changed
+                && options.focus
+                && !state.belongs_elsewhere(*id)
+                && self
+                    .live
+                    .borrow()
+                    .iter()
+                    .any(|w| w.id == *id && !w.minimized)
+        });
+        drop(state);
+        self.windows
+            .select_project(active, options.hide, &archived, focus);
         self.render();
         self.notify_projects();
+    }
+
+    pub(crate) fn project_options(&self) -> (bool, bool) {
+        let options = self.projects.borrow().options;
+        (options.hide, options.focus)
+    }
+
+    pub(crate) fn project_choices(&self) -> Vec<(u64, String)> {
+        self.projects.borrow().names.clone()
+    }
+
+    pub(crate) fn set_project_options(&self, hide: bool, focus: bool) -> bool {
+        let options = Options { hide, focus };
+        if config::save(FILE, &options).is_err() {
+            return false;
+        }
+        let mut state = self.projects.borrow_mut();
+        state.options = options;
+        let active = state.active;
+        drop(state);
+        self.windows.select_project(active, hide, &[], None);
+        true
+    }
+
+    pub(crate) fn release_projects(&self) {
+        self.projects.borrow_mut().assigned.clear();
+        self.windows.release_projects();
+        self.render();
+        self.notify_projects();
+    }
+
+    pub(super) fn sync_assignments(&self, tasks: &[crate::windows::Task]) -> bool {
+        if !self.windows.manages_projects() {
+            return false;
+        }
+        let mut state = self.projects.borrow_mut();
+        let active = state.active;
+        let mut changed = false;
+        for task in tasks {
+            let project = task.project.filter(|p| state.label(*p).is_some());
+            if state.assigned.get(&task.id).copied() != project {
+                if let Some(id) = project {
+                    state.assigned.insert(task.id, id);
+                } else {
+                    state.assigned.remove(&task.id);
+                }
+                changed = true;
+            }
+            if task.active
+                && !task.minimized
+                && !task.project_hidden
+                && task.app_id != crate::SHELL_ID
+                && !state.belongs_elsewhere(task.id)
+                && !self
+                    .live
+                    .borrow()
+                    .iter()
+                    .any(|w| w.id == task.id && w.active)
+            {
+                state.focus.insert(active, task.id);
+            }
+        }
+        changed
     }
 
     pub(crate) fn assign(&self, window: u32, project: Option<u64>) -> bool {
         // A menu can outlive a closed window or an archived project. Check
         // both IDs before changing the mapping. Never consult app titles.
-        if !self.live.borrow().iter().any(|w| w.id == window) {
+        if !self
+            .live
+            .borrow()
+            .iter()
+            .any(|w| w.id == window && w.app_id != crate::SHELL_ID)
+        {
             return false;
         }
         let mut state = self.projects.borrow_mut();
+        if project.is_some_and(|id| state.label(id).is_none()) {
+            return false;
+        }
+        if self.windows.manages_projects() {
+            drop(state);
+            self.windows.assign_project(window, project);
+            return self.matches_window(window, project);
+        }
         if let Some(project) = project {
-            if state.label(project).is_none() {
-                return false;
-            }
             state.assigned.insert(window, project);
         } else {
             state.assigned.remove(&window);
@@ -111,17 +235,34 @@ impl Tasks {
         true
     }
 
-    fn switch_to(&self, window: u32, project: u64) {
+    fn switch_to(&self, window: u32, project: u64) -> bool {
         if self.projects.borrow().assigned.get(&window).copied() != Some(project)
             || !self.live.borrow().iter().any(|w| w.id == window)
         {
-            return;
+            return false;
         }
         if let Some(shell) = self.shell.get().and_then(Weak::upgrade) {
             if let Err(message) = shell.switch_workspace(project) {
                 shell.message(&message);
+                return false;
             }
+            return true;
         }
+        false
+    }
+
+    pub(super) fn other_project(&self, window: u32) -> Option<u64> {
+        let state = self.projects.borrow();
+        state
+            .assigned
+            .get(&window)
+            .copied()
+            .filter(|id| *id != state.active)
+    }
+
+    pub(super) fn reveal_window(&self, window: u32) -> bool {
+        self.other_project(window)
+            .is_none_or(|project| self.switch_to(window, project))
     }
 
     /// Alt+Tab never changes projects. Even when the panel is temporarily
@@ -150,6 +291,7 @@ impl Tasks {
             return None;
         }
         let state = self.projects.borrow();
+        let hide = state.options.hide && self.windows.manages_projects();
         Some(
             self.live
                 .borrow()
@@ -161,18 +303,19 @@ impl Tasks {
                     } else if !window.app_id.is_empty() {
                         crate::windows::caption(&window.app_id)
                     } else {
-                        "Window".into()
+                        tr("Window").into()
                     };
                     ProjectWindow {
                         id: window.id,
                         app_id: window.app_id.clone(),
                         active: window.active,
                         minimized: window.minimized,
+                        hidden: hide && state.belongs_elsewhere(window.id),
                         title,
                         project,
                         label: project
                             .and_then(|id| state.label(id))
-                            .unwrap_or("All Workspaces")
+                            .unwrap_or(tr("All Workspaces"))
                             .to_owned(),
                     }
                 })
@@ -193,10 +336,9 @@ impl Tasks {
     }
 
     pub(super) fn retain_assignments(&self) {
-        self.projects
-            .borrow_mut()
-            .assigned
-            .retain(|id, _| self.windows.tracks(*id));
+        let mut state = self.projects.borrow_mut();
+        state.assigned.retain(|id, _| self.windows.tracks(*id));
+        state.focus.retain(|_, id| self.windows.tracks(*id));
     }
 
     /// Feed the grouping pass directly so filtering never copies every
@@ -213,7 +355,7 @@ impl Tasks {
         let state = self.projects.borrow();
         let first = state.assigned.get(members.first()?);
         if members.iter().any(|id| state.assigned.get(id) != first) {
-            return Some("Multiple Workspaces".into());
+            return Some(tr("Multiple Workspaces").into());
         }
         state.label(*first?).map(str::to_owned)
     }
@@ -232,9 +374,9 @@ impl Tasks {
         }
         let show_all = !state.all;
         let text = if show_all {
-            format!("Show Windows from All Workspaces  ·  {other} more")
+            format!("{} · {other}", tr("Show windows from all workspaces"))
         } else {
-            "Show Current and Shared Windows".into()
+            tr("Show current and shared windows").into()
         };
         let button = gtk::Button::new();
         button.set_widget_name("task-show-all");
@@ -259,7 +401,7 @@ impl Tasks {
         let count = if show_all {
             format!("+{other}")
         } else {
-            "All".to_owned()
+            tr("All").to_owned()
         };
         line.add(&ui::label(&count, "task-title"));
         button.add(&line);
@@ -284,17 +426,23 @@ impl Tasks {
         title: &str,
     ) -> Option<gtk::Box> {
         let state = self.projects.borrow();
-        if state.names.is_empty() {
+        if state.names.is_empty()
+            || self
+                .live
+                .borrow()
+                .iter()
+                .any(|w| w.id == id && w.app_id == crate::SHELL_ID)
+        {
             return None;
         }
         let assigned = state.assigned.get(&id).copied();
         let label = assigned
             .and_then(|project| state.label(project))
-            .unwrap_or("All Workspaces");
+            .unwrap_or(tr("All Workspaces"));
         let row = ui::hbox(2);
         let choose = gtk::Button::new();
         choose.set_widget_name(&format!("task-assign-{id}"));
-        choose.set_tooltip_text(Some(&format!("Assign Window · {title}")));
+        choose.set_tooltip_text(Some(&format!("{} · {title}", tr("Assign Window"))));
         choose.style_context().add_class("task-project-pick");
         let inner = ui::hbox(7);
         inner.add(&ui::icon("folder-symbolic", 14));
@@ -311,9 +459,9 @@ impl Tasks {
         );
         row.pack_start(&choose, true, true, 0);
         if let Some(project) = assigned.filter(|p| *p != state.active) {
-            let switch = ui::button("Switch", "task-switch");
+            let switch = ui::button(tr("Switch"), "task-switch");
             switch.set_widget_name(&format!("task-switch-{id}"));
-            switch.set_tooltip_text(Some(&format!("Switch to {label}")));
+            switch.set_tooltip_text(Some(&format!("{} · {label}", tr("Switch"))));
             switch.connect_clicked(clone!(@weak self as tasks, @weak menu => move |button| {
                 if actions::dismiss(&menu, button) {
                     tasks.switch_to(id, project);
@@ -335,17 +483,17 @@ impl Tasks {
             stack.remove(&old);
         }
         let page = ui::vbox(4);
-        let back = ui::button("‹  Assign Window", "task-project-back");
+        let back = ui::button(&format!("‹  {}", tr("Assign Window")), "task-project-back");
         back.connect_clicked(clone!(@weak stack => move |_| stack.set_visible_child_name("tasks")));
         page.add(&back);
         page.add(&ui::short(title, "task-name", 28));
         let rows = ui::vbox(2);
         let state = self.projects.borrow();
         let assigned = state.assigned.get(&window).copied();
-        let projects = std::iter::once((None, "All Workspaces".to_owned())).chain(
+        let projects = std::iter::once((None, tr("All Workspaces").to_owned())).chain(
             state.names.iter().map(|(id, name)| {
                 let name = if *id == state.active {
-                    format!("{name} · current")
+                    format!("{name} · {}", tr("Current"))
                 } else {
                     name.clone()
                 };
