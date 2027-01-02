@@ -1,14 +1,56 @@
-# Aster Desktop · 1.0 Alpha 5
+# Aster Desktop · 1.0 Beta 1 RC 1
 
 <img src="assets/aster.svg" alt="" width="68" align="right">
 
 **Aster is a Wayland desktop for Linux that organizes your work by project.** Right-click a folder in [Lumen](docs/lumen.md), Aster’s file manager, and choose **Open as Aster Project**. Give it a window layout, terminal tabs, widgets and pinned apps. Switch projects to put one set of windows away and bring another back. Aster is written in Rust. [AI tools](#use-ai-on-your-terms) are optional.
 
-[**Download Alpha 5**](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) · [What’s new](#new-in-alpha-5) · [Screenshots and videos](docs/preview.md#alpha-5) · [Try it on Plasma](#try-it-on-plasma) · [Install alongside Plasma](#install-alongside-plasma) · [User guides](docs/README.md)
+[What’s new](#whats-new-in-beta-1) · [Screenshots and videos](docs/preview.md#beta-1-rc-1) · [Verify a package](docs/updates.md#verify-the-beta-1-candidate) · [Try it on Plasma](#try-it-on-plasma) · [Install alongside Plasma](#install-alongside-plasma) · [User guides](docs/README.md)
 
-[![Aster Desktop with the Jellylight wallpaper, a clock, System Monitor, a Field Notes reminder and the Dock magnifying the Aster and Search icons](docs/media/alpha5-desktop.png)](docs/media/alpha5-desktop.png)
+[![Aster’s full-screen carousel turns from Lumen to a weekend itinerary. Six more live windows curve around the desktop, with the Dock visible in front.](docs/media/beta1-carousel.png)](docs/media/beta1-carousel.mp4)
 
-**Fedora 45 x86-64 · Prerelease.** To explore without installing, extract the [desktop ZIP](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-alpha.5/Aster-Desktop-1.0-Alpha-5.zip) and open `Preview.html`. The optional session RPM is **unsigned**. Check the [verification results](docs/verification.md#alpha-5) and [upgrade notes](docs/releases.md#coming-from-alpha-4) before installing.
+[Watch the six-second carousel demo](docs/media/beta1-carousel.mp4) · [Timed descriptions](docs/media/beta1-carousel.vtt) · [See how it was captured](docs/preview.md#beta-1-rc-1)
+
+**Fedora 45 x86-64 · Local release candidate.** The Beta 1 candidate has a signed RPM and a signed checksum list. [Verify the candidate](docs/updates.md) and [review what was tested](docs/verification.md#beta-1-rc-1) before changing your login. The [published Alpha 5 download](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) is an earlier, unsigned build.
+
+## What’s new in Beta 1
+
+The candidate brings together work from three development builds. Quick Setup explains each choice in the same control that changes it. Settings keeps its search controls in place as the results change. Lumen helps you reconnect a browser and recover a copy interrupted by a disconnected drive. The 3D switcher does less work when you press Alt+Tab.
+
+| Shortcut | What opens | What you can do |
+| --- | --- | --- |
+| **Super+Shift+J** or **Ctrl+J** in Lumen | [Transfer Manager](docs/transfers.md) | Queue copies and moves across windows. Pause or reorder work, set a speed limit, compare conflicting files, verify copies and review interruptions. |
+| **Ctrl+2** in Transfer Manager | [Browser tab](docs/downloads.md) | Connect a browser such as Brave or Firefox. Follow progress, pause, resume, cancel or reveal a completed file. Sharing is off until you opt in and load the extension. |
+| **Super+Shift+Space** | [Aster Canvas](docs/canvas.md) | Zoom out to a map of your project desktops. Drag a window to another project or press **Ctrl+M** to move it with the keyboard. |
+| **Alt+Tab** or **Alt+Shift+Tab** | [Window switcher](docs/carousel.md) | Switch between live window previews or app icons on a full-screen 3D carousel. The taskbar or Dock stays in front. Choose **Classic** at any time. Aster uses Classic when it cannot verify hardware rendering. |
+
+Press **Ctrl+Alt+S** and search [Settings](docs/settings.md) for **speed limit**, **Brave downloads**, **Canvas** or **3D Alt-Tab**. To check a signed update, search for **beta key**.
+
+| Lumen File Manager | Brave downloads |
+| --- | --- |
+| [![Lumen lists the Northlight project files. Select Dusk on the lake.png to preview the image in the right pane.](docs/media/beta1-files.png)](docs/media/beta1-files.png) | [![Trail markers.csv is downloading at 43%. Slope samples.csv is paused at 53%. Lake readings.csv is ready to show in its folder.](docs/media/beta1-brave.png)](docs/media/beta1-brave.png) |
+
+| File transfers | Aster Canvas |
+| --- | --- |
+| [![Morning film.mov is 19% complete. Two files are queued. Presentation.pdf is next and can be moved down.](docs/media/beta1-queue.png)](docs/media/beta1-queue.png) | [![Studio is the current desktop on the first of two pages. Press Super+Shift+Space to open Canvas. Use the arrows to choose a desktop and Enter to switch.](docs/media/beta1-canvas.png)](docs/media/beta1-canvas.png) |
+
+[Choose a layout](docs/media/beta1-setup.png) · [Restore a preference](docs/media/beta1-restore.png) · [Verify a signed update](docs/media/beta1-verify.png)
+
+### Profiles, presentation and recovery
+
+Use **Ctrl+Alt+S** to search [Aster Settings](docs/settings.md) or press **F1** for the offline guide.
+
+| Shortcut | Page | What you can do |
+| --- | --- | --- |
+| **Super+Shift+T** | [Desktop Time Machine](docs/time-machine.md) | Compare checkpoints, restore one setting on the next start or move matching windows now. Automatic checkpoints are optional. |
+| **Ctrl+Alt+H** | [Presentation Mode](docs/presentation-mode.md) | Hide desktop widgets, notification banners and private Aster details while presenting. Check your open apps and wallpaper before sharing. |
+| **Ctrl+Alt+U** | [Audio Profiles](docs/audio-profiles.md) | Remember an app’s volume and preferred output, including when headphones reconnect. |
+| **Ctrl+Alt+D** | [Display Profiles](docs/display-profiles.md) | Save monitor layouts, scaling, refresh rates, HDR and picture settings. Try each setup with a 15-second confirmation. |
+
+### Aster Studio and troubleshooting
+
+- Press **Print Screen** to open **Aster Studio**. [Highlight or redact a screenshot](docs/studio-images.md), [read text offline](docs/studio-images.md#extract-text-on-this-device), [record with optional sound or instant replay](docs/studio-recording.md), or [trim a video and export a GIF](docs/studio-clips.md).
+- Press **Ctrl+Alt+B** to [prepare a bug report](docs/bug-report.md). Review logs and readings, remove private details and optionally attach a redacted screenshot. You decide what to copy or submit.
+- Choose **Explain Results** after a performance check or [ask Assistant about selected evidence](docs/troubleshooting.md). Review the exact text before sending it to a local model. The reply cannot run desktop commands.
 
 ## New in Alpha 5
 
@@ -130,7 +172,7 @@ https://github.com/user-attachments/assets/0f0ae51a-a349-4d5d-8851-bb17dbe46335
 
 [Tour chapters](docs/preview.md#desktop-walkthrough) · [Compact MP4](docs/media/aster-desktop.mp4) · [Timed descriptions of the full tour](docs/media/aster-desktop.vtt) · [Window effects in motion](docs/media/aster-effects.mp4)
 
-For the **Alpha 5 offline gallery**, extract the [desktop ZIP](docs/packaging.md#release-files) and open [Preview.html](Preview.html) in a browser. Search for a feature or browse 126 screenshots and seven videos with the arrow keys.
+For the **offline gallery**, extract the [desktop ZIP](docs/packaging.md#release-files) and open [Preview.html](Preview.html) in a browser. Search for a feature or browse the pictures and videos with the arrow keys. The candidate also includes standalone desktop and Lumen tours.
 
 The Alpha 2 tour uses sample projects, simulated model replies and some simulated devices. File edits, checks, Undo and a local MCP request run in a test workspace.
 
@@ -150,7 +192,7 @@ The Alpha 2 tour uses sample projects, simulated model replies and some simulate
 
 | Mode | What to expect |
 | --- | --- |
-| Plasma preview · `./run` | A regular Wayland window. The [Taskbar and Dock](docs/taskbar.md#apps-in-the-plasma-preview) show apps opened through Aster. Plasma manages their windows. |
+| Plasma preview · `./run` | A regular Wayland window with your normal Aster preferences. The [Taskbar and Dock](docs/taskbar.md#apps-in-the-plasma-preview) show apps opened through Aster. Plasma manages their windows. |
 | Nested Aster · `./run --nested` | A desktop and compositor in a host window, with its own profile and window controls. |
 | [Aster login](docs/packaging.md) | A separate Wayland login with control over displays, windows, capture, screen locking and idle behavior. |
 | Lumen · `./lumen "$HOME/Downloads"` | A stand-alone file browser on the current Wayland desktop. |
@@ -170,21 +212,14 @@ sudo dnf install git-core rust cargo gcc pkgconf-pkg-config gtk3-devel \
 
 ### 2. Build and open the desktop
 
-To build Alpha 5, clone its release tag as your regular user.
-
-```bash
-git clone --branch v1.0.0-alpha.5 https://github.com/nchillsdale-source/Aster-Desktop.git
-cd Aster-Desktop
-```
-
-If you downloaded the [desktop ZIP](docs/packaging.md#release-files), open the extracted folder containing [Cargo.toml](Cargo.toml) instead. Run these two commands only if the extractor dropped executable permissions.
+[Verify the file list](docs/updates.md#verify-the-beta-1-candidate) first. For a source-only preview, use `preview_only=yes`. Open the verified [desktop ZIP](docs/packaging.md#release-files) and locate the folder containing [Cargo.toml](Cargo.toml). Run these two commands only if the extractor dropped executable permissions.
 
 ```bash
 chmod u+x dev run lumen aster-mcp
 find scripts -maxdepth 1 -type f ! -name '*.*' -exec chmod u+x {} +
 ```
 
-Build and launch from the project directory.
+Build and launch from the project directory. **If you already use Aster**, `./run` shares your normal login profile and can use up a pending **Use Safe Mode Once** request. For temporary preferences, replace the last command with `./run --safe`. Your files and device settings are still shared.
 
 ```bash
 scripts/doctor --dev
@@ -193,7 +228,7 @@ scripts/build
 ./run
 ```
 
-Check that the version reads `Aster Desktop 1.0.0-alpha.5`. New profiles offer [Quick Setup](docs/settings.md#help-and-quick-setup). Use `./run --project .` to open this folder as a project or `./run --safe` for a temporary profile. Direct launches and Safe Mode skip the automatic setup prompt. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
+Check that the version reads `Aster Desktop 1.0.0-beta.1.rc.1`. New profiles offer [Quick Setup](docs/settings.md#help-and-quick-setup). Use `./run --project .` to open this folder as a project or `./run --safe` for a temporary profile. Direct launches and Safe Mode skip the automatic setup prompt. Press **F1** for the built-in guide and **F11** for a fullscreen preview. Run `scripts/launchers` to create local desktop shortcuts.
 
 ### 3. Try the Aster compositor
 
@@ -210,12 +245,12 @@ Save work in the nested session before closing its outer window. To build a logi
 
 ## Install alongside Plasma
 
-The [Alpha 5 Fedora session RPM](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) adds **Aster** and **Aster (Safe Mode)** to the Wayland session menu. It leaves Plasma, the existing login manager and its session entries in place.
+The [signed Fedora session RPM](docs/packaging.md#release-files) adds **Aster** and **Aster (Safe Mode)** to the Wayland session menu. It leaves Plasma, the existing login manager and its session entries in place.
 
 **Upgrading from an earlier alpha?** [Back up your settings](docs/backups.md), save your work and sign out of Aster completely. Do the upgrade from Plasma or another desktop. Keep the previous RPM for [recovery](docs/packaging.md#recover-a-session).
 
-1. **Check the package.** [Build the RPM](docs/packaging.md#build-and-inspect-the-package) or download `Aster-Desktop-1.0-Alpha-5.fc45.x86_64.rpm` and `SHA256SUMS` from the same release. Verify the source and checksum. Aster’s update verifier rejects this **unsigned** RPM. Keep any signature policies enabled and [sign a trusted local build](docs/updates.md#sign-a-local-build) if needed.
-2. **Review the transaction.** Follow the [DNF preview and install steps](docs/packaging.md#try-the-package-in-a-test-machine). Stop if it proposes removing or replacing your desktop. Run `/usr/libexec/aster-desktop/scripts/doctor --session` before leaving Plasma.
+1. Get the [release files](docs/packaging.md#release-files), including the desktop ZIP for a first install. Confirm the prerelease fingerprint independently. [Check the signed file list](docs/updates.md#verify-the-beta-1-candidate), then [verify the RPM in the same terminal](docs/updates.md#verify-from-a-terminal). Keep this terminal open for the next step. A trusted beta also offers **Use Aster Beta Key** in **Settings → System → Updates**.
+2. [Preview the installation or upgrade](docs/updates.md#preview-and-apply) from Plasma. Review any missing dependencies and the proposed version before confirming. Run `/usr/libexec/aster-desktop/scripts/doctor --session` before leaving Plasma.
 3. **Choose a session.** Save your work, close any nested preview and sign out completely. Choose **Aster** in the login screen’s session menu before signing in. Safe Mode uses temporary preferences and a still wallpaper.
 4. **Return to Plasma.** Press **Ctrl+Alt+Delete → Sign Out**. Choose **Plasma** at login. Some login screens remember your last choice. To remove Aster, review [the removal command](docs/packaging.md#recover-a-session) from Plasma.
 
@@ -241,7 +276,7 @@ Both desktops share your account’s files, Recycle Bin, app defaults and some d
 
 ## Use AI on your terms
 
-[Assistant](docs/usage.md#local-ai) and [Agent Center](docs/agents.md) can use an optional Ollama service at `127.0.0.1:11434`. Install `curl` and choose a local model. The [built-in guide](docs/aster-guide.md) accompanies model requests. The [context size](docs/usage.md#local-model-context) starts at 8K tokens.
+[Assistant](docs/usage.md#local-ai) and [Agent Center](docs/agents.md) can use an optional Ollama service at `127.0.0.1:11434`. Install `curl` and choose a local model. The default [8K context](docs/usage.md#local-model-context) uses a [quick reference](docs/assistant-reference.md). Larger contexts and Server Default send the [full guide](docs/aster-guide.md). Press **F1 → AI Instructions** to inspect the instructions for your workspace.
 
 New projects leave file previews, edits, commands, external AI and saved AI history off. [Search Project Files](docs/agent-context.md#search-project-files) needs your permission. Review excerpts before attaching them. Find Session Handoff and Model Monitor under [AI Tools](docs/settings.md#find-ai-tools).
 
@@ -251,7 +286,7 @@ New projects leave file previews, edits, commands, external AI and saved AI hist
 
 ## Update or remove
 
-The clone command above pins a release tag. To update, choose a reviewed [release](https://github.com/nchillsdale-source/Aster-Desktop/releases), check out its tag or extract its ZIP, then rebuild the shell and any other components from the same version. For an installed login, review [backups](docs/backups.md) and [package updates and rollback](docs/updates.md) first.
+To update a source build, choose a reviewed [release](https://github.com/nchillsdale-source/Aster-Desktop/releases), verify its files and rebuild all components from the same tag or source archive. For an installed login, review [backups](docs/backups.md) and [package updates and rollback](docs/updates.md) first.
 
 A windowed or nested build lives in its checkout. Closing it and removing its files leaves settings and project data in place. See [profile locations](docs/usage.md#files-and-limitations) and [installed session recovery](docs/packaging.md#recover-a-session) for the other cases.
 
