@@ -35,7 +35,7 @@ fn exercise(spanish: bool) {
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_decorated(false);
     window.set_default_size(420, if spanish { 350 } else { 630 });
-    let page = panel();
+    let page = panel(None);
     let button =
         |view: &gtk::Widget, id: &str| find(view, id).unwrap().downcast::<gtk::Button>().unwrap();
     let run = button(&page, "diagnostics-run");
@@ -54,7 +54,7 @@ fn exercise(spanish: bool) {
     run.emit_clicked();
     window.remove(&page);
     drop(page);
-    let other = panel();
+    let other = panel(None);
     window.add(&other);
     window.show_all();
     let clear = button(&other, "diagnostics-clear");
