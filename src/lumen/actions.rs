@@ -47,6 +47,10 @@ pub(super) enum Action {
 /// Allow navigation into the bin itself, but never send it or its contents
 /// to an external handler. Run both lookups away from the GTK thread.
 pub(super) fn open_target(path: &Path, choose: bool) -> std::io::Result<Option<fs::Metadata>> {
+    Ok(inspect_open(path, choose)?.map(|(meta, _)| meta))
+}
+
+fn inspect_open(path: &Path, choose: bool) -> std::io::Result<Option<(fs::Metadata, bool)>> {
     let resolved = path.canonicalize()?;
     let bins = operations::TrashPaths::load();
     if bins.contains(&resolved)
@@ -54,7 +58,17 @@ pub(super) fn open_target(path: &Path, choose: bool) -> std::io::Result<Option<f
     {
         return Ok(None);
     }
-    fs::metadata(resolved).map(Some)
+    let meta = fs::metadata(&resolved)?;
+    // A shortcut may hide the program suffix. Apply the explicit chooser
+    // policy to both names before considering the normal document handler.
+    let program = |name: &Path| {
+        appimage::candidate(name)
+            || name
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("desktop"))
+    };
+    let review = choose || meta.mode() & 0o111 != 0 || program(path) || program(&resolved);
+    Ok(Some((meta, review)))
 }
 
 impl Browser {
@@ -93,7 +107,7 @@ impl Browser {
         let epoch = self.navigation.get();
         glib::MainContext::default().spawn_local(async move {
             let copy = path.clone();
-            let meta = gio::spawn_blocking(move || open_target(&copy, choose)).await;
+            let meta = gio::spawn_blocking(move || inspect_open(&copy, choose)).await;
             let Some(browser) = owner
                 .upgrade()
                 .filter(|b| b.navigation.get() == epoch && !b.closed.get())
@@ -102,13 +116,10 @@ impl Browser {
             };
             match meta {
                 Ok(Ok(None)) => browser.notice(tr("Restore this item before opening it.")),
-                Ok(Ok(Some(info))) if info.is_dir() && !choose => browser.change(path),
-                Ok(Ok(Some(info))) if info.is_dir() => browser.choose(path, &info).await,
-                Ok(Ok(Some(info))) if info.is_file() => {
-                    if choose || image
-                        || info.mode() & 0o111 != 0
-                        || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("desktop"))
-                    {
+                Ok(Ok(Some((info, _)))) if info.is_dir() && !choose => browser.change(path),
+                Ok(Ok(Some((info, _)))) if info.is_dir() => browser.choose(path, &info).await,
+                Ok(Ok(Some((info, review)))) if info.is_file() => {
+                    if review {
                         browser.choose(path, &info).await;
                         return;
                     }
@@ -686,6 +697,7 @@ impl Browser {
             ("File Tools", "F8"),
             ("Add to Shelf", "Ctrl+Shift+A"),
             ("File Shelf", "Ctrl+Shift+S"),
+            ("Transfer Manager", "Ctrl+J"),
             ("Color Tag", "Ctrl+Shift+T"),
             ("Batch Rename", "F2"),
             ("Connect to Server", "Ctrl+K"),
@@ -749,6 +761,26 @@ fn metadata(path: &Path) -> std::io::Result<String> {
         lines.push(format!("Original    {}", display(&original)));
     }
     Ok(lines.join("\n\n"))
+}
+
+#[test]
+fn opening_a_shortcut_retains_the_target_review_policy() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let shortcut = dir.path().join("Reference.txt");
+    for (name, review) in [
+        ("Note.txt", false),
+        ("Example.DeSkToP", true),
+        ("Example.AppImage", true),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, b"example").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&path, &shortcut).unwrap();
+        assert_eq!(inspect_open(&shortcut, false).unwrap().unwrap().1, review);
+        assert!(inspect_open(&shortcut, true).unwrap().unwrap().1);
+        fs::remove_file(&shortcut).unwrap();
+    }
 }
 
 /// Exercise the app chooser without launching any applications. Only the
