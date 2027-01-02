@@ -74,11 +74,15 @@ fn watch_profile() -> Option<gio::FileMonitor> {
         .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
         .ok()?;
     monitor.connect_changed(move |_, _, _, _| {
-        if let Ok(lib) = crate::config::read::<Library>(&path) {
+        if let Ok(lib) = crate::config::read_limited::<Library>(&path, model::LIBRARY_BYTES) {
             activate(lib.current);
         }
     });
     Some(monitor)
+}
+
+pub(crate) fn default_design() -> serde_json::Value {
+    serde_json::json!(Design::default())
 }
 
 /// Only the current design is portable. A backup cannot transfer or
