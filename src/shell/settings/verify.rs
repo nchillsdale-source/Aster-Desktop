@@ -1,6 +1,9 @@
 //! Settings only asks the trusted local helper to verify. The terminal
 //! preview is explicit and unprivileged. No package changes happen here.
-use crate::{locale::tr, ui};
+use crate::{
+    locale::tr,
+    ui::{self, preferences::form},
+};
 use glib::clone;
 use gtk::prelude::*;
 use std::{
@@ -9,6 +12,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+// Pin the primary key independently of the RPM, its directory and its
+// certificate. Subkeys may rotate. The verification helper enforces the pin.
+const BETA_PIN: &str = "BE68 205C 2C3D 8CCC DD91 F3C7 FFDA 4609 9652 0F13";
 const BAD_PATH: &str = "Choose two local files or enter their full paths.";
 const BAD_PIN: &str = "Enter the full primary fingerprint, 40 or 64 hexadecimal characters.";
 const UNAVAILABLE: &str = "The Aster verification tool is unavailable. Check the installation.";
@@ -22,7 +28,7 @@ const PREVIEWS: [(&str, &str); 3] = [
 
 /// Installed and source builds share the dist/ layout. Cargo places the
 /// executable one level deeper. Never look in the working directory or PATH.
-fn helper(exe: &Path) -> Option<PathBuf> {
+fn app_root(exe: &Path) -> Option<&Path> {
     if !exe.is_absolute() || exe.file_name()? != "aster-desktop" {
         return None;
     }
@@ -32,7 +38,19 @@ fn helper(exe: &Path) -> Option<PathBuf> {
         "debug" | "release" if bin.parent()?.file_name()? == "target" => bin.parent()?.parent()?,
         _ => return None,
     };
-    Some(base.join("scripts/update-session"))
+    Some(base)
+}
+
+fn helper(exe: &Path) -> Option<PathBuf> {
+    Some(app_root(exe)?.join("scripts/update-session"))
+}
+
+fn beta_key(exe: &Path) -> Option<String> {
+    path(
+        app_root(exe)?
+            .join("assets/aster-prerelease.asc")
+            .to_str()?,
+    )
 }
 
 fn path(text: &str) -> Option<String> {
@@ -157,10 +175,10 @@ fn field(form: &gtk::Box, name: &str, label: &str, hint: &str) -> (gtk::Entry, g
     if let Some(info) = entry.accessible() {
         info.set_name(tr(label));
     }
-    let caption = ui::label(tr(label), "pref-caption");
+    let caption = ui::paragraph(tr(label), "pref-caption");
     caption.set_mnemonic_widget(Some(&entry));
     form.add(&caption);
-    let row = ui::hbox(8);
+    let row = form::row();
     row.pack_start(&entry, true, true, 0);
     form.add(&row);
     (entry, row)
@@ -176,8 +194,7 @@ fn file(
     patterns: &'static [&'static str],
 ) -> gtk::Entry {
     let (entry, row) = field(form, name, label, hint);
-    let browse = ui::button(tr("Browse…"), "secondary");
-    browse.set_widget_name(&format!("{name}-browse"));
+    let browse = form::action(&format!("{name}-browse"), "Browse…", false);
     if let Some(info) = browse.accessible() {
         info.set_name(&format!("{} · {}", tr("Browse…"), tr(label)));
     }
@@ -217,7 +234,8 @@ fn file(
 
 fn preview(request: Request) -> gtk::Box {
     let details = ui::vbox(8);
-    let row = ui::hbox(8);
+    // Keep both actions reachable with large text and long translations.
+    let row = form::row();
     let action = gtk::ComboBoxText::new();
     action.set_widget_name("update-action");
     for (_, caption) in PREVIEWS {
@@ -227,8 +245,7 @@ fn preview(request: Request) -> gtk::Box {
     if let Some(info) = action.accessible() {
         info.set_name(tr("Preview Action"));
     }
-    let copy = ui::button(tr("Copy Preview"), "secondary");
-    copy.set_widget_name("update-copy");
+    let copy = form::action("update-copy", "Copy Preview", false);
     row.pack_start(&action, true, true, 0);
     row.add(&copy);
     let command = gtk::Entry::new();
@@ -264,7 +281,7 @@ fn panel_for(exe: Option<PathBuf>) -> gtk::Widget {
     let stack = gtk::Stack::new();
     stack.set_homogeneous(false);
     let card = ui::preferences::group(tr("Verify a Local Package"));
-    card.add(&ui::paragraph(tr("Use a signed Aster RPM and its public key. Confirm the fingerprint with the signer through a separate trusted channel."), "pref-help"));
+    card.add(&ui::paragraph(tr("Choose a signed RPM. For Aster betas, use the key included with this copy of Aster. For another key, confirm its fingerprint separately with the signer."), "pref-help"));
     let form = ui::vbox(6);
     card.add(&form);
     let status = ui::paragraph("", "pref-value");
@@ -281,6 +298,8 @@ fn panel_for(exe: Option<PathBuf>) -> gtk::Widget {
         "~/Downloads/aster-desktop.rpm",
         &["*.[rR][pP][mM]"],
     );
+    let beta = form::action("update-beta-key", "Use Aster Beta Key", false);
+    form.add(&beta);
     let key = file(
         &stack,
         &form,
@@ -296,11 +315,35 @@ fn panel_for(exe: Option<PathBuf>) -> gtk::Widget {
         "Signer Fingerprint",
         tr("40 or 64 hexadecimal characters"),
     );
-    let actions = ui::hbox(10);
-    let verify = ui::button(tr("Verify Package"), "primary");
-    verify.set_widget_name("update-verify");
+    if let Some(cert) = exe.as_deref().and_then(beta_key) {
+        beta.connect_clicked(clone!(@weak key, @weak pin => move |button| {
+            if !button.is_mapped() || !button.is_sensitive() { return; }
+            key.set_text(&cert);
+            pin.set_text(BETA_PIN);
+            pin.grab_focus();
+        }));
+    } else {
+        beta.set_sensitive(false);
+    }
+    let actions = form::row();
+    let verify = form::action("update-verify", "Verify Package", true);
     actions.add(&verify);
     actions.pack_start(&status, true, true, 0);
+    // An error can wrap after GTK has scrolled just the button into view.
+    // Wait for the enclosing viewport to update its scroll range, then
+    // reveal the whole row only if the user is still on Verify.
+    actions.connect_size_allocate(clone!(@weak verify, @weak status => move |row, _| {
+        if !verify.has_focus() || status.text().is_empty() { return; }
+        glib::idle_add_local_once(clone!(@weak row, @weak verify => move || {
+            if !row.is_mapped() || !verify.has_focus() { return; }
+            let Some(scroll) = row.ancestor(gtk::ScrolledWindow::static_type())
+                .and_downcast::<gtk::ScrolledWindow>() else { return; };
+            let Some((_, y)) = row.translate_coordinates(&scroll, 0, 0) else { return; };
+            let adj = scroll.vadjustment();
+            let top = adj.value() + f64::from(y);
+            adj.clamp_page(top, top + f64::from(row.allocated_height()).min(adj.page_size()));
+        }));
+    }));
     card.add(&actions);
     let result = ui::vbox(0);
     card.add(&result);
@@ -338,7 +381,13 @@ fn panel_for(exe: Option<PathBuf>) -> gtk::Widget {
                 (view.0.upgrade(), view.1.upgrade(), view.2.upgrade(), view.3.upgrade()) else { return; };
             form.set_sensitive(true);
             button.set_sensitive(true);
-            if focused && button.is_mapped() { button.grab_focus(); }
+            // Disabling a focused button clears GTK's window focus.
+            // Restore it only if nothing else has received focus meanwhile.
+            if focused && button.is_mapped() && button.toplevel().and_downcast::<gtk::Window>()
+                .is_some_and(|w| w.is_active() && w.focused_widget().is_none())
+            {
+                button.grab_focus();
+            }
             if status.text().is_empty() { return; }
             match outcome {
                 Ok((version, request)) => {
@@ -374,6 +423,10 @@ mod tests {
             ("/src/dist/aster-desktop", "/src"),
         ] {
             assert_eq!(
+                beta_key(Path::new(name)),
+                Some(format!("{base}/assets/aster-prerelease.asc"))
+            );
+            assert_eq!(
                 helper(Path::new(name)),
                 Some(Path::new(base).join("scripts/update-session"))
             );
@@ -385,7 +438,19 @@ mod tests {
             "/src/dist/other",
         ] {
             assert!(helper(Path::new(name)).is_none());
+            assert!(beta_key(Path::new(name)).is_none());
         }
+    }
+
+    #[test]
+    fn beta_identity_is_independent_of_the_download() {
+        let exe = Path::new(EXE);
+        let key = beta_key(exe).unwrap();
+        let request = Request::new(exe, "/tmp/aster.rpm", &key, BETA_PIN).unwrap();
+        assert_eq!(request.pin, "be68205c2c3d8cccdd91f3c7ffda460996520f13");
+        assert!(!request.key.starts_with("/tmp/"));
+        assert!(!request.preview(0).contains("--apply"));
+        assert!(beta_key(Path::new("/path/with\nnewline/dist/aster-desktop")).is_none());
     }
 
     #[test]
@@ -498,6 +563,119 @@ printf 'Verified aster-desktop.x86_64  0:0.10.0~alpha.1-1.fc45\nPinned key  %s\n
 
     #[test]
     #[ignore = "requires scripts/test-wayland with private clipboard and session"]
+    fn local_package_compact_spanish() {
+        assert_eq!(
+            std::env::var("XDG_RUNTIME_DIR").unwrap(),
+            "/case/fixture/runtime"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("XDG_CONFIG_HOME", tmp.path());
+        gtk::init().unwrap();
+        crate::config::save("language", &serde_json::json!({"language":"spanish"})).unwrap();
+        crate::locale::initialize();
+        crate::install_styles();
+        let page = panel_for(Some(fixture(tmp.path())));
+        page.set_widget_name("compact-package");
+        let css = gtk::CssProvider::new();
+        css.load_from_data(b"#compact-package label, #compact-package entry {font-size:28px;}")
+            .unwrap();
+        let screen = gdk::Screen::default().unwrap();
+        gtk::StyleContext::add_provider_for_screen(
+            &screen,
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_USER + 1,
+        );
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        let content = ui::vbox(12);
+        content.add(&page);
+        // Model the next focusable control below verification in Settings.
+        let next = gtk::Button::with_label("Safe Mode");
+        content.add(&next);
+        let view = ui::scroll(&content);
+        window.set_default_size(384, 500);
+        window.add(&view);
+        window.show_all();
+        let button = |id| widget::<gtk::Button>(&page, id).unwrap();
+        let beta = button("update-beta-key");
+        until(|| beta.is_mapped() && beta.allocated_width() > 1);
+        assert_eq!(
+            beta.accessible().unwrap().name().as_deref(),
+            Some("Usar clave beta de Aster")
+        );
+        for id in [
+            "update-package-browse",
+            "update-beta-key",
+            "update-key-browse",
+            "update-verify",
+        ] {
+            let b = button(id);
+            b.grab_focus();
+            let end = Instant::now() + Duration::from_millis(300);
+            until(|| Instant::now() >= end);
+            window.check_resize();
+            assert!(b.is_focus());
+            let (x, y) = b.translate_coordinates(&view, 0, 0).unwrap();
+            assert!(
+                (44..=120).contains(&b.allocated_height()),
+                "{id} height {}",
+                b.allocated_height()
+            );
+            assert!(
+                x >= 0
+                    && x + b.allocated_width() <= view.allocated_width()
+                    && view.allocated_width() <= 384,
+                "{id} width {}",
+                view.allocated_width()
+            );
+            assert!(
+                y >= -1 && y + b.allocated_height() <= view.allocated_height() + 1,
+                "{id} top {y}"
+            );
+            if id == "update-beta-key" {
+                ui::capture_widget(&window, "updates-beta-key-spanish-200");
+                b.clicked();
+                assert_eq!(
+                    widget::<gtk::Entry>(&page, "update-pin").unwrap().text(),
+                    BETA_PIN
+                );
+            }
+        }
+        // The fixture rejects the bundled key. In this layout the long
+        // translated error stacks below Verify at the viewport edge.
+        let verify = button("update-verify");
+        let status = widget::<gtk::Label>(&page, "update-result").unwrap();
+        widget::<gtk::Entry>(&page, "update-package")
+            .unwrap()
+            .set_text("/tmp/check.rpm");
+        assert!(verify.has_focus());
+        verify.clicked();
+        until(|| verify.is_sensitive());
+        assert_eq!(status.text(), tr(FAILED));
+        let settled = Instant::now() + Duration::from_millis(300);
+        until(|| Instant::now() >= settled);
+        let row = verify.parent().unwrap();
+        let (_, y) = row.translate_coordinates(&view, 0, 0).unwrap();
+        assert!(verify.has_focus());
+        assert!(
+            y >= -1 && y + row.allocated_height() <= view.allocated_height() + 1,
+            "verification row {y} + {} exceeds {}",
+            row.allocated_height(),
+            view.allocated_height()
+        );
+        ui::capture_widget(&window, "updates-failure-spanish-200");
+
+        // Move focus before the main loop delivers the worker's response.
+        verify.clicked();
+        assert!(!verify.is_sensitive());
+        next.grab_focus();
+        until(|| verify.is_sensitive());
+        assert!(next.has_focus());
+        gtk::StyleContext::remove_provider_for_screen(&screen, &css);
+        window.close();
+    }
+
+    #[test]
+    #[ignore = "requires scripts/test-wayland with private clipboard and session"]
     fn local_package_verification() {
         assert_eq!(
             std::env::var("XDG_RUNTIME_DIR").unwrap(),
@@ -516,6 +694,29 @@ printf 'Verified aster-desktop.x86_64  0:0.10.0~alpha.1-1.fc45\nPinned key  %s\n
         let button = |id| widget::<gtk::Button>(&page, id).unwrap();
         let verify = button("update-verify");
         until(|| verify.is_mapped());
+        // Capture the starting form before a native file chooser can cause
+        // a late resize or leave a selected filename in the screenshot.
+        let initial = button("update-beta-key");
+        until(|| initial.allocated_width() > 1 && initial.is_mapped());
+        initial.grab_focus();
+        let highlight = Instant::now() + Duration::from_millis(250);
+        until(|| Instant::now() >= highlight);
+        window.check_resize();
+        assert!(initial.is_focus());
+        for id in [
+            "update-package-browse",
+            "update-key-browse",
+            "update-beta-key",
+            "update-verify",
+        ] {
+            let b = button(id);
+            assert!(
+                (44..=80).contains(&b.allocated_height()),
+                "{id} height {}",
+                b.allocated_height()
+            );
+        }
+        ui::capture_widget(&window, "updates-beta-key");
         let rpm = entry("update-package");
         rpm.grab_focus();
         assert!(page.child_focus(gtk::DirectionType::TabForward));
@@ -580,6 +781,26 @@ printf 'Verified aster-desktop.x86_64  0:0.10.0~alpha.1-1.fc45\nPinned key  %s\n
             copy.clipboard(&gdk::SELECTION_CLIPBOARD).wait_for_text(),
             Some(command)
         );
+        let beta = button("update-beta-key");
+        beta.grab_focus();
+        assert!(beta.is_sensitive() && beta.is_focus());
+        beta.clicked();
+        assert!(pin.is_focus());
+        assert_eq!(pin.text(), BETA_PIN);
+        assert_eq!(entry("update-package").text(), "/tmp/check.rpm");
+        assert_eq!(
+            entry("update-key").text().as_str(),
+            tmp.path()
+                .join("assets/aster-prerelease.asc")
+                .to_str()
+                .unwrap()
+        );
+        assert!(widget::<gtk::Button>(&page, "update-copy").is_none());
+        assert!(status.text().is_empty());
+        verify.clicked();
+        until(|| verify.is_sensitive());
+        assert_eq!(status.text(), FAILED);
+        entry("update-key").set_text("/tmp/test key.asc");
         pin.set_text("");
         assert!(widget::<gtk::Button>(&page, "update-copy").is_none());
         assert!(status.text().is_empty());
