@@ -79,6 +79,9 @@ pub(super) struct Model {
     info: Info,
     manager: Manager,
     pub(super) projects: Option<ProjectManager>,
+    switcher_serial: u32,
+    switcher_armed: bool,
+    pub(super) dismiss_switcher: bool,
     seat: WlSeat,
     active: Vec<Workspace>,
     windows: Vec<Window>,
@@ -103,7 +106,7 @@ impl Model {
         let info = globals.bind(&qh, 3..=3, ()).ok()?;
         let manager = globals.bind(&qh, 1..=4, ()).ok()?;
         let projects = if manage_projects {
-            globals.bind(&qh, 1..=1, ()).ok()
+            globals.bind(&qh, 1..=2, ()).ok()
         } else {
             None
         };
@@ -122,6 +125,9 @@ impl Model {
             info,
             manager,
             projects,
+            switcher_serial: 0,
+            switcher_armed: false,
+            dismiss_switcher: false,
             seat,
             windows: Vec::new(),
             outputs,
@@ -139,6 +145,18 @@ impl Model {
             queue.roundtrip(&mut model).ok()?;
         }
         model.available.then_some((queue, model))
+    }
+
+    pub(super) fn switcher_visible(&mut self, visible: bool) {
+        if let Some(manager) = self.projects.as_ref().filter(|m| m.version() >= 2) {
+            if visible {
+                self.switcher_serial = self.switcher_serial.wrapping_add(1).max(1);
+                manager.switcher(self.switcher_serial);
+            } else if self.switcher_armed {
+                manager.switcher(0);
+            }
+            self.switcher_armed = visible;
+        }
     }
 
     pub(super) fn take_changed(&mut self) -> bool {
@@ -196,7 +214,10 @@ impl Model {
 
     pub(super) fn preview_source(&self, id: u32) -> Option<String> {
         let window = self.find(id)?;
-        if window.task.minimized || window.task.app_id == crate::SHELL_ID {
+        if window.task.minimized
+            || window.task.project_hidden
+            || window.task.app_id == crate::SHELL_ID
+        {
             return None;
         }
         let identifier = window
@@ -286,6 +307,12 @@ impl Dispatch<ProjectManager, ()> for Model {
             project::Event::Available { trusted: 0 } => {
                 state.projects = None;
                 manager.destroy();
+            }
+            project::Event::DismissSwitcher { serial }
+                if state.switcher_armed && serial == state.switcher_serial =>
+            {
+                state.switcher_armed = false;
+                state.dismiss_switcher = true;
             }
             project::Event::Changed {
                 cookie,
