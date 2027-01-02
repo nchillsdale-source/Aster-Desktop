@@ -4,13 +4,40 @@
 
 Start with [Using Aster](usage.md) for keyboard shortcuts and everyday tasks. Press **F1** in the shell to search the [Aster User Guide](aster-guide.md) offline. Reopen [Quick Setup](settings.md#help-and-quick-setup) in **Aster Settings → System → Help & Setup**.
 
-**[Aster Desktop 1.0 Alpha 5](releases.md#10-alpha-5)** adds [HDR10 output and calibration](displays.md#calibrate-hdr), [monitor color profiles](displays.md#color-and-brightness) and [precise fractional scaling](displays.md#change-the-layout). You can now [move windows between projects](overview.md#move-a-window-between-projects), [save a search in Lumen](lumen.md#advanced-and-saved-searches) and [compare memory at sign-in](startup.md#compare-sign-ins).
+**[Aster Desktop 1.0 Beta 1 RC 1](releases.md#beta-1-rc-1)** is a local test build. [Verify its signatures](updates.md#verify-the-beta-1-candidate) and read the [test results and limitations](verification.md#beta-1-rc-1) before changing your login.
 
-[Explore the screenshots](preview.md#alpha-5) · [Upgrading from Alpha 4](releases.md#coming-from-alpha-4) · [Test results and limits](verification.md#alpha-5)
+The desktop includes [HDR10 output and calibration](displays.md#calibrate-hdr), [monitor color profiles](displays.md#color-and-brightness) and [precise fractional scaling](displays.md#change-the-layout). You can now [move windows between projects](overview.md#move-a-window-between-projects), [save a search in Lumen](lumen.md#advanced-and-saved-searches) and [compare memory at sign-in](startup.md#compare-sign-ins).
 
-## Try the Alpha
+[Explore the screenshots](preview.md#beta-1-rc-1) · [Upgrading from an alpha](updates.md#upgrading-an-unsigned-alpha) · [Recover a session](packaging.md#recover-a-session)
 
-Choose a download from the [1.0 Alpha 5 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5). The [file list](packaging.md#release-files) explains the checksums and offline build inputs.
+## Transfers, projects and window switching
+
+- **Super+Shift+J** opens [Lumen Transfer Manager](transfers.md). Manage files across windows or [connect Brave and other browsers](downloads.md).
+- **Super+Shift+Space** opens [Aster Canvas](canvas.md). Find windows across project desktops and move them with a drag or **Ctrl+M**.
+- **Alt+Tab** cycles through recent windows. [Choose Classic or 3D Carousel](carousel.md) under Desktop Effects. The carousel fills the active display with live window previews behind the taskbar or Dock. It requires confirmed hardware rendering. Turn off **Live window previews** to use app icons.
+
+## Profiles, presentation and recovery
+
+| Goal | Where to start |
+| --- | --- |
+| [Go back to one setting or window layout](time-machine.md) | Press **Super+Shift+T** to open Desktop Time Machine. |
+| [Hide personal details before sharing](presentation-mode.md) | Press **Ctrl+Alt+H**. Confirm that the panel says **End presentation**. |
+| [Remember an app’s sound](audio-profiles.md) | Press **Ctrl+Alt+U** while the app is playing. |
+| [Switch between monitor setups](display-profiles.md) | Press **Ctrl+Alt+D** in an Aster login to save or try a setup. |
+
+## Aster Studio and troubleshooting
+
+| Goal | Where to start |
+| --- | --- |
+| [Highlight, hide details or read text offline](studio-images.md) | Press **Print Screen** and take a screenshot of an area. Review your edits before saving. |
+| [Record with sound or instant replay](studio-recording.md) | Choose **Record Video → Audio & Replay**. Audio and replay start off. |
+| [Trim a video or create a GIF](studio-clips.md) | Open **Settings → Connections → Screen Sharing → Trim or Export GIF**. Live capture can stay off. |
+| [Report a bug](bug-report.md) | Press **Ctrl+Alt+B** to choose the evidence and edit a local draft. |
+| [Troubleshoot with Assistant](troubleshooting.md) | Choose **Explain Results** in System Monitor after a performance check, or open **Reports** under **System** in Settings. |
+
+## Try the candidate
+
+The [file list](packaging.md#release-files) explains which files you need for the offline preview, a signed session installation or an offline source build. The [published Alpha 5 release](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) is an earlier unsigned version.
 
 | Goal | First step |
 | --- | --- |
@@ -24,6 +51,8 @@ Choose a download from the [1.0 Alpha 5 release](https://github.com/nchillsdale-
 | Guide | What you can do |
 | --- | --- |
 | [Project Workspaces](workspaces.md) | Open a folder, manage access and [choose which apps to reopen at sign-in](workspaces.md#reopen-apps-at-sign-in). |
+| [Report a Bug](bug-report.md) | Choose logs and readings, redact a draft and review an optional screenshot before sharing |
+| [Troubleshoot with Assistant](troubleshooting.md) | Ask about selected evidence with a local model outside regular chat |
 | [Troubleshooting](agents.md#troubleshoot-an-error) | Start an editable error report from any app or review output from the built-in terminal. |
 | [AI Tools](settings.md#find-ai-tools) | Check loaded local models, keep a project handoff note and find the troubleshooting shortcuts. |
 | [Agent Center](agents.md) | Review the task and destination, run it, inspect activity, cancel work and undo eligible edits. |
@@ -64,6 +93,9 @@ Choose a download from the [1.0 Alpha 5 release](https://github.com/nchillsdale-
 | [Startup Insights](startup.md#startup-insights) | Check why a process is running and compare memory across sign-ins. |
 | [System Monitor history](system-history.md) | Inspect up to an hour of CPU, memory, GPU and temperature readings. |
 | [Performance diagnostics](system-diagnostics.md) | Run a 10-second check for stutters and compare frame timings, shell delays and resource use by process. |
+| [Aster Studio screenshots](studio-images.md) | Highlight a passage, redact a private detail or read text offline |
+| [Aster Studio recording](studio-recording.md) | Add sound, try hardware encoding or save an instant replay |
+| [Trim or Export GIF](studio-clips.md) | Save a selected range as a new WebM or silent animation |
 | [Screen Capture and sharing](portals.md) | Mark up a screenshot, record a video, keep a [picture-in-picture](portals.md#picture-in-picture) view or test screen sharing. |
 | [Keyboard layouts](layouts.md) | Select input layouts and learn which session owns keyboard changes. |
 | [Language and time](language.md) | Choose a language and set a consistent 12- or 24-hour clock. |
