@@ -20,6 +20,7 @@ pub(crate) mod mount;
 mod navigation;
 mod network;
 mod operations;
+pub(crate) use operations::transfers;
 mod places;
 mod preview;
 mod search;
@@ -33,6 +34,7 @@ mod thumbnails;
 mod tools;
 mod transfer;
 mod view;
+pub(crate) use views::{default_view_profiles, view_icon_pixels};
 mod views;
 
 use crate::{config, locale::tr, ui};
@@ -42,8 +44,10 @@ pub(crate) use icons::Cache as SearchIcons;
 use model::{basename, display, Listing, Order, Place, Preferences, Scan, Tab};
 use operations::Operations;
 pub(crate) use operations::TrashPaths;
-pub(crate) use preview::review_screenshot;
 use preview::Preview;
+pub(crate) use preview::{
+    process as decoder, review_attachment, review_screenshot, screenshot_preferences,
+};
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
