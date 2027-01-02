@@ -44,6 +44,7 @@ fn reviewed_text_allows_crlf_but_rejects_bare_carriage_returns() {
         "one\rtwo",
         "one\r\r\n",
         "one\r\ntwo\r",
+        "one\u{00ad}two",
         "one\r\nApi_Key=example",
     ] {
         assert!(check_text(text).is_err(), "{text:?}");
