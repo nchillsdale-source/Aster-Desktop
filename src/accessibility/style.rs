@@ -10,6 +10,7 @@ use std::{borrow::Cow, cell::OnceCell};
 // The shell also uses the image preview for reviewing a screenshot.
 const LUMEN: &str = include_str!("../../assets/lumen.css");
 const CONTRAST: &str = include_str!("../../assets/contrast.css");
+const PREFS_BYTES: u64 = 64 * 1024;
 
 struct Style {
     base: gtk::CssProvider,
@@ -67,7 +68,7 @@ fn watch_lumen() -> Option<gio::FileMonitor> {
         .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
         .ok()?;
     monitor.connect_changed(move |_, _, _, _| {
-        if let Ok(next) = crate::config::read(&path) {
+        if let Ok(next) = crate::config::read_limited(&path, PREFS_BYTES) {
             if CURRENT.get() != next {
                 let contrast = CURRENT.get().contrast;
                 apply(next);
@@ -101,7 +102,7 @@ pub(crate) fn install(lumen: bool) {
                 _appearance: crate::appearance::initialize(lumen),
                 _monitor: if lumen { watch_lumen() } else { None },
             };
-            let prefs = crate::config::load::<Preferences>("accessibility");
+            let prefs = crate::config::load_for_limited(0, "accessibility", PREFS_BYTES);
             style.update(None, prefs);
             CURRENT.set(prefs);
             style
