@@ -162,6 +162,7 @@ impl Dispatch<Manager, ()> for Model {
                     output: Output {
                         id: s.next,
                         name: String::new(),
+                        make: String::new(),
                         model: String::new(),
                         current: Choice::default(),
                         mirrored: false,
@@ -196,6 +197,7 @@ impl Dispatch<Head, ()> for Model {
         let h = &mut s.screens[idx];
         match e {
             head::Event::Name { name } => h.output.name = name,
+            head::Event::Make { make } => h.output.make = make,
             head::Event::Model { model } => h.output.model = model,
             head::Event::Mode { mode } => h.rates.push(Rate {
                 object: mode,
@@ -225,7 +227,7 @@ impl Dispatch<Head, ()> for Model {
                 removed.head.release();
             }
             // The generic description can include a hardware serial number.
-            // Only connector name and product model cross into the UI.
+            // Only connector name, manufacturer and model cross into the UI.
             _ => {}
         }
     }
