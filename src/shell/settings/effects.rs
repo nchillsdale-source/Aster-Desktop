@@ -3,7 +3,7 @@
 //! becoming a stream of file writes and compositor requests.
 use crate::{
     accessibility,
-    effects::{self, Effects, Maximize, Minimize, SwitchStyle, Switching},
+    effects::{self, Effects, Maximize, Minimize, SwitchStyle, Switcher, Switching},
     locale::tr,
     shell::Shell,
     ui::{self, preferences as pref},
@@ -18,6 +18,7 @@ use std::{
 const RESTORE_HINT: &str = "Restoring from the taskbar or Dock uses the Maximize effect.";
 const SWITCH_HINT: &str =
     "Animate project wallpapers and the Alt+Tab indicator. Gaming Mode pauses both.";
+const PREVIEW_HINT: &str = "3D Carousel shows previews if Screen Sharing allows capture. They stay hidden while locked or presenting. Turn off for app icons.";
 const STYLES: [(SwitchStyle, &str); 4] = [
     (SwitchStyle::Off, "Off"),
     (SwitchStyle::Zoom, "Zoom"),
@@ -26,6 +27,12 @@ const STYLES: [(SwitchStyle, &str); 4] = [
 ];
 
 struct Controls {
+    shell: Weak<Shell>,
+    classic: gtk::RadioButton,
+    carousel: gtk::RadioButton,
+    carousel_status: gtk::Label,
+    live_previews: gtk::CheckButton,
+    reflecting: Cell<bool>,
     enabled: gtk::CheckButton,
     wobble: gtk::CheckButton,
     strength: gtk::Scale,
@@ -47,6 +54,45 @@ struct Controls {
 }
 
 impl Controls {
+    fn refresh_switcher(&self) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let reason = shell.carousel_blocker();
+        let choice = effects::switcher();
+        let preferred = choice.carousel;
+        let use_3d = preferred && reason.is_none();
+        // Show the effective choice without rewriting a temporarily paused
+        // preference. Clicking the already-active Classic radio can pin it.
+        self.reflecting.set(true);
+        // Let users opt out even while Classic is active. This shows a
+        // preference, never the current permission to capture a window.
+        self.live_previews.set_active(choice.live_previews);
+        self.carousel.set_sensitive(reason.is_none());
+        if use_3d {
+            self.carousel.set_active(true);
+        } else {
+            self.classic.set_active(true);
+        }
+        self.reflecting.set(false);
+        let mut status = tr(reason.unwrap_or(if use_3d {
+            "3D Carousel is active. Switching duration controls the turn speed."
+        } else {
+            "Classic is active. Choose its animation under Switching."
+        }))
+        .to_owned();
+        if preferred && reason.is_some() {
+            status.push(' ');
+            status.push_str(tr("3D starts when available unless you select Classic."));
+        }
+        self.carousel_status.set_text(&status);
+        for button in [&self.classic, &self.carousel] {
+            if let Some(info) = button.accessible() {
+                info.set_description(&status);
+            }
+        }
+    }
+
     /// The saved choices and the effective settings differ during Reduce
     /// Motion. Show what will resume when that preference is turned off.
     fn reflect(&self, value: Effects, switching: Switching) {
@@ -92,8 +138,12 @@ impl Controls {
         self.switch_duration.set_sensitive(switching.animated());
         self.duration
             .set_sensitive(value.minimize != Minimize::Off || value.maximize != Maximize::Off);
-        self.reset
-            .set_sensitive(value != Effects::default() || switching != Switching::default());
+        self.reset.set_sensitive(
+            value != Effects::default()
+                || switching != Switching::default()
+                || effects::switcher() != Switcher::default(),
+        );
+        self.refresh_switcher();
     }
 
     fn status(&self, saved: bool) {
@@ -109,11 +159,22 @@ impl Controls {
     }
 
     fn commit(&self) {
+        self.commit_switcher(effects::switcher());
+    }
+
+    fn commit_switcher(&self, look: Switcher) {
         if let Some(id) = self.pending.take() {
             id.remove();
         }
         let next = self.draft.get();
-        let saved = effects::save_choices(next, self.switching.get());
+        let saved = if look == effects::switcher() {
+            effects::save_choices(next, self.switching.get())
+        } else {
+            effects::save_all(next, self.switching.get(), look)
+        };
+        if let Some(shell) = self.shell.upgrade() {
+            shell.refresh_carousel();
+        }
         self.reflect(effects::preferences(), effects::switching());
         self.status(saved);
     }
@@ -253,6 +314,55 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     }
     page.add(&renderer);
 
+    let choice = pref::group(tr("Alt+Tab switcher"));
+    let options = ui::hbox(2);
+    options.style_context().add_class("pref-segments");
+    options.set_homogeneous(true);
+    let classic = gtk::RadioButton::with_label(tr("Classic"));
+    let carousel = gtk::RadioButton::with_label(tr("3D Carousel"));
+    carousel.join_group(Some(&classic));
+    for (button, id, name) in [
+        (&classic, "effects-classic", "Classic"),
+        (&carousel, "effects-carousel", "3D Carousel"),
+    ] {
+        button.set_mode(false);
+        button.set_height_request(44);
+        button.set_widget_name(id);
+        ui::accessible_name(button, &format!("Alt+Tab, {}", tr(name)));
+        options.pack_start(button, true, true, 0);
+    }
+    choice.add(&options);
+    let carousel_status = ui::paragraph("", "pref-help");
+    carousel_status.set_widget_name("effects-carousel-status");
+    if let Some(a) = carousel_status.accessible() {
+        a.set_role(gtk::atk::Role::Statusbar);
+    }
+    choice.add(&carousel_status);
+    let label = "Live window previews";
+    let (live_previews, _) = super::toggle("effects-live-previews", label, PREVIEW_HINT);
+    ui::accessible_name(&live_previews, &format!("Alt+Tab, {}", tr(label)));
+    choice.add(&live_previews);
+    page.add(&choice);
+    pref::on_search(
+        &page,
+        glib::clone!(@weak classic, @weak carousel, @weak live_previews => move |query| {
+            let query = crate::launcher::fold(query);
+            let matches = |terms: &[&str]| terms.iter().any(|term| query.contains(term));
+            let three_d = matches(&["carousel", "carrusel", "3d"]);
+            if matches(&[
+                "preview", "thumbnail", "live", "window content", "icons only", "icon only",
+                "icon-only", "vista previa", "vistas previas", "miniatura", "en directo",
+                "en vivo", "contenido", "iconos",
+            ]) {
+                live_previews.grab_focus();
+            } else if three_d && carousel.is_sensitive() {
+                carousel.grab_focus();
+            } else if three_d || matches(&["classic", "clásico", "clasico", "alt+tab", "alt-tab", "alt tab"]) {
+                classic.grab_focus();
+            }
+        }),
+    );
+
     let opaque = "Set opacity to 100% to keep windows solid.";
     let drag = group("While Dragging", opaque);
     let animations = group("Window Animations", RESTORE_HINT);
@@ -367,6 +477,12 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
         ui::accessible_name(&switch_duration, tr("Switching duration"));
         page.add(&switches);
         Controls {
+            shell: Rc::downgrade(shell),
+            classic,
+            carousel,
+            carousel_status,
+            live_previews,
+            reflecting: Cell::new(false),
             enabled,
             wobble,
             strength,
@@ -387,6 +503,32 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
             pending: RefCell::default(),
         }
     });
+    shell.observe_carousel(
+        &page,
+        glib::clone!(@weak form => move || form.refresh_switcher()),
+    );
+    for (button, carousel) in [(&form.classic, false), (&form.carousel, true)] {
+        button.connect_clicked(glib::clone!(@weak form, @weak shell => move |button| {
+            if !button.is_active() || !button.is_mapped() || form.reflecting.get() {
+                return;
+            }
+            if carousel && !shell.carousel_available() {
+                form.refresh_switcher();
+                return;
+            }
+            form.commit_switcher(Switcher { carousel, ..effects::switcher() });
+        }));
+    }
+    form.live_previews
+        .connect_toggled(glib::clone!(@weak form => move |button| {
+            if !button.is_mapped() || form.reflecting.get() {
+                return;
+            }
+            form.commit_switcher(Switcher {
+                live_previews: button.is_active(),
+                ..effects::switcher()
+            });
+        }));
     form.enabled
         .connect_toggled(glib::clone!(@weak form => move |b| {
             form.edit(false, |p| p.enabled = b.is_active());
@@ -417,7 +559,11 @@ pub(super) fn panel(shell: &Rc<Shell>) -> gtk::Widget {
     }
     form.reset
         .connect_clicked(glib::clone!(@weak form => move |_| {
-            form.update(false, Effects::default(), Switching::default());
+            if form.enabled.is_mapped() {
+                form.draft.set(Effects::default());
+                form.switching.set(Switching::default());
+                form.commit_switcher(Switcher::default());
+            }
         }));
     // The page owns this controller. Every control and deferred callback
     // points back weakly, including while Settings is minimized or closed.
