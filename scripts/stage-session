@@ -38,9 +38,11 @@ for file in com.system76.CosmicSettings.Shortcuts/v1/{defaults,system_actions} c
     install -Dm644 "$base/assets/cosmic/$file" "$app/assets/cosmic/$file"
 done
 install -Dm755 "$base/aster-mcp" "$app/aster-mcp"
-for file in compositor-settings start-aster session-environment session-idle session-lock doctor update-session; do
+for file in compositor-settings start-aster session-environment session-idle session-lock doctor update-session lumen-browser-host; do
     install -Dm755 "$base/scripts/$file" "$app/scripts/$file"
 done
+# Only the public certificate ships. It never enters the system trust store.
+install -Dm644 "$base/assets/aster-prerelease.asc" "$app/assets/aster-prerelease.asc"
 install -Dm644 "$base/assets/shortcuts.ron" "$app/assets/shortcuts.ron"
 install -Dm644 "$base/assets/lock-screen.png" "$app/assets/lock-screen.png"
 # Explicitly list the theme artwork. Hidden desktop metadata and unrelated
