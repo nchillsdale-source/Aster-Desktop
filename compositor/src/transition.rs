@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 type Rect = Rectangle<i32, Local>;
 
 pub(in crate::shell) fn task_duration(restoring: bool) -> Duration {
+    if crate::shell::aster::project_windows::switching() {
+        return Duration::ZERO;
+    }
     let prefs = effects::current();
     if prefs.task_style(restoring) == TaskStyle::Off {
         Duration::ZERO
@@ -22,6 +25,9 @@ pub(in crate::shell) fn task_duration(restoring: bool) -> Duration {
 }
 
 pub(in crate::shell) fn maximize_duration() -> Duration {
+    if crate::shell::aster::project_windows::switching() {
+        return Duration::ZERO;
+    }
     let prefs = effects::current();
     if prefs.maximize == Maximize::Off {
         Duration::ZERO
