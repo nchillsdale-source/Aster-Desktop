@@ -2,10 +2,12 @@
 //! project, document and media all belong to this test's disposable HOME.
 use super::*;
 use std::{fs, time::Instant};
+mod advanced;
 mod associations;
 mod drag_selection;
 mod drive_startup;
 mod file_manager;
+mod glass;
 mod menus;
 pub(super) mod pointer;
 mod tab_style;
@@ -369,6 +371,9 @@ pub(super) fn scan(folder: &Path) -> Scan {
         descending: false,
         recursive: false,
         query: String::new(),
+        filters: Default::default(),
+        scope: None,
+        week_start: 0,
     }
 }
 
