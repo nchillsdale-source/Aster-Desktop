@@ -10,7 +10,13 @@ config=${1%/}
 [[ $config == /* && $config != / && ! -L $config ]] || exit 1
 mkdir -p -- "$config"
 cd -P -- "$config"
-[[ -O . ]] || exit 1
+trusted_directory() {
+    local mode
+    [[ -d $1 && -O $1 && ! -L $1 ]] &&
+        mode=$(/usr/bin/stat -c %a -- "$1") &&
+        [[ $mode =~ ^[0-7]{1,4}$ ]] && (( (8#$mode & 0022) == 0 ))
+}
+trusted_directory . || exit 1
 
 # Build the managed files in a new private directory. Renaming a whole
 # file avoids following a link, opening a pipe, or truncating a shared
@@ -18,7 +24,7 @@ cd -P -- "$config"
 groups=(cosmic/com.system76.{CosmicSettings.Shortcuts,CosmicSettings.WindowRules,CosmicComp,CosmicTk,CosmicTheme.Mode}/v1
         cosmic/com.system76.CosmicTheme.Dark/v2)
 for dir in cosmic "${groups[@]%/*}" "${groups[@]}"; do
-    [[ ! -L $dir && ( ! -e $dir || ( -d $dir && -O $dir ) ) ]] || exit 1
+    [[ ! -L $dir && ! -e $dir ]] || trusted_directory "$dir" || exit 1
 done
 staged=$(mktemp -d -- .defaults.XXXXXXXX)
 trap 'rm -rf -- "$staged"' EXIT
