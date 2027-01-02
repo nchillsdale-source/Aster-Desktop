@@ -7,6 +7,7 @@ Press **Super+Tab**, click **Window Overview** next to the search field in Start
 | Arrow keys | Move around the grid. During a search, Up and Down visit results one at a time and Left and Right move the caret. |
 | Home or End | Go to the first or last window when the search box is empty. |
 | Page Up or Page Down | Go back or forward a page. |
+| Ctrl+M | Move the selected application window. Choose a workspace with Left or Right and press Enter or Space. Down returns to search. |
 | Tab or Shift+Tab | Reach individual buttons, including Minimize and Close. |
 
 In a nested desktop or an Aster login, each app and Aster tool has its own window card, even when the [taskbar groups several windows](taskbar.md#window-controls-in-aster). Read the title to distinguish Settings from Assistant. **Minimize** keeps the window available in the grid. **Close** sends a normal request so the application can ask you to save.
@@ -14,6 +15,16 @@ In a nested desktop or an Aster login, each app and Aster tool has its own windo
 Opening the overview leaves the current tool open with its form intact. Select its card to bring it forward, even if you previously minimized it. Choosing an application hides the drop-down terminal. **F12** brings its tabs back.
 
 Look for the [project workspace](workspaces.md) on the card. A shared window is available in every project. Choosing a window assigned to another project switches projects first. Save your work before switching projects, which can close Aster tools.
+
+### Move a window between projects
+
+Drag the top of an application card onto a workspace in the **Move to** row. Choose **All Workspaces** to share it. You can also click the folder on a card, or select the window in search and press **Ctrl+M**. A check mark shows its current assignment. Press **Home** to reach **All Workspaces**, or use the arrow keys to reach other projects.
+
+Moving a card leaves Overview open in your current workspace. Dialogs, linked windows and tabs in one frame move together. Other windows of the same app can stay behind. Aster tools follow the shell’s own workspace changes. Closing a window assigned elsewhere switches projects first so you can respond to any save prompt.
+
+[![Moving a window to the Travel Plans workspace in Overview](media/project-overview.png)](media/project-overview.png)
+
+### Switch between windows
 
 In a nested or standalone Aster session, **Alt+Tab** switches to a recent application or tool window in the current project or a shared one. **Alt+Shift+Tab** steps in reverse. Rapid presses keep the same order while the small title indicator is visible. It disappears after 750 milliseconds and the next press starts from the updated focus history. The indicator accepts no input.
 
