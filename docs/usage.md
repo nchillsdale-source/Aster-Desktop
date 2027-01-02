@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md) · [Build from source](development.md#run-and-rebuild) · [Screenshot gallery](preview.md)
 
-Set up **Aster Desktop 1.0 Alpha 4**, find keyboard shortcuts or follow the [short appearance walkthrough](preview.md#alpha-4). For a quick lookup, jump to [keyboard shortcuts](#shortcuts).
+Start with **Aster Desktop 1.0 Alpha 5** or jump to [keyboard shortcuts](#shortcuts). If you already use Aster, see [what changes when upgrading from Alpha 4](releases.md#coming-from-alpha-4).
 
 ## Choose a session
 
@@ -23,7 +23,7 @@ On the first normal desktop launch with a new profile, **Quick Setup** previews 
 
 The desktop is for widgets. Right-click empty wallpaper or press **Menu** or **Shift+F10** with the desktop focused. Choose **Lumen**, **Terminal**, **Project Workspaces**, **Widgets**, **Wallpaper**, **Desktop Effects**, **Aster Settings** or **Aster User Guide**. Use **↑** and **↓** to move, **Enter** to open or **Esc** to dismiss. Clicking the desktop leaves movable tools open.
 
-Press **F1** in the Aster shell or run `./run --guide` for the [offline guide](aster-guide.md). **Ctrl+F** searches whole topics by name or shortcut. Try “recording”, “Brave”, “glass”, “Wi-Fi” or “Super+A”. In Lumen, **F1** opens its own [keyboard reference](lumen.md#keyboard-reference).
+Press **F1** in the Aster shell or run `./run --guide` for the [offline guide](aster-guide.md). **Ctrl+F** searches whole topics by name or shortcut. Try “HDR10”, “fractional scaling”, “Startup Insights”, “recording” or “Super+A”. In Lumen, **F1** opens its own [keyboard reference](lumen.md#keyboard-reference).
 
 ## Aster Settings
 
@@ -32,6 +32,18 @@ Open **Aster Settings** from Start, the sliders on the taskbar, **Quick Launcher
 [![Settings lists categories and pages in alphabetical order](media/settings-alphabetical.png)](media/settings-alphabetical.png)
 
 The [Settings guide](settings.md#where-things-live) maps the searchable pages to seven groups. Try **Desktop → Desktop Effects** for window motion, **Apps & Tools → Lumen** for file views, **Projects & AI → AI Tools** for troubleshooting and handoff or **System → Updates & Recovery** for safe startup.
+
+Open **Apps & Tools → [Startup Insights](startup.md#startup-insights)** to inspect running processes or opt in to comparing memory at sign-in. [Startup Manager](startup.md) controls apps for all normal Aster logins. **Projects & AI → Project Apps** offers separate, reviewed reopening for the active workspace.
+
+## Set up a display
+
+In a normal Aster login, open **Settings → Devices → Displays**. Select a screen and try one change at a time.
+
+- For [fractional scaling](displays.md#change-the-layout), choose a preset or type a percentage such as `137.5` in **Exact scale (%)**.
+- For [SDR color](displays.md#color-and-brightness), choose **Built-in**, **sRGB** where available, or **Choose ICC…** to import a compatible monitor profile.
+- For [HDR10](displays.md#calibrate-hdr), move Settings to the selected screen and switch on **High dynamic range (HDR)** under **Color & HDR**. Adjust **HDR peak brightness** for your monitor and **SDR white** for standard apps.
+
+Choose **Apply**. If the picture looks right on every screen, select **Keep Changes** within 15 seconds. Press **Esc** or wait for the timeout to revert.
 
 ## Try a new look
 
@@ -48,6 +60,8 @@ To record a silent clip, select **Record Video**. [Set the quality, scale and fr
 ## Browse files with Lumen
 
 Press **Super+E** or **Ctrl+Alt+E** to open the current project folder or Home. **Ctrl+1** through **Ctrl+5** select **Details**, **Icons**, **Compact**, **Tiles** and **Gallery** in order. Lumen remembers your choice for each folder. Choose [View Options…](lumen.md#choose-a-file-view) in the **F10** menu to change size and spacing for each layout.
+
+Use **Ctrl+G** in Lumen or in the palette’s Files category to combine date, type, size, drive and project filters. Save the search in Lumen to rerun it against current files. Find **saved searches** in Settings to manage the list.
 
 Want **Show in folder** in Brave to select a download in Lumen? In your Aster login, open **Settings → Apps & Tools → Default Apps → File Manager** and select Lumen. If another app keeps responding, see [how folder requests work](default-apps.md#show-in-folder).
 
@@ -74,9 +88,10 @@ A request is one short line. Each approval applies once and Aster checks the wor
 
 ## Make it yours
 
-- **Taskbar** — Right-click an empty part of the bar, open **Aster Settings → Desktop → Taskbar & Dock** or press **Ctrl+Alt+P**. Choose **Taskbar** or **Dock**. In **Behavior**, select **Auto-Hide** or **Hide When Covered**, then move to the configured edge to bring it back. Each layout remembers its own look. In `./run`, [Show Launched Apps](taskbar.md#apps-in-the-plasma-preview) is on by default. Use Plasma to switch host windows, or launch apps inside `./run --nested` for Aster window controls. [Taskbar settings](taskbar.md)
+- **Taskbar** — Right-click an empty part of the bar, open **Aster Settings → Desktop → Taskbar & Dock** or press **Ctrl+Alt+P**. Choose **Taskbar** or **Dock**. In **Behavior**, select **Auto-Hide** or **Hide When Covered**, then move to the configured edge to bring it back. Try **Dock → Magnify on Hover → Wave**. Each layout remembers its own look and hide animation. In `./run`, [Show Launched Apps](taskbar.md#apps-in-the-plasma-preview) is on by default. Use Plasma to switch host windows, or launch apps inside `./run --nested` for Aster window controls. [Taskbar settings](taskbar.md)
 - **Start** — Click the Aster symbol. Browse by app type with **Categories** or by first letter with **A–Z**. Pin apps to the bar, drag to reorder them, or click a star for Favorites. Right-click the Aster symbol to choose the opening view, grid, density, accent, search position and launch behavior. [Start Menu and Quick Launcher](launcher.md)
-- **Widgets** — Right-click blank wallpaper and choose **Widgets**. Pick [Calculator](widgets.md#calculator), Checklist, Focus Timer or Unit Converter, or choose **Create Widget** to make a custom card. Give the custom card a name and insert `{cpu}`, `{ram}` or `{time}`. Check **Save a Reusable Template**. Drag a widget by its header or clock face. [Widget guide](widgets.md) · [Examples](../examples/templates.json)
+- **Power** — Open **Start → Power** in an Aster login to lock, suspend, sign out, restart or shut down. **Lock Now** acts immediately. For the other actions, choose **Back** to cancel or confirm to continue. To hide the button in this workspace, uncheck **Show Power Button** in [Start Menu settings](launcher.md#personalize-start).
+- **Widgets** — Right-click blank wallpaper and choose **Widgets**. Pick [Calculator](widgets.md#calculator), Checklist, Focus Timer or Unit Converter, or choose **Create Widget** to make a custom card. Give the custom card a name and insert `{cpu}`, `{ram}` or `{time}`. Check **Save a Reusable Template**. Drag a widget by its header or clock face. Use **Widget Placement → Snap to Grid** to [align widgets](widgets.md#align-widgets). [Widget guide](widgets.md) · [Examples](../examples/templates.json)
 - **Lock Screen** — Open **Aster Settings → Desktop → Lock Screen** to change the background or keyboard layout indicator for the next lock. [Fingerprint prompts and unlocking](lock-screen.md)
 - **Wallpaper** — Right-click blank wallpaper and choose **Wallpaper**. Pick **Northlight** or import an animated SVG with **Choose SVG…**. Try **Sync** and **Smooth Motion Between Frames**. The live fps counter appears next to **Animated SVG**. [Playback and authoring](wallpapers.md)
 - **Windows** — Open [Desktop Effects](windows.md#desktop-effects) to adjust wobble, drag opacity and minimize or maximize animations. The windowed preview animates built-in Aster tools. Try `./run --nested` to see the effects on applications too.
@@ -89,19 +104,21 @@ A request is one short line. Each approval applies once and Aster checks the wor
 
 Choose **Projects → Open Folder**, paste a local path or select **Browse…**, then **Open Workspace**. To return, filter by name or path and press **Enter**. **Home** keeps your original desktop and has no project folder.
 
-Each project has its own widgets, notes, wallpaper, Start settings, pins, favorites, terminal tabs, Assistant and agent tasks. **F12** opens a shell in the project folder on demand. Switching hides the drawer and keeps shells and AI work alive. Return and press **F12** to resume. [Project Apps](workspaces.md#project-apps) lets you associate windows with projects in managed sessions. [Session Handoff](workspaces.md#session-handoff) can show a saved next step when you return. Restarting Aster restores the workspace selection without restarting shells or jobs.
+Each project has its own widgets, notes, wallpaper, Start settings, pins, favorites, terminal tabs, Assistant and agent tasks. **F12** opens a shell in the project folder on demand. Switching hides the drawer and keeps shells and AI work alive. Return and press **F12** to resume. [Project Apps](workspaces.md#project-apps) lets you assign or share windows in managed sessions. Press **Super+Tab**, select a window and press **Ctrl+M** to [move or share it](overview.md#move-a-window-between-projects). Each workspace remembers its [Snap Zones](windows.md#snap-zones) and [saved layouts](windows.md#save-and-restore-a-layout). [Session Handoff](workspaces.md#session-handoff) can show a saved next step when you return. Restarting Aster restores the workspace selection without restarting shells or jobs.
 
 Use the gear beside a workspace to rename it or change access, then choose **Save Changes**. Finish or stop AI work before changing permissions. To archive a project, also close its terminal tabs. Archiving discards unsaved conversations and results but leaves the project folder intact. Use **Show Archived → Restore** to bring it back. [Workspace details](workspaces.md)
 
 ## Shortcuts
 
-**Super** is the Windows or Meta key. The keyboard button in the tray shows current shortcuts. Press **Ctrl+Alt+S** and search for **shortcuts** to look them up by action or chord.
+**Super** is the Windows or Meta key. The keyboard button in the tray shows current shortcuts. Press **Ctrl+Alt+S** and search for **Win+A** to choose between **Command Palette** and **Quick Launcher** under **Keyboard Shortcuts**.
 
 | Action | Keys |
 | --- | --- |
-| Search installed apps | **Super+A**, or **Ctrl+Space** with Aster focused. Type a name, use the arrows and press **Enter**. |
+| Search the [Command Palette](launcher.md#command-palette) | **Super+A** by default, **Super+Shift+P** in a managed session or **Ctrl+Shift+P** in Aster |
+| [Find files and drives](launcher.md#find-files-and-drives) in the Command Palette | **Ctrl+F** opens Files. **Shift+Enter** shows a result in Lumen. **F5** refreshes the index. |
+| Filter files by date, type, size, drive and project | **Ctrl+G** in Files or Lumen |
+| Search installed apps in Quick Launcher | **Ctrl+Space** with Aster focused. Type a name, use the arrows and press **Enter**. |
 | Open the desktop menu | **Menu** or **Shift+F10** on the desktop |
-| Search the [Command Palette](launcher.md#command-palette) | **Super+Shift+P** in a managed session or **Ctrl+Shift+P** in Aster |
 | Open Lumen | **Super+E** or **Ctrl+Alt+E** |
 | Toggle the terminal drawer | **F12** or **Ctrl + backtick** |
 | Attach or detach the drawer | **Ctrl+Shift+D** in the drawer |
@@ -115,6 +132,7 @@ Use the gear beside a workspace to rename it or change access, then choose **Sav
 | Open Local MCP or review a request | **Ctrl+Alt+M** |
 | Notifications | **Ctrl+Alt+N** or the bell in the tray |
 | [System Monitor and Tasks](tray.md#system-monitor) | Monitor icon in the tray, or **Ctrl+Alt+S** and search for **system info** |
+| Move or share the selected window in [Overview](overview.md) | **Super+Tab**, then **Ctrl+M** to choose a workspace or share it |
 | Window Overview and window switching | **Super+Tab**, **Alt+Tab** or **Alt+Shift+Tab** |
 | Move or maximize an app in Aster | **Super+Shift+Arrow** or **Super+M** |
 | Edit [Snap Zones](windows.md#snap-zones) or switch layouts | **Super+Z** or **Super+Alt+Z** |
