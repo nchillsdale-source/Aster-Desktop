@@ -4,6 +4,7 @@
 //! preference. Agent Center shares formatting, transport and completed
 //! output speeds. The sidebar keeps its context and conversations separate.
 mod actions;
+pub(crate) mod explain;
 pub(crate) mod markdown;
 pub(crate) mod monitor;
 pub(crate) mod ollama;
@@ -86,6 +87,20 @@ impl Drop for Chat {
 }
 
 impl Chat {
+    /// A delayed activation can arrive after a project switch, a new
+    /// editor, or a different tool taking focus. Only this editor and
+    /// its own foreground controls may send text or approve a command.
+    fn active(&self, widget: &impl IsA<gtk::Widget>) -> bool {
+        self.view
+            .upgrade()
+            .is_some_and(|root| widget.is_ancestor(&root))
+            && self.shell.upgrade().is_some_and(|shell| {
+                !shell.presenting()
+                    && shell.project().id == self.workspace
+                    && shell.sensitive_action(widget)
+            })
+    }
+
     fn discover(self: &Rc<Self>) {
         if !self.local_ai() || self.request.borrow().is_some() {
             return;
@@ -232,7 +247,8 @@ impl Chat {
         clear.set_sensitive(
             !busy && (!self.messages.borrow().is_empty() || !self.draft.borrow().is_empty()),
         );
-        clear.connect_clicked(glib::clone!(@weak self as chat=>move |_| {
+        clear.connect_clicked(glib::clone!(@weak self as chat=>move |button| {
+            if !chat.active(button) {return;}
             chat.clear_history();
             chat.render();
         }));
@@ -397,7 +413,7 @@ impl Chat {
         stage.set_widget_name("assistant-task");
         stage.set_sensitive(!busy);
         stage.connect_clicked(
-            glib::clone!(@weak self as chat, @weak buffer =>move |b|if b.is_mapped(){chat.task(&buffer)}),
+            glib::clone!(@weak self as chat, @weak buffer =>move |b|if chat.active(b){chat.task(&buffer)}),
         );
         foot.add(&stage);
         let send = ui::button(
@@ -412,7 +428,8 @@ impl Chat {
         );
         send.set_widget_name("assistant-send");
         send.set_sensitive(busy || !self.draft.borrow().trim().is_empty());
-        send.connect_clicked(glib::clone!(@weak self as chat=>move |_| {
+        send.connect_clicked(glib::clone!(@weak self as chat=>move |button| {
+            if !chat.active(button) {return;}
             if busy {chat.stop();} else {chat.submit();}
         }));
         buffer.connect_changed(glib::clone!(@weak self as chat,@weak send,@weak clear =>move |buf| {
@@ -423,10 +440,10 @@ impl Chat {
             clear.set_sensitive(!draft.is_empty() || !chat.messages.borrow().is_empty());
             chat.draft.replace(draft);
         }));
-        input.connect_key_press_event(glib::clone!(@weak self as chat=> @default-return glib::Propagation::Proceed, move |_,event| {
+        input.connect_key_press_event(glib::clone!(@weak self as chat=> @default-return glib::Propagation::Proceed, move |input,event| {
             if matches!(event.keyval(),gdk::keys::constants::Return|gdk::keys::constants::KP_Enter)
               && !event.state().contains(gdk::ModifierType::SHIFT_MASK) {
-                chat.submit();
+                if chat.active(input) {chat.submit();}
                 glib::Propagation::Stop
             }else{glib::Propagation::Proceed}
         }));
@@ -499,7 +516,7 @@ mod tests {
 
     #[test]
     fn preserve_code_indentation_and_replace_nul_for_gtk() {
-        let input = json!({"message":{"content":"\n    let n = 3;\n    // \0\n"}});
+        let input = json!({"done":true,"message":{"content":"\n    let n = 3;\n    // \0\n"}});
         assert_eq!(answer(&input).unwrap(), "    let n = 3;\n    // �");
     }
 
@@ -518,13 +535,13 @@ mod tests {
         assert!(q["messages"][0]["content"]
             .as_str()
             .unwrap()
-            .contains(include_str!("../docs/aster-guide.md")));
+            .contains(ContextWindow::default().guide()));
         assert!(!q["stream"].as_bool().unwrap());
         assert_eq!(q["truncate"], false);
         assert_eq!(q["shift"], false);
         assert_eq!(q["options"]["num_ctx"], 8192);
         assert_eq!(
-            answer(&json!({"message":{"content":"<b>plain text</b>"}})).unwrap(),
+            answer(&json!({"done":true,"message":{"content":"<b>plain text</b>"}})).unwrap(),
             "<b>plain text</b>"
         );
         assert!(answer(&json!({"message":{}})).is_err());
