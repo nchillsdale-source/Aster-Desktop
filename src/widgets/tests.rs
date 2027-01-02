@@ -945,7 +945,12 @@ fn utility_board(spanish: bool) {
         if spanish {
             card.recipe.size = model::Size::Small;
         }
-        card.spot = model::Spot::at(pos, space, (card.recipe.width(), card.recipe.height()));
+        card.spot = model::Spot::at(
+            pos,
+            space,
+            (card.recipe.width(), card.recipe.height()),
+            Default::default(),
+        );
     }
     active.rebuild();
     snapshot(&window, "empty");
