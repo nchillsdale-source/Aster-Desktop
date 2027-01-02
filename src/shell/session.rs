@@ -95,16 +95,22 @@ impl Shell {
         root.add(&head);
         let container = ui::vbox(10);
         root.add(&container);
-        self.session_choices(&container);
-        focus_cancel(&cancel);
+        self.session_choices(&container, &cancel);
         root.upcast()
     }
 
-    fn session_choices(self: &Rc<Self>, content: &gtk::Box) {
+    fn session_choices(self: &Rc<Self>, content: &gtk::Box, cancel: &gtk::Button) {
         for child in content.children() {
             content.remove(&child);
         }
         let list = ui::vbox(4);
+        let preview = !login::standalone();
+        if preview {
+            let note = ui::paragraph(tr("Sign in to Aster to use these actions."), "pref-help");
+            note.set_widget_name("session-power-preview");
+            note.set_margin_bottom(4);
+            list.add(&note);
+        }
         let view = ui::scroll(&list);
         let available =
             (self.window.allocated_height() - self.taskbar().height() - 152).clamp(195, 366);
@@ -121,28 +127,36 @@ impl Shell {
             row.add(&ui::icon(icon, 23));
             let copy = ui::vbox(3);
             copy.add(&ui::label(action.label(), "pref-title"));
-            let note = ui::paragraph(tr("Checking availability…"), "pref-help");
-            copy.add(&note);
             row.pack_start(&copy, true, true, 0);
-            if !matches!(action, Action::Lock) {
-                row.add(&ui::icon("go-next-symbolic", 16));
-            }
             button.add(&row);
             if let Some(a) = button.accessible() {
                 a.set_name(action.label());
+                a.set_description(tr(detail));
             }
             button.set_sensitive(false);
+            list.add(&button);
+            if preview {
+                // A preview has no route to host actions, even through a
+                // programmatic click or a stale sensitivity update.
+                button.set_height_request(44);
+                copy.set_valign(gtk::Align::Center);
+                continue;
+            }
+            let note = ui::paragraph(tr("Checking availability…"), "pref-help");
+            copy.add(&note);
+            if !matches!(action, Action::Lock) {
+                row.add(&ui::icon("go-next-symbolic", 16));
+            }
             button.connect_clicked(
-                glib::clone!(@weak self as shell, @weak content => move |b| {
+                glib::clone!(@weak self as shell, @weak content, @weak cancel => move |b| {
                     if !b.is_mapped() || !b.is_sensitive() { return; }
                     if action == Action::Lock {
                         shell.run_session_action(action);
                     } else {
-                        shell.confirm_session_action(&content, action);
+                        shell.confirm_session_action(&content, &cancel, action);
                     }
                 }),
             );
-            list.add(&button);
             controls.push((button.downgrade(), note.downgrade(), detail));
         }
         let settings = ui::button(tr("Lock & Sleep Settings"), "secondary");
@@ -152,6 +166,12 @@ impl Shell {
         }));
         content.add(&settings);
         content.show_all();
+        // Back removes the focused confirmation button. Always return
+        // keyboard focus to Cancel while the action list is checked.
+        focus_cancel(cancel);
+        if preview {
+            return;
+        }
         glib::MainContext::default().spawn_local(async move {
             let permissions = gio::spawn_blocking(power::availability)
                 .await
@@ -174,7 +194,12 @@ impl Shell {
         });
     }
 
-    fn confirm_session_action(self: &Rc<Self>, content: &gtk::Box, action: Action) {
+    fn confirm_session_action(
+        self: &Rc<Self>,
+        content: &gtk::Box,
+        cancel: &gtk::Button,
+        action: Action,
+    ) {
         for child in content.children() {
             content.remove(&child);
         }
@@ -191,8 +216,8 @@ impl Shell {
         let back = ui::button(tr("Back"), "secondary");
         back.set_widget_name("session-back");
         back.connect_clicked(
-            glib::clone!(@weak self as shell, @weak content => move |b| {
-                if b.is_mapped() { shell.session_choices(&content); }
+            glib::clone!(@weak self as shell, @weak content, @weak cancel => move |b| {
+                if b.is_mapped() { shell.session_choices(&content, &cancel); }
             }),
         );
         let confirm = ui::button(action.label(), "primary");
@@ -286,7 +311,7 @@ impl Shell {
         menu.set_widget_name("session-open-menu");
         menu.set_valign(gtk::Align::Center);
         menu.connect_clicked(glib::clone!(@weak self as shell => move |b| {
-            if b.is_mapped() { shell.minimize(); shell.show(Page::Quit); }
+            if b.is_mapped() { shell.minimize(); shell.show(Page::Power); }
         }));
         row.add(&menu);
         more.add(&row);
