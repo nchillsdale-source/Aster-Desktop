@@ -2,16 +2,24 @@
 //! token. No GTK object, current view, or process working directory is needed
 //! to finish a job after its user navigates to a different directory.
 
-use super::copy_tree::Stage;
+use super::{
+    copy_tree::Stage,
+    transfers::{
+        conflict::{Backup, Replacement, Resolution},
+        flow::Progress,
+    },
+};
 use crate::lumen::model::invisible;
 use gio::prelude::*;
 use std::{
     collections::HashSet,
     ffi::{CString, OsString},
     fs, io,
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    os::{
+        fd::AsRawFd,
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
     path::{Component, Path, PathBuf},
-    sync::atomic::AtomicU64,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,12 +173,52 @@ impl Stamp {
     }
 }
 
+/// Keep the reviewed destination open until publication and cleanup.
+/// A change to an ancestor must not redirect any intermediate files.
+struct Destination<'a> {
+    path: &'a Path,
+    stamp: Stamp,
+    directory: fs::File,
+}
+
+impl<'a> Destination<'a> {
+    fn pin(path: &'a Path, stamp: Stamp) -> Result<Self> {
+        let directory = crate::lumen::preview::pin(path)
+            .map_err(|_| failed("The destination folder changed."))?;
+        let meta = directory.metadata()?;
+        if !meta.is_dir() || Stamp::new(&meta).id != stamp.id {
+            return Err(failed("The destination folder changed."));
+        }
+        Ok(Self {
+            path,
+            stamp,
+            directory,
+        })
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.stamp.same_directory(self.path) {
+            Ok(())
+        } else {
+            Err(failed("The destination folder changed."))
+        }
+    }
+
+    fn entry(&self, path: &Path) -> Result<PathBuf> {
+        Ok(
+            PathBuf::from(format!("/proc/self/fd/{}", self.directory.as_raw_fd()))
+                .join(file_name(path)?),
+        )
+    }
+}
+
 pub(super) struct Item {
     pub action: Action,
     pub source: PathBuf,
     pub target: Option<PathBuf>,
-    original: Stamp,
-    parent: Option<Stamp>,
+    pub original: Stamp,
+    pub parent: Option<Stamp>,
+    pub size: Option<u64>,
     trash: Option<crate::tray::trash::Entry>,
 }
 
@@ -353,18 +401,49 @@ impl Item {
             source,
             target: destination,
             original: Stamp::new(&meta),
+            // Renames within one volume and symlink copies need no data IO.
+            // Trees are streamed without a potentially slow second walk.
+            size: if meta.is_symlink()
+                || (action == Action::Move && parent.is_some_and(|stamp| stamp.id.0 == meta.dev()))
+            {
+                Some(0)
+            } else {
+                meta.is_file().then_some(meta.len())
+            },
             parent,
             trash,
         })
     }
 
+    #[cfg(test)]
     pub fn perform(
         &self,
         keep_both: bool,
         cancel: &gio::Cancellable,
-        bytes: &AtomicU64,
+        bytes: &std::sync::atomic::AtomicU64,
     ) -> Result<Output> {
-        checkpoint(cancel)?;
+        let resolution = if keep_both {
+            Resolution::KeepBoth
+        } else {
+            Resolution::Ask
+        };
+        self.perform_transfer(
+            &resolution,
+            &Progress {
+                token: cancel,
+                bytes,
+                flow: None,
+            },
+        )
+    }
+
+    pub fn perform_transfer(
+        &self,
+        resolution: &Resolution,
+        progress: &Progress<'_>,
+    ) -> Result<Output> {
+        let cancel = progress.token;
+        progress.checkpoint()?;
         if !self.action.creating() {
             self.original.check(&self.source)?;
         }
@@ -395,25 +474,42 @@ impl Item {
         // Preflight avoids copying a large file for a known conflict.
         // The actual publication also refuses an occupied name atomically.
         // Keep an already-copied tree if a late creation forces a new name.
+        let destination = Destination::pin(parent, dir)?;
         let mut stage = None;
-        for index in 1..=10_000 {
-            checkpoint(cancel)?;
-            if !dir.same_directory(parent) {
-                return Err(failed("The destination folder changed."));
+        let replacement = match resolution {
+            Resolution::Rename(name) => {
+                if let Some(reason) = name_error(name) {
+                    return Err(failed(reason));
+                }
+                let custom = path.with_file_name(name);
+                active(&custom, &super::TrashPaths::load())?;
+                destination.check()?;
+                match fs::symlink_metadata(destination.entry(&custom)?) {
+                    Ok(_) => return Err(failed("That name is also in use. Choose another name.")),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
+                }
+                return self.write(&custom, &destination, &mut stage, progress, None);
             }
+            Resolution::Replace(approval) => Some(approval),
+            _ => None,
+        };
+        for index in 1..=10_000 {
+            progress.checkpoint()?;
+            destination.check()?;
             let candidate = if index == 1 {
                 path.clone()
             } else {
                 numbered(path, index)?
             };
-            let result = match fs::symlink_metadata(&candidate) {
-                Ok(_) => Err(Error::Conflict),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    self.write(&candidate, dir, &mut stage, cancel, bytes)
-                }
-                Err(e) => Err(e.into()),
+            let result = match fs::symlink_metadata(destination.entry(&candidate)?) {
+                Ok(_) if replacement.is_none() => Err(Error::Conflict),
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => self.write(&candidate, &destination, &mut stage, progress, replacement),
             };
-            if !matches!(result, Err(Error::Conflict)) || !keep_both {
+            if !matches!(result, Err(Error::Conflict))
+                || !matches!(resolution, Resolution::KeepBoth)
+            {
                 return result;
             }
         }
@@ -425,48 +521,77 @@ impl Item {
     fn write(
         &self,
         path: &Path,
-        dir: Stamp,
+        destination: &Destination<'_>,
         stage: &mut Option<Stage>,
-        cancel: &gio::Cancellable,
-        bytes: &AtomicU64,
+        progress: &Progress<'_>,
+        replacement: Option<&Replacement>,
     ) -> Result<Output> {
+        let cancel = progress.token;
+        let pinned = destination.entry(path)?;
         match self.action {
             Action::NewFile => {
-                let file = gio::File::for_path(path);
+                let file = gio::File::for_path(&pinned);
                 file.create(gio::FileCreateFlags::NONE, Some(cancel))?
                     .close(gio::Cancellable::NONE)?;
             }
-            Action::NewFolder => gio::File::for_path(path).make_directory(Some(cancel))?,
+            Action::NewFolder => gio::File::for_path(&pinned).make_directory(Some(cancel))?,
             Action::Copy | Action::Move | Action::Rename => {
                 let moving = self.action != Action::Copy;
                 self.original.check(&self.source)?;
-                if moving && stage.is_none() {
-                    match rename_exclusive(&self.source, path) {
-                        Ok(()) => return Ok(Output::Created(path.to_owned())),
+                if moving
+                    && stage.is_none()
+                    && (replacement.is_none() || destination.stamp.id.0 == self.original.id.0)
+                {
+                    // Hold both parent directories across the rename. The
+                    // item itself may be a symlink and must move as a link.
+                    let parent = self
+                        .source
+                        .parent()
+                        .ok_or_else(|| failed("Missing parent folder."))?;
+                    let handle = crate::lumen::preview::pin(parent)
+                        .map_err(|_| failed("The source changed. Refresh and try again."))?;
+                    let source = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+                        .join(file_name(&self.source)?);
+                    self.original.check(&source)?;
+                    progress.checkpoint()?;
+                    destination.check()?;
+                    self.original.check(&source)?;
+                    let backup = Backup::make(&pinned, replacement)?;
+                    match rename_exclusive(&source, &pinned) {
+                        Ok(()) => {
+                            backup.commit();
+                            return Ok(Output::Created(path.to_owned()));
+                        }
                         Err(e)
                             if self.action == Action::Move
                                 && e.raw_os_error() == Some(libc::EXDEV) => {}
                         Err(e) => return Err(e.into()),
                     }
                 }
-                let parent = path
+                let parent = pinned
                     .parent()
                     .ok_or_else(|| failed("Missing destination."))?;
                 if stage.is_none() {
-                    *stage = Some(Stage::copy(&self.source, parent, moving, cancel, bytes)?);
+                    *stage = Some(Stage::transfer(
+                        &self.source,
+                        parent,
+                        moving,
+                        Some(path),
+                        progress,
+                    )?);
                 }
                 let copy = stage.as_ref().ok_or_else(|| failed("No staged copy."))?;
-                checkpoint(cancel)?;
+                progress.checkpoint()?;
                 self.original.check(&self.source)?;
-                if !dir.same_directory(parent) {
-                    return Err(failed("The destination folder changed."));
-                }
-                let published = copy.publish(path)?;
+                destination.check()?;
+                let backup = Backup::make(&pinned, replacement)?;
+                let published = copy.publish(&pinned)?;
+                backup.commit();
                 if moving {
                     // A foreign volume cannot participate in rename(2).
                     // Never recursively unlink a source tree after a copy.
                     // Only retire an unchanged source, to recoverable Trash.
-                    if let Err(reason) = copy.retire(&self.source, path, published, cancel) {
+                    if let Err(reason) = copy.retire(&self.source, path, published, progress) {
                         return Ok(Output::CopiedOnly(path.to_owned(), reason));
                     }
                     return Ok(Output::MovedAcrossVolumes(path.to_owned()));
@@ -523,6 +648,7 @@ fn reviewed_destination_survives_edits_but_not_replacement_or_redirection() {
     fs::write(&source, b"source").unwrap();
     fs::create_dir(&target).unwrap();
     let expected = Stamp::new(&fs::metadata(&target).unwrap());
+    let pinned = Destination::pin(&target, expected).unwrap();
     let bins = super::TrashPaths::load();
     let prepare = || Item::prepare(Action::Copy, &source, Some(&target), &bins).unwrap();
     fs::write(target.join("another item"), b"existing").unwrap();
@@ -530,6 +656,10 @@ fn reviewed_destination_survives_edits_but_not_replacement_or_redirection() {
     fs::rename(&target, &original).unwrap();
     fs::create_dir(&target).unwrap();
     assert!(!prepare().targets(&target, expected));
+    assert!(pinned.check().is_err());
+    fs::write(pinned.entry(&target.join("probe")).unwrap(), b"pinned").unwrap();
+    assert!(original.join("probe").exists());
+    assert!(!target.join("probe").exists());
     fs::remove_dir(&target).unwrap();
     symlink(&original, &target).unwrap();
     assert!(!prepare().targets(&target, expected));
