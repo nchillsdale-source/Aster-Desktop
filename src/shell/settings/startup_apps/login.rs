@@ -1,7 +1,7 @@
 //! A single normal login can outlive multiple shell processes. A claim
 //! under the supervisor's private session directory survives those restarts
 //! and disappears at sign-out. No system or XDG autostart entries are made.
-use super::{model, Choices, Shell};
+use super::{insights, model, Choices, Shell};
 use crate::{config, launcher::App, locale::tr, session, ui};
 use gtk::prelude::*;
 use std::{
@@ -111,12 +111,21 @@ impl Shell {
             }
             Ok(true) => {}
         }
+        insights::after_login();
         let Ok(choices) = Choices::read(&config::directory().join(model::FILE)) else {
             self.message(tr(
                 "Could not read startup apps. Check Startup Manager in Settings.",
             ));
             return;
         };
+        self.reopen_project_apps(
+            &choices
+                .apps
+                .iter()
+                .filter(|item| item.enabled)
+                .map(|item| item.desktop_id.clone())
+                .collect(),
+        );
         let mut enabled = choices
             .apps
             .into_iter()
@@ -132,18 +141,21 @@ impl Shell {
             glib::clone!(@weak self as shell => @default-return glib::ControlFlow::Break, move || {
                 let Some(choice) = enabled.next() else { return glib::ControlFlow::Break };
                 let start = Instant::now();
-                let kind = match App::installed(&choice.desktop_id) {
-                    None => ResultKind::Unavailable,
-                    Some(app) => match shell.launcher.launch(&app, &shell.window.display(), &[]) {
-                        Ok(()) => ResultKind::Sent,
-                        Err(_) => ResultKind::Failed,
-                    },
-                };
-                let request = Dispatch { kind, elapsed: start.elapsed() };
-                REPORT.with_borrow_mut(|report| {
-                    report.requests.insert(choice.desktop_id, request);
-                });
-                WATCHERS.with(ui::preferences::Observers::notify);
+                let app = App::installed(&choice.desktop_id);
+                if !super::helpers::managed(&choice.desktop_id, app.as_ref()) {
+                    let kind = match app {
+                        None => ResultKind::Unavailable,
+                        Some(app) => match shell.launcher.launch_observed(&app, &shell.window.display(), &[], |pid, _, name| insights::launched(pid, name, false)) {
+                            Ok(()) => ResultKind::Sent,
+                            Err(_) => ResultKind::Failed,
+                        },
+                    };
+                    let request = Dispatch { kind, elapsed: start.elapsed() };
+                    REPORT.with_borrow_mut(|report| {
+                        report.requests.insert(choice.desktop_id, request);
+                    });
+                    WATCHERS.with(ui::preferences::Observers::notify);
+                }
                 if enabled.peek().is_some() {
                     return glib::ControlFlow::Continue;
                 }
