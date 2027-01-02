@@ -2,57 +2,82 @@
 
 <img src="assets/aster.svg" alt="" width="68" align="right">
 
-**Aster is a Wayland desktop for Linux that organizes your work by project.** Right-click a folder in [Lumen](docs/lumen.md), Aster’s file manager, and choose **Open as Aster Project**. Give it a window layout, terminal tabs, widgets and pinned apps. Switch projects to put one set of windows away and bring another back. Aster is written in Rust. [AI tools](#use-ai-on-your-terms) are optional.
+**Aster is a Wayland desktop for Linux that organizes your work by project.** Open a folder as a project in [Lumen](docs/lumen.md), then give it a window layout, terminal tabs, widgets and pinned apps. When you switch projects, Aster puts one set of windows away and brings the other back. Aster is written in Rust. [AI tools](#use-ai-on-your-terms) are optional.
 
-[What’s new](#whats-new-in-beta-1) · [Screenshots and videos](docs/preview.md#beta-1-rc-1) · [Verify a package](docs/updates.md#verify-the-beta-1-candidate) · [Try it on Plasma](#try-it-on-plasma) · [Install alongside Plasma](#install-alongside-plasma) · [User guides](docs/README.md)
+**[Download Beta 1 RC 1](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-beta.1.rc.1)** · [Verify the signatures](docs/updates.md#verify-the-beta-1-candidate) · [What’s new](#whats-new-in-beta-1) · [Screenshots](docs/preview.md#beta-1-rc-1) · [User guides](docs/README.md)
 
-[![Aster’s full-screen carousel turns from Lumen to a weekend itinerary. Six more live windows curve around the desktop, with the Dock visible in front.](docs/media/beta1-carousel.png)](docs/media/beta1-carousel.mp4)
+[![Aster’s full-screen Alt+Tab carousel turns between Lumen and a weekend itinerary. Six more live windows curve around the desktop behind the Dock.](docs/media/beta1-carousel.png)](docs/media/beta1-carousel.png)
 
-[Watch the six-second carousel demo](docs/media/beta1-carousel.mp4) · [Timed descriptions](docs/media/beta1-carousel.vtt) · [See how it was captured](docs/preview.md#beta-1-rc-1)
+**[Watch the six-second carousel demo](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-beta.1.rc.1/Aster-Live-Carousel.mp4)** · [Timed descriptions](docs/media/beta1-carousel.vtt) · [How the demo was captured](docs/preview.md#beta-1-rc-1)
 
-**Fedora 45 x86-64 · Local release candidate.** The Beta 1 candidate has a signed RPM and a signed checksum list. [Verify the candidate](docs/updates.md) and [review what was tested](docs/verification.md#beta-1-rc-1) before changing your login. The [published Alpha 5 download](https://github.com/nchillsdale-source/Aster-Desktop/releases/tag/v1.0.0-alpha.5) is an earlier, unsigned build.
+## Try Beta 1 RC 1
+
+This **Fedora 45 x86-64 prerelease** is for testing. The RPM and checksum list are signed. [Check the primary key fingerprint independently](docs/updates.md#verify-the-beta-1-candidate) before trusting the files.
+
+| Start here | What to open |
+| --- | --- |
+| Explore without installing | Add the [Aster tour](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-beta.1.rc.1/Aster-preview.html) or the [Lumen tour](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-beta.1.rc.1/Lumen.html) to the [preview files](docs/packaging.md#release-files). [Verify your files](docs/updates.md#verify-the-beta-1-candidate) and open the HTML locally. |
+| Run a preview on Plasma | [Build from the verified desktop ZIP](#try-it-on-plasma). Try Aster in a window before choosing it as a login session. |
+| Install or upgrade | [Get the signed package and matching files](docs/packaging.md#release-files), back up your profile and [install from another desktop](#install-alongside-plasma). Keep a working recovery option. |
+
+[Release notes](docs/releases.md#beta-1-rc-1) · [Test results and hardware limits](docs/verification.md#beta-1-rc-1) · [First-session checklist](docs/verification.md#first-desktop-session) · [Report a problem](docs/bug-report.md)
 
 ## What’s new in Beta 1
 
-The candidate brings together work from three development builds. Quick Setup explains each choice in the same control that changes it. Settings keeps its search controls in place as the results change. Lumen helps you reconnect a browser and recover a copy interrupted by a disconnected drive. The 3D switcher does less work when you press Alt+Tab.
+### Move between windows and projects
 
-| Shortcut | What opens | What you can do |
-| --- | --- | --- |
-| **Super+Shift+J** or **Ctrl+J** in Lumen | [Transfer Manager](docs/transfers.md) | Queue copies and moves across windows. Pause or reorder work, set a speed limit, compare conflicting files, verify copies and review interruptions. |
-| **Ctrl+2** in Transfer Manager | [Browser tab](docs/downloads.md) | Connect a browser such as Brave or Firefox. Follow progress, pause, resume, cancel or reveal a completed file. Sharing is off until you opt in and load the extension. |
-| **Super+Shift+Space** | [Aster Canvas](docs/canvas.md) | Zoom out to a map of your project desktops. Drag a window to another project or press **Ctrl+M** to move it with the keyboard. |
-| **Alt+Tab** or **Alt+Shift+Tab** | [Window switcher](docs/carousel.md) | Switch between live window previews or app icons on a full-screen 3D carousel. The taskbar or Dock stays in front. Choose **Classic** at any time. Aster uses Classic when it cannot verify hardware rendering. |
+**Alt+Tab** opens a full-screen [3D carousel](docs/carousel.md) on supported hardware. Live previews let you tell two windows apart even when their titles match. The taskbar or Dock stays in front. Aster defaults to **Classic** when it can’t confirm hardware rendering. Choose either view in **Settings → Desktop → Effects → Alt+Tab switcher**.
 
-Press **Ctrl+Alt+S** and search [Settings](docs/settings.md) for **speed limit**, **Brave downloads**, **Canvas** or **3D Alt-Tab**. To check a signed update, search for **beta key**.
+Press **Super+Shift+Space** for [Aster Canvas](docs/canvas.md). Zoom out to find a project, drag a window to a different desktop or use **Ctrl+M** to move it with the keyboard. Keep a music player or reference window on every workspace.
 
-| Lumen File Manager | Brave downloads |
+| [Northlight desktop](docs/wallpapers.md) | [Windows in Canvas](docs/canvas.md) |
 | --- | --- |
-| [![Lumen lists the Northlight project files. Select Dusk on the lake.png to preview the image in the right pane.](docs/media/beta1-files.png)](docs/media/beta1-files.png) | [![Trail markers.csv is downloading at 43%. Slope samples.csv is paused at 53%. Lake readings.csv is ready to show in its folder.](docs/media/beta1-brave.png)](docs/media/beta1-brave.png) |
+| [![A clock, System Monitor and Quick Note sit over the Northlight wallpaper above a full-width taskbar.](docs/media/beta1-desktop.png)](docs/media/beta1-desktop.png) | [![Home is selected in Canvas. All Workspaces lists the User Guide, Settings and Lumen.](docs/media/beta1-canvas-windows.png)](docs/media/beta1-canvas-windows.png) |
 
-| File transfers | Aster Canvas |
+### Manage file transfers and browser downloads
+
+Open [Lumen File Manager](docs/lumen.md) with **Super+E**. Press **Ctrl+J** in Lumen or **Super+Shift+J** anywhere on the desktop to open [Transfer Manager](docs/transfers.md).
+
+- **Files · Ctrl+1** collects copies and moves from every Lumen window. Pause or reorder work, set a speed limit, compare conflicting files and verify completed copies. If a drive disconnects, reconnect it and review [Interrupted Copies](docs/transfers.md).
+- **Browser · Ctrl+2** shows downloads from [browsers you connect](docs/downloads.md). Pause, resume, cancel or show a file in its folder. Sharing starts only after you enable it and load the extension. The browser still manages speed, recovery and safety checks. Private downloads stay out of Lumen.
+
+| [Lumen File Manager](docs/lumen.md) | [Brave downloads](docs/downloads.md) |
 | --- | --- |
-| [![Morning film.mov is 19% complete. Two files are queued. Presentation.pdf is next and can be moved down.](docs/media/beta1-queue.png)](docs/media/beta1-queue.png) | [![Studio is the current desktop on the first of two pages. Press Super+Shift+Space to open Canvas. Use the arrows to choose a desktop and Enter to switch.](docs/media/beta1-canvas.png)](docs/media/beta1-canvas.png) |
+| [![Lumen lists the Northlight project files and previews Dusk on the lake.png in the right pane.](docs/media/beta1-files.png)](docs/media/beta1-files.png) | [![Trail markers.csv is downloading at 43%. Slope samples.csv is paused at 53%. Lake readings.csv is ready to show in its folder.](docs/media/beta1-brave.png)](docs/media/beta1-brave.png) |
 
-[Choose a layout](docs/media/beta1-setup.png) · [Restore a preference](docs/media/beta1-restore.png) · [Verify a signed update](docs/media/beta1-verify.png)
+[See the file queue](docs/media/beta1-queue.png) · [Connect a browser](docs/downloads.md) · [Try the Lumen tour](https://github.com/nchillsdale-source/Aster-Desktop/releases/download/v1.0.0-beta.1.rc.1/Lumen.html)
 
 ### Profiles, presentation and recovery
 
-Use **Ctrl+Alt+S** to search [Aster Settings](docs/settings.md) or press **F1** for the offline guide.
+Press **Ctrl+Alt+S** to search [Aster Settings](docs/settings.md). Try **Quick Setup**, **Brave downloads**, **3D Alt-Tab** or **beta key**. Press **F1** for the offline guide.
 
 | Shortcut | Page | What you can do |
 | --- | --- | --- |
 | **Super+Shift+T** | [Desktop Time Machine](docs/time-machine.md) | Compare checkpoints, restore one setting on the next start or move matching windows now. Automatic checkpoints are optional. |
-| **Ctrl+Alt+H** | [Presentation Mode](docs/presentation-mode.md) | Hide desktop widgets, notification banners and private Aster details while presenting. Check your open apps and wallpaper before sharing. |
+| **Ctrl+Alt+H** | [Presentation Mode](docs/presentation-mode.md) | Hide widgets, notification banners and private Aster details while presenting. Check your open apps before sharing. |
 | **Ctrl+Alt+U** | [Audio Profiles](docs/audio-profiles.md) | Remember an app’s volume and preferred output, including when headphones reconnect. |
-| **Ctrl+Alt+D** | [Display Profiles](docs/display-profiles.md) | Save monitor layouts, scaling, refresh rates, HDR and picture settings. Try each setup with a 15-second confirmation. |
+| **Ctrl+Alt+D** | [Display Profiles](docs/display-profiles.md) | Save monitor layouts, scale, refresh rate, HDR and picture settings. Confirm a change within 15 seconds to keep it. |
+
+| [Display Profiles](docs/display-profiles.md) | [Audio Profiles](docs/audio-profiles.md) |
+| --- | --- |
+| [![The Gaming profile previews HDR at 137.5% scale on one screen and a rotated second screen with an ICC profile.](docs/media/beta1-display-profiles.png)](docs/media/beta1-display-profiles.png) | [![Music plays through Headphones at 38% volume. Restore saved profiles automatically is checked.](docs/media/beta1-audio-profiles.png)](docs/media/beta1-audio-profiles.png) |
+
+[Choose a layout](docs/media/beta1-setup.png) · [Restore a preference](docs/media/beta1-restore.png) · [Verify a signed update](docs/media/beta1-verify.png)
 
 ### Aster Studio and troubleshooting
 
-- Press **Print Screen** to open **Aster Studio**. [Highlight or redact a screenshot](docs/studio-images.md), [read text offline](docs/studio-images.md#extract-text-on-this-device), [record with optional sound or instant replay](docs/studio-recording.md), or [trim a video and export a GIF](docs/studio-clips.md).
-- Press **Ctrl+Alt+B** to [prepare a bug report](docs/bug-report.md). Review logs and readings, remove private details and optionally attach a redacted screenshot. You decide what to copy or submit.
+Press **Print Screen** to open [Aster Studio](docs/studio-images.md). Highlight text, redact private details or [extract text on your device](docs/studio-images.md#extract-text-on-this-device). You can also [record a screen with optional sound or instant replay](docs/studio-recording.md) and [trim clips or export a GIF](docs/studio-clips.md).
+
+[![Aster Studio’s redaction tool covers a sample access code in black. The meeting point below is highlighted in green.](docs/media/beta1-studio-redact.png)](docs/media/beta1-studio-redact.png)
+
+- **Ctrl+Alt+B** opens a [bug report draft](docs/bug-report.md). Choose logs and readings, remove private details and optionally attach a redacted screenshot. You decide what to copy or submit.
 - Choose **Explain Results** after a performance check or [ask Assistant about selected evidence](docs/troubleshooting.md). Review the exact text before sending it to a local model. The reply cannot run desktop commands.
 
-## New in Alpha 5
+### Performance and testing
+
+In a 3440 × 1440 software-rendered test session, the compositor used about **236 MiB** of proportional memory after 128 Settings open-and-close cycles, down from about **1,035 MiB** before the fixes. [See the workload and limits](docs/verification.md#performance-observations). The release checks included 352 graphical tests, five consecutive sign-ins, three virtual suspend and wake cycles, and real downloads in Brave, Brave Origin, Firefox and Chromium using temporary profiles.
+
+## Displays, projects and customization
 
 ### HDR10, color profiles and fractional scaling
 
@@ -84,7 +109,7 @@ Keep a [Reference window](docs/preview.md#alpha-5-screenshots) in **All Workspac
 
 ### Find files across drives and save a search
 
-**Super+A** (Win+A) now opens the [Command Palette](docs/launcher.md#command-palette) by default. Press **Ctrl+F** to search files, folders and mounted local drives. **Enter** opens a document. **Shift+Enter** reveals it in Lumen. The first query builds a local index of names and paths. To limit it to Home, change [Apps & Tools → File Search](docs/launcher.md#find-files-and-drives) before searching.
+**Super+A** (Win+A) opens the [Command Palette](docs/launcher.md#command-palette) by default. Press **Ctrl+F** to search files, folders and mounted local drives. **Enter** opens a document. **Shift+Enter** reveals it in Lumen. The first query builds a local index of names and paths. To limit it to Home, change [Apps & Tools → File Search](docs/launcher.md#find-files-and-drives) before searching.
 
 Press **Ctrl+G** in the palette or Lumen to combine [location, type, date and size](docs/launcher.md#advanced-file-search). To find today’s harbor documents, choose the Field Notes project, type `harbor`, then pick **Documents** and **Today**. Choose **Save Search** in Lumen and give it a name. Open the [saved search](docs/lumen.md#advanced-and-saved-searches) tomorrow and **Today** will mean the new date.
 
@@ -172,7 +197,7 @@ https://github.com/user-attachments/assets/0f0ae51a-a349-4d5d-8851-bb17dbe46335
 
 [Tour chapters](docs/preview.md#desktop-walkthrough) · [Compact MP4](docs/media/aster-desktop.mp4) · [Timed descriptions of the full tour](docs/media/aster-desktop.vtt) · [Window effects in motion](docs/media/aster-effects.mp4)
 
-For the **offline gallery**, extract the [desktop ZIP](docs/packaging.md#release-files) and open [Preview.html](Preview.html) in a browser. Search for a feature or browse the pictures and videos with the arrow keys. The candidate also includes standalone desktop and Lumen tours.
+For the **offline gallery**, open [Preview.html](Preview.html) alongside `docs/media`. Search for a feature or browse with the arrow keys. The [verified desktop ZIP](docs/packaging.md#release-files) contains the original test gallery. This repository adds [five more Beta 1 screenshots](docs/preview.md#beta-1-rc-1).
 
 The Alpha 2 tour uses sample projects, simulated model replies and some simulated devices. File edits, checks, Undo and a local MCP request run in a test workspace.
 
@@ -247,7 +272,7 @@ Save work in the nested session before closing its outer window. To build a logi
 
 The [signed Fedora session RPM](docs/packaging.md#release-files) adds **Aster** and **Aster (Safe Mode)** to the Wayland session menu. It leaves Plasma, the existing login manager and its session entries in place.
 
-**Upgrading from an earlier alpha?** [Back up your settings](docs/backups.md), save your work and sign out of Aster completely. Do the upgrade from Plasma or another desktop. Keep the previous RPM for [recovery](docs/packaging.md#recover-a-session).
+**Upgrading from an alpha?** Back up your complete Aster profile and files. [Exporting settings](docs/backups.md) covers only part of the profile. Keep a working snapshot or a verified recovery package. [Returning to an unsigned alpha](docs/updates.md#returning-to-an-unsigned-alpha) uses a separate procedure. Finish transfers, save your work and sign out of Aster before installing from Plasma or another desktop.
 
 1. Get the [release files](docs/packaging.md#release-files), including the desktop ZIP for a first install. Confirm the prerelease fingerprint independently. [Check the signed file list](docs/updates.md#verify-the-beta-1-candidate), then [verify the RPM in the same terminal](docs/updates.md#verify-from-a-terminal). Keep this terminal open for the next step. A trusted beta also offers **Use Aster Beta Key** in **Settings → System → Updates**.
 2. [Preview the installation or upgrade](docs/updates.md#preview-and-apply) from Plasma. Review any missing dependencies and the proposed version before confirming. Run `/usr/libexec/aster-desktop/scripts/doctor --session` before leaving Plasma.
