@@ -202,8 +202,8 @@ fn portable_panel_appearance_and_tray_settings_upgrade_complete_v1_files() {
         root,
         "taskbar",
         json!({
-            "bar_style": {"font_family":"private","font_size":18,"font_weight":"bold","height":82},
-            "dock_style": {"font_size":12,"height":45,"font_weight":"regular"},
+            "bar_style": {"font_family":"private","font_size":18,"font_weight":"bold","height":82,"hide_animation":"instant"},
+            "dock_style": {"font_size":12,"height":45,"font_weight":"regular","hide_animation":"slide_fade","wave":true,"wave_size":190},
             "status":false,"system":true,"tray_settings":false,"session":false,"indicators":false
         }),
     );
@@ -215,7 +215,25 @@ fn portable_panel_appearance_and_tray_settings_upgrade_complete_v1_files() {
     assert_eq!(fields["bar_style.font_weight"], "bold");
     assert_eq!(fields["system"], true);
     assert_eq!(fields["status"], false);
+    assert_eq!(fields["bar_style.hide_animation"], "instant");
+    assert_eq!(fields["dock_style.hide_animation"], "slide_fade");
+    assert_eq!(fields["dock_style.wave"], true);
+    assert_eq!(fields["dock_style.wave_size"], 190);
     let mut legacy = serde_json::to_value(&current).unwrap();
+    // Previous exports lack all four effects. A partial set is invalid.
+    for key in [
+        "bar_style.hide_animation",
+        "dock_style.hide_animation",
+        "dock_style.wave",
+        "dock_style.wave_size",
+    ] {
+        legacy["settings"]["taskbar"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        let upgraded = serde_json::from_value::<Snapshot>(legacy.clone()).unwrap();
+        assert_eq!(upgraded.validate().is_ok(), key == "dock_style.wave_size");
+    }
     for key in [
         "bar_style.height",
         "bar_style.font_size",
@@ -314,6 +332,11 @@ fn unknown_incomplete_malformed_or_executable_values_are_rejected() {
     let file = dir.path().join("sample.json");
     for (section, property, invalid) in [
         ("taskbar", "bar_style.gap", json!(31)),
+        ("taskbar", "bar_style.hide_animation", json!("unknown")),
+        ("taskbar", "dock_style.hide_animation", json!(0)),
+        ("taskbar", "dock_style.wave", json!(1)),
+        ("taskbar", "dock_style.wave_size", json!(139)),
+        ("taskbar", "dock_style.wave_size", json!(221)),
         ("taskbar", "bar_style.height", json!(39)),
         ("taskbar", "dock_style.font_weight", json!("heavy")),
         ("taskbar", "dock_style.font_size", json!(23)),
