@@ -1,4 +1,4 @@
-//! Supply the same bundled operating guide to every inference path.
+//! Supply the profile’s model reference and the full public offline guide.
 //! The model can point at a fixed native action. It never obtains a GTK
 //! handle, process launcher, arbitrary path, or authority to do anything.
 pub(crate) mod intent;
@@ -35,6 +35,7 @@ impl Guide {
 
     pub fn system(self) -> String {
         let mode = mode_description(crate::session::standalone(), self.layered);
+        let reference = self.access.local_context.guide();
         let workspace = if self.project {
             "a project workspace"
         } else {
@@ -53,7 +54,7 @@ impl Guide {
              Current mode: {mode}. Active workspace: {workspace}. \
              Project overview: {}. File previews: {}. Search Project Files: {}. Saving AI history: {}. \
              Local AI: {}. External AI clients: {}. \
-             Reviewed file edits: {}. Sandboxed commands: {}.\n\n{MANUAL}\n",
+             Reviewed file edits: {}. Sandboxed commands: {}.\n\n{reference}\n",
             env!("CARGO_PKG_VERSION"),yes(self.project && self.access.overview),
             yes(self.project && self.access.overview && self.access.files),
             yes(self.project && self.access.overview && self.access.files && self.access.search),
@@ -263,7 +264,7 @@ pub fn reply(text: &str, shell: Option<&Rc<Shell>>) -> (gtk::Widget, String) {
     button.set_widget_name("aster-suggestion");
     let workspace = shell.project().id;
     button.connect_clicked(glib::clone!(@weak shell => move |button|{
-        if !button.is_mapped() || !button.is_sensitive() || shell.project().id!=workspace {return;}
+        if !shell.sensitive_action(button) || shell.presenting() || shell.project().id!=workspace {return;}
         action.invoke(&shell);
         // Only a real activation counts. Displaying a model response (even
         // a saved one) never authorizes an action or creates a journal row.
@@ -380,7 +381,17 @@ mod tests {
             "nested aster-comp desktop"
         };
         assert!(guide.contains(&format!("Current mode: {expected}.")));
-        assert!(guide.contains(MANUAL));
+        assert!(guide.contains(p.access.local_context.guide()));
+        assert!(!guide.contains(MANUAL));
+        // Keep the mode, policy and complete set of native buttons identical
+        // when a workspace switches between compact and full references.
+        let mut larger = p.clone();
+        larger.access.local_context = crate::assistant::ollama::ContextWindow::SixteenK;
+        assert_eq!(
+            guide.replacen(p.access.local_context.guide(), MANUAL, 1),
+            Guide::new(&larger, true).system()
+        );
+        assert!(guide.len() <= 12 * 1024);
         assert!(!guide.contains("never include this name") && !guide.contains("/tmp/confidential"));
         // Gemini's prompt grammar treats literal at-signs as file references.
         // The bundled reference must pass the same rules as the reviewed task.
